@@ -286,7 +286,10 @@ O Hub também tem um **Modo Big Picture** (estilo Steam Big Picture): clique em 
 | Componente     | Licença                                |
 | -------------- | -------------------------------------- |
 | `kolnd-hub/`   | MIT (ver `package.json`)               |
+| `Absolem/`     | MIT (ver `Absolem/LICENSE`)            |
 | `kloud-games/` | GPL-3.0 (fork do Sunshine, LizardByte) |
+
+Binários de terceiros embarcados em `kolnd-hub/resources/` mantêm suas licenças originais (PresentMon 2.6.0 — MIT, `resources/fps/COPYING`; PawnIO — `resources/pawnio/COPYING`).
 
 ## Documentação adicional
 
