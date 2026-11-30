@@ -1,5 +1,5 @@
 import type { OverlayLayout, OverlayPosition } from '../../shared/config'
-import { OVERLAY_MARGIN } from '../../shared/overlay'
+import { OVERLAY_MARGIN, OVERLAY_OFFSCREEN_RATIO } from '../../shared/overlay'
 import type { OverlayBounds } from './geometry'
 
 /**
@@ -7,20 +7,28 @@ import type { OverlayBounds } from './geometry'
  *
  * O main amostra o cursor real em DIPs (`screen.getCursorScreenPoint`) e
  * acompanha em ~16 ms, movendo a janela para que o ponto agarrado continue sob
- * o ponteiro, mas sempre inteira dentro da área de trabalho do monitor. O ponto
- * mandado pelo renderer é só fallback. Nenhuma função daqui depende de
- * Electron, para poder ser testada sem janela.
+ * o ponteiro. A bola pode ficar até metade para fora da área de trabalho do
+ * monitor; o ponto mandado pelo renderer é só fallback. Nenhuma função daqui
+ * depende de Electron, para poder ser testada sem janela.
  */
 
-/** Limita o retângulo à área de trabalho, sem nunca mudar o tamanho. */
+/**
+ * Limita o retângulo à área de trabalho, sem mudar o tamanho. Pelo menos
+ * `OVERLAY_OFFSCREEN_RATIO` do frame continua dentro da área; o restante pode
+ * ficar para fora, permitindo encostar a bola na borda.
+ */
 export function clampBoundsToArea(bounds: OverlayBounds, area: OverlayBounds): OverlayBounds {
   const width = Math.max(1, Math.min(bounds.width, area.width))
   const height = Math.max(1, Math.min(bounds.height, area.height))
-  const maxX = area.x + Math.max(0, area.width - width)
-  const maxY = area.y + Math.max(0, area.height - height)
+  const halfWidth = width * OVERLAY_OFFSCREEN_RATIO
+  const halfHeight = height * OVERLAY_OFFSCREEN_RATIO
+  const minX = area.x - halfWidth
+  const maxX = area.x + area.width - width + halfWidth
+  const minY = area.y - halfHeight
+  const maxY = area.y + area.height - height + halfHeight
   return {
-    x: Math.min(Math.max(bounds.x, area.x), maxX),
-    y: Math.min(Math.max(bounds.y, area.y), maxY),
+    x: Math.min(Math.max(bounds.x, minX), maxX),
+    y: Math.min(Math.max(bounds.y, minY), maxY),
     width,
     height
   }

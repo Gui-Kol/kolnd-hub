@@ -220,14 +220,14 @@ describe('IPC overlay:drag', () => {
     })
   })
 
-  it('não deixa a janela sair da área de trabalho', () => {
+  it('deixa no máximo metade da janela fora da área de trabalho', () => {
     drag(IPC.overlayDragStart, { x: 100, y: 800 })
     drag(IPC.overlayDragMove, { x: 9999, y: -9999 })
 
-    expect(state.bounds).toEqual({ x: 1600, y: 0, width: 320, height: 360 })
+    expect(state.bounds).toEqual({ x: 1760, y: -180, width: 320, height: 360 })
 
     drag(IPC.overlayDragMove, { x: -9999, y: 9999 })
-    expect(state.bounds).toEqual({ x: 0, y: 720, width: 320, height: 360 })
+    expect(state.bounds).toEqual({ x: -160, y: 900, width: 320, height: 360 })
   })
 
   it('move/end sem start não mexem na janela', () => {
@@ -247,14 +247,14 @@ describe('IPC overlay:drag', () => {
 
     state.cursor = { x: 700, y: 500 }
     drag(IPC.overlayDragMove, { x: 0, y: 0 })
-    expect(state.bounds).toEqual({ x: 116, y: 720, width: 320, height: 360 })
+    expect(state.bounds).toEqual({ x: 116, y: 804, width: 320, height: 360 })
 
     // Encerrar solta o loop de acompanhamento e persiste onde o cursor estava.
     const result = drag(IPC.overlayDragEnd, { x: 0, y: 0 })
     expect(result).toMatchObject({ ok: true })
-    expect(state.bounds).toEqual({ x: 116, y: 720, width: 320, height: 360 })
+    expect(state.bounds).toEqual({ x: 116, y: 804, width: 320, height: 360 })
     expect(state.config.overlay.offsetX).toBe(100)
-    expect(state.config.overlay.offsetY).toBe(16)
+    expect(state.config.overlay.offsetY).toBe(100)
   })
 
   it('payload inválido é recusado no start/end', () => {

@@ -29,15 +29,27 @@ describe('computeOverlayBounds', () => {
     expect(bounds).toEqual({ x: 10, y: 20, width: 800, height: 600 })
   })
 
-  it('offset negativo não sai da tela', () => {
+  it('offset extremo deixa no máximo metade da bola fora da tela', () => {
     const bounds = computeOverlayBounds(workArea, size, 'bottom-left', 16, {
       offsetX: -1000,
       offsetY: -1000
     })
 
-    expect(bounds.x).toBeGreaterThanOrEqual(workArea.x)
-    expect(bounds.y).toBeGreaterThanOrEqual(workArea.y)
-    expect(bounds).toEqual({ x: 0, y: 0, width: 320, height: 360 })
+    expect(bounds).toEqual({ x: -160, y: -180, width: 320, height: 360 })
+    // Metade do frame continua dentro da área de trabalho.
+    expect(bounds.x + bounds.width / 2).toBe(workArea.x)
+    expect(bounds.y + bounds.height / 2).toBe(workArea.y)
+  })
+
+  it('offset extremo no canto oposto também mantém metade visível', () => {
+    const bounds = computeOverlayBounds(workArea, size, 'bottom-right', 16, {
+      offsetX: 5000,
+      offsetY: 5000
+    })
+
+    expect(bounds).toEqual({ x: 1760, y: 900, width: 320, height: 360 })
+    expect(bounds.x + bounds.width / 2).toBe(workArea.width)
+    expect(bounds.y + bounds.height / 2).toBe(workArea.height)
   })
 
   it('posição inválida cai em bottom-left', () => {

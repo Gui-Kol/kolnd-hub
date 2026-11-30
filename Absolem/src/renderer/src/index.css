@@ -113,7 +113,7 @@ html.region-route #root {
 /*
  * Área do avatar (task 22, T1). O frame do overlay e a área do avatar são a
  * mesma coisa: `--overlay-width`/`--overlay-height` vêm do layout retornado
- * pelo main (240x260 a 480x560). O canvas ocupa o frame inteiro; só a elipse
+ * pelo main (90x90 a 480x560). O canvas ocupa o frame inteiro; só a elipse
  * central `.overlay-avatar__hit` recebe clique, então o canto vazio continua
  * deixando o mouse atravessar para a área de trabalho de trás (task 02/06).
  */

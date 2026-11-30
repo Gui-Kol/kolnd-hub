@@ -23,20 +23,23 @@ não foram editados.
 
 ## 2. Posição e tamanho
 
-A aba **Aparência → Posição e tamanho** ganhou o controle **Tamanho do Absolem**,
-um fator de 75% a 150% sobre o frame padrão de 320x360 (240x270 a 480x540). Os
-campos de largura/altura continuam disponíveis para ajuste fino.
+A aba **Aparência → Posição e tamanho** tem o controle **Tamanho do Absolem**,
+um fator de 75% a 150% sobre o novo frame padrão de **120x120** (90x90 a
+180x180). O valor padrão de 120x120 é o 100% do controle. Os campos de
+largura/altura continuam disponíveis para ajuste fino (90 a 480 px de largura e
+90 a 560 px de altura).
 
 O avatar também pode ser movido diretamente na tela: segurar e arrastar sobre
 ele (a partir de 4 px de deslocamento) move a janela. Um clique curto continua
 alternando a voz. Quem amostra o cursor real em DIPs é o main
 (`screen.getCursorScreenPoint`), que acompanha o ponteiro em um loop de ~16 ms e
 mantém o ponto agarrado sob ele; os pontos enviados pelo renderer são apenas
-fallback (plataformas/testes sem leitura de cursor). O main limita o retângulo à
-área de trabalho do monitor do cursor, então é impossível arrastar o Absolem
-para fora da tela. Ao soltar, a posição é convertida de volta para `position` +
-`offsetX`/`offsetY` e persistida no store, mantendo o mesmo formato de
-configuração de antes (sem migração).
+fallback (plataformas/testes sem leitura de cursor). O main limita o retângulo
+para que pelo menos metade da bola continue dentro da área de trabalho do
+monitor do cursor: ela pode ficar até metade para fora da tela, mas nunca
+desaparece por completo. Ao soltar, a posição é convertida de volta para
+`position` + `offsetX`/`offsetY` e persistida no store, mantendo o mesmo formato
+de configuração de antes.
 
 ## 3. Estados e cores fixas
 

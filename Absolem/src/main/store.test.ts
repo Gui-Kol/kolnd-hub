@@ -77,7 +77,7 @@ describe('store persistente', () => {
     expect(storeMod.getStoreSnapshot()).toEqual(storeMod.defaultAbsolemConfig())
 
     const options = state.options as StoreOptionsShape
-    expect(options.projectVersion).toBe('1.16.0')
+    expect(options.projectVersion).toBe('1.17.0')
     expect(Object.keys(options.migrations ?? {})).toEqual([
       '1.0.0',
       '1.1.0',
@@ -95,7 +95,8 @@ describe('store persistente', () => {
       '1.13.0',
       '1.14.0',
       '1.15.0',
-      '1.16.0'
+      '1.16.0',
+      '1.17.0'
     ])
   })
 
@@ -162,7 +163,7 @@ describe('store persistente', () => {
       position: 'top-right',
       offsetX: 0,
       offsetY: 0,
-      width: 240,
+      width: 90,
       height: 560,
       shortcut: 'Control+Alt+A',
       hideOnFullscreen: false
@@ -207,8 +208,8 @@ describe('store persistente', () => {
       position: 'top-left',
       offsetX: 0,
       offsetY: 0,
-      width: 320,
-      height: 360,
+      width: 120,
+      height: 120,
       shortcut: 'Control+Alt+A',
       hideOnFullscreen: false
     }
@@ -267,6 +268,40 @@ describe('store persistente', () => {
       })
       storeMod.STORE_MIGRATIONS['1.16.0'](store)
       expect(state.data.get('gemini')).toMatchObject({ unlimitedUsage: true })
+    })
+  })
+
+  describe('1.17.0 - tamanho padrão 120x120', () => {
+    it('aplica o novo padrão preservando posição, atalho e visibilidade', () => {
+      const store = fakeStore()
+      state.data.set('overlay', {
+        visible: true,
+        position: 'top-right',
+        offsetX: 40,
+        offsetY: -20,
+        width: 240,
+        height: 270,
+        shortcut: 'Control+Shift+A',
+        hideOnFullscreen: false
+      })
+
+      storeMod.STORE_MIGRATIONS['1.17.0'](store)
+
+      expect(state.data.get('overlay')).toEqual({
+        visible: true,
+        position: 'top-right',
+        offsetX: 40,
+        offsetY: -20,
+        width: 120,
+        height: 120,
+        shortcut: 'Control+Shift+A',
+        hideOnFullscreen: false
+      })
+
+      // Idempotente: rodar de novo mantém o mesmo resultado.
+      const once = state.data.get('overlay')
+      storeMod.STORE_MIGRATIONS['1.17.0'](store)
+      expect(state.data.get('overlay')).toEqual(once)
     })
   })
 

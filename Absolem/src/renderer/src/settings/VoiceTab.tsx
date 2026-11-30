@@ -6,7 +6,11 @@ import type {
   StoreGetResult,
   VoiceStatusResult
 } from '../../../shared/ipc'
-import { isOverlayPosition } from '../../../shared/overlay'
+import {
+  OVERLAY_HEIGHT_DEFAULT,
+  OVERLAY_WIDTH_DEFAULT,
+  isOverlayPosition
+} from '../../../shared/overlay'
 import type { VoiceSetDeviceRequest, VoiceStatus } from '../../../shared/voice'
 import { VOICE_DEFAULT_SHORTCUT } from '../../../shared/voice'
 
@@ -72,8 +76,8 @@ function readOverlayConfig(value: unknown): OverlayConfig {
     position: isOverlayPosition(raw.position) ? raw.position : 'bottom-left',
     offsetX: typeof raw.offsetX === 'number' ? raw.offsetX : 0,
     offsetY: typeof raw.offsetY === 'number' ? raw.offsetY : 0,
-    width: typeof raw.width === 'number' ? raw.width : 320,
-    height: typeof raw.height === 'number' ? raw.height : 360,
+    width: typeof raw.width === 'number' ? raw.width : OVERLAY_WIDTH_DEFAULT,
+    height: typeof raw.height === 'number' ? raw.height : OVERLAY_HEIGHT_DEFAULT,
     shortcut: typeof raw.shortcut === 'string' ? raw.shortcut : 'Control+Alt+A',
     hideOnFullscreen: raw.hideOnFullscreen === true
   }

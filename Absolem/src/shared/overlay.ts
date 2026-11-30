@@ -10,24 +10,30 @@ import type { OverlayConfig, OverlayLayout, OverlayPosition } from './config'
  * no IPC (validação do `unknown`) e no store (leitura de config editado à mão).
  */
 
-export const OVERLAY_WIDTH_MIN = 240
+export const OVERLAY_WIDTH_MIN = 90
 export const OVERLAY_WIDTH_MAX = 480
-export const OVERLAY_WIDTH_DEFAULT = 320
+export const OVERLAY_WIDTH_DEFAULT = 120
 
-export const OVERLAY_HEIGHT_MIN = 260
+export const OVERLAY_HEIGHT_MIN = 90
 export const OVERLAY_HEIGHT_MAX = 560
-export const OVERLAY_HEIGHT_DEFAULT = 360
+export const OVERLAY_HEIGHT_DEFAULT = 120
 
 /**
- * Tamanho do Absolem como fator sobre o frame padrão (320x360).
+ * Tamanho do Absolem como fator sobre o frame padrão (120x120).
  *
  * A aba Aparência oferece um controle único de tamanho; os campos de largura e
- * altura continuam existindo para ajuste fino. O fator nunca passa dos limites
- * de largura/altura, então 0,75 = 240x270 e 1,5 = 480x540.
+ * altura continuam existindo para ajuste fino. O padrão de 120x120 é o novo
+ * 100%: 0,75 = 90x90, 1,5 = 180x180 e o topo de 480 px = 400%.
  */
 export const OVERLAY_SIZE_MIN = OVERLAY_WIDTH_MIN / OVERLAY_WIDTH_DEFAULT
 export const OVERLAY_SIZE_MAX = OVERLAY_WIDTH_MAX / OVERLAY_WIDTH_DEFAULT
 export const OVERLAY_SIZE_DEFAULT = 1
+
+/**
+ * Fração máxima do frame que pode ficar fora da área de trabalho em cada lado
+ * ao arrastar. `0.5` permite deixar metade da bola para fora da tela.
+ */
+export const OVERLAY_OFFSCREEN_RATIO = 0.5
 
 /** Margem em DIPs entre o canto escolhido e a área de trabalho. */
 export const OVERLAY_MARGIN = 16

@@ -24,7 +24,9 @@ import { DEFAULT_GEMINI_LIVE_MODEL } from '../shared/gemini'
 import {
   normalizeOverlayConfig,
   OVERLAY_DEFAULT_POSITION,
-  OVERLAY_DEFAULT_SHORTCUT
+  OVERLAY_DEFAULT_SHORTCUT,
+  OVERLAY_HEIGHT_DEFAULT,
+  OVERLAY_WIDTH_DEFAULT
 } from '../shared/overlay'
 import { defaultTheme, normalizeTheme } from '../shared/theme'
 import { normalizePrivacyScreenConfig } from '../shared/screen'
@@ -48,7 +50,7 @@ export { normalizeOverlayConfig }
  * - Nenhum segredo mora aqui: a chave Gemini usa `safeStorage` (secrets.ts).
  */
 
-export const STORE_SCHEMA_VERSION = '1.16.0'
+export const STORE_SCHEMA_VERSION = '1.17.0'
 
 const MAX_DEVICE_ID_LENGTH = 200
 const MAX_LANGUAGE_LENGTH = 20
@@ -739,6 +741,23 @@ export function migrate1160(store: StoreLike): void {
 }
 
 /**
+ * 1.17.0: novo tamanho padrão do avatar. O frame passa a nascer em 120x120 e
+ * esse valor vira o 100% do controle de tamanho. A migração aplica o novo
+ * padrão uma única vez, preservando posição, atalho e visibilidade.
+ */
+export function migrate1170(store: StoreLike): void {
+  const raw = asRecord(store.get('overlay', defaultOverlayConfig()))
+  store.set(
+    'overlay',
+    normalizeOverlayConfig({
+      ...raw,
+      width: OVERLAY_WIDTH_DEFAULT,
+      height: OVERLAY_HEIGHT_DEFAULT
+    })
+  )
+}
+
+/**
  * 1.15.0: defaults de consentimento solicitados pelo usuário. A normalização
  * preenche somente campos ausentes; decisões válidas já persistidas (inclusive
  * `off`, `deny`, `false` e `paused`) permanecem intactas.
@@ -768,7 +787,8 @@ export const STORE_MIGRATIONS: Record<string, (store: StoreLike) => void> = {
   '1.13.0': migrate1130,
   '1.14.0': migrate1140,
   '1.15.0': migrate1150,
-  '1.16.0': migrate1160
+  '1.16.0': migrate1160,
+  '1.17.0': migrate1170
 }
 
 /** Store em memória: fallback quando o config.json está corrompido/inacessível. */

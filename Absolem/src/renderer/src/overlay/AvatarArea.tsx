@@ -11,7 +11,7 @@ import type { OverlayLayout } from '../../../shared/config'
  * Área do avatar (task 22, T1).
  *
  * O frame do overlay e a área do avatar são a mesma coisa: a `BrowserWindow`
- * nasce com o tamanho do layout (240x260 a 480x560) e o canvas ocupa o frame
+ * nasce com o tamanho do layout (90x90 a 480x560) e o canvas ocupa o frame
  * inteiro. A área de clique não é o frame inteiro: ela é uma elipse centrada,
  * documentada em `docs/avatar-appearance.md`, para que o canto vazio da janela
  * continue atravessável (contrato da task 02 e do clique = voz da task 06).

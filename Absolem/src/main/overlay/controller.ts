@@ -313,8 +313,8 @@ function hasCursorSampling(): boolean {
 /**
  * Converte o cursor para a posição da janela mantendo o ponto agarrado sob o
  * ponteiro. O tamanho vem da sessão (pinado no início do arrasto) e o retângulo
- * é limitado à área de trabalho do monitor do cursor, então é impossível
- * arrastar o Absolem para fora da tela.
+ * é limitado à área de trabalho do monitor do cursor: a bola pode ficar até
+ * metade para fora da tela, mas nunca desaparece por completo.
  */
 function applyDragPoint(point: { x: number; y: number }): void {
   const session = dragSession
@@ -397,7 +397,7 @@ export function moveOverlayDragFromRequest(input: unknown): void {
 /**
  * `overlay:drag-end`: para o loop, aplica o ponto final (cursor do main primeiro,
  * input como fallback), converte os bounds de volta para `position` + offsets e
- * persiste. A posição final já está dentro da tela.
+ * persiste. A posição final mantém pelo menos metade da bola dentro da tela.
  */
 export function endOverlayDragFromRequest(input: unknown): OverlayStatusResult {
   const session = dragSession
