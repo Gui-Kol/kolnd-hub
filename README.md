@@ -1,162 +1,398 @@
-# ⚡ Kolnd Hub
+<p align="center">
+  <img src="kolnd-hub/resources/icon.png" width="132" alt="Ícone do Kolnd Hub" />
+</p>
 
-Central de controle do ecossistema Kolnd — um aplicativo desktop para **iniciar, parar e monitorar** os programas do ecossistema, com interface moderna, bandeja do sistema e logs ao vivo. Este repositório também contém os programas gerenciados pelo Hub e os scripts para gerar o instalador único (`.exe`) de tudo.
+<h1 align="center">Kolnd Hub</h1>
+
+<p align="center">
+  <strong>Central de controle do ecossistema Kolnd.</strong><br />
+  Um hub desktop para iniciar, monitorar e organizar seus programas, jogos e o próprio PC.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Gui-Kol/kolnd-hub/releases/latest">
+    <img alt="Última release" src="https://img.shields.io/github/v/release/Gui-Kol/kolnd-hub?style=flat-square&label=release&color=38bdf8" />
+  </a>
+  <a href="https://github.com/Gui-Kol/kolnd-hub/actions/workflows/ci.yml">
+    <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Gui-Kol/kolnd-hub/ci.yml?branch=Dev&style=flat-square&label=CI" />
+  </a>
+  <a href="https://github.com/Gui-Kol/kolnd-hub/actions/workflows/codeql.yml">
+    <img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Gui-Kol/kolnd-hub/codeql.yml?branch=Dev&style=flat-square&label=CodeQL" />
+  </a>
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white" />
+  <img alt="Electron 28" src="https://img.shields.io/badge/Electron-28-47848F?style=flat-square&logo=electron&logoColor=white" />
+  <img alt="React 18" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black" />
+  <img alt="TypeScript 5" src="https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white" />
+  <img alt="Licenças MIT e GPL-3.0" src="https://img.shields.io/badge/licen%C3%A7as-MIT%20%2B%20GPL--3.0-22c55e?style=flat-square" />
+</p>
+
+---
+
+O **Kolnd Hub** é um aplicativo desktop para Windows que funciona como a central de controle de um ecossistema de programas. A partir de uma única interface, você abre e encerra ferramentas, acompanha logs ao vivo, organiza uma biblioteca de jogos, cuida do PC (inicialização, vídeo, energia, memória, atualizações e temperaturas) e mantém o Kloud Games e o Absolem instalados e atualizados.
+
+Este repositório é um **monorepo** e contém o Hub, os programas que ele gerencia e todo o ferramental de build, testes e release.
+
+## Índice
+
+- [Destaques](#destaques)
+- [Ecossistema](#ecossistema)
+- [Funcionalidades](#funcionalidades)
+  - [Ferramentas e dashboard](#ferramentas-e-dashboard)
+  - [Biblioteca de jogos](#biblioteca-de-jogos)
+  - [Chat (Go Live)](#chat-go-live)
+  - [Meu PC](#meu-pc)
+  - [Acesso remoto](#acesso-remoto)
+  - [Atualizações do Hub](#atualizações-do-hub)
+  - [Bandeja, janela e primeira execução](#bandeja-janela-e-primeira-execução)
+  - [Registro de uso e privacidade](#registro-de-uso-e-privacidade)
+  - [Desinstalação e dados](#desinstalação-e-dados)
+- [Arquitetura](#arquitetura)
+  - [Stack](#stack)
+  - [Processos e IPC](#processos-e-ipc)
+  - [Configuração persistente](#configuração-persistente)
+  - [Modelo de segurança](#modelo-de-segurança)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Instalação para o usuário final](#instalação-para-o-usuário-final)
+- [Desenvolvimento](#desenvolvimento)
+  - [Pré-requisitos](#pré-requisitos)
+  - [Primeiros passos](#primeiros-passos)
+  - [Scripts do Hub](#scripts-do-hub)
+  - [Testes de todo o monorepo](#testes-de-todo-o-monorepo)
+  - [Build do instalador](#build-do-instalador)
+- [Qualidade e CI](#qualidade-e-ci)
+- [Segurança e privacidade](#segurança-e-privacidade)
+- [Status do projeto](#status-do-projeto)
+- [Documentação](#documentação)
+- [Licença](#licença)
+- [Créditos](#créditos)
+
+## Destaques
+
+- **Um lugar para tudo**: ferramentas do dia a dia, jogos, chat, manutenção do PC e acesso remoto.
+- **Instalador único**: o `Kolnd Hub Setup <versão>.exe` embute o Absolem e o MSI do Kloud Games.
+- **Configuração sobrevive a atualizações e desinstalações** (por padrão, os dados ficam em `%APPDATA%\kolnd-hub`).
+- **Nada de telemetria**: logs, diagnóstico, crash reports e registro de uso são locais.
+- **Atualização segura pelo próprio app**: release do GitHub, SHA-256 publicado e verificação de assinatura antes de executar.
+- **Interface moderna** em Electron + React, com bandeja do sistema, título customizado e transições suaves.
+- **Qualidade automatizada**: TypeScript strict, ESLint, Prettier, Vitest, Playwright, CodeQL e CI no Windows.
+
+## Ecossistema
+
+| Componente | O que é | Stack | Distribuição |
+| --- | --- | --- | --- |
+| **Kolnd Hub** | O aplicativo principal: dashboard, biblioteca, chat, Meu PC, configurações e bandeja. | Electron 28 + electron-vite + React 18 + TypeScript + Tailwind CSS | Instalador NSIS `per-user` |
+| **Absolem** | Assistente de IA na área de trabalho, com avatar holográfico, voz em tempo real, memória local e Gemini. | Electron 28 + React 18 + TypeScript + Three.js + SQLite | Embutido em `resources/programs/Absolem` |
+| **Kloud Games** | Servidor self-hosted de streaming de jogos para Moonlight (fork do Sunshine, da LizardByte). | C++ / CMake / MSYS2 (UCRT64) / WiX | MSI embutido, instalado em `C:\Program Files\KLOUD_GAMES` |
+
+```mermaid
+flowchart LR
+  U[Usuário] --> H[Kolnd Hub]
+  H -->|inicia, monitora e encerra| A[Absolem]
+  H -->|instala, inicia e monitora| K[Kloud Games]
+  K -->|streaming de jogos| M[Moonlight]
+  A -->|voz e texto| G[Gemini API]
+  H -->|diagnóstico e acesso remoto| Z[ZeroTier]
+```
+
+> O **Mark LVII** foi removido do ecossistema e não é mais distribuído. O **OpenOffice** e o **Modo Big Picture** também saíram; o histórico completo está no [`CHANGELOG.md`](CHANGELOG.md).
+
+## Funcionalidades
+
+### Ferramentas e dashboard
+
+- Status de cada programa (rodando/parado), **PID**, logs ao vivo e ações individuais de iniciar/parar.
+- Ações em lote para abrir ou fechar grupos de ferramentas.
+- **Ícone real** extraído do `.exe` de cada programa.
+- **Tabelas personalizadas**: até 20 grupos com nome (até 32 caracteres) e ícone próprio. Cada tabela aceita programas adicionados por caminho absoluto de `.exe`, com ícone lido do executável.
+- Cards redesenhados com nome, categoria, status, descrição e tags.
+- Botão **?** em cada card com o modal **Sobre a ferramenta**, incluindo dicas de uso e atalhos.
+- Busca global e página de detalhes com pasta, comando, logs e opção de remover programas personalizados.
+
+### Biblioteca de jogos
+
+- Busca e importação automática de jogos instalados na **Steam**, **Epic Games** e **Minecraft Launcher**, além de qualquer `.exe` adicionado manualmente.
+- Ícone extraído do executável e capa própria em PNG/JPG/WebP (até 8 MB, proporção 2:3).
+- **Tempo de jogo** acumulado, total da semana e último acesso.
+- **Favoritos**, **coleções** (até 8 por jogo) e filtros por origem, coleção e presença de executável.
+- Busca sem acento e sem diferenciar maiúsculas, ordenação por nome, tempo de jogo ou recentes.
+- **Continuar jogando** no dashboard com os jogos mais recentes.
+- Inicia o jogo ou foca a janela se ele já estiver aberto; **encerra a árvore de processos** ao parar.
+- Remoção em lote com confirmação destrutiva (os arquivos do jogo não são apagados).
+
+### Chat (Go Live)
+
+- Página **Chat** com o Go Live embutido em um `<webview>` de sessão própria (`persist:golive`).
+- Microfone, câmera, compartilhamento de tela e tela cheia liberados **apenas** para a origem do site.
+- Login pelo Discord concluído dentro do próprio Chat.
+- A sessão, o login e a posição do site continuam intactos ao trocar de aba.
+- Links externos — incluindo `target="_blank"` e `window.open` — abrem no navegador padrão; nenhum popup é criado dentro do Hub.
+- Downloads são cancelados e o guest não recebe acesso ao `window.api`.
+
+### Meu PC
+
+- **Inicialização**: lista de programas que iniciam com o Windows, classificação de importância (crítico, recomendado, opcional, inútil) e remoção.
+- **Vídeo e energia**:
+  - alteração de resolução e escala de tela, com confirmação e reversão automática;
+  - **desligamento programado** de 1 minuto a 24 horas, com contagem regressiva e cancelamento. O timer é do Windows (`shutdown.exe`) e continua valendo com o Hub fechado.
+- **Atualizações**: lista de pacotes atualizáveis via `winget`, atualização individual e cache de 10 minutos para não consultar o winget a cada abertura da aba.
+- **Limpeza**: remoção de arquivos temporários.
+- **Memória**:
+  - uso, total, disponível, cache/standby, commit e os 10 processos que mais consomem RAM;
+  - **Liberar memória dos programas** (devolve working sets sem UAC, sem fechar nada);
+  - **Otimização avançada** (limpa memória standby com um UAC explícito);
+  - otimização automática opcional a cada 1–60 minutos, sem UAC, desligada por padrão e só enquanto o Hub está aberto.
+- **Benchmark e teste de estresse de CPU**, com cargas separadas por processo e prioridade abaixo da normal para a interface continuar respondendo.
+- **Monitor de hardware**: CPU/GPU, temperaturas, potência, tensão do núcleo (Vcore), ventoinhas e plataforma.
+- **HUD sobreposto ao jogo** com métricas do sistema e **FPS do app em primeiro plano**, medido pelo PresentMon 2.6.0 embarcado.
+- Os sensores elevados rodam em um agente protegido em `%ProgramData%`, com ACL restrita e SHA-256 conferido; a captura de FPS só funciona com o Hub aberto.
+
+### Acesso remoto
+
+- Diagnóstico de **ZeroTier** em **Configurações → Acesso remoto**: instalado, serviço on-line, endereço IPv4/IPv6 atribuído pela VPN e botão de copiar.
+- Instalação via `winget` e abertura do app oficial apenas por ação explícita, com UAC.
+- Abrir/fechar o serviço e a GUI do ZeroTier pelo Hub, com selo de estado.
+- Verificação das portas TCP do Moonlight (`47984`, `47989`, `48010`) em localhost e no IP da VPN.
+- Consulta do IP público **somente no clique**, para indicar IPv4 direta, NAT ou CGNAT.
+- Tutorial de pareamento: o PIN exibido no Moonlight é digitado no painel do Kloud Games (`http://localhost:47990`).
+- O Hub não guarda credenciais do ZeroTier; o `config.json` recebe apenas o último IP público consultado.
+
+> **Por que ZeroTier e não Cloudflare Tunnel/ngrok?** Proxies HTTP/TCP não carregam o tráfego UDP do Moonlight (vídeo, áudio e controle vão por `47998`–`48002`). O túnel serve para o painel, não para jogar.
+
+### Atualizações do Hub
+
+- A cada abertura, o Hub consulta a release estável mais recente do GitHub e compara a tag `vX.Y.Z` com a versão instalada por **SemVer**.
+- O banner **“Nova atualização disponível”** pode ser adiado (“Depois”) até a próxima sessão.
+- O download tem progresso e cancelamento.
+- O instalador só é executado quando a release publica o **digest SHA-256** do `.exe`; o hash é conferido novamente imediatamente antes de abrir.
+- A assinatura Authenticode é verificada (`NotSigned` é aceito porque o projeto ainda não assina código; assinaturas quebradas ou ilegíveis são recusadas).
+- Release sem `.exe` ou sem digest apenas oferece abrir a página da release.
+- Atualizar por cima preserva `%APPDATA%\kolnd-hub` (config, biblioteca, logs, ícones e capas).
+
+### Bandeja, janela e primeira execução
+
+- Fechar a janela (X, Alt+F4 ou close do sistema) **oculta para a bandeja**, sem diálogo e sem encerrar o app.
+- O menu da bandeja oferece **Abrir Kolnd Hub** e **Sair**; o encerramento real encerra todos os processos gerenciados.
+- Instância única: uma segunda execução restaura e foca a janela existente.
+- Autostart opcional e configuração persistente.
+- Na **primeira execução**, o Hub mostra uma tela de progresso e executa:
+  1. verificação de Python e pip;
+  2. instalação do Python via `winget`, se necessário;
+  3. instalação do Kloud Games pelo MSI embutido (UAC, assistente visível; falha não bloqueia o Hub);
+  4. implantação do Kloud Games e do Absolem;
+  5. gravação do marcador `%APPDATA%\kolnd-hub\first-run-complete.flag`.
+
+### Registro de uso e privacidade
+
+- Registro **local e opcional** em JSONL, um arquivo por dia: `%APPDATA%\kolnd-hub\logs\usage-AAAA-MM-DD.jsonl`.
+- Eventos fechados: início/fim de sessão, visualização de página, abrir/parar programa, abrir jogo e exportar/importar configuração.
+- Nunca registra linha de comando, caminho de executável, IP, URL, token ou título de janela.
+- Retenção configurável em **7, 30 ou 90 dias** (padrão 30) e limite de 2 MB por arquivo.
+- Visualização, filtros, exportação em JSON/CSV e limpeza em **Configurações → Registro de uso**.
+- O diagnóstico exportado é copiado para a área de transferência; nada é enviado para servidores.
+
+### Desinstalação e dados
+
+Em **Configurações → Zona de perigo** existem dois fluxos, ambos com confirmação digitada:
+
+- **Desinstalar Kloud Games** — remove o programa, o serviço `KLOUD_GAMESsvc`, as regras de firewall, o `PATH`, os atalhos e as pastas de configuração (`config\`, `%LOCALAPPDATA%\LizardByte\KLOUD_GAMES` e `%ProgramData%\KLOUD_GAMES`).
+- **Desinstalar Kolnd Hub** — desinstala o Kloud Games primeiro (se existir), pergunta se deve manter ou apagar seus dados e então abre o desinstalador NSIS oficial.
+
+Por padrão:
+
+- **Preservado**: `%APPDATA%\kolnd-hub` inteiro (`config.json`, flag de first-run, logs, `kloud-games.paths.json`, `game-icons\`, `game-covers\`) e `%APPDATA%\absolem` (config, memória, chave cifrada e logs).
+- **Removido**: o diretório de instalação inteiro, incluindo `resources\programs\Absolem\`.
+
+A opção **“Apagar também meus dados e configurações”** é irreversível e apaga os dois diretórios de dados. O botão **“Fazer backup dos meus dados”** copia apenas `%APPDATA%\kolnd-hub` para `Documentos\KolndHub-Backup-AAAAMMDD-HHmmss`; as configurações do Absolem não entram nesse backup.
+
+## Arquitetura
+
+### Stack
+
+| Camada | Tecnologias |
+| --- | --- |
+| Shell desktop | Electron 28 + electron-vite 2 + electron-builder (NSIS) |
+| Interface | React 18 + TypeScript 5 (strict) + Tailwind CSS 3 + Framer Motion + lucide-react |
+| Processo principal | Node.js/Electron, `electron-store` 8, `tree-kill` |
+| Sensores e FPS | PawnIO + CIM/WMI + NVML + PresentMon 2.6.0 |
+| Qualidade | Vitest, Playwright, ESLint 10 (flat config), Prettier, CodeQL |
+| Kloud Games | C++ / CMake / MSYS2 UCRT64 / WiX / Moonlight protocol |
+
+### Processos e IPC
+
+```text
+┌─────────────────────────────── Windows ───────────────────────────────┐
+│                                                                       │
+│  Renderer (React)                                                     │
+│    window.api.*                                                       │
+│         │  contextBridge                                              │
+│         ▼                                                             │
+│  Preload (sandbox, contextIsolation, nodeIntegration: false)          │
+│         │  ipcRenderer.invoke / eventos                               │
+│         ▼                                                             │
+│  Main (Node/Electron)                                                 │
+│    janela · bandeja · processManager · store · first-run · IPC        │
+│    updater · desinstalação · sensores · jogos · Kloud Games           │
+│                                                                       │
+│  Disco: %APPDATA%\kolnd-hub\  (config.json, logs, ícones, capas)       │
+│         %APPDATA%\absolem\    (dados do assistente)                   │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+- O renderer **nunca** acessa Node, `require` ou `ipcRenderer`: só existe a superfície tipada `window.api`.
+- Todos os canais IPC validam tipo, tamanho, formato e whitelists antes de usar qualquer argumento. O renderer também trata o que vem do main como não confiável.
+- Canais são registrados por módulos (`registerConfigIpc`, `registerGamesIpc`, `registerUpdatesIpc`, `registerUninstallIpc`, etc.).
+- O main mantém **um único agendador de consultas de processos** (`processWatch`), com cache e um timer no menor intervalo ativo, evitando `powershell.exe` periódico descontrolado.
+- A listagem de processos usa um `powershell.exe` persistente por sessão e é assíncrona, para não bloquear o event loop.
+
+### Configuração persistente
+
+- Electron-store em `%APPDATA%\kolnd-hub\config.json`, com **schema ajv** e **migrações versionadas**.
+- Migração mais recente: **`1.14.0`** (remove as chaves do antigo Modo Big Picture).
+- Toda leitura passa por normalizadores; config corrompida não derruba o app.
+- Se o store falhar, o renderer cai para `localStorage` e o app continua funcionando.
+- Configurações antigas em `localStorage` são migradas automaticamente na primeira abertura.
+
+### Modelo de segurança
+
+- `sandbox: true`, `contextIsolation: true` e `nodeIntegration: false` em todas as janelas.
+- CSP restritiva no renderer, bloqueio de `will-navigate` e `window.open` negado por padrão.
+- `<webview>` do Chat validado por allowlist, com preload removido e permissões de mídia restritas à origem do site.
+- Crash reporter **local** (`uploadToServer: false`), minidumps em `%APPDATA%\kolnd-hub\Crashpad`.
+- Logger com rotação de 5 MB, nível `info` e **redação automática** de comandos e segredos.
+- Artefatos elevados ficam em `%ProgramData%` com ACL explícita e SHA-256 conferido antes de executar.
+- A chave do Gemini do Absolem é cifrada com `safeStorage` (DPAPI) em `%APPDATA%\absolem\secrets.bin`, nunca em texto plano.
+- `.env*`, chaves, certificados e bancos de dados de usuário estão no `.gitignore` e são verificados por `scripts/check-secrets.mjs` no CI.
 
 ## Estrutura do repositório
 
-| Pasta / arquivo            | O que é                                                                                                                                                                                                      | Stack                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `kolnd-hub/`               | O aplicativo Hub em si (dashboard, biblioteca de jogos, Meu PC, configurações, bandeja, primeira execução)                                                                                                   | Electron 28 + electron-vite + React 18 + TypeScript + Tailwind CSS |
-| `Absolem/`                 | **Absolem** — assistente de IA na área de trabalho, com avatar holográfico, voz em tempo real, memória local e Gemini                                                                                        | Electron 28 + electron-vite + React 18 + TypeScript                |
-| `kloud-games/`             | **Kloud Games** — servidor self-hosted de streaming de jogos para Moonlight (fork do Sunshine, da LizardByte)                                                                                                | C++ / CMake / MSYS2 (UCRT64), gerado como MSI via WiX              |
-| `build-installer.bat`      | Build completo em um único comando: compila o Kloud Games → MSI, depois empacota o Hub → `.exe`                                                                                                              | CMD + PowerShell                                                   |
-| `.github/workflows/ci.yml` | CI: `npm ci` → typecheck → lint → format:check → testes (Vitest) → build → empacotamento NSIS em `windows-latest` + geração do `SHA256SUMS.txt` (informativo)                                                | GitHub Actions                                                     |
+```text
+kolnd-hub/                      # raiz do monorepo
+├── .github/workflows/          # CI, CodeQL, release, build do Kloud Games, PR Dev→main
+├── Absolem/                    # assistente de IA (Electron + React + SQLite)
+├── docs/                       # arquitetura, release, checklists, performance, a11y
+├── gerente/                    # planejamento e tarefas internas do projeto
+├── kloud-games/                # fork do Sunshine (C++/CMake) — streaming via Moonlight
+├── kolnd-hub/                  # aplicativo principal
+│   ├── resources/              # ícones, fontes, PresentMon, PawnIO e programas embutidos
+│   ├── scripts/                # builds, hashes, ícones e patches
+│   ├── src/main/               # processo principal (Node/Electron)
+│   ├── src/preload/            # bridge segura para o renderer
+│   ├── src/renderer/           # interface React
+│   ├── src/shared/             # contratos e lógica compartilhada
+│   └── tests/e2e/              # Playwright no Electron real
+├── scripts/                    # run-all-tests.ps1 e check-secrets.mjs
+├── build-installer.bat         # build completo em um comando
+├── CHANGELOG.md                # histórico de mudanças (Keep a Changelog + SemVer)
+└── README.md
+```
 
-## O que tem no Hub
-
-- **Dashboard** com o status de cada programa do ecossistema (rodando/parado, PID, logs ao vivo), iniciar/parar individual e ações em lote, ícone real extraído do `.exe` dos programas embutidos e **tabelas personalizadas** (até 20 grupos com nome e ícone próprios, com programas adicionados por `.exe` e ícone lido do executável).
-- **Biblioteca de jogos**: busca e adiciona automaticamente os jogos instalados na Steam, Epic Games e Minecraft Launcher (ou adiciona qualquer `.exe`), extrai o ícone do executável, permite escolher uma capa, renomeia/troca ícone, capa e `.exe`, inicia o jogo (ou foca a janela se já estiver aberto) e encerra a árvore de processos.
-- **Chat**: o Go Live (grupos e salas de voz/texto) roda dentro do Hub em uma página própria, com microfone, câmera e compartilhamento de tela liberados apenas para a origem do site; a página continua aberta (e no mesmo lugar do site) ao trocar de aba, e links externos — inclusive `target="_blank"`/`window.open` — abrem no navegador padrão.
-- **Meu PC**: programas que iniciam com o Windows (com classificação de importância e remoção), **vídeo e energia** (escala/resolução de tela e desligamento programado de 1 min a 24 h, que continua valendo com o Hub fechado), atualizações via `winget`, limpeza de temporários, **memória** (uso, cache/standby, commit, top processos, otimizações por clique e otimização automática opcional a cada 1–60 min, desligada por padrão — nada roda com o Hub fechado), benchmark de CPU e monitor de hardware (CPU/GPU, temperaturas, energia) com intervalo ajustável e **HUD** sobreposto ao jogo, com **FPS do app em primeiro plano**.
-- **Acesso remoto** (ZeroTier) e **atualização pelo próprio app**, descritos abaixo.
-- **Bandeja do sistema** com abrir/ocultar, autostart opcional e encerramento; fechar a janela (X) mantém o Hub na bandeja.
-
-## Programas gerenciados pelo Hub
-
-| Programa                                                                | Como é distribuído                                                              | Instalação                                                                                                                                                           |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Absolem**                                                             | Embutido no instalador do Hub em `resources/programs/Absolem/` (build Electron) | Automática na primeira execução do Hub; roda direto da pasta e grava os dados em `%APPDATA%\absolem`                                                                 |
-| **Kloud Games**                                                         | Embutido como MSI (`resources/programs/kloud-games/KLOUD_GAMES.msi`)            | Instalado na primeira execução via UAC (assistente visível do `msiexec /i … /norestart`, elevado com `Start-Process -Verb RunAs`), em `C:\Program Files\KLOUD_GAMES` |
-| **IntelliJ, PyCharm, VS Code, Docker, Insomnia, OpenCode, Antigravity** | Atalhos configuráveis pelo usuário (não são instalados pelo Hub)                | Configurados em **Configurações** do app                                                                                                                             |
-
-## Acesso remoto (jogar de qualquer lugar)
-
-O Hub traz em **Configurações → Acesso remoto** o diagnóstico e o atalho para expor o Kloud Games fora de casa **sem abrir portas no roteador**. O caminho recomendado é o [ZeroTier](https://www.zerotier.com) (rede privada virtual):
-
-- detecta se o ZeroTier está instalado e se o serviço está on-line, e mostra o endereço IPv4/IPv6 atribuído pela rede (com botão copiar) para digitar no Moonlight;
-- instala via `winget` (UAC) e abre o app para entrar na sua rede — sempre por ação explícita, nunca em segundo plano; ingressar na rede é feito no app/painel do ZeroTier, o Hub não pede network ID;
-- checa as portas TCP do Moonlight (`47984`, `47989`, `48010`) em localhost e no IP da VPN;
-- consulta o IP público **apenas quando você clica**, para dizer se a rede é IPv4 direta, NAT ou CGNAT;
-- explica o pareamento: o PIN que o Moonlight mostra é digitado no painel do Kloud Games (`http://localhost:47990`).
-
-Por que não Cloudflare Tunnel/ngrok: eles carregam HTTP/TCP, não UDP — e vídeo, áudio e controle do Moonlight vão por UDP (`47998`–`48002`). Proxy HTTP serve para o painel, não para jogar. O Hub não guarda credenciais do ZeroTier; o `config.json` recebe apenas o último IP público consultado.
+O Kloud Games usa **11 submódulos** (moonlight-common-c, libvirtualhid, nvapi, tray, build-deps etc.), declarados no `.gitmodules`. Clone com `--recurse-submodules` ou rode `git submodule update --init --recursive` depois.
 
 ## Instalação para o usuário final
 
-Baixe e execute `Kolnd Hub Setup <versao>.exe` (gerado em `kolnd-hub/dist/`; a versao atual esta em `kolnd-hub/package.json`). A instalação é **por usuário** (`%LOCALAPPDATA%\Programs\Kolnd Hub`), sem exigir administrador — mas a primeira execução pode disparar elevação via UAC:
+1. Baixe o **`Kolnd Hub Setup <versão>.exe`** na página de [releases](https://github.com/Gui-Kol/kolnd-hub/releases).
+2. Execute o instalador. A instalação é **por usuário** (`%LOCALAPPDATA%\Programs\Kolnd Hub`) e não exige administrador.
+3. Na primeira execução, o Hub pode solicitar **UAC** para instalar o Kloud Games (serviço + firewall). O Python é instalado via `winget` somente se estiver faltando.
+4. Depois da primeira execução, o app abre direto no dashboard.
 
-1. Instalação do **Python 3.x** via `winget`, apenas se ele não estiver presente (o Hub não eleva o winget explicitamente; se um UAC aparecer, é do próprio winget/instalador do pacote);
-2. Instalação do **Kloud Games** a partir do MSI embutido (serviço + firewall + autostart) — sempre elevada via UAC, com assistente visível (sem `/quiet`).
+> O projeto ainda **não assina código**. Por isso, o SmartScreen/Defender pode alertar sobre o `.exe`; releases publicam `SHA256SUMS.txt` para conferência manual:
+>
+> ```powershell
+> Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
+> ```
+>
+> Compare o hash com a linha correspondente no `SHA256SUMS.txt` anexado à release.
 
-Durante a primeira execução o app mostra uma tela de progresso com as etapas:
+**Requisitos:** Windows 10/11 x64, conexão com a internet para atualizações e recursos opcionais (Gemini, winget, ZeroTier).
 
-1. **Verificação de dependências** — Python e pip;
-2. **Python** — instala via winget se faltar;
-3. **Kloud Games** — instala o MSI embutido (falha não bloqueia o uso do Hub);
-4. **Programas** — verifica a implantação do Kloud Games e do Absolem;
-5. **Finalização** — salva os comandos/diretórios padrão e grava o marcador de primeira execução.
+## Desenvolvimento
 
-Na segunda abertura o app vai direto para o dashboard. O marcador fica em `%APPDATA%\kolnd-hub\first-run-complete.flag`.
+### Pré-requisitos
 
-### Atualização para uma versão nova
+| Ferramenta | Versão | Necessário para |
+| --- | --- | --- |
+| Windows | 10/11 x64 | Tudo (o Hub usa `tree-kill`/`taskkill` e recursos do Windows) |
+| Node.js | 22 LTS | Hub e Absolem |
+| npm | 10+ | Dependências e scripts |
+| Git | recente | Clone e submódulos |
+| MSYS2 (UCRT64) | em `C:\msys64` | Compilar o Kloud Games |
+| .NET SDK 8 | — | WiX/cpack do instalador do Kloud Games |
+| Python 3.14 + uv | — | Tooling Python do Kloud Games (opcional) |
 
-O Hub consulta **a cada abertura** a release estável mais recente do GitHub e, quando a tag `vX.Y.Z` é mais nova que a versão instalada, mostra o banner **"Nova atualização disponível"**:
+O `.npmrc` usa `engine-strict=true`: versões antigas de Node falham cedo, com erro claro.
 
-- o download do Setup tem progresso e cancelamento;
-- o instalador só é executado se a release publicar o **digest SHA-256** do `.exe` (o hash é conferido de novo imediatamente antes de abrir) e a assinatura Authenticode não estiver quebrada (`NotSigned` é aceito — o projeto ainda não assina código, então o SmartScreen pode alertar);
-- release sem asset `.exe` anexado (ou sem digest) não habilita a atualização automática; nesse caso o banner só oferece abrir a página da release.
-
-Atualizar **por cima** é o caminho suportado e preserva `%APPDATA%\kolnd-hub` (config, biblioteca, logs, ícones). Também é possível baixar o `Kolnd Hub Setup <versao>.exe` manualmente e executá-lo.
-
-> Playnite e o SteamGridDB Manager foram removidos do projeto por decisão do usuário.
-
-## Verificar integridade
-
-Cada release publica `SHA256SUMS.txt` junto com os binários (`Kolnd Hub Setup <versao>.exe` e `KLOUD_GAMES.msi`). Para conferir o download:
+### Primeiros passos
 
 ```powershell
-Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
+# 1. Clone com os submódulos do Kloud Games
+git clone --recurse-submodules https://github.com/Gui-Kol/kolnd-hub.git
+cd kolnd-hub
+
+# 2. Hub em modo desenvolvimento (HMR)
+cd kolnd-hub
+npm ci
+npm run dev
 ```
 
-Compare o `Hash` exibido com a linha do arquivo correspondente no `SHA256SUMS.txt` anexado à release. O arquivo é gerado automaticamente no build local e no CI (`kolnd-hub/dist/SHA256SUMS.txt`, via `kolnd-hub/scripts/gen-sha256sums.ps1`) e anexado à release junto com os binários (ver [`docs/RELEASE.md`](docs/RELEASE.md), Passo 7).
+Se o clone foi feito sem submódulos:
 
-## Desinstalação
+```powershell
+git submodule update --init --recursive
+```
 
-### Pelo próprio Kolnd Hub (recomendado)
+Para desenvolver o Absolem isoladamente:
 
-Em **Configurações**, no fim da página, existe a zona **"Zona de perigo"** com dois botões. Nenhuma das duas desinstalações acontece sem confirmação digitada.
+```powershell
+cd Absolem
+npm ci
+npm run dev
+```
 
-**"Desinstalar Kloud Games"** → remove o Kloud Games **inteiro** pelo instalador oficial do Windows (`msiexec /x {ProductCode}`, elevado via UAC):
+Em produção, o Absolem é embutido no Hub em `resources/programs/Absolem`; o script `kolnd-hub/scripts/build-absolem.ps1` gera esse bundle (use `-SkipBuild` para reaproveitar `Absolem/dist/win-unpacked`).
 
-- Programa e dados em `C:\Program Files\KLOUD_GAMES` (incluindo `config\`);
-- Serviço `KLOUD_GAMESsvc`;
-- Regras de firewall, `PATH` e atalhos do Menu Iniciar;
-- Pede para digitar `KLOUD_GAMES` antes de confirmar. Se o Kloud Games estiver em execução, o Hub encerra o processo antes (streams Moonlight em andamento serão interrompidas); se não conseguir encerrá-lo, a desinstalação é bloqueada com instrução para fechá-lo manualmente;
-- **Suas preferências do Hub (`%APPDATA%\kolnd-hub`) continuam salvas.** Nada fora disso é apagado (exceto pelos desinstaladores oficiais, que são quem remove o que é deles).
-- Se a instalação estiver quebrada, a confirmação oferece saídas honestas em vez de fingir que funcionou: "Remover somente os arquivos restantes", "Desinstalar pelo registro" ou, se só restou o serviço, "Remover serviço agora".
+### Scripts do Hub
 
-**"Desinstalar Kolnd Hub"** → desinstala o Hub pelo desinstalador oficial do Windows (NSIS **per-user**, sem exigir administrador):
+Execute em `kolnd-hub/`:
 
-1. Primeiro o Hub desinstala o **Kloud Games** (se estiver instalado) — mesmo fluxo do botão acima, com UAC. Se algo falhar, você decide a cada passo: **"Desinstalar só o Hub"** (segue sem o Kloud Games) ou **"Cancelar"** (nada é alterado). Se o Kloud Games não estiver instalado, essa etapa é pulada. As configurações dele (`config\` da instalação, `%LOCALAPPDATA%\LizardByte\KLOUD_GAMES` e `%ProgramData%\KLOUD_GAMES`) são apagadas junto.
-2. Se você escolheu apagar seus dados, apaga a pasta `%APPDATA%\kolnd-hub` e também `%APPDATA%\absolem` (ver abaixo).
-3. Por fim, o desinstalador do Windows abre e o Hub se encerra sozinho para ele assumir. O Hub não abre mais depois disso.
+| Comando | O que faz |
+| --- | --- |
+| `npm run dev` | Abre o app em modo desenvolvimento com HMR |
+| `npm run build` | Gera os bundles em `out/` |
+| `npm run package` | Gera bundles + instalador NSIS em `dist/` |
+| `npm run typecheck` | `tsc --noEmit` nos projetos main e renderer |
+| `npm test` | Testes unitários (Vitest) |
+| `npm run test:coverage` | Testes + cobertura V8 em `coverage/` |
+| `npm run test:e2e` | Build + Playwright no Electron real |
+| `npm run lint` | ESLint (flat config) |
+| `npm run format` | Prettier `--write` |
+| `npm run format:check` | Prettier em modo verificação |
+| `npm run verify` | typecheck → lint → format:check → testes |
+| `npm run verify:build` | `verify` + `build` (gate antes de empacotar) |
 
-- Pede para digitar `Kolnd Hub` antes de confirmar. Em `npm run dev` o botão fica desabilitado — só funciona no app instalado.
-- O **Absolem** fica dentro da pasta do Hub em `resources/programs/Absolem` e sai com ela; as configurações dele em `%APPDATA%\absolem` seguem a sua escolha de dados (apagadas na opção irreversível, preservadas em "manter").
+> **Gate de commit:** rode `npm run verify` antes de qualquer commit e `npm run verify:build` se mexeu em build, empacotamento ou dependências.
 
-### O que acontece com seus dados
+### Testes de todo o monorepo
 
-Em **qualquer** desinstalação (pelo botão do Hub ou pelo Windows), o padrão é:
+O script `scripts/run-all-tests.ps1` executa, em sequência:
 
-- **Preservado — `%APPDATA%\kolnd-hub` inteiro**: `config.json` (electron-store), a flag de primeira execução (`first-run-complete.flag`), `logs\` (`kolnd-hub.log` e `kloud-games-uninstall.log`), `kloud-games.paths.json` e `game-icons\`. Nada disso é apagado pelo desinstalador NSIS (`deleteAppDataOnUninstall: false`), a menos que você escolha a opção irreversível no botão do Hub.
-- **Removido — o diretório de instalação inteiro** (per-user: `%LOCALAPPDATA%\Programs\Kolnd Hub`), **incluindo `resources\programs\Absolem\`** (o programa em si; as configurações do Absolem ficam em `%APPDATA%\absolem` e seguem a escolha de dados).
+1. testes unitários do Hub;
+2. e2e do Hub (Playwright/Electron);
+3. testes web do Kloud Games (Vitest + cobertura);
+4. testes Pester do Kloud Games (se houver Pester 5+);
+5. binário C++ `test_KLOUD_GAMES.exe` do build existente (não recompila).
 
-Ao desinstalar o Hub pelo botão, você escolhe uma das duas opções:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1
 
-- **"Manter meus dados e configurações (recomendado)"** — padrão; o que está em `%APPDATA%\kolnd-hub` e em `%APPDATA%\absolem` fica intacto (config, biblioteca, logs, ícones, flag de primeira execução, memória e chave do Absolem);
-- **"Apagar também meus dados e configurações (irreversível)"** — apaga o **conteúdo inteiro** de `%APPDATA%\kolnd-hub` (config.json, `first-run-complete.flag`, `logs\`, `game-icons\` e qualquer outra coisa que estiver lá) **e** a pasta `%APPDATA%\absolem` (configurações, chave cifrada, memória, logs e Crashpad do Absolem). Não há como desfazer.
+# Variações
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1 -SkipE2e
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1 -SkipKloudGames
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1 -SkipKloudNative
+```
 
-Resumindo em uma linha: **`%APPDATA%\kolnd-hub` e `%APPDATA%\absolem` são preservados por padrão; o diretório de instalação é removido**. A opção irreversível apaga também os dois diretórios de dados.
+Logs em `%TEMP%\kolnd-hub-testes`. Requer `node_modules` em `kolnd-hub/` e `kloud-games/`; para o binário C++, `MSYS2` em `C:\msys64`.
 
-Duas regras importantes:
-
-- O botão **"Fazer backup dos meus dados"** copia `%APPDATA%\kolnd-hub` para `Documentos\KolndHub-Backup-AAAAMMDD-HHmmss` (se já existir, cria `KolndHub-Backup-AAAAMMDD-HHmmss-2`, `-3`, …). O backup é **opcional e manual** — não é automático; clique nele **antes** de confirmar a desinstalação se quiser guardar seus dados. **Atenção: o backup cobre apenas `%APPDATA%\kolnd-hub`.** As configurações do Absolem em `%APPDATA%\absolem` não entram nesse backup — copie essa pasta antes se quiser guardá-las.
-- Fora de `%APPDATA%\kolnd-hub` e `%APPDATA%\absolem`, o Hub apaga as configurações do Kloud Games quando o desinstala (`config\` da instalação, `%LOCALAPPDATA%\LizardByte\KLOUD_GAMES` e `%ProgramData%\KLOUD_GAMES`). O resto da instalação do Kloud Games e a pasta do Hub saem pelos desinstaladores oficiais (MSI e NSIS).
-
-Note que a preferência **"Iniciar Kloud Games junto com o Kolnd Hub"** (`launchKloudOnStart`, em `config.json`) também fica em `%APPDATA%\kolnd-hub` — ela sobrevive à desinstalação se você mantiver os dados; quem decide apagá-la é a opção de apagar tudo.
-
-### Mark LVII (removido)
-
-- O Mark LVII foi removido do ecossistema e não é mais distribuído pelo Hub.
-- Instalações antigas podem manter a pasta `resources\programs\MarkLVII\` até serem desinstaladas/reinstaladas; ela sai junto com o diretório de instalação.
-
-### Desinstalação manual pelo Windows (alternativa)
-
-Você também pode desinstalar pelo sistema, sem abrir o Hub: **Configurações → Aplicativos**:
-
-- "Kloud Games" → Desinstalar (executa o MSI; pede UAC); e
-- "Kolnd Hub" → Desinstalar (executa o desinstalador NSIS; sem UAC).
-
-É equivalente ao que os botões do Hub fazem. Códigos de retorno **3010** e **1641** do `msiexec` significam "reinício necessário para concluir a remoção" — é sucesso com aviso, não erro.
-
-O desinstalador do Hub **não** guarda cópia dos seus dados e **não** apaga `%APPDATA%\kolnd-hub` — a decisão de apagar ou manter seus dados é sempre sua, dentro da "Zona de perigo" do Hub. Por outro lado, ele **remove o diretório de instalação inteiro** (`%LOCALAPPDATA%\Programs\Kolnd Hub`), incluindo `resources\programs\Absolem\`. Não existe opção de "manter a pasta do programa" — o NSIS sempre a remove.
-
-### Checklist de release: verificação da desinstalação
-
-A verificação da desinstalação em máquina/VM limpa faz parte do processo de release e **não é duplicada aqui**. A fonte única é o [`docs/RELEASE.md`](docs/RELEASE.md) — seção "Passo 5 — Verificar desinstalação". Em resumo: instale o release → desinstale (botão do Hub ou Windows) → confirme que `%APPDATA%\kolnd-hub` foi preservado (`config.json`, `first-run-complete.flag`, `logs\`) e que o diretório de instalação foi removido.
-
-### Logs de desinstalação
-
-- `%APPDATA%\kolnd-hub\logs\kloud-games-uninstall.log` — log da desinstalação do Kloud Games (etapas, códigos de retorno do `msiexec`, laudo final). Se o fluxo do Hub for pausado na etapa do Kloud Games (falha/UAC negado), a causa também fica registrada aqui.
-- O fluxo completo do Hub é exibido **ao vivo** no modal de progresso (etapa, barra e log). Essas linhas não são gravadas em um arquivo próprio além do log acima.
-- O botão **"Abrir pasta de logs"** (nas telas de resultado do Kloud Games e nos erros) abre `%APPDATA%\kolnd-hub\logs` no Explorer.
-- Os logs ficam dentro de `%APPDATA%\kolnd-hub\logs\`, ou seja: só deixam de existir se você escolher "Apagar também meus dados e configurações".
-
-## Build do instalador
-
-> O processo completo de release — do bump de versão à publicação com checksum — está em [`docs/RELEASE.md`](docs/RELEASE.md) (fonte única do processo).
-
-### Um comando (recomendado)
+### Build do instalador
 
 Na raiz do repositório:
 
@@ -166,12 +402,12 @@ build-installer.bat
 
 O script:
 
-1. Garante o Node.js no PATH e instala pré-requisitos via `winget` (Git, MSYS2 em `C:\msys64` e .NET SDK 8, necessários para o WiX/cpack);
-2. Roda `kolnd-hub/scripts/build-kloud-games.ps1` — correções idempotentes de renomeação do snapshot, submódulos (incluindo aninhados e o fix aplicado via `scripts/patches/moonlight-stdatomic-guards.patch`), dependências ucrt64, `cmake + ninja` com gcc, `cpack -G WIX` e cópia do MSI para `kolnd-hub/resources/programs/kloud-games/`;
-3. Roda `npm run package` em `kolnd-hub/` — compila o app e gera `kolnd-hub/dist/Kolnd Hub Setup <versao>.exe` (`<versao>` = `version` de `kolnd-hub/package.json`);
-4. Gera `kolnd-hub/dist/SHA256SUMS.txt` com o SHA-256 dos artefatos finais (`KLOUD_GAMES.msi` e o `Setup.exe`) — passo best-effort: falha do hash não quebra o build.
+1. garante Node.js no `PATH` e instala pré-requisitos via `winget` (Git, MSYS2 e .NET SDK 8);
+2. compila o Kloud Games, gera o MSI com WiX/cpack e copia para `kolnd-hub/resources/programs/kloud-games/`;
+3. empacota o Hub e gera `kolnd-hub/dist/Kolnd Hub Setup <versão>.exe`;
+4. gera `kolnd-hub/dist/SHA256SUMS.txt` (best-effort).
 
-Se o Kloud Games já estiver compilado, apenas o passo 3 é necessário:
+Se o Kloud Games já estiver compilado:
 
 ```powershell
 cd kolnd-hub
@@ -179,124 +415,103 @@ npm install
 npm run package
 ```
 
-### Requisitos de build
-
-- Windows 10/11
-- [Node.js](https://nodejs.org) 22 LTS e npm
-- Git
-- MSYS2 (`C:\msys64`) com o toolchain UCRT64 — instalado automaticamente pelo script
-- .NET SDK 8 — instalado automaticamente pelo script (necessário para o WiX)
-
-## Build do Kloud Games no CI (manual/semanal)
-
-O `KLOUD_GAMES.msi` também pode ser gerado pelo GitHub Actions, sem a máquina do
-desenvolvedor, via o workflow
-[`.github/workflows/build-kloud-games.yml`](.github/workflows/build-kloud-games.yml):
-
-- **Quando roda:** apenas manualmente (`workflow_dispatch`) e semanalmente (domingo 04:00 UTC). **Não** roda por push/PR — o build leva ~30–60 min e é propositalmente fora do CI principal.
-- **Disparar manualmente** (com o workflow presente no branch default do repositório):
-
-  ```powershell
-  gh workflow run build-kloud-games.yml
-  ```
-
-- **Onde baixar o MSI:** Actions → run do workflow → seção **Artifacts** → `kloud-games-msi` (retenção de 30 dias). O artefato inclui `KLOUD_GAMES.msi` e `SHA256SUMS.txt` (hash SHA-256 gerado por `kolnd-hub/scripts/gen-sha256sums.ps1`).
-- **Duração esperada:** ~30–60 min na primeira execução (build C++ completo via MSYS2/UCRT64 + WiX). Um cache de `kloud-games/cmake-build-windows` (chaveado pelo SHA do HEAD) tende a reduzir as execuções seguintes.
-- **Primeira execução depende do usuário:** push e dispatch exigem permissão de escrita no repositório; a primeira validação real do workflow (e eventual ajuste do cache/checkout) é feita por quem disparar o `workflow_dispatch`. O passo **não** executa em `ci.yml`.
-- **Não assinado:** o MSI gerado pelo CI não é assinado (assinatura de código: tarefa 02-2.4).
-- Em caso de falha por tamanho/tempo do checkout recursivo (o fork é grande), a alternativa documentada no próprio workflow é reduzir `submodules` para `true` e deixar o `build-kloud-games.ps1` clonar apenas os aninhados necessários.
-
-## Desenvolvimento do Hub
+Build completo com Absolem e Kloud Games:
 
 ```powershell
-cd kolnd-hub
-npm install
-npm run dev        # modo desenvolvimento com HMR
-npm run build      # gera os bundles em out/
-npm run package    # gera o instalador NSIS em dist/
-npm run typecheck  # tsc --noEmit (main + renderer)
-npm test           # testes unitários (Vitest)
-npm run test:e2e   # build + Playwright/Electron
-npm run verify     # typecheck + lint + format:check + testes (gate antes de commit)
-npm run lint       # ESLint (flat config)
-npm run format     # Prettier
+powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+# Opções: -SkipKloudGames, -SkipAbsolem, -SkipPackage
 ```
 
-### Testes automatizados (atalho na Área de Trabalho)
+Verificações úteis:
 
-O atalho **"Testes - Kolnd Hub"** na Área de Trabalho roda `scripts/run-all-tests.ps1`, que executa em sequência:
+```powershell
+# Confere o payload real do instalador
+powershell -NoProfile -File scripts\verify-release.ps1
 
-1. **Kloud Hub — unitários** (`kolnd-hub`: `npm test`, Vitest);
-2. **Kloud Hub — e2e** (`kolnd-hub`: `npm run test:e2e` — build + Playwright/Electron; a suíte mais lenta);
-3. **Kloud Games — web** (`kloud-games`: `npm test`, Vitest + cobertura);
-4. **Kloud Games — scripts** (Pester, executado só se houver Pester 5+ instalado — o Windows traz o 3.4 por padrão);
-5. **Kloud Games — C++** (`kloud-games\cmake-build-windows\tests\test_KLOUD_GAMES.exe`, usando o build existente — o script **não** recompila).
-
-A janela mostra o andamento e um resumo (OK/FALHOU/PULADO por suíte) e permanece aberta no fim. Logs em `%TEMP%\kolnd-hub-testes`: `testes-*.log` (transcript da execução) e `testes-*.saida.log` (saída completa das suítes).
-
-Rodar sem o atalho:
-
-```
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1
-
-# variações
-#   -SkipE2e          não roda Playwright
-#   -SkipKloudGames   não roda nenhuma suíte do Kloud Games
-#   -SkipKloudNative  não roda o binário C++ (mantém web e Pester)
+# Regera o SHA256SUMS.txt
+powershell -NoProfile -File scripts\gen-sha256sums.ps1
 ```
 
-Requisitos: `node_modules` em `kolnd-hub/` e `kloud-games/` (o script avisa e pula/falha se faltar) e MSYS2 em `C:\msys64` para as DLLs do binário C++ (o `ucrt64\bin` é adicionado ao `PATH` automaticamente).
+O processo oficial de release — bump de versão, teste em máquina limpa, build, verificação da desinstalação e publicação com checksum — está em [`docs/RELEASE.md`](docs/RELEASE.md).
 
-Estrutura do código do Hub:
+## Qualidade e CI
 
-```
-kolnd-hub/src/
-├── main/       # processo principal: janela, tray, gerenciamento de processos,
-│               # inicialização (registro/pasta de startup), primeira execução,
-│               # instaladores silenciosos, implantação dos programas e
-│               # config persistente (electron-store com schema + migração IPC)
-├── preload/    # bridge segura (contextBridge, sandbox habilitado)
-└── renderer/   # React: Dashboard, Biblioteca, Meu PC (inicialização, tela,
-                # atualizações, limpeza, memória, benchmark, monitor + HUD),
-                # Configurações e FirstRunInstall…
-```
+| Workflow | Gatilho | O que faz |
+| --- | --- | --- |
+| [`ci.yml`](.github/workflows/ci.yml) | push em `main`/`master`/`Dev` e PRs | secret guard, `npm ci`, typecheck, lint, format, testes, cobertura informativa, build e empacotamento NSIS |
+| [`codeql.yml`](.github/workflows/codeql.yml) | push, PR e semanal | análise estática JavaScript/TypeScript |
+| [`dev-to-main-pr.yml`](.github/workflows/dev-to-main-pr.yml) | push em `Dev` | mantém um único PR automático de `Dev` para `main` |
+| [`release.yml`](.github/workflows/release.yml) | manual (`workflow_dispatch`) | build de release com versão e confirmação explícitas; sobe artefato com retenção de 30 dias, sem publicar release |
+| [`build-kloud-games.yml`](.github/workflows/build-kloud-games.yml) | manual e semanal | compila o MSI do Kloud Games (~30–60 min) e publica o artefato |
+| [`kloud-games.yml`](.github/workflows/kloud-games.yml) | manual e semanal | verificação barata da árvore do fork, submódulo obrigatório e patch |
 
-Os comandos e diretórios de cada programa ficam configuráveis no app (**Configurações**) e são salvos no **electron-store** (`%APPDATA%\kolnd-hub\config.json`, com schema e migrações versionadas; o Hub migra automaticamente o que estava no `localStorage` na primeira execução, mantendo-o como fallback; a migração mais recente é a **'1.14.0'**). Caminhos aceitam variáveis de ambiente (`%ProgramFiles%`, `%LOCALAPPDATA%`…), caminhos absolutos e relativos. Comandos rodam via shell por padrão; em Configurações dá para desativar "Executar via shell" por comando.
+- **Vitest**: testes co-localizados (`src/**/*.test.ts(x)`), com cobertura V8 e limites por área (`main`, `shared`, `preload`, `renderer/lib`, `renderer/hooks`).
+- **Playwright**: smoke no Electron real, com `userData` temporário e stubs de `winget`/`msiexec` para garantir que nenhum instalador seja chamado.
+- **ESLint 10 + Prettier** e `eslint-plugin-jsx-a11y` no renderer.
+- **CodeQL** na aba Security do GitHub.
+- **Secret guard** (`scripts/check-secrets.mjs`) barra caminhos proibidos e padrões de chave Google/PEM em arquivos rastreados.
 
-## Segurança e distribuição
+## Segurança e privacidade
 
-- **Segredos nunca vão para o instalador**: o filtro de `extraResources` no `electron-builder.yml` exclui dados de usuário dos programas embutidos.
-- Instalação **por usuário** mantém a pasta gravável e não exige administrador; o instalador não permite trocar o diretório de propósito. O desinstalador remove o diretório da instalação inteiro; o que estiver em `%APPDATA%\kolnd-hub` é preservado (veja **Desinstalação**).
-- O instalador dispara UAC para instalar Python (se necessário) e o MSI do Kloud Games (serviço + firewall).
-- Por ser um `.exe` único que baixa/executa instaladores, pode ser sinalizado como falso positivo pelo Defender — para distribuição pública, assine o código (ver detalhes em `kolnd-hub/README.md`, seção "Primeira execução, UAC e antivírus").
-- **Validação em máquina limpa (VM/Sandbox) — status real: checklist preparado, execução PENDENTE.** O checklist reutilizável a cada release está em [`docs/FIRST-RUN-CHECKLIST.md`](docs/FIRST-RUN-CHECKLIST.md) (pré-requisitos da VM, passos com checkbox, cenários de falha/UAC negado, logs a observar, limitações — o MSI real do Kloud Games não está no git; CI só empacota). A instalação de Python via winget e a instalação do MSI do Kloud Games **não foram exercitadas em ambiente limpo**; esta afirmação só pode ser removida/atualizada após uma execução registrada na VM. Os fluxos de desinstalação (botões da "Zona de perigo") também ainda não foram executados de ponta a ponta em VM — o que está documentado na seção **Desinstalação** descreve o comportamento implementado e coberto por testes, mas a desinstalação real (instalar, usar, desinstalar) aguarda validação em VM com snapshot. O roteiro dessa validação está em [`docs/RELEASE.md`](docs/RELEASE.md) (seção "Passo 2 — Teste em máquina limpa") e o checklist operacional em [`docs/FIRST-RUN-CHECKLIST.md`](docs/FIRST-RUN-CHECKLIST.md).
+- **Sem telemetria, analytics ou upload automático.** Crash reports, logs, diagnóstico e registro de uso são estritamente locais.
+- **Segredos fora do instalador**: o filtro de `extraResources` exclui dados de usuário dos programas embutidos.
+- **Chave do Gemini** cifrada por DPAPI e fora do repositório; nunca entra em `config.json` ou nos logs.
+- **IPC valida tudo** e o renderer não confia no formato dos dados recebidos.
+- **Navegação restrita** por allowlist de URLs e esquemas; o Chat não expõe `window.api`.
+- **Elevação controlada**: sensores, captura de FPS e desinstalações usam UAC explícito e artefatos protegidos por ACL + SHA-256.
+- **Sem assinatura de código ainda**: releases publicam SHA-256, mas o SmartScreen pode alertar. Assinar é uma pendência conhecida.
+- **Se uma chave vazar**, revogue e rotacione imediatamente no Google AI Studio. O guard impede novas inclusões, mas não reescreve o histórico do git.
 
-## Credenciais e dados pessoais
+## Status do projeto
 
-- **Absolem**: a chave do Gemini é cifrada no próprio PC com `safeStorage` (DPAPI) e gravada em `%APPDATA%\absolem\secrets.bin`, fora do repositório. Ela nunca vai para `config.json` nem para os logs. Não altere esse fluxo.
-- **Nunca commitar segredos**: `.env*` (exceto `.env.example`), chaves de API, certificados (`*.pem`, `*.pfx`, `*.p12`), tokens, client secrets e bancos de dados de usuário (`memory.sqlite`) estão no `.gitignore` e são barrados pelo guard.
-- **Guard automatizado**: `scripts/check-secrets.mjs` (sem dependências) varre os arquivos **rastreados** pelo git — caminhos proibidos e conteúdo (chave Google `AIza…` e chave privada PEM) — e roda no CI (`.github/workflows/ci.yml`). Localmente: `node scripts/check-secrets.mjs`.
-- **Se uma chave vazar**: revogue e rotacione a chave no [Google AI Studio](https://aistudio.google.com/apikey) imediatamente. O guard impede novas inclusões, mas **não** reescreve histórico — um segredo já publicado continua acessível no passado do repositório até uma limpeza de histórico ser feita de propósito.
+- Desenvolvimento ativo na branch **`Dev`**; a **`main`** é mantida estável e recebe mudanças por PR.
+- Versão atual do app: **1.3.1** (fonte única: `kolnd-hub/package.json`).
+- O `CHANGELOG.md` segue Keep a Changelog + SemVer e é a base das release notes.
+- Itens ainda pendentes de validação real:
+  - execução do checklist de primeira execução em VM/máquina limpa;
+  - fluxo completo de desinstalação em VM com snapshot;
+  - assinatura de código dos binários.
+- O MSI real do Kloud Games não é versionado no git; o CI valida o pipeline de empacotamento e o workflow dedicado gera o MSI sob demanda.
 
-## Licenças
+## Documentação
 
-| Componente     | Licença                                |
-| -------------- | -------------------------------------- |
-| `kolnd-hub/`   | MIT (ver `package.json`)               |
-| `Absolem/`     | MIT (ver `Absolem/LICENSE`)            |
+| Documento | Conteúdo |
+| --- | --- |
+| [`CHANGELOG.md`](CHANGELOG.md) | Histórico de mudanças por versão |
+| [`docs/architecture.md`](docs/architecture.md) | Arquitetura técnica do Hub: processos, IPC, store, first-run e segurança |
+| [`docs/RELEASE.md`](docs/RELEASE.md) | Guia e checklist de release |
+| [`docs/FIRST-RUN-CHECKLIST.md`](docs/FIRST-RUN-CHECKLIST.md) | Validação da primeira execução em máquina limpa |
+| [`docs/perf.md`](docs/perf.md) · [`docs/bundle-baseline.md`](docs/bundle-baseline.md) | Performance e baseline do bundle |
+| [`docs/patches.md`](docs/patches.md) | Patches aplicados ao Kloud Games |
+| [`docs/a11y-contrast-audit.md`](docs/a11y-contrast-audit.md) | Auditoria de contraste e acessibilidade |
+| [`kolnd-hub/README.md`](kolnd-hub/README.md) | Comandos, qualidade/CI, primeira execução e solução de problemas do Hub |
+| [`kolnd-hub/AGENTS.md`](kolnd-hub/AGENTS.md) | Regras operacionais para agentes e contribuidores |
+| [`Absolem/README.md`](Absolem/README.md) · [`Absolem/docs/`](Absolem/docs) | Assistente, voz, memória, permissões, custo e segurança |
+| [`kloud-games/docs/`](kloud-games/docs) | Build, configuração, troubleshooting e API do fork |
+
+## Licença
+
+| Componente | Licença |
+| --- | --- |
+| `kolnd-hub/` | MIT |
+| `Absolem/` | MIT (ver `Absolem/LICENSE`) |
 | `kloud-games/` | GPL-3.0 (fork do Sunshine, LizardByte) |
 
-Binários de terceiros embarcados em `kolnd-hub/resources/` mantêm suas licenças originais (PresentMon 2.6.0 — MIT, `resources/fps/COPYING`; PawnIO — `resources/pawnio/COPYING`).
+Binários de terceiros embarcados mantêm suas licenças originais, incluindo **PresentMon 2.6.0** (MIT, ver `kolnd-hub/resources/fps/COPYING`) e **PawnIO** (ver `kolnd-hub/resources/pawnio/COPYING`).
 
-## Documentação adicional
+## Créditos
 
-- `kolnd-hub/README.md` — detalhes do aplicativo (comandos, qualidade/CI, primeira execução, UAC e antivírus, solução de problemas)
-- `CHANGELOG.md` — histórico de mudanças (Keep a Changelog + SemVer, pt-BR); é a base das release notes
-- `kolnd-hub/AGENTS.md` — regras operacionais para agentes e contribuidores do Hub
-- `docs/architecture.md` — arquitetura técnica do Hub (processos, IPC, store + migrações, first-run, segurança)
-- `docs/RELEASE.md` — guia/checklist de release passo a passo (fonte única do processo)
-- `docs/FIRST-RUN-CHECKLIST.md` — checklist de validação em máquina limpa do fluxo de primeira execução (preparado; execução em VM pendente)
-- `kloud-games/AGENTS.md` — instruções de build/teste do Kloud Games
-- Repositório: [github.com/Gui-Kol/kolnd-hub](https://github.com/Gui-Kol/kolnd-hub)
+- **Sunshine / LizardByte** — base do Kloud Games e diversas bibliotecas de terceiros.
+- **Moonlight** — protocolo e cliente de streaming.
+- **PresentMon** — medição de FPS e frametime.
+- **PawnIO** — leitura de sensores de hardware.
+- **ZeroTier** — acesso remoto sem abrir portas no roteador.
+- **Gemini API / Google AI Studio** — voz e texto do Absolem.
+- Artes e identidade visual do ecossistema Kolnd.
 
-> Branch de desenvolvimento: `Dev` (o `main` é mantido estável e não recebe commits diretos)
+---
+
+<p align="center">
+  Feito com <strong>Electron</strong>, <strong>React</strong> e <strong>TypeScript</strong> para Windows.<br />
+  Dúvidas, bugs e sugestões: <a href="https://github.com/Gui-Kol/kolnd-hub/issues">abra uma issue</a>.
+</p>
