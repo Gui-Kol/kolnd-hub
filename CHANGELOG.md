@@ -8,6 +8,17 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+## [1.3.2] - 2026-11-30
+
+### Alterado
+
+- **Avatar do Absolem menor por padrão e mais solto na tela**: o frame padrão passou de 320x360 para **120x120** (90x90 a 180x180 no controle de tamanho e 90–480 × 90–560 nos campos de largura/altura). Segurar e arrastar agora permite deixar até **metade** do avatar fora da área de trabalho do monitor, desde que ele nunca suma por completo; a posição continua no mesmo formato `position` + `offsetX`/`offsetY`, sem migração
+- **Voz do Absolem sem entrada de texto nem rótulos de estado**: o overlay perdeu o campo de texto e os rótulos que descreviam o estado da voz; o uso fica exclusivamente por voz e pelos atalhos/ícones existentes
+
+### Corrigido
+
+- **Scripts de build dos programas voltam a sair com código 0**: `build-absolem.ps1` e `build-kloud-games.ps1` terminam com `exit 0`, então o `build-all.ps1` e o CI não marcam falha depois de um build bem-sucedido
+
 ## [1.3.1] - 2026-11-30
 
 ### Adicionado
