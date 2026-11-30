@@ -38,6 +38,11 @@ export interface AppState {
   status: AppStatus
   startedAt?: string
   source?: 'hub' | 'background'
+  /**
+   * Parada em andamento (estado só de UI): o card fecha na hora ao clicar em
+   * "Parar" e mostra "Parando…" até o main confirmar o encerramento.
+   */
+  stopping?: boolean
 }
 
 export type Page = 'dashboard' | 'settings' | 'inicializacao' | 'biblioteca' | 'chat'

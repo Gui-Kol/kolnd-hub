@@ -27,6 +27,7 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ### Corrigido
 
+- **Botão Parar dos cards de Ferramentas volta a fechar na hora**: o card ficava "Executando" por até 15 s depois de a ferramenta ser encerrada, porque o retrato de processos em segundo plano (atualizado a cada 15 s) ainda listava o processo antigo e vencia o estado recém-gravado; clicar de novo em **Parar** exibia "Processo não está em execução". Agora o card entra em **Parando…** no clique, o retrato local é limpo assim que o main confirma a saída e o botão é liberado só no estado final (o detalhe da ferramenta usa o mesmo estado). A resolução do estado do card virou `lib/appState.ts`, com testes
 - **Desinstalação do Kloud Games agora apaga as configurações de verdade**: a limpeza de `config\` (incluindo `credentials` — usuário, senha e dispositivos pareados) rodava no PowerShell **não elevado** do Hub enquanto só o `msiexec` era elevado; em `Program Files` o `Remove-Item` falhava com acesso negado (escondido por `-ErrorAction SilentlyContinue`) e as credenciais/pareamentos sobreviviam. Agora um único UAC eleva o script inteiro (via `-EncodedCommand`, sem `.ps1` em pasta gravável): ele para o serviço `KLOUD_GAMESsvc`, encerra o app, roda o `msiexec /x` e apaga `config\` e as pastas por usuário com novas tentativas. Se algo de configuração sobrar, o laudo falha com instrução de reiniciar o PC — e uma versão mais nova (1638) continua preservando as configurações
 
 ### Removido

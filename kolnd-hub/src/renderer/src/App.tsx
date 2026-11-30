@@ -19,7 +19,8 @@ import {
   Game,
   IMPORTANCE_LABELS
 } from './types'
-import { executableName, matchesProcess, classifyImportance } from './lib/startup'
+import { executableName, classifyImportance } from './lib/startup'
+import { resolveAppState, withoutAppProcesses } from './lib/appState'
 import {
   loadAppConfigs,
   saveAppConfigs,
@@ -117,6 +118,11 @@ function App(): JSX.Element {
   const handleLoadingReady = useCallback((): void => setAnimationDone(true), [])
   const [pcName, setPcName] = useState<string | null>(null)
   const [bgProcesses, setBgProcesses] = useState<SystemProcess[]>([])
+  // Paradas em andamento (UI otimista): o card mostra "Parando…" e o botão
+  // bloqueia novos cliques até o main confirmar. O ref evita disparar duas
+  // paradas antes do próximo render.
+  const [stoppingAppIds, setStoppingAppIds] = useState<ReadonlySet<string>>(() => new Set())
+  const stoppingAppIdsRef = useRef<Set<string>>(new Set())
   const [startupItems, setStartupItems] = useState<StartupItem[]>([])
   const [startupImportance, setStartupImportance] = useState<Record<string, ImportanceLevel>>({})
   const [isFirstRun, setIsFirstRun] = useState<boolean>(isFirstRunFromQuery())
@@ -503,22 +509,17 @@ function App(): JSX.Element {
   )
 
   // ── Estado efetivo de cada app ────────────────────────────────
-  // Prioridade: processo lançado pelo Hub > detectado em segundo plano > parado.
+  // Prioridade: parada em andamento > processo lançado pelo Hub > detectado
+  // em segundo plano > parado (ver lib/appState.ts, testado à parte).
   const appEffectiveState = useCallback(
-    (app: AppConfig): AppState => {
-      const hub = appStates[app.id]
-      if (hub?.status === 'running') {
-        return { ...hub, source: 'hub' }
-      }
-
-      const runningInBackground = bgProcesses.some((p) => matchesProcess(app, p))
-      if (runningInBackground) {
-        return { status: 'running', source: 'background' }
-      }
-
-      return hub ?? { status: 'stopped' }
-    },
-    [appStates, bgProcesses]
+    (app: AppConfig): AppState =>
+      resolveAppState({
+        app,
+        hubState: appStates[app.id],
+        backgroundProcesses: bgProcesses,
+        stopping: stoppingAppIds.has(app.id)
+      }),
+    [appStates, bgProcesses, stoppingAppIds]
   )
 
   const effectiveStates = useMemo(() => {
@@ -531,6 +532,10 @@ function App(): JSX.Element {
 
   const handleLaunch = useCallback(
     async (app: AppConfig): Promise<void> => {
+      // Uma parada em andamento pode terminar depois do clique em "Iniciar"
+      // (ex.: UAC do Kloud Games); nesse caso o launch é ignorado.
+      if (stoppingAppIdsRef.current.has(app.id)) return
+
       // Kloud Games: procura o .exe; se não existir, abre o MSI embutido
       // para instalação e salva os caminhos detectados.
       if (app.id === 'kloud-games') {
@@ -562,19 +567,39 @@ function App(): JSX.Element {
 
   const handleStop = useCallback(
     async (appId: string): Promise<void> => {
+      // Segundo clique no "Parar" enquanto a primeira parada roda: não há o
+      // que fazer (o main compartilha a operação, mas a UI não deve piscar).
+      if (stoppingAppIdsRef.current.has(appId)) return
+
+      stoppingAppIdsRef.current.add(appId)
+      setStoppingAppIds(new Set(stoppingAppIdsRef.current))
+
       const app = apps.find((a) => a.id === appId)
-      const result = await window.api.stopApp(appId, app?.command)
-      if (!result.success) {
-        setNotice({
-          id: Date.now(),
-          text: `Não foi possível parar o programa: ${result.error ?? 'erro desconhecido'}`
-        })
-      } else {
-        // Atualiza a UI imediatamente para processos encerrados fora do Hub.
+      try {
+        const result = await window.api.stopApp(appId, app?.command)
+        if (!result.success) {
+          setNotice({
+            id: Date.now(),
+            text: `Não foi possível parar o programa: ${result.error ?? 'erro desconhecido'}`
+          })
+          return
+        }
+        // O card volta a "Parado" na hora: o retrato de processos em segundo
+        // plano só é atualizado a cada 15 s e ainda listaria o app encerrado,
+        // fazendo o botão "Parar" parecer que não funcionou.
         setAppStates((prev) => ({
           ...prev,
-          [appId]: { ...prev[appId], status: 'stopped' }
+          [appId]: { ...prev[appId], status: 'stopped', stopping: false }
         }))
+        if (app) setBgProcesses((prev) => withoutAppProcesses(app, prev))
+      } catch (err) {
+        setNotice({
+          id: Date.now(),
+          text: `Erro ao parar o programa: ${err instanceof Error ? err.message : String(err)}`
+        })
+      } finally {
+        stoppingAppIdsRef.current.delete(appId)
+        setStoppingAppIds(new Set(stoppingAppIdsRef.current))
       }
     },
     [apps]

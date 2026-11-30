@@ -70,6 +70,7 @@ export function AppCard({
   onHelp
 }: AppCardProps): JSX.Element {
   const isRunning = state?.status === 'running'
+  const isStopping = state?.stopping === true
   const isError = state?.status === 'error'
   const isBackground = state?.source === 'background'
   // Movimento decorativo (entrada com stagger, tap) some com reduce.
@@ -83,20 +84,30 @@ export function AppCard({
     tone: category?.tone ?? 'neutral'
   }
 
-  const statusLabel = isBackground
-    ? 'Ativo'
-    : isRunning
-      ? 'Executando'
-      : isError
-        ? 'Erro'
-        : 'Parado'
+  const statusLabel = isStopping
+    ? 'Parando'
+    : isBackground
+      ? 'Ativo'
+      : isRunning
+        ? 'Executando'
+        : isError
+          ? 'Erro'
+          : 'Parado'
 
-  const statusDot = isRunning
-    ? 'bg-success animate-pulse motion-reduce:animate-none'
-    : isError
-      ? 'bg-danger'
-      : 'bg-ink-tertiary'
-  const statusText = isRunning ? 'text-success' : isError ? 'text-danger' : 'text-ink-tertiary'
+  const statusDot = isStopping
+    ? 'bg-warn animate-pulse motion-reduce:animate-none'
+    : isRunning
+      ? 'bg-success animate-pulse motion-reduce:animate-none'
+      : isError
+        ? 'bg-danger'
+        : 'bg-ink-tertiary'
+  const statusText = isStopping
+    ? 'text-warn'
+    : isRunning
+      ? 'text-success'
+      : isError
+        ? 'text-danger'
+        : 'text-ink-tertiary'
   const powerBadge = remote?.zerotier ? zeroTierBadge(remote.zerotier) : null
   // Alerta de app em desenvolvimento (tooltip nativo via title).
   const warning = appWarning(app.id)
@@ -108,7 +119,7 @@ export function AppCard({
       role="button"
       tabIndex={0}
       aria-label={`${app.name} — ${
-        isRunning ? 'em execução' : isError ? 'com erro' : 'parado'
+        isStopping ? 'parando' : isRunning ? 'em execução' : isError ? 'com erro' : 'parado'
       }. Abrir detalhes`}
       onKeyDown={(e) => {
         // Só ativa o card quando o foco está nele — Enter/Espaço em botões internos
@@ -324,11 +335,13 @@ export function AppCard({
         )}
 
         <Button
-          variant={isRunning ? 'danger' : 'primary'}
+          variant={isRunning || isStopping ? 'danger' : 'primary'}
           size="md"
           className="w-full"
+          disabled={isStopping}
           onClick={(e) => {
             e.stopPropagation()
+            if (isStopping) return
             if (isRunning) {
               onStop()
             } else {
@@ -336,7 +349,11 @@ export function AppCard({
             }
           }}
         >
-          {isRunning ? (
+          {isStopping ? (
+            <>
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Parando…
+            </>
+          ) : isRunning ? (
             <>
               <Square size={14} aria-hidden="true" /> Parar
             </>

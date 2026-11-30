@@ -8,6 +8,7 @@ import {
   FolderOpen,
   ScrollText,
   FileText,
+  Loader2,
   Trash2
 } from 'lucide-react'
 import { AppConfig, AppState } from '../types'
@@ -36,6 +37,7 @@ export function AppDetailModal({
   badgeLabel
 }: AppDetailModalProps): JSX.Element {
   const isRunning = state?.status === 'running'
+  const isStopping = state?.stopping === true
   const isError = state?.status === 'error'
   const isBackground = state?.source === 'background'
 
@@ -66,20 +68,30 @@ export function AppDetailModal({
   // eslint-disable-next-line no-control-regex -- stripping ANSI color codes from process logs is intentional
   const cleanLogs = logs.replace(/\u001b\[[0-9;]*m/g, '').trim()
 
-  const statusLabel = isBackground
-    ? 'Ativo'
-    : isRunning
-      ? 'Executando'
-      : isError
-        ? 'Erro'
-        : 'Parado'
+  const statusLabel = isStopping
+    ? 'Parando'
+    : isBackground
+      ? 'Ativo'
+      : isRunning
+        ? 'Executando'
+        : isError
+          ? 'Erro'
+          : 'Parado'
 
-  const statusDot = isRunning
-    ? 'bg-success animate-pulse motion-reduce:animate-none'
-    : isError
-      ? 'bg-danger'
-      : 'bg-ink-tertiary'
-  const statusText = isRunning ? 'text-success' : isError ? 'text-danger' : 'text-ink-tertiary'
+  const statusDot = isStopping
+    ? 'bg-warn animate-pulse motion-reduce:animate-none'
+    : isRunning
+      ? 'bg-success animate-pulse motion-reduce:animate-none'
+      : isError
+        ? 'bg-danger'
+        : 'bg-ink-tertiary'
+  const statusText = isStopping
+    ? 'text-warn'
+    : isRunning
+      ? 'text-success'
+      : isError
+        ? 'text-danger'
+        : 'text-ink-tertiary'
 
   return (
     <Modal
@@ -92,11 +104,20 @@ export function AppDetailModal({
             Fechar
           </Button>
           <Button
-            variant={isRunning ? 'danger' : 'primary'}
+            variant={isRunning || isStopping ? 'danger' : 'primary'}
             size="md"
-            onClick={isRunning ? onStop : onLaunch}
+            disabled={isStopping}
+            onClick={() => {
+              if (isStopping) return
+              if (isRunning) onStop()
+              else onLaunch()
+            }}
           >
-            {isRunning ? (
+            {isStopping ? (
+              <>
+                <Loader2 size={16} className="animate-spin" aria-hidden="true" /> Parando…
+              </>
+            ) : isRunning ? (
               <>
                 <Square size={16} aria-hidden="true" /> Parar
               </>
