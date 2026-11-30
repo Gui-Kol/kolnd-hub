@@ -266,6 +266,24 @@ describe('parseVersionTag', () => {
     expect(parseVersionTag('  v2.0.1-rc.2  ')).toMatchObject({ major: 2, prerelease: ['rc', '2'] })
   })
 
+  it('normaliza tag de duas partes com patch 0 (histórico v1.0…v1.3)', () => {
+    expect(parseVersionTag('v1.3')).toEqual({ major: 1, minor: 3, patch: 0, prerelease: [] })
+    expect(parseVersionTag('1.3')).toEqual({ major: 1, minor: 3, patch: 0, prerelease: [] })
+    expect(parseVersionTag('v1.3-beta.1')).toEqual({
+      major: 1,
+      minor: 3,
+      patch: 0,
+      prerelease: ['beta', '1']
+    })
+    expect(parseVersionTag('v1.3.0')).toEqual({ major: 1, minor: 3, patch: 0, prerelease: [] })
+  })
+
+  it('continua recusando uma parte, quatro partes e patch vazio', () => {
+    for (const tag of ['v1', 'v1.3.0.1', 'v1.3.']) {
+      expect(parseVersionTag(tag)).toBeNull()
+    }
+  })
+
   it('ignora build metadata (não muda precedência)', () => {
     expect(parseVersionTag('v1.4.0+sha.abc123')).toEqual({
       major: 1,
@@ -276,7 +294,7 @@ describe('parseVersionTag', () => {
   })
 
   it('devolve null para tag fora do SemVer', () => {
-    for (const tag of ['v1.0', '1.4', 'v1.4.0.1', 'release-1', '', 'v1.4.0-a..b', 'v1.4.0+']) {
+    for (const tag of ['v1.4.0.1', 'release-1', '', 'v1.4.0-a..b', 'v1.4.0+']) {
       expect(parseVersionTag(tag)).toBeNull()
     }
   })
@@ -322,7 +340,54 @@ describe('isReleaseNewerThanInstalled', () => {
   })
 
   it('tag que não parseia nunca é atualização (sem banner)', () => {
-    expect(isReleaseNewerThanInstalled('v1.0', '1.4.0')).toBe(false)
+    expect(isReleaseNewerThanInstalled('v1', '1.4.0')).toBe(false)
     expect(isReleaseNewerThanInstalled('', '')).toBe(false)
+  })
+})
+
+describe('regressão v1.3 (tag de duas partes)', () => {
+  // Payload real da release 462789737 (campos irrelevantes para o parser omitidos).
+  const V13_DIGEST = 'sha256:9298462274f3c53a4b2bd3bc746da8e9eeda2ffe8c237a2e0e44caa0e63bb873'
+  const V13_SETUP_URL =
+    'https://github.com/Gui-Kol/kolnd-hub/releases/download/v1.3/Kolnd.Hub.Setup.1.3.0.exe'
+  const v13Payload: Record<string, unknown> = {
+    id: 462789737,
+    tag_name: 'v1.3',
+    html_url: 'https://github.com/Gui-Kol/kolnd-hub/releases/tag/v1.3',
+    assets: [
+      {
+        name: 'Kolnd.Hub.Setup.1.3.0.exe',
+        size: 221495380,
+        browser_download_url: V13_SETUP_URL,
+        digest: V13_DIGEST
+      }
+    ]
+  }
+
+  it('parseRelease lê tag, asset e digest do payload real', () => {
+    const parsed = parseRelease(v13Payload)
+    expect(parsed).toMatchObject({
+      id: 462789737,
+      tag: 'v1.3',
+      pageUrl: 'https://github.com/Gui-Kol/kolnd-hub/releases/tag/v1.3'
+    })
+    expect(parsed?.installer).toEqual({
+      name: 'Kolnd.Hub.Setup.1.3.0.exe',
+      size: 221495380,
+      downloadUrl: V13_SETUP_URL,
+      digest: V13_DIGEST
+    })
+  })
+
+  it('v1.3 é atualização para 1.2.2 e não para 1.3.0/1.4.0', () => {
+    expect(isReleaseNewerThanInstalled('v1.3', '1.2.2')).toBe(true)
+    expect(isReleaseNewerThanInstalled('v1.3', '1.3.0')).toBe(false)
+    expect(isReleaseNewerThanInstalled('v1.3', '1.4.0')).toBe(false)
+  })
+
+  it('o instalador real da v1.3 é instalável no app empacotado', () => {
+    const parsed = parseRelease(v13Payload)
+    if (!parsed) throw new Error('payload da v1.3 deveria parsear')
+    expect(isReleaseInstallable(parsed, true)).toBe(true)
   })
 })

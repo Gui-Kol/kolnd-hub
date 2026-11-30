@@ -20,11 +20,14 @@ export const UPDATE_LATEST_RELEASE_API_URL = `${UPDATE_RELEASES_API_URL}/latest`
 export const MAX_INSTALLER_BYTES = 800 * 1024 * 1024
 
 /**
- * Formato de tag aceito: `v?X.Y.Z` com prerelease opcional (`1.5.0-beta.1`).
+ * Formato de tag aceito: `v?X.Y.Z` ou `v?X.Y` (patch omitido vira `0`), com
+ * prerelease opcional (`1.5.0-beta.1`, `1.3-beta.1`). As tags de duas partes
+ * existem no histórico do repositório (`v1.0`, `v1.1`, `v1.2`, `v1.3`) e
+ * precisam continuar sendo reconhecidas; a forma canônica segue `vX.Y.Z`.
  * Build metadata (`+sha`) não altera precedência SemVer — é descartado antes
  * da validação para não recusar uma tag válida por causa dele.
  */
-const VERSION_TAG_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/
+const VERSION_TAG_PATTERN = /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$/
 
 export interface ParsedVersion {
   major: number
@@ -35,7 +38,9 @@ export interface ParsedVersion {
 }
 
 /**
- * Interpreta uma tag de release (`v1.5.0`, `1.5.0-beta.1`). Tag fora do
+ * Interpreta uma tag de release (`v1.5.0`, `1.5.0-beta.1`, `v1.3`). Tag de
+ * duas partes é normalizada com patch `0` (`v1.3` → `1.3.0`) porque o
+ * repositório publicou `v1.0`…`v1.3` antes de adotar `vX.Y.Z`. Tag fora do
  * formato devolve `null` — nesse caso o main não mostra banner (uma tag
  * desconhecida não é uma atualização, e adivinhar seria pior que ignorar).
  */
@@ -46,7 +51,11 @@ export function parseVersionTag(tag: string): ParsedVersion | null {
   const match = VERSION_TAG_PATTERN.exec(withoutBuild)
   if (!match) return null
 
-  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const [major, minor, patch] = [
+    Number(match[1]),
+    Number(match[2]),
+    match[3] === undefined ? 0 : Number(match[3])
+  ]
   if (![major, minor, patch].every(Number.isSafeInteger)) return null
 
   const prerelease = match[4] ? match[4].split('.') : []

@@ -120,6 +120,10 @@ O roteiro de validação desse fluxo em máquina/VM limpa — pré-requisitos, p
 
 > O processo completo de release — bump de versão, teste em máquina limpa, build, verificação da desinstalação e publicação com checksum — está em [`../docs/RELEASE.md`](../docs/RELEASE.md) (fonte única do processo; este README não o duplica).
 
+### Convenção de tags do updater
+
+O updater compara a tag da release com o `version` do `package.json` por SemVer. A tag canônica continua `vX.Y.Z`; tags `vX.Y` também são aceitas e normalizadas para `X.Y.0` (compatibilidade com o histórico `v1.0`…`v1.3`). **Republicar a mesma versão não gera banner** (`1.3.0 == 1.3.0`) — toda re-publicação exige bump de patch. Detalhes no Passo 7 de [`../docs/RELEASE.md`](../docs/RELEASE.md).
+
 O instalador único (`Kolnd Hub Setup <versão>.exe`) embute os programas que o Hub precisa, via `extraResources` no `electron-builder.yml` (eles ficam em `<instalação>/resources/programs/...`):
 
 | Programa    | Origem                         | Status                                                                                                                                            |
