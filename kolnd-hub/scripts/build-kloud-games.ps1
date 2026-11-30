@@ -351,3 +351,5 @@ try {
 }
 
 Step 'Kloud Games MSI pronto. Rode agora o npm run package (ou build-installer.bat) para gerar o instalador do Hub.'
+
+exit 0
