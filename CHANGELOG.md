@@ -8,6 +8,10 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Desligamento programado em Vídeo e energia**: a aba **Tela** de Meu PC virou **Vídeo e energia** e ganhou o card **Desligamento programado**, que agenda o PC para desligar em 1 minuto a 24 horas, mostra a contagem regressiva e permite cancelar. O timer é do próprio Windows (`shutdown.exe`), então continua valendo com o Hub fechado; a deadline fica no electron-store (chave `power`, sem migração) e o reset/cancelamento é feito pelo próprio card
+
 ## [1.3.0] - 2026-11-29
 
 ### Adicionado

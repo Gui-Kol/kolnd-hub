@@ -69,7 +69,7 @@ export type {
   InstallDriverResult
 } from '../../shared/hwmon'
 
-// Tipos de escala/resolução de tela (aba Tela em Meu PC) — `src/shared/display.ts`.
+// Tipos de escala/resolução de tela (aba Vídeo e energia em Meu PC) — `src/shared/display.ts`.
 export type {
   DisplayChangeTicket,
   DisplayConfirmResult,
@@ -81,6 +81,9 @@ export type {
   DisplayScaleInfo,
   DisplaySetResult
 } from '../../shared/display'
+
+// Desligamento programado (aba Vídeo e energia em Meu PC) — `src/shared/power.ts`.
+export type { PowerActionResult, PowerScheduleStatus } from '../../shared/power'
 
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'

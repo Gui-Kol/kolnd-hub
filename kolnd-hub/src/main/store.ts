@@ -160,6 +160,11 @@ export interface HubStoreSchema {
    * `normalizeRamAutoPrefs`.
    */
   ramAuto: RamAutoPrefs
+  /**
+   * Desligamento programado pelo Hub: deadline (epoch ms) do `shutdown.exe`.
+   * Conteúdo sempre revalidado por `normalizePowerPrefs`.
+   */
+  power: PowerPrefs
 }
 
 // ── Big Picture: controle (gamepad) ──────────────────────
@@ -252,6 +257,35 @@ export function normalizeRamAutoPrefs(input: unknown): RamAutoPrefs {
     enabled: raw.enabled === true,
     intervalMinutes: normalizeRamAutoIntervalMinutes(raw.intervalMinutes)
   }
+}
+
+/** Preferência do desligamento programado (chave `power`). */
+export interface PowerPrefs {
+  /** Epoch ms do desligamento agendado; null = nenhum. */
+  shutdownAt: number | null
+}
+
+/**
+ * Normaliza a chave `power` lida do disco ou vinda do IPC.
+ *
+ * Só um inteiro positivo e finito conta como deadline; qualquer outra coisa
+ * (texto, fração, negativo, Infinity, objeto ausente) vira `null`. Um valor
+ * editado à mão nunca pode derrubar a leitura do config.json — no pior caso a
+ * UI mostra "inativo" e o usuário agenda de novo.
+ */
+export function normalizePowerPrefs(input: unknown): PowerPrefs {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { shutdownAt: null }
+  }
+  const raw = input as Record<string, unknown>
+  const shutdownAt =
+    typeof raw.shutdownAt === 'number' &&
+    Number.isFinite(raw.shutdownAt) &&
+    Number.isInteger(raw.shutdownAt) &&
+    raw.shutdownAt > 0
+      ? raw.shutdownAt
+      : null
+  return { shutdownAt }
 }
 
 /** Nota de um teste individual do benchmark (MOps/s em cada fase). */
@@ -897,6 +931,17 @@ const schema: Store.Schema<HubStoreSchema> = {
       intervalMinutes: { type: 'number' }
     },
     additionalProperties: false
+  },
+  // Desligamento programado. Sem migração: chave nova com default null (o ajv
+  // preenche nas instalações antigas) e o conteúdo é revalidado por
+  // normalizePowerPrefs() na leitura e na escrita.
+  power: {
+    type: 'object',
+    default: { shutdownAt: null },
+    properties: {
+      shutdownAt: { type: ['number', 'null'] }
+    },
+    additionalProperties: false
   }
 }
 
@@ -1356,6 +1401,39 @@ export function getRamAutoPrefs(): RamAutoPrefs {
   } catch (err) {
     logger.error('store', 'Falha ao ler ramAuto:', err)
     return defaultRamAutoPrefs()
+  }
+}
+
+/** Deadline do desligamento programado (epoch ms); null = nenhum/inválido. */
+export function getPowerShutdownAt(): number | null {
+  if (!store) return null
+  try {
+    return normalizePowerPrefs(store.get('power', { shutdownAt: null })).shutdownAt
+  } catch (err) {
+    logger.error('store', 'Falha ao ler power:', err)
+    return null
+  }
+}
+
+/**
+ * Persiste (ou limpa, com `null`) a deadline do desligamento programado.
+ *
+ * Sempre normaliza antes de gravar: entrada inválida grava `null` e devolve
+ * `success: false` — assim um estado corrompido nunca fica preso na UI e o
+ * chamador sabe que o valor não foi aceito. `null` explícito limpa.
+ */
+export function setPowerShutdownAt(input: unknown): { success: boolean; error?: string } {
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  const shutdownAt = normalizePowerPrefs({ shutdownAt: input }).shutdownAt
+  const valid = input === null || shutdownAt !== null
+  try {
+    store.set('power', { shutdownAt })
+    if (!valid) return { success: false, error: 'Horário de desligamento inválido.' }
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar power:', message)
+    return { success: false, error: message }
   }
 }
 

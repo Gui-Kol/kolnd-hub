@@ -87,6 +87,9 @@ let normalizeUsageLogPrefs: typeof import('./store').normalizeUsageLogPrefs
 let getRamAutoPrefs: typeof import('./store').getRamAutoPrefs
 let setRamAutoPrefs: typeof import('./store').setRamAutoPrefs
 let normalizeRamAutoPrefs: typeof import('./store').normalizeRamAutoPrefs
+let getPowerShutdownAt: typeof import('./store').getPowerShutdownAt
+let setPowerShutdownAt: typeof import('./store').setPowerShutdownAt
+let normalizePowerPrefs: typeof import('./store').normalizePowerPrefs
 
 beforeAll(async () => {
   storeMod = await import('./store')
@@ -139,6 +142,9 @@ beforeAll(async () => {
   getRamAutoPrefs = storeMod.getRamAutoPrefs
   setRamAutoPrefs = storeMod.setRamAutoPrefs
   normalizeRamAutoPrefs = storeMod.normalizeRamAutoPrefs
+  getPowerShutdownAt = storeMod.getPowerShutdownAt
+  setPowerShutdownAt = storeMod.setPowerShutdownAt
+  normalizePowerPrefs = storeMod.normalizePowerPrefs
 })
 
 const holder = (): StoreMock => (globalThis as any).__kolndStore
@@ -815,6 +821,69 @@ describe('otimização automática de RAM (ramAuto)', () => {
 
     expect(setRamAutoPrefs({ enabled: true, intervalMinutes: 10.6 })).toEqual({ success: true })
     expect(holder().set).toHaveBeenCalledWith('ramAuto', { enabled: true, intervalMinutes: 11 })
+  })
+})
+
+describe('desligamento programado (power)', () => {
+  it('store sem a chave devolve null e usa o default do schema', () => {
+    expect(getPowerShutdownAt()).toBeNull()
+    expect(holder().get).toHaveBeenCalledWith('power', { shutdownAt: null })
+
+    const schema = (
+      globalThis as {
+        __kolndStoreOptions?: { schema?: { power?: { default?: unknown } } }
+      }
+    ).__kolndStoreOptions?.schema
+    expect(schema?.power?.default).toEqual({ shutdownAt: null })
+  })
+
+  it('normaliza o valor lido do disco (lixo, fração, negativo e não finito → null)', () => {
+    const h = holder()
+    expect(normalizePowerPrefs({ shutdownAt: 1_800_000_000_000 })).toEqual({
+      shutdownAt: 1_800_000_000_000
+    })
+    expect(normalizePowerPrefs(null)).toEqual({ shutdownAt: null })
+    expect(normalizePowerPrefs('texto')).toEqual({ shutdownAt: null })
+    expect(normalizePowerPrefs({ shutdownAt: '123' })).toEqual({ shutdownAt: null })
+    expect(normalizePowerPrefs({ shutdownAt: 1.5 })).toEqual({ shutdownAt: null })
+    expect(normalizePowerPrefs({ shutdownAt: -1 })).toEqual({ shutdownAt: null })
+    expect(normalizePowerPrefs({ shutdownAt: 0 })).toEqual({ shutdownAt: null })
+    expect(normalizePowerPrefs({ shutdownAt: Number.POSITIVE_INFINITY })).toEqual({
+      shutdownAt: null
+    })
+
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'power' ? { shutdownAt: 'amanhã' } : def
+    )
+    expect(getPowerShutdownAt()).toBeNull()
+  })
+
+  it('round-trip: grava a deadline, lê de volta e limpa com null', () => {
+    const h = holder()
+    let saved: unknown = { shutdownAt: null }
+    h.get.mockImplementation((key: string, def: unknown) => (key === 'power' ? saved : def))
+    h.set.mockImplementation((key: string, value: unknown) => {
+      if (key === 'power') saved = value
+    })
+
+    expect(getPowerShutdownAt()).toBeNull()
+    expect(setPowerShutdownAt(1_800_000_000_000)).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('power', { shutdownAt: 1_800_000_000_000 })
+    expect(getPowerShutdownAt()).toBe(1_800_000_000_000)
+
+    expect(setPowerShutdownAt(null)).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('power', { shutdownAt: null })
+    expect(getPowerShutdownAt()).toBeNull()
+  })
+
+  it('entrada inválida grava null e reporta falha sem lançar', () => {
+    const h = holder()
+    const invalid = { success: false, error: 'Horário de desligamento inválido.' }
+    expect(setPowerShutdownAt('amanhã')).toEqual(invalid)
+    expect(h.set).toHaveBeenLastCalledWith('power', { shutdownAt: null })
+    expect(setPowerShutdownAt(1.5)).toEqual(invalid)
+    expect(setPowerShutdownAt(Number.NaN)).toEqual(invalid)
+    expect(setPowerShutdownAt(undefined)).toEqual(invalid)
   })
 })
 

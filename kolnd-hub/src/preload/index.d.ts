@@ -9,6 +9,7 @@ import type {
   DisplayRevertedEvent,
   DisplaySetResult
 } from '../shared/display'
+import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type { UpdateCheckResult, UpdateInstallResult, UpdateProgress } from '../shared/updates'
@@ -269,7 +270,7 @@ declare global {
       hwmonSetInterval: (ms: number) => Promise<{ success: boolean; intervalMs: number }>
       onHwMonitorUpdate: (callback: (snapshot: HwSnapshot) => void) => () => void
 
-      // ── Tela (Meu PC) ───────────────────────────────
+      // ── Vídeo e energia (Meu PC) ─────────────────
       // Tipos canônicos em `src/shared/display.ts`.
       getDisplayInfo: () => Promise<DisplayInfo>
       setDisplayResolution: (
@@ -282,6 +283,12 @@ declare global {
       confirmDisplayChange: () => Promise<DisplayConfirmResult>
       revertDisplayChange: () => Promise<{ ok: boolean; error?: string }>
       onDisplayReverted: (callback: (event: DisplayRevertedEvent) => void) => () => void
+
+      // ── Desligamento programado (Vídeo e energia) ───
+      // Tipos canônicos em `src/shared/power.ts`.
+      getPowerSchedule: () => Promise<PowerScheduleStatus>
+      scheduleShutdown: (minutes: number) => Promise<PowerActionResult>
+      cancelShutdown: () => Promise<PowerActionResult>
 
       // ── Sobreposição (HUD) ───────────────────────────
       // Tipos canônicos em `src/shared/hud.ts`.

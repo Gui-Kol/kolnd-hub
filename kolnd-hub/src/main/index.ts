@@ -29,6 +29,7 @@ import {
   setHwPollingWindowVisible
 } from './hwmon'
 import { registerDisplayIpc } from './displaySettings'
+import { registerPowerScheduleIpc } from './powerSchedule'
 import { registerHudIpc } from './hud'
 import { registerFpsIpc, startFpsCapture } from './fps'
 import { registerUninstallIpc, isAnyUninstallInProgress } from './uninstaller'
@@ -446,8 +447,12 @@ app.whenReady().then(() => {
   // Suspensão do polling do monitor quando a tela bloqueia ou o PC suspende.
   registerPowerMonitorWiring()
 
-  // Registra os canais IPC de escala/resolução de tela (aba Tela em Meu PC).
+  // Registra os canais IPC de escala/resolução de tela (aba Vídeo e energia em Meu PC).
   registerDisplayIpc(ctx)
+
+  // Registra os canais IPC do desligamento programado (aba Vídeo e energia em
+  // Meu PC): o timer é do Windows via shutdown.exe, vale com o Hub fechado.
+  registerPowerScheduleIpc()
 
   // Registra os canais IPC da sobreposição (HUD): atalho global + janela
   // transparente always-on-top. Restaura a preferência persistida.

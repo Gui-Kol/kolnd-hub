@@ -7,10 +7,18 @@ import {
   Loader2,
   Monitor,
   MonitorSmartphone,
+  Power,
   RefreshCw,
   Scaling
 } from 'lucide-react'
-import type { DisplayDescriptor, DisplayInfo, DisplayResolution, DisplayScaleInfo } from '../types'
+import type {
+  DisplayDescriptor,
+  DisplayInfo,
+  DisplayResolution,
+  DisplayScaleInfo,
+  PowerActionResult,
+  PowerScheduleStatus
+} from '../types'
 import {
   displayLabel,
   pickRefreshRate,
@@ -18,7 +26,13 @@ import {
   resolutionLabel,
   scaleLabel
 } from '../../../shared/display'
-import { Button, Card, IconButton, Modal, Select } from './ui'
+import {
+  formatClockTime,
+  formatRemaining,
+  normalizeShutdownMinutes,
+  remainingSeconds
+} from '../../../shared/power'
+import { Button, Card, IconButton, Input, Modal, Select } from './ui'
 
 const GENERIC_LOAD_ERROR =
   'Não foi possível ler as configurações de tela do Windows. Tente novamente em alguns instantes.'
@@ -109,6 +123,267 @@ function isDisplayInfo(value: unknown): value is DisplayInfo {
     typeof info.ok === 'boolean' &&
     Array.isArray(info.displays) &&
     info.displays.every(isDisplayDescriptor)
+  )
+}
+
+const POWER_INVALID_TIME = 'Escolha um tempo entre 1 minuto e 24 horas.'
+const POWER_LOAD_ERROR = 'Não foi possível consultar o desligamento programado. Tente novamente.'
+const POWER_ACTION_ERROR = 'Não foi possível concluir a ação. Tente novamente.'
+
+/** Mesma guarda de forma de `isDisplayInfo`, aplicada ao status do desligamento. */
+function isPowerScheduleStatus(value: unknown): value is PowerScheduleStatus {
+  if (typeof value !== 'object' || value === null) return false
+  const status = value as Partial<PowerScheduleStatus>
+  if (typeof status.active !== 'boolean') return false
+  if (status.shutdownAt !== null && !isFiniteNumber(status.shutdownAt)) return false
+  if (status.secondsRemaining !== null && !isFiniteNumber(status.secondsRemaining)) return false
+  return true
+}
+
+function isPowerActionResult(value: unknown): value is PowerActionResult {
+  if (typeof value !== 'object' || value === null) return false
+  const result = value as Partial<PowerActionResult>
+  return (
+    typeof result.ok === 'boolean' &&
+    (result.error === undefined || typeof result.error === 'string') &&
+    isPowerScheduleStatus(result.status)
+  )
+}
+
+/**
+ * Card "Desligamento programado" da aba Vídeo e energia.
+ *
+ * Vive fora do card de tela de propósito: agendar/cancelar precisa funcionar
+ * mesmo quando a leitura das configurações de tela falha. O timer é do
+ * Windows (`shutdown.exe`), então o agendamento continua valendo com o Hub
+ * fechado; a contagem aqui é só uma projeção da deadline persistida.
+ */
+function PowerScheduleCard(): JSX.Element {
+  const [status, setStatus] = useState<PowerScheduleStatus | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [hours, setHours] = useState('0')
+  const [minutes, setMinutes] = useState('30')
+  const [formError, setFormError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const mountedRef = useRef(true)
+
+  const applyStatus = useCallback((next: PowerScheduleStatus): void => {
+    setStatus(next)
+    // Contagem reinicia do relógio atual, sem esperar o próximo tique.
+    setNow(Date.now())
+  }, [])
+
+  const load = useCallback(async (): Promise<void> => {
+    try {
+      const next: unknown = await window.api.getPowerSchedule()
+      if (!mountedRef.current) return
+      if (!isPowerScheduleStatus(next)) {
+        setActionError(POWER_LOAD_ERROR)
+        return
+      }
+      applyStatus(next)
+    } catch {
+      if (mountedRef.current) setActionError(POWER_LOAD_ERROR)
+    } finally {
+      if (mountedRef.current) setLoading(false)
+    }
+  }, [applyStatus])
+
+  useEffect(() => {
+    mountedRef.current = true
+    // Carga inicial fora do corpo do efeito (setState só em callbacks), no
+    // mesmo padrão da leitura de display acima.
+    window.api
+      .getPowerSchedule()
+      .then((next: unknown) => {
+        if (!mountedRef.current) return
+        if (!isPowerScheduleStatus(next)) {
+          setActionError(POWER_LOAD_ERROR)
+          return
+        }
+        applyStatus(next)
+      })
+      .catch(() => {
+        if (mountedRef.current) setActionError(POWER_LOAD_ERROR)
+      })
+      .finally(() => {
+        if (mountedRef.current) setLoading(false)
+      })
+    return () => {
+      mountedRef.current = false
+    }
+  }, [applyStatus])
+
+  const active = status?.active === true && status.shutdownAt !== null
+  const shutdownAt = status?.shutdownAt ?? null
+
+  // Contagem de 1 em 1 s enquanto houver deadline; o texto é derivado de
+  // `now` + `shutdownAt`, nunca de um contador interno que possa divergir.
+  useEffect(() => {
+    if (!active) return
+    const interval = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(interval)
+  }, [active])
+
+  const handleSchedule = async (): Promise<void> => {
+    if (busy) return
+    const total = normalizeShutdownMinutes(
+      hours.trim() === '' ? Number.NaN : Number(hours),
+      minutes.trim() === '' ? Number.NaN : Number(minutes)
+    )
+    if (total === null) {
+      setFormError(POWER_INVALID_TIME)
+      return
+    }
+
+    setFormError(null)
+    setActionError(null)
+    setBusy(true)
+    try {
+      const result: unknown = await window.api.scheduleShutdown(total)
+      if (!mountedRef.current) return
+      if (!isPowerActionResult(result)) {
+        setActionError(POWER_ACTION_ERROR)
+        return
+      }
+      applyStatus(result.status)
+      if (!result.ok) setActionError(result.error ?? POWER_ACTION_ERROR)
+    } catch {
+      if (mountedRef.current) setActionError(POWER_ACTION_ERROR)
+    } finally {
+      if (mountedRef.current) setBusy(false)
+      // Relê o estado real depois de cada ação, inclusive quando o main falhou.
+      if (mountedRef.current) await load()
+    }
+  }
+
+  const handleCancel = async (): Promise<void> => {
+    if (busy) return
+    setActionError(null)
+    setBusy(true)
+    try {
+      const result: unknown = await window.api.cancelShutdown()
+      if (!mountedRef.current) return
+      if (!isPowerActionResult(result)) {
+        setActionError(POWER_ACTION_ERROR)
+        return
+      }
+      applyStatus(result.status)
+      if (!result.ok) setActionError(result.error ?? POWER_ACTION_ERROR)
+    } catch {
+      if (mountedRef.current) setActionError(POWER_ACTION_ERROR)
+    } finally {
+      if (mountedRef.current) setBusy(false)
+      if (mountedRef.current) await load()
+    }
+  }
+
+  const remaining = active && shutdownAt !== null ? remainingSeconds(shutdownAt, now) : null
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-start gap-3">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-[var(--border-subtle)] bg-surface-2 text-accent">
+          <Power size={16} aria-hidden="true" />
+        </div>
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-ink-primary">Desligamento programado</h3>
+          <p className="text-[11px] text-ink-tertiary">
+            O Windows desliga o PC no horário escolhido, mesmo com o Hub fechado.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+        {loading && status === null ? (
+          <p role="status" className="flex items-center gap-2 text-[11px] text-ink-tertiary">
+            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+            Lendo o desligamento programado…
+          </p>
+        ) : active && shutdownAt !== null ? (
+          <div className="space-y-3">
+            <p role="status" className="text-[13px] font-semibold text-ink-primary">
+              Desliga às {formatClockTime(shutdownAt)} (em {formatRemaining(remaining ?? 0)})
+            </p>
+            <p className="text-[11px] leading-relaxed text-ink-tertiary">
+              Continua valendo com o Hub fechado. Cancele para manter o PC ligado.
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleCancel()}
+              disabled={busy}
+            >
+              {busy ? 'Cancelando…' : 'Cancelar desligamento'}
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <label htmlFor="power-hours" className="w-full sm:w-[120px]">
+                <span className="mb-1.5 block text-[11px] font-semibold text-ink-secondary">
+                  Horas
+                </span>
+                <Input
+                  id="power-hours"
+                  type="number"
+                  min={0}
+                  max={23}
+                  step={1}
+                  inputMode="numeric"
+                  value={hours}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setHours(event.target.value)
+                    setFormError(null)
+                  }}
+                />
+              </label>
+              <label htmlFor="power-minutes" className="w-full sm:w-[120px]">
+                <span className="mb-1.5 block text-[11px] font-semibold text-ink-secondary">
+                  Minutos
+                </span>
+                <Input
+                  id="power-minutes"
+                  type="number"
+                  min={0}
+                  max={59}
+                  step={1}
+                  inputMode="numeric"
+                  value={minutes}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setMinutes(event.target.value)
+                    setFormError(null)
+                  }}
+                />
+              </label>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => void handleSchedule()}
+                disabled={busy}
+              >
+                {busy ? 'Agendando…' : 'Agendar desligamento'}
+              </Button>
+            </div>
+            {formError && (
+              <p role="alert" className="text-xs text-danger">
+                {formError}
+              </p>
+            )}
+          </div>
+        )}
+
+        {actionError && (
+          <p role="alert" className="mt-3 text-xs text-danger">
+            {actionError}
+          </p>
+        )}
+      </div>
+    </Card>
   )
 }
 
@@ -719,6 +994,9 @@ export function PcDisplay(): JSX.Element {
           )}
         </Card>
       )}
+
+      {/* Fora do card de tela: agendar/cancelar não depende da leitura de display. */}
+      <PowerScheduleCard />
 
       {pending && (
         <Modal

@@ -11,6 +11,7 @@ import type {
   DisplayRevertedEvent,
   DisplaySetResult
 } from '../shared/display'
+import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type { UpdateCheckResult, UpdateInstallResult, UpdateProgress } from '../shared/updates'
@@ -414,7 +415,7 @@ const api = {
     return () => ipcRenderer.removeListener('hwmon:update', handler)
   },
 
-  // ── Tela (Meu PC) ───────────────────────────────
+  // ── Vídeo e energia (Meu PC) ─────────────────────
   // Tipos vêm de `src/shared/display.ts` — sem duplicação entre processos.
   getDisplayInfo: (): Promise<DisplayInfo> => ipcRenderer.invoke('display:get'),
 
@@ -441,6 +442,15 @@ const api = {
     ipcRenderer.on('display:change-reverted', handler)
     return () => ipcRenderer.removeListener('display:change-reverted', handler)
   },
+
+  // ── Desligamento programado (Vídeo e energia) ────
+  // Tipos vêm de `src/shared/power.ts` — sem duplicação entre processos.
+  getPowerSchedule: (): Promise<PowerScheduleStatus> => ipcRenderer.invoke('power:get-schedule'),
+
+  scheduleShutdown: (minutes: number): Promise<PowerActionResult> =>
+    ipcRenderer.invoke('power:schedule-shutdown', minutes),
+
+  cancelShutdown: (): Promise<PowerActionResult> => ipcRenderer.invoke('power:cancel-shutdown'),
 
   // ── Sobreposição (HUD) ────────────────────────────
   // Tipos canônicos em `src/shared/hud.ts`.
