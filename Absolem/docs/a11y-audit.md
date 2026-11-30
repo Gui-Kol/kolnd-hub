@@ -22,14 +22,14 @@ O teste `tests/e2e/a11y.spec.ts`:
 2. abre Configurações pelo `activate` do main (mesmo caminho da bandeja);
 3. percorre as sete abas: Aparência, Voz, Permissões, Memória, Chave e custo,
    Diagnóstico e Sobre;
-4. abre o overlay, clica em "Escrever" e analisa o modo expandido;
+4. abre o overlay e analisa o avatar, o indicador de voz e o balão de resposta;
 5. usa `AxeBuilder` com as tags `wcag2a`, `wcag2aa`, `wcag21a` e `wcag21aa` e
    `setLegacyMode(true)` (o Electron não suporta `context.newPage()`, que o
    modo padrão usa);
 6. falha se houver violação com impacto `critical` ou `serious`.
 
 Resultado real: **2 testes e2e verdes** (`a11y.spec.ts` e `settings.spec.ts`),
-**0 violações críticas ou sérias** nas sete abas e no overlay expandido.
+**0 violações críticas ou sérias** nas sete abas e no overlay.
 
 ## 2. Correções feitas
 
@@ -40,7 +40,7 @@ Resultado real: **2 testes e2e verdes** (`a11y.spec.ts` e `settings.spec.ts`),
 | Navegação por teclado                             | `SettingsApp`                                                         | Já tinha foco na aba ativa, `aria-current="page"` e botões reais; mantido                                       |
 | Rótulos de formulário                             | Abas de Configurações                                                 | Já usavam `label htmlFor`; o teste de UI confirma todos os controles rotulados                                  |
 | Status dinâmico                                   | Overlay e abas                                                        | `role="status"` com `aria-live="polite"`; mantido                                                               |
-| Avatar                                            | Overlay                                                               | `role="button"`, `aria-label` com o estado, `aria-pressed` e `tabIndex`; canvas `aria-hidden`                   |
+| Avatar                                            | Overlay                                                               | `role="button"`, `aria-label` fixo, `aria-pressed` e `tabIndex`; canvas `aria-hidden`                           |
 
 Não foi necessário esconder regra do axe nem usar `disableRules`. A correção de
 contraste foi a única mudança visual necessária.
@@ -49,8 +49,8 @@ contraste foi a única mudança visual necessária.
 
 - **Configurações:** formulários, seletores, checkboxes, botões de confirmação,
   blocklist, memória, chave write-only, diagnóstico e sobre.
-- **Overlay expandido:** avatar, indicador de voz, botão "Escrever", campo de
-  texto, botões de ação e cartão de primeira configuração.
+- **Overlay:** avatar, indicador de voz, balão de resposta, botões de ação e
+  cartão de primeira configuração.
 - **Não coberto pelo axe:** canvas WebGL (marcado `aria-hidden`), áudio e
   comportamento de foco durante a fala. O teste de UI `a11y.test.tsx` cobre
   rótulos, foco inicial e `aria-live`.
@@ -65,8 +65,8 @@ sem declarar validados:
    armadilha de foco e ordem coerente.
 2. Ativar o Narrador do Windows e confirmar nome, papel e estado de cada
    controle (incluindo avatar e botão de voz).
-3. Testar o overlay com o Narrador: o estado da voz é anunciado e o botão
-   "Escrever" é alcançável.
+3. Testar o overlay com o Narrador: o avatar e os botões de ação são
+   alcançáveis.
 4. Testar `prefers-reduced-motion` e confirmar que animações param sem sumir
    conteúdo.
 5. Conferir contraste com o tema personalizado do usuário (o token de texto é

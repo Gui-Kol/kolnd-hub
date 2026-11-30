@@ -42,8 +42,8 @@ revogada na aba Permissões; a pausa global bloqueia tudo imediatamente.
   controlador encerra a sessão com o motivo `consentDenied` e coloca a voz em
   `error` com a mensagem de microfone não autorizado.
 - **No meio da ação:** a revogação fecha a sessão Live imediatamente, descarta o
-  buffer de transcrição em memória e não grava áudio. A conversa por texto
-  segue funcionando.
+  buffer de transcrição em memória e não grava áudio. A conversa por voz fica
+  indisponível até o consentimento ser concedido de novo.
 - **Registro:** `permissions.microphone` no `config.json`; a sessão de voz
   registra o motivo no log de ciclo de vida, sem áudio nem transcrição.
 - **Teste:** `src/main/voice-toggle.test.ts` (revogação encerra a sessão) e

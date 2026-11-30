@@ -200,8 +200,7 @@ lógica entra na conta automaticamente pelo `include`.
 | Avatar (render loop)     | unidade  | `src/renderer/src/overlay/avatar/renderLoop.test.ts`               | Pausa e retomada                   |
 | Avatar (tema)            | unidade  | `src/renderer/src/overlay/avatar/themeAdapter.test.ts`             | Tema para material                 |
 | Fronteira de tema        | unidade  | `src/renderer/src/overlay/avatar/theme-boundary.test.ts`           | Lógica não conhece tema            |
-| Conversa                 | UI/jsdom | `src/renderer/src/overlay/conversation/ConversationLayer.test.tsx` | Balão, status, transcrição         |
-| Campo de texto           | UI/jsdom | `src/renderer/src/overlay/conversation/TextInput.test.tsx`         | Foco temporário e Esc              |
+| Conversa                 | UI/jsdom | `src/renderer/src/overlay/conversation/ConversationLayer.test.tsx` | Balão e transcrição (só voz)       |
 | Configurações: navegação | UI/jsdom | `src/renderer/src/settings/Nav.test.tsx`                           | Sete abas e hash                   |
 | Configurações: a11y      | UI/jsdom | `src/renderer/src/settings/a11y.test.tsx`                          | Rótulos, foco, sem chave           |
 | Aparência                | UI/jsdom | `src/renderer/src/settings/debounce.test.ts`                       | Debounce/throttle                  |

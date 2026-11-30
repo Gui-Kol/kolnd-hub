@@ -257,7 +257,7 @@ describe('acessibilidade e primeira configuração', () => {
     }
   })
 
-  it('aria-live presente no status', async () => {
+  it('overlay não exibe status da voz', async () => {
     const api = {
       onDelta: () => () => undefined,
       cancel: vi.fn(async () => ({ ok: true as const })),
@@ -266,8 +266,8 @@ describe('acessibilidade e primeira configuração', () => {
     await act(async () => {
       root.render(<ConversationLayer voiceState="listening" api={api} />)
     })
-    const status = container.querySelector('[role="status"]')
-    expect(status?.getAttribute('aria-live')).toBe('polite')
+    expect(container.querySelector('[role="status"]')).toBeNull()
+    expect(container.textContent).not.toContain('Ouvindo')
   })
 
   it('foco inicial na aba ativa', async () => {

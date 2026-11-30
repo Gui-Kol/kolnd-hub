@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { ChatDeltaPush, ChatDonePush, ChatErrorPush } from '../../../../shared/gemini'
-import { VOICE_STATE_LABELS, type VoiceState } from '../../../../shared/voice'
+import type { VoiceState } from '../../../../shared/voice'
 
 /**
  * Camada conversacional do overlay (task 11, T1).
  *
- * Não é um chat: mostra o estado da voz, no máximo 2 linhas da transcrição do
- * usuário e um balão de resposta curto (6 linhas; 20 expandido). O texto usa
- * `chat:delta` por `requestId` e é sempre renderizado como texto (nunca HTML).
- * O balão some ao começar um novo turno, ao fechar ou após 30 s sem interação.
+ * Não é um chat: mostra no máximo 2 linhas da transcrição do usuário e um balão
+ * de resposta curto (6 linhas; 20 expandido). O texto usa `chat:delta` por
+ * `requestId` e é sempre renderizado como texto (nunca HTML). O balão some ao
+ * começar um novo turno, ao fechar ou após 30 s sem interação.
  */
 
 export const CONVERSATION_IDLE_MS = 30_000
@@ -29,12 +29,10 @@ export interface ConversationLayerProps {
   voiceState: VoiceState
   /** Última fala do usuário (transcrição curta). */
   transcript?: string | null
-  /** Turno de texto em curso; deltas de outro requestId são ignorados. */
+  /** Turno em curso; deltas de outro requestId são ignorados. */
   requestId?: string | null
   api?: ConversationApi
   onClose?: () => void
-  /** Campo de texto montado só no modo expandido (task 11, T3). */
-  input?: ReactNode
 }
 
 function defaultApi(): ConversationApi {
@@ -67,8 +65,7 @@ export function ConversationLayer({
   transcript,
   requestId,
   api,
-  onClose,
-  input
+  onClose
 }: ConversationLayerProps) {
   const client = useMemo(() => api ?? defaultApi(), [api])
   const [response, setResponse] = useState('')
@@ -160,28 +157,6 @@ export function ConversationLayer({
 
   return (
     <section className="conversation-layer" aria-label="Conversa do Absolem">
-      <div className="conversation-head">
-        <p
-          className="conversation-status"
-          role="status"
-          aria-live="polite"
-          data-voice-state={voiceState}
-        >
-          {VOICE_STATE_LABELS[voiceState]}
-        </p>
-        <button
-          type="button"
-          className="conversation-button"
-          onClick={() => {
-            setExpanded(true)
-            setOpen(true)
-            armIdleTimer()
-          }}
-        >
-          Escrever
-        </button>
-      </div>
-
       {transcript ? (
         <p className="conversation-transcript" style={{ ...lineStyle, WebkitLineClamp: 2 }}>
           {transcript}
@@ -200,7 +175,6 @@ export function ConversationLayer({
               {response}
             </p>
           ) : null}
-          {expanded && input ? input : null}
           <div className="conversation-actions">
             {voiceState === 'speaking' ? (
               <button type="button" onClick={interrupt} className="conversation-button">

@@ -66,9 +66,9 @@ export function AppHelpModal({ app, onClose }: AppHelpModalProps): JSX.Element {
               </h4>
             </div>
             <p className="mb-3 text-sm leading-relaxed text-ink-secondary">
-              O Absolem precisa de uma chave da API do Gemini para conversar por voz e texto. A
-              chave é gratuita dentro da cota do Google e fica cifrada no seu PC — cada usuário usa
-              a própria conta.
+              O Absolem precisa de uma chave da API do Gemini para conversar por voz. A chave é
+              gratuita dentro da cota do Google e fica cifrada no seu PC — cada usuário usa a
+              própria conta.
             </p>
             <Button
               variant="primary"

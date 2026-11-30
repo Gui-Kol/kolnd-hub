@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { DEFAULT_AVATAR_ACCENT } from '../../../shared/avatar'
-import { VOICE_REASONS, VOICE_STATE_LABELS, type VoiceState } from '../../../shared/voice'
+import { VOICE_REASONS, type VoiceState } from '../../../shared/voice'
 import type { AvatarHandle } from './avatar'
 import { parseOverlayFlags, qaInitialState } from './overlayFlags'
 import workletUrl from '../audio/pcm-worklet.js?url'
@@ -27,7 +27,6 @@ import {
 import { AvatarArea } from './AvatarArea'
 import { FallbackAvatar } from './avatar/FallbackAvatar'
 import { ConversationLayer } from './conversation/ConversationLayer'
-import { TextInput } from './conversation/TextInput'
 import { createPausableLoop, isPageHidden } from './visibility'
 
 /**
@@ -59,13 +58,10 @@ export function OverlayApp() {
   // Observável de smoke: prova que o push `theme:changed` chegou e foi aplicado.
   const [themePresetId, setThemePresetId] = useState('')
   const [voiceState, setVoiceState] = useState<VoiceState>('off')
-  const [voiceReason, setVoiceReason] = useState<string | null>(null)
   const [captureIndicator, setCaptureIndicator] = useState<CaptureIndicatorPush | null>(null)
   const [searchIndicator, setSearchIndicator] = useState<SearchIndicatorPush | null>(null)
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [firstRunDismissed, setFirstRunDismissed] = useState(false)
-  const [activeRequestId, setActiveRequestId] = useState<string | null>(null)
-  const [conversationKey, setConversationKey] = useState(0)
   const [transcript, setTranscript] = useState<string | null>(null)
   const voiceToggleRef = useRef<() => void>(() => undefined)
   // Arrasto do avatar: clique curto continua alternando a voz; segurar e mover
@@ -302,7 +298,6 @@ export function OverlayApp() {
     const applyVoiceState = (change: { state: VoiceState; reason?: string }): void => {
       currentVoiceState = change.state
       setVoiceState(change.state)
-      setVoiceReason(change.reason ?? null)
       if (
         change.state === 'listening' &&
         (change.reason === VOICE_REASONS.interrupted || change.reason === VOICE_REASONS.bargeIn)
@@ -666,9 +661,8 @@ export function OverlayApp() {
         canvasRef={canvasRef}
         fallback={fallback}
         fallbackAvatar={<FallbackAvatar colors={avatarColors} />}
-        ariaLabel={`Avatar do Absolem. ${VOICE_STATE_LABELS[voiceState]}.`}
+        ariaLabel="Avatar do Absolem"
         ariaPressed={voiceState !== 'off'}
-        title={voiceReason ?? VOICE_STATE_LABELS[voiceState]}
         onPointerEnter={() => {
           if (suppressAvatarHoverRef.current) return
           setInteractive(true)
@@ -690,20 +684,13 @@ export function OverlayApp() {
           }
         }}
       />
-      <div
-        className="voice-indicator"
-        data-voice-state={voiceState}
-        role="status"
-        aria-live="polite"
-        title={voiceReason ?? VOICE_STATE_LABELS[voiceState]}
-      >
-        <span className="voice-indicator__dot" aria-hidden="true" />
-        <span className="voice-indicator__waves" aria-hidden="true">
+      <div className="voice-indicator" data-voice-state={voiceState} aria-hidden="true">
+        <span className="voice-indicator__dot" />
+        <span className="voice-indicator__waves">
           <i />
           <i />
           <i />
         </span>
-        <span className="voice-indicator__label">{VOICE_STATE_LABELS[voiceState]}</span>
       </div>
       {captureIndicator?.active ? (
         <div
@@ -731,21 +718,7 @@ export function OverlayApp() {
           </span>
         </div>
       ) : null}
-      <ConversationLayer
-        key={`${activeRequestId ?? 'idle'}-${conversationKey}`}
-        voiceState={voiceState}
-        transcript={transcript}
-        requestId={activeRequestId}
-        input={
-          <TextInput
-            onSend={(requestId) => setActiveRequestId(requestId)}
-            onClose={() => {
-              setActiveRequestId(null)
-              setConversationKey((value) => value + 1)
-            }}
-          />
-        }
-      />
+      <ConversationLayer voiceState={voiceState} transcript={transcript} />
       {configured === false && !firstRunDismissed ? (
         <div
           className="first-run-card"
@@ -756,8 +729,8 @@ export function OverlayApp() {
         >
           <p>Configure sua chave do Gemini para começar.</p>
           <p className="text-xs">
-            Sem a chave, o avatar e a aparência continuam funcionando; a conversa por voz e texto
-            fica indisponível.
+            Sem a chave, o avatar e a aparência continuam funcionando; a conversa por voz fica
+            indisponível.
           </p>
           <div className="conversation-actions">
             <button

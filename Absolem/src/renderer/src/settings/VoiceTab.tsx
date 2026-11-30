@@ -249,7 +249,7 @@ export function VoiceTab({ api }: VoiceTabProps) {
       return
     }
     setStatus(result.status)
-    setNotice('Consentimento do microfone revogado. A conversa por texto continua disponível.')
+    setNotice('Consentimento do microfone revogado. A conversa por voz fica indisponível.')
   }
 
   async function testMicrophone(): Promise<void> {
