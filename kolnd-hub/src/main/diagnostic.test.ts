@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  *
  * `electron`, `./store` e `./kloudGames` são simulados: o relatório deve
  * conter apenas contagens/metadados (nunca comandos, cwd, URLs, nomes de
- * jogos ou valores de gamepad) e todo o corpo passa por `redactSecrets`.
+ * jogos ou valores sensíveis) e todo o corpo passa por `redactSecrets`.
  * O diretório temporário por teste é publicado em globalThis para a factory
  * do mock do `electron` (ela roda antes de qualquer variável local existir).
  */
@@ -86,16 +86,7 @@ const mockStore = vi.hoisted(() => ({
       addedAt: '2026-01-03T00:00:00.000Z'
     }
   ]),
-  getLaunchKloudOnStart: vi.fn(() => true),
-  getGamepadConfig: vi.fn(() => ({
-    profile: 'xbox' as const,
-    controllerId: 'xbox-360',
-    controllerName: 'Controle Secreto',
-    mapping: {} as never,
-    autoMapped: true,
-    configuredAt: '2026-01-01T00:00:00.000Z'
-  })),
-  getBigPicturePrefs: vi.fn(() => ({ sounds: false }))
+  getLaunchKloudOnStart: vi.fn(() => true)
 }))
 
 vi.mock('./store', () => mockStore)
@@ -226,8 +217,6 @@ describe('buildDiagnosticReport', () => {
     expect(report).toContain('Jogos na biblioteca: 3')
     expect(report).toContain('Importâncias configuradas: 2')
     expect(report).toContain('launchKloudOnStart')
-    expect(report).toContain('Controle (Big Picture) configurado: sim')
-    expect(report).toContain('Big Picture — efeitos sonoros: desativados')
     // id + category + useShell por app
     expect(report).toContain('kloud-games')
     expect(report).toContain('gaming')

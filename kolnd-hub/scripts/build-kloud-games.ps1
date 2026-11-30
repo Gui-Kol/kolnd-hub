@@ -31,6 +31,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# O CMake honra a variavel de ambiente RC como o compilador de recursos
+# (CMakeDetermineRCCompiler.cmake). Um RC herdado da sessao do usuario -- por
+# exemplo "0", deixado por um script que guardou %ERRORLEVEL% em RC -- faz o
+# configure morrer com "Could not find the compiler specified ... RC: 0" antes
+# de qualquer compilacao. O build so aceita o windres do ucrt64, entao limpamos
+# o ambiente aqui (o configure tambem passa -DCMAKE_RC_COMPILER=windres).
+if (Test-Path Env:RC) {
+    Write-Host "    ambiente: ignorando RC='$env:RC' (nao e um compilador de recursos)"
+    Remove-Item Env:RC
+}
+
 $HubRoot   = Split-Path -Parent $PSScriptRoot            # kolnd-hub/
 $RepoRoot  = Split-Path -Parent $HubRoot                 # Kolnd Hub/
 $KGRoot    = Join-Path $RepoRoot 'kloud-games'
@@ -262,8 +273,9 @@ if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
 fi
 export CC=gcc
 export CXX=g++
+unset RC
 mkdir -p '$buildCyg'
-cmake -B '$buildCyg' -G Ninja -S '$kgRootCyg' -DBUILD_WERROR=OFF -DCMAKE_BUILD_TYPE=Release -DKLOUD_GAMES_ASSETS_DIR=assets -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+cmake -B '$buildCyg' -G Ninja -S '$kgRootCyg' -DBUILD_WERROR=OFF -DCMAKE_BUILD_TYPE=Release -DKLOUD_GAMES_ASSETS_DIR=assets -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_RC_COMPILER=windres
 ninja -C '$buildCyg'
 "@
 $shPath = Join-Path $env:TEMP 'kolnd-build-kloud-games.sh'
@@ -339,3 +351,5 @@ try {
 }
 
 Step 'Kloud Games MSI pronto. Rode agora o npm run package (ou build-installer.bat) para gerar o instalador do Hub.'
+
+exit 0

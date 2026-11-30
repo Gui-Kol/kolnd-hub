@@ -23,24 +23,14 @@ vi.mock('../logger', () => ({
 import { registerWindowIpc } from './window'
 import type { IpcContext } from './lifecycle'
 
-type Listener = () => void
-
 const methods = {
   minimize: vi.fn(),
   maximize: vi.fn(),
   unmaximize: vi.fn(),
   isMaximized: vi.fn(() => false),
-  isFullScreen: vi.fn(() => false),
-  setFullScreen: vi.fn(),
-  getBounds: vi.fn(() => ({ x: 1, y: 2, width: 800, height: 600 })),
-  setBounds: vi.fn(),
-  hide: vi.fn(),
-  once: vi.fn((_event: string, listener: Listener) => {
-    listeners.push(listener)
-  })
+  hide: vi.fn()
 }
 
-const listeners: Listener[] = []
 let mainWindow: typeof methods | null = methods
 const ctx = { getMainWindow: () => mainWindow as never } as unknown as IpcContext
 
@@ -53,7 +43,6 @@ function call(channel: string, ...args: unknown[]): unknown {
 beforeEach(() => {
   mocks.handlers.clear()
   vi.clearAllMocks()
-  listeners.length = 0
   mainWindow = methods
   mocks.isAnyUninstallInProgress.mockReturnValue(false)
   methods.isMaximized.mockReturnValue(false)
@@ -79,54 +68,6 @@ describe('window:minimize / window:maximize', () => {
     methods.isMaximized.mockReturnValue(true)
     call('window:maximize')
     expect(methods.unmaximize).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('window:set-fullscreen', () => {
-  it('flag inválida é ignorada com warning', () => {
-    call('window:set-fullscreen', 'sim')
-    expect(methods.setFullScreen).not.toHaveBeenCalled()
-    expect(mocks.logWarn).toHaveBeenCalled()
-  })
-
-  it('sem janela não lança', () => {
-    mainWindow = null
-    expect(() => call('window:set-fullscreen', true)).not.toThrow()
-  })
-
-  it('entrar em tela cheia guarda os bounds quando não está maximizada', () => {
-    call('window:set-fullscreen', true)
-    expect(methods.getBounds).toHaveBeenCalledTimes(1)
-    expect(methods.setFullScreen).toHaveBeenCalledWith(true)
-  })
-
-  it('entrar maximizado não guarda bounds (maximized já restaura sozinho)', () => {
-    methods.isMaximized.mockReturnValue(true)
-    call('window:set-fullscreen', true)
-    expect(methods.getBounds).not.toHaveBeenCalled()
-    expect(methods.setFullScreen).toHaveBeenCalledWith(true)
-  })
-
-  it('sair restaura os bounds salvos no evento leave-full-screen', () => {
-    call('window:set-fullscreen', true)
-    call('window:set-fullscreen', false)
-
-    expect(methods.setFullScreen).toHaveBeenLastCalledWith(false)
-    expect(methods.once).toHaveBeenCalledWith('leave-full-screen', expect.any(Function))
-    listeners[0]()
-    expect(methods.setBounds).toHaveBeenCalledWith({ x: 1, y: 2, width: 800, height: 600 })
-  })
-
-  it('sair sem bounds salvos não registra restauração', () => {
-    call('window:set-fullscreen', false)
-    expect(methods.once).not.toHaveBeenCalled()
-  })
-
-  it('sair depois de entrar maximizado não restaura bounds', () => {
-    methods.isMaximized.mockReturnValue(true)
-    call('window:set-fullscreen', true)
-    call('window:set-fullscreen', false)
-    expect(methods.once).not.toHaveBeenCalled()
   })
 })
 

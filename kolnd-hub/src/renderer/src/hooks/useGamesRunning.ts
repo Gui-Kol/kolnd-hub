@@ -1,4 +1,4 @@
-// useGamesRunning — "quais jogos estão abertos?" para a Biblioteca e o Big Picture.
+// useGamesRunning — "quais jogos estão abertos?" para a Biblioteca.
 //
 // Assina o agendador único do main (`process-watch`, 10 s): cada push dispara
 // `games:running-map`, que aproveita o cache de 5 s da consulta de processos.

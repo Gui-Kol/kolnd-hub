@@ -21,7 +21,24 @@ aceitos sem erro: `style`, `outfit`, `seed`, `look`, `particleScale`,
 para compatibilidade com o overlay e com a aba Aparência, que são protegidos e
 não foram editados.
 
-## 2. Estados e cores fixas
+## 2. Posição e tamanho
+
+A aba **Aparência → Posição e tamanho** ganhou o controle **Tamanho do Absolem**,
+um fator de 75% a 150% sobre o frame padrão de 320x360 (240x270 a 480x540). Os
+campos de largura/altura continuam disponíveis para ajuste fino.
+
+O avatar também pode ser movido diretamente na tela: segurar e arrastar sobre
+ele (a partir de 4 px de deslocamento) move a janela. Um clique curto continua
+alternando a voz. Quem amostra o cursor real em DIPs é o main
+(`screen.getCursorScreenPoint`), que acompanha o ponteiro em um loop de ~16 ms e
+mantém o ponto agarrado sob ele; os pontos enviados pelo renderer são apenas
+fallback (plataformas/testes sem leitura de cursor). O main limita o retângulo à
+área de trabalho do monitor do cursor, então é impossível arrastar o Absolem
+para fora da tela. Ao soltar, a posição é convertida de volta para `position` +
+`offsetX`/`offsetY` e persistida no store, mantendo o mesmo formato de
+configuração de antes (sem migração).
+
+## 3. Estados e cores fixas
 
 As cores do corpo são fixas por estado e **ignoram o tema** (decisão de
 produto). O estado muda a cor; nada mais no tema altera a paleta da bola.
@@ -38,7 +55,7 @@ A paleta única mora em `ball.ts` (`BALL_COLORS`); `theme-boundary.test.ts`
 garante que nenhum outro módulo do avatar declara essas cores e que ninguém além
 de `themeAdapter.ts` lê campos de `ThemeConfig`.
 
-## 3. Desenho
+## 4. Desenho
 
 Tudo é Canvas2D no `canvas` existente (classe `overlay-canvas`, 100% x 100%,
 `pointer-events: none`, fundo transparente). O desenho é composto por:
@@ -59,7 +76,7 @@ O canvas usa `devicePixelRatio` limitado a **2** (`pixelRatioCap` é respeitado;
 preview passa 1). O desenho é feito em CSS pixels com `setTransform`, então o
 anti-aliasing é o natural do Canvas2D, sem MSAA próprio, shader ou pós-processo.
 
-## 4. Movimento
+## 5. Movimento
 
 O pulso é uma função pura do tempo (segundos), do nível 0..1 e do estado. O
 nível vem do RMS real da voz pelo mesmo `setLevel` de antes.
@@ -75,7 +92,7 @@ nível vem do RMS real da voz pelo mesmo `setLevel` de antes.
 `reducedMotion` (sistema ou tema) congela a animação: diâmetro em 1, pulso em 0,
 tempo fixo. A troca de cor por estado continua funcionando normalmente.
 
-## 5. Tema
+## 6. Tema
 
 `themeAdapter.ts` é enxuto e é o único leitor de `ThemeConfig` no avatar. Na bola
 ele extrai somente:
@@ -89,7 +106,7 @@ continuam existindo porque `overlayFlags.ts` e o schema do tema ainda usam
 `AvatarLook`; `holo` e `storybook` viraram **apenas dados de compatibilidade**,
 sem efeito na bola. A flag `?look=` continua sendo aceita e não muda o desenho.
 
-## 6. Loop, visibilidade e métricas
+## 7. Loop, visibilidade e métricas
 
 O loop usa `requestAnimationFrame` e só roda quando o overlay está visível **e**
 o documento não está oculto. Ao pausar/ocultar, o loop para e as métricas são
@@ -109,7 +126,7 @@ O harness `waitForStableFrame` continua satisfeito: `frameMs > 0` e
 `drawCalls > 0` em execução. Não existe monitor de performance, partículas,
 outline, toon ramp, câmera nem renderizador WebGL.
 
-## 7. Fallback estático
+## 8. Fallback estático
 
 Se `getContext('2d')` falhar ou lançar, `mountAvatar` devolve o handle inerte
 (todos os métodos seguros, métricas zeradas) e adiciona a classe
@@ -119,14 +136,14 @@ aro) usando `colors.primary` do tema vigente, com os mesmos props, a mesma class
 `fallback-avatar` e `aria-hidden="true"`. Não há animação, `three`, arquivo
 externo ou dependência nova.
 
-## 8. Capturas e QA
+## 9. Capturas e QA
 
 O harness `scripts/visual/capture-avatar.cjs` continua sem edição: ele monta o
 overlay real, aplica os cinco estados por IPC e grava **10 PNGs** (5 estados x
 320x360 e 480x560) mais `metrics.json`/`done.json` em `%TEMP%\absolem-visual\`.
 Cada captura deve reportar `draws=1`, `tris=0` e `deg=0`.
 
-## 9. Aposentadoria da lagarta e da cena 3D
+## 10. Aposentadoria da lagarta e da cena 3D
 
 Foram removidos os módulos da lagarta e da cena: `caterpillar.ts`, `parts/**`,
 `roleMaterials`, `toonGradient`, `outline`, `palettes`, `lookScene`, `framing`,
@@ -141,7 +158,7 @@ remoção fica como pendência futura. `fallback.ts` e `fallback.test.ts` foram
 mantidos (com a edição mínima autorizada no teste para retirar o caso de
 partículas), assim como `looks.ts`/`looks.test.ts`.
 
-## 10. Direito autoral
+## 11. Direito autoral
 
 O desenho é 100% procedural: nenhum asset, textura, modelo ou imagem oficial
 entra no aplicativo, no repositório ou no instalador. A bola é uma forma

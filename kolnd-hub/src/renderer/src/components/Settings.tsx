@@ -32,7 +32,6 @@ import {
   History
 } from 'lucide-react'
 import { AppConfig } from '../types'
-import { BigPictureSettings } from './BigPictureSettings'
 import { RemoteAccessSettings } from './RemoteAccessSettings'
 import { UninstallDangerZone } from './UninstallDangerZone'
 import { UsageLogModal } from './UsageLogModal'
@@ -42,12 +41,23 @@ import {
   type UsageLogPrefs,
   type UsageSummary
 } from '../../../shared/usage'
-import { Badge, Button, Card, IconButton, Input, SectionTitle, Select, Switch } from './ui'
+import { Badge, Button, Card, IconButton, Input, SectionTitle, Select, Switch, AppIcon } from './ui'
+import type { AppSection } from '../../../shared/sections'
 
 interface SettingsProps {
   apps: AppConfig[]
   onSave: (apps: AppConfig[]) => void
   onToast?: (msg: string, kind: 'success' | 'error' | 'info') => void
+  /** Tabelas personalizadas — usadas só para rotular a categoria dos apps. */
+  sections?: AppSection[]
+}
+
+/** Rótulos curtos dos grupos fixos (mesmo vocabulário da página Ferramentas). */
+const BUILTIN_CATEGORY_LABELS: Record<string, string> = {
+  ai: 'Inteligência Artificial',
+  gaming: 'Gaming',
+  streaming: 'Streaming',
+  dev: 'Development'
 }
 
 /** Primeiro dia do período (hoje incluso), em data local. */
@@ -60,7 +70,7 @@ function usageSinceDayKey(days: number): string {
   return `${year}-${month}-${day}`
 }
 
-export function Settings({ apps, onSave, onToast }: SettingsProps): JSX.Element {
+export function Settings({ apps, onSave, onToast, sections = [] }: SettingsProps): JSX.Element {
   // Entradas decorativas das seções (incl. cascata dos cards de apps) viram fade curto com reduce.
   const reduced = useReducedMotion()
   const [editedApps, setEditedApps] = useState<AppConfig[]>(apps.map((a) => ({ ...a })))
@@ -115,6 +125,11 @@ export function Settings({ apps, onSave, onToast }: SettingsProps): JSX.Element 
   const [usageFeedback, setUsageFeedback] = useState<'saved' | 'error' | null>(null)
   const usageFeedbackTimer = useRef<number | null>(null)
   const [usageModalOpen, setUsageModalOpen] = useState(false)
+  // Nome exibido no card do app: grupo fixo, tabela personalizada ou genérico.
+  const categoryLabel = (category: string): string =>
+    BUILTIN_CATEGORY_LABELS[category] ??
+    sections.find((section) => section.id === category)?.name ??
+    'Personalizado'
   // Issues inline do campo de comando, por id de app (debounce de ~300 ms no
   // efeito abaixo) + resultado do botão "Testar comando" (clique explícito).
   const [commandIssues, setCommandIssues] = useState<Record<string, CommandIssue[]>>({})
@@ -724,9 +739,6 @@ export function Settings({ apps, onSave, onToast }: SettingsProps): JSX.Element 
       {/* ── Acesso remoto (ZeroTier) ─────────────────── */}
       <RemoteAccessSettings onToast={onToast} />
 
-      {/* ── Big Picture ─────────────────────────────── */}
-      <BigPictureSettings />
-
       <SectionTitle>Gerenciador de títulos</SectionTitle>
 
       {/* ── Cards de configuração ────────────────────── */}
@@ -744,12 +756,16 @@ export function Settings({ apps, onSave, onToast }: SettingsProps): JSX.Element 
                 {/* Cabeçalho do app */}
                 <div className="flex items-center gap-3.5 mb-5">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-[var(--border-subtle)] bg-surface-2 text-xl">
-                    {app.icon}
+                    <AppIcon
+                      icon={app.icon}
+                      alt={`Ícone de ${app.name}`}
+                      imgClassName="h-full w-full object-contain"
+                    />
                   </div>
                   <div>
                     <h3 className="text-base font-bold text-ink-primary">{app.name}</h3>
                     <p className="text-[10px] font-bold uppercase tracking-wider text-ink-tertiary">
-                      {app.category.toUpperCase()}
+                      {categoryLabel(app.category)}
                     </p>
                   </div>
                 </div>

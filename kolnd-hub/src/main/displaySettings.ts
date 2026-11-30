@@ -19,7 +19,7 @@ import {
 } from '../shared/display'
 
 /**
- * Escala, resolução e taxa de atualização por monitor (aba Tela em Meu PC).
+ * Escala, resolução e taxa de atualização por monitor (aba Vídeo e energia em Meu PC).
  *
  * Sem dependências nativas: um script PowerShell 5.1 com C# inline (`Add-Type`)
  * fala direto com EnumDisplayDevices/EnumDisplaySettings/ChangeDisplaySettingsEx

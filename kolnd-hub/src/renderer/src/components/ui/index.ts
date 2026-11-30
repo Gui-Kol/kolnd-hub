@@ -22,6 +22,9 @@ export type { IconButtonProps } from './IconButton'
 export { Input } from './Input'
 export type { InputProps } from './Input'
 
+export { AppIcon } from './AppIcon'
+export type { AppIconProps } from './AppIcon'
+
 export { SearchInput } from './SearchInput'
 export type { SearchInputProps } from './SearchInput'
 

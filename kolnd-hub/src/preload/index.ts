@@ -1,9 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-// Tipos de gamepad vêm de `src/shared/gamepad.ts` (05-5.4) — NÃO duplicar
-// aqui nem no `index.d.ts`. Qualquer mudança nos 12 controles/índices
-// acontece no shared; drift vira erro de compilação nos três processos.
-import type { GamepadConfig } from '../shared/gamepad'
 import type { DriverStatusInfo, HwSnapshot, InstallDriverResult } from '../shared/hwmon'
 import type {
   DisplayConfirmResult,
@@ -11,6 +7,7 @@ import type {
   DisplayRevertedEvent,
   DisplaySetResult
 } from '../shared/display'
+import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type { UpdateCheckResult, UpdateInstallResult, UpdateProgress } from '../shared/updates'
@@ -141,29 +138,15 @@ const api = {
   setHubAutostart: (value: boolean): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('hub:setAutostart', value),
 
-  // ── Big Picture (modo tela cheia) ────────────────
-  getGamepadConfig: (): Promise<{
-    ok: boolean
-    config: GamepadConfig | null
-    error?: string
-  }> => ipcRenderer.invoke('gamepad:get'),
-
-  setGamepadConfig: (config: GamepadConfig): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('gamepad:set', config),
-
-  resetGamepadConfig: (): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('gamepad:reset'),
-
-  getBigPicturePrefs: (): Promise<{
-    ok: boolean
-    prefs: { sounds: boolean }
-    error?: string
-  }> => ipcRenderer.invoke('bigpicture:get-prefs'),
-
-  setBigPicturePrefs: (prefs: { sounds: boolean }): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('bigpicture:set-prefs', prefs),
-
   // ── App management ──────────────────────────────
+  // Ícone real do .exe de um app padrão (Absolem/Kloud Games), resolvido no
+  // main com as mesmas regras de caminho do launch.
+  previewAppIcon: (
+    command: string,
+    cwd?: string
+  ): Promise<{ success: boolean; dataUrl?: string; error?: string }> =>
+    ipcRenderer.invoke('app:preview-icon', command, cwd),
+
   launchApp: (
     appId: string,
     command: string,
@@ -196,8 +179,6 @@ const api = {
   minimizeWindow: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
   maximizeWindow: (): Promise<void> => ipcRenderer.invoke('window:maximize'),
   closeWindow: (): Promise<void> => ipcRenderer.invoke('window:close'),
-  setFullScreen: (flag: boolean): Promise<void> =>
-    ipcRenderer.invoke('window:set-fullscreen', flag),
 
   // ── Encerramento completo do Hub ────────────────
   shutdownHub: (): Promise<{ success: boolean; error?: string }> =>
@@ -402,7 +383,7 @@ const api = {
     return () => ipcRenderer.removeListener('hwmon:update', handler)
   },
 
-  // ── Tela (Meu PC) ───────────────────────────────
+  // ── Vídeo e energia (Meu PC) ─────────────────────
   // Tipos vêm de `src/shared/display.ts` — sem duplicação entre processos.
   getDisplayInfo: (): Promise<DisplayInfo> => ipcRenderer.invoke('display:get'),
 
@@ -429,6 +410,15 @@ const api = {
     ipcRenderer.on('display:change-reverted', handler)
     return () => ipcRenderer.removeListener('display:change-reverted', handler)
   },
+
+  // ── Desligamento programado (Vídeo e energia) ────
+  // Tipos vêm de `src/shared/power.ts` — sem duplicação entre processos.
+  getPowerSchedule: (): Promise<PowerScheduleStatus> => ipcRenderer.invoke('power:get-schedule'),
+
+  scheduleShutdown: (minutes: number): Promise<PowerActionResult> =>
+    ipcRenderer.invoke('power:schedule-shutdown', minutes),
+
+  cancelShutdown: (): Promise<PowerActionResult> => ipcRenderer.invoke('power:cancel-shutdown'),
 
   // ── Sobreposição (HUD) ────────────────────────────
   // Tipos canônicos em `src/shared/hud.ts`.
@@ -624,11 +614,17 @@ const api = {
   configGet: (): Promise<{
     apps: Array<Record<string, unknown>> | null
     startupImportance: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'> | null
+    sections: Array<Record<string, unknown>>
   }> => ipcRenderer.invoke('config:get'),
 
   configSetApps: (
     apps: Array<Record<string, unknown>>
   ): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('config:setApps', apps),
+
+  configSetSections: (
+    sections: Array<Record<string, unknown>>
+  ): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('config:setSections', sections),
 
   configSetStartupImportance: (
     importance: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'>

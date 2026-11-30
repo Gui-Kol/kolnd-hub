@@ -120,9 +120,6 @@ describe('preload — contrato de window.api', () => {
     await api.installUpdate(42)
     expect(mocks.invoke).toHaveBeenLastCalledWith('updates:install', 42)
 
-    await api.setFullScreen(true)
-    expect(mocks.invoke).toHaveBeenLastCalledWith('window:set-fullscreen', true)
-
     await api.importConfigPreview()
     expect(mocks.invoke).toHaveBeenLastCalledWith('config:import', { mode: 'preview' })
 

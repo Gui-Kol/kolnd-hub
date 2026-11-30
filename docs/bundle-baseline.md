@@ -6,6 +6,9 @@
 > code splitting do `App` e fontes só `woff2` — números atuais na seção
 > [Atualização 26/11/2026](#atualização-26112026--task-06) e em
 > `gerente/tasks/otimizacao-recursos/bundle-antes.md` / `bundle-depois.md`.
+>
+> **Nota (30/11/2026):** o modo Big Picture foi removido depois desta medição. Linhas e
+> números que o citam são históricos; a recomendação de code-split dele não se aplica mais.
 
 ## Atualização 26/11/2026 — task 06
 
@@ -31,7 +34,7 @@ base `bcf5496e`. Comparativo completo em
   `src/renderer/src/assets/fonts/OFL.txt`; dependência `@fontsource/inter` mantida.
 - `manualChunks` (react/framer-motion) foi medido e **revertido**: fazia o HUD baixar
   +253 kB (framer-motion) e piorava o FCP em 2,4%.
-- As recomendações abaixo (Big Picture lazy, enxugar framer-motion, etc.) continuam
+- As recomendações abaixo (enxugar framer-motion, etc.) continuam
   válidas, mas parte do item 1 já foi absorvida pelo code splitting existente.
 
 ## Como reproduzir
@@ -122,14 +125,12 @@ Top arquivos do app: Biblioteca 46,2 · GamepadSetup 32,1 · UninstallKloudGames
 
 ## Recomendações priorizadas (por ganho estimado — NÃO implementadas)
 
-1. **Code-split do Big Picture via `React.lazy`** — *ganho alto · esforço médio*.
-   Remove ~83,6 KB raw (~20,8 KB gz) e todo o código de gamepad exclusivo dele do chunk inicial. O Hub é "abrir e usar": Big Picture é modo secundário. (Arquivos: `BigPicture*.tsx`, 7 módulos; ponto de entrada em `App.tsx`.)
-2. **Enxugar o framer-motion** — *ganho alto · esforço alto*.
+1. **Enxugar o framer-motion** — *ganho alto · esforço alto*.
    345 KB raw / 116 KB gz (~36%) para animações de fade/slide. Opções a avaliar em tarefa própria: (a) trocar animações triviais por CSS transitions; (b) migrar para o pacote `motion` (mesma API, ESM totalmente tree-shakable); (c) investigar uso real de `projection`/`layoutId` (66,5 KB só em `create-projection-node.mjs`). Depende de inventário de uso — decisão e execução em item próprio, com aprovação.
-3. **`manualChunks` para vendor (react/react-dom/framer-motion)** — *ganho médio · esforço baixo*.
+2. **`manualChunks` para vendor (react/react-dom/framer-motion)** — *ganho médio · esforço baixo*.
    Não reduz bytes, mas separa hash de vendor do app: releases que só mexem no app não invalidam o cache do Electron. Cuidado com ordem de carregamento e com o `index.html` gerado.
-4. **Quebrar/lazy dos componentes grandes do app** — *ganho médio · esforço médio*.
-   Biblioteca (46,2 KB), GamepadSetup (32,1), UninstallKloudGamesModal (31,4), UninstallHubModal (28,1), Settings (27,4), Inicializacao (25,3), PcUpdates (23,9) ≈ **214 KB raw** concentrados em telas modais/secundárias — candidatas a subcomponentes ou lazy por aba. Cruzar com 10-10.2 (memo) e com a divisão por rota.
+3. **Quebrar/lazy dos componentes grandes do app** — *ganho médio · esforço médio*.
+   Biblioteca (46,2 KB), UninstallKloudGamesModal (31,4), UninstallHubModal (28,1), Settings (27,4), Inicializacao (25,3), PcUpdates (23,9) ≈ **183 KB raw** concentrados em telas modais/secundárias — candidatas a subcomponentes ou lazy por aba. Cruzar com 10-10.2 (memo) e com a divisão por rota.
 5. **Auditar o CSS (74,7 KB raw / 11,9 KB gz)** — *ganho baixo-médio · esforço baixo*.
    Revisar `content` do `tailwind.config` e classes montadas dinamicamente; utilitários não alcançáveis pelo scanner inflam o arquivo. Só medir e aparar o que sobrar.
 6. **Manter disciplina de imports lucide-react** — *ganho baixo · esforço baixo*.

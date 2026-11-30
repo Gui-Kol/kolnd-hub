@@ -1,36 +1,258 @@
 /*
- * Gera os ícones finais do Absolem 100% por código (sem dependências novas,
- * sem asset de terceiros). Node builtins apenas.
+ * Gera os icones finais do Absolem a partir de duas artes-mestras:
+ * resources/icon-source.png (app) e resources/tray-source.png (bandeja),
+ * ambas PNG RGBA 8-bit. Node builtins apenas.
  *
- * Saída em resources/:
- *   - icon.ico           (entradas PNG 256,128,64,48,32,16)
- *   - icon.png           (512x512, opcional)
- *   - tray-icon.png      (32x32)
- *   - tray-icon@2x.png   (64x64)
+ * Saida em resources/:
+ *   - icon.ico           (app; entradas PNG 256,128,64,48,32,16)
+ *   - icon.png           (app; 256x256, tamanho nativo da arte)
+ *   - tray-icon.png      (bandeja; 32x32)
+ *   - tray-icon@2x.png   (bandeja; 64x64)
  *
- * Desenho: lagarta azul holográfica em estilo simples, legível em 16 px.
+ * Reamostragem por area (box/area average) com alpha premultiplicado,
+ * aplicada de forma separavel nos eixos X e Y.
  * Rodar: node scripts/generate-icons.cjs
  */
 'use strict'
 
-const { deflateSync } = require('node:zlib')
-const { mkdirSync, writeFileSync } = require('node:fs')
-const { join } = require('node:path')
+const { deflateSync, inflateSync } = require('node:zlib')
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { basename, join } = require('node:path')
 
 const ROOT = join(__dirname, '..')
 const OUT_DIR = join(ROOT, 'resources')
-
-// Paleta própria (sem asset de terceiros). Azul lagarta + realce holográfico.
-const BODY = [63, 169, 245, 255] // azul lagarta
-const HEAD = [91, 184, 255, 255] // cabeça levemente mais clara
-const OUTLINE = [232, 251, 255, 255] // contorno holográfico claro
-const HOLO = [168, 225, 255, 255] // realce holográfico
-const EYE = [255, 255, 255, 255]
-const PUPIL = [10, 61, 102, 255]
-const ANTENNA = [168, 225, 255, 255]
+const APP_SOURCE = join(OUT_DIR, 'icon-source.png')
+const TRAY_SOURCE = join(OUT_DIR, 'tray-source.png')
 
 // ---------------------------------------------------------------------------
-// PNG mínimo (8-bit RGBA, filtro 0). CRC32 + chunks com Node zlib.
+// Decoder PNG minimo: RGBA 8 bits (tipo de cor 6), sem interlace, filtros 0-4.
+// ---------------------------------------------------------------------------
+
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+
+function paeth(left, up, upLeft) {
+  const p = left + up - upLeft
+  const pa = Math.abs(p - left)
+  const pb = Math.abs(p - up)
+  const pc = Math.abs(p - upLeft)
+  if (pa <= pb && pa <= pc) return left
+  return pb <= pc ? up : upLeft
+}
+
+function decodePng(buf, sourceName) {
+  if (buf.length < PNG_SIGNATURE.length || !buf.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    throw new Error('[generate-icons] arquivo nao e um PNG valido: ' + sourceName)
+  }
+
+  let width = 0
+  let height = 0
+  let bitDepth = 0
+  let colorType = 0
+  let interlace = 0
+  let sawIhdr = false
+  let sawIend = false
+  const idatChunks = []
+
+  let offset = 8
+  while (offset + 12 <= buf.length) {
+    const len = buf.readUInt32BE(offset)
+    if (offset + 12 + len > buf.length) {
+      throw new Error('[generate-icons] PNG truncado em ' + sourceName)
+    }
+    const type = buf.toString('ascii', offset + 4, offset + 8)
+    const data = buf.subarray(offset + 8, offset + 8 + len)
+
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0)
+      height = data.readUInt32BE(4)
+      bitDepth = data[8]
+      colorType = data[9]
+      interlace = data[12]
+      sawIhdr = true
+    } else if (type === 'IDAT') {
+      idatChunks.push(data)
+    } else if (type === 'IEND') {
+      sawIend = true
+      break
+    }
+
+    offset += 12 + len
+  }
+
+  if (!sawIhdr || !sawIend) {
+    throw new Error('[generate-icons] PNG invalido: faltam chunks IHDR/IDAT/IEND')
+  }
+  if (bitDepth !== 8 || colorType !== 6) {
+    throw new Error(
+      '[generate-icons] PNG nao suportado em ' +
+        sourceName +
+        ': bit depth ' +
+        bitDepth +
+        ', color type ' +
+        colorType +
+        '. Esperado RGBA 8-bit (color type 6).'
+    )
+  }
+  if (interlace !== 0) {
+    throw new Error(
+      '[generate-icons] PNG entrelacado nao suportado em ' + sourceName + '; salve sem interlace'
+    )
+  }
+  if (idatChunks.length === 0) {
+    throw new Error('[generate-icons] PNG sem dados IDAT')
+  }
+  if (width <= 0 || height <= 0) {
+    throw new Error('[generate-icons] dimensoes invalidas no PNG: ' + width + 'x' + height)
+  }
+
+  const stride = width * 4
+  const expected = (stride + 1) * height
+  const raw = inflateSync(Buffer.concat(idatChunks))
+  if (raw.length < expected) {
+    throw new Error(
+      '[generate-icons] dados PNG incompletos: esperado ' + expected + ' bytes, veio ' + raw.length
+    )
+  }
+
+  const pixels = Buffer.alloc(stride * height)
+  const bpp = 4
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * (stride + 1)
+    const outStart = y * stride
+    const filter = raw[rowStart]
+    for (let x = 0; x < stride; x += 1) {
+      const value = raw[rowStart + 1 + x]
+      const left = x >= bpp ? pixels[outStart + x - bpp] : 0
+      const up = y > 0 ? pixels[outStart - stride + x] : 0
+      const upLeft = y > 0 && x >= bpp ? pixels[outStart - stride + x - bpp] : 0
+
+      let predictor
+      switch (filter) {
+        case 0:
+          predictor = 0
+          break
+        case 1:
+          predictor = left
+          break
+        case 2:
+          predictor = up
+          break
+        case 3:
+          predictor = (left + up) >> 1
+          break
+        case 4:
+          predictor = paeth(left, up, upLeft)
+          break
+        default:
+          throw new Error('[generate-icons] filtro PNG nao suportado: ' + filter)
+      }
+
+      pixels[outStart + x] = (value + predictor) & 0xff
+    }
+  }
+
+  return { width, height, data: pixels }
+}
+
+// ---------------------------------------------------------------------------
+// Reamostragem por area, separavel por eixo, alpha premultiplicado.
+// ---------------------------------------------------------------------------
+
+function clampByte(value) {
+  if (value < 0) return 0
+  if (value > 255) return 255
+  return Math.round(value)
+}
+
+function resample(source, dstWidth, dstHeight) {
+  const { width: srcWidth, height: srcHeight, data: src } = source
+
+  // Passo horizontal: srcWidth x srcHeight -> dstWidth x srcHeight.
+  const tmp = new Float64Array(dstWidth * srcHeight * 4)
+  const scaleX = srcWidth / dstWidth
+  for (let y = 0; y < srcHeight; y += 1) {
+    for (let dx = 0; dx < dstWidth; dx += 1) {
+      const x0 = dx * scaleX
+      const x1 = x0 + scaleX
+      const sx0 = Math.max(0, Math.floor(x0))
+      const sx1 = Math.min(srcWidth, Math.ceil(x1))
+
+      let r = 0
+      let g = 0
+      let b = 0
+      let a = 0
+      let total = 0
+
+      for (let sx = sx0; sx < sx1; sx += 1) {
+        const weight = Math.min(x1, sx + 1) - Math.max(x0, sx)
+        if (weight <= 0) continue
+        const i = (y * srcWidth + sx) * 4
+        const alpha = src[i + 3] / 255
+        r += src[i] * alpha * weight
+        g += src[i + 1] * alpha * weight
+        b += src[i + 2] * alpha * weight
+        a += alpha * weight
+        total += weight
+      }
+
+      if (total > 0) {
+        const o = (y * dstWidth + dx) * 4
+        tmp[o] = r / total
+        tmp[o + 1] = g / total
+        tmp[o + 2] = b / total
+        tmp[o + 3] = a / total
+      }
+    }
+  }
+
+  // Passo vertical: dstWidth x srcHeight -> dstWidth x dstHeight.
+  const out = Buffer.alloc(dstWidth * dstHeight * 4)
+  const scaleY = srcHeight / dstHeight
+  for (let dy = 0; dy < dstHeight; dy += 1) {
+    const y0 = dy * scaleY
+    const y1 = y0 + scaleY
+    const sy0 = Math.max(0, Math.floor(y0))
+    const sy1 = Math.min(srcHeight, Math.ceil(y1))
+
+    for (let x = 0; x < dstWidth; x += 1) {
+      let r = 0
+      let g = 0
+      let b = 0
+      let a = 0
+      let total = 0
+
+      for (let sy = sy0; sy < sy1; sy += 1) {
+        const weight = Math.min(y1, sy + 1) - Math.max(y0, sy)
+        if (weight <= 0) continue
+        const i = (sy * dstWidth + x) * 4
+        r += tmp[i] * weight
+        g += tmp[i + 1] * weight
+        b += tmp[i + 2] * weight
+        a += tmp[i + 3] * weight
+        total += weight
+      }
+
+      const o = (dy * dstWidth + x) * 4
+      if (total > 0 && a > 0) {
+        const alpha = a / total
+        out[o] = clampByte(r / a)
+        out[o + 1] = clampByte(g / a)
+        out[o + 2] = clampByte(b / a)
+        out[o + 3] = clampByte(alpha * 255)
+        if (out[o + 3] === 0) {
+          out[o] = 0
+          out[o + 1] = 0
+          out[o + 2] = 0
+        }
+      }
+    }
+  }
+
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// PNG minimo (RGBA 8 bits, filtro 0). CRC32 + chunks com Node zlib.
 // ---------------------------------------------------------------------------
 
 const CRC_TABLE = (() => {
@@ -63,19 +285,19 @@ function pngChunk(type, data) {
 }
 
 function encodePng(width, height, rgba) {
-  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+  const signature = PNG_SIGNATURE
   const ihdr = Buffer.alloc(13)
   ihdr.writeUInt32BE(width, 0)
   ihdr.writeUInt32BE(height, 4)
-  ihdr[8] = 8 // bit depth
-  ihdr[9] = 6 // color type RGBA
-  ihdr[10] = 0 // compression
-  ihdr[11] = 0 // filter
+  ihdr[8] = 8 // profundidade de bits
+  ihdr[9] = 6 // tipo de cor RGBA
+  ihdr[10] = 0 // compressao
+  ihdr[11] = 0 // filtro
   ihdr[12] = 0 // interlace
   const stride = width * 4
   const raw = Buffer.alloc((stride + 1) * height)
   for (let y = 0; y < height; y += 1) {
-    raw[y * (stride + 1)] = 0 // filter: none
+    raw[y * (stride + 1)] = 0 // filtro: nenhum
     rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride)
   }
   const idat = deflateSync(raw, { level: 9 })
@@ -88,186 +310,28 @@ function encodePng(width, height, rgba) {
 }
 
 // ---------------------------------------------------------------------------
-// Rasterização com supersampling (SS x SS) + box downsample para anti-alias.
+// ICO (ICONDIR + entradas PNG). Sem dependencias.
 // ---------------------------------------------------------------------------
 
-const SS = 4
-
-function makeCanvas(size) {
-  const px = size * SS
-  return { size, px, data: Buffer.alloc(px * px * 4, 0) }
-}
-
-function setPx(canvas, x, y, color) {
-  if (x < 0 || y < 0 || x >= canvas.px || y >= canvas.px) return
-  const i = (y * canvas.px + x) * 4
-  canvas.data[i] = color[0]
-  canvas.data[i + 1] = color[1]
-  canvas.data[i + 2] = color[2]
-  canvas.data[i + 3] = color[3]
-}
-
-function fillCircle(canvas, cx, cy, r, color) {
-  const x0 = Math.floor(cx - r)
-  const x1 = Math.ceil(cx + r)
-  const y0 = Math.floor(cy - r)
-  const y1 = Math.ceil(cy + r)
-  const r2 = r * r
-  for (let y = y0; y <= y1; y += 1) {
-    for (let x = x0; x <= x1; x += 1) {
-      const dx = x + 0.5 - cx
-      const dy = y + 0.5 - cy
-      if (dx * dx + dy * dy <= r2) setPx(canvas, x, y, color)
-    }
-  }
-}
-
-function drawLine(canvas, x0, y0, x1, y1, color) {
-  // Bresenham; espessura 1 no buffer supersampled.
-  let x = Math.round(x0)
-  let y = Math.round(y0)
-  const xEnd = Math.round(x1)
-  const yEnd = Math.round(y1)
-  const dx = Math.abs(xEnd - x)
-  const dy = Math.abs(yEnd - y)
-  const sx = x < xEnd ? 1 : -1
-  const sy = y < yEnd ? 1 : -1
-  let err = dx - dy
-  for (;;) {
-    setPx(canvas, x, y, color)
-    if (x === xEnd && y === yEnd) break
-    const e2 = 2 * err
-    if (e2 > -dy) {
-      err -= dy
-      x += sx
-    }
-    if (e2 < dx) {
-      err += dx
-      y += sy
-    }
-  }
-}
-
-function downsample(canvas) {
-  const { size, px, data } = canvas
-  const out = Buffer.alloc(size * size * 4, 0)
-  const n = SS * SS
-  for (let oy = 0; oy < size; oy += 1) {
-    for (let ox = 0; ox < size; ox += 1) {
-      let r = 0
-      let g = 0
-      let b = 0
-      let a = 0
-      for (let sy = 0; sy < SS; sy += 1) {
-        for (let sx = 0; sx < SS; sx += 1) {
-          const i = ((oy * SS + sy) * px + (ox * SS + sx)) * 4
-          // alpha-premultiplied accumulate para bordas limpas
-          const alpha = data[i + 3] / 255
-          r += data[i] * alpha
-          g += data[i + 1] * alpha
-          b += data[i + 2] * alpha
-          a += data[i + 3]
-        }
-      }
-      const o = (oy * size + ox) * 4
-      const outA = a / n
-      const covered = a > 0 ? a / (255 * n) : 0
-      out[o] = covered > 0 ? Math.round(r / (a / 255)) : 0
-      out[o + 1] = covered > 0 ? Math.round(g / (a / 255)) : 0
-      out[o + 2] = covered > 0 ? Math.round(b / (a / 255)) : 0
-      out[o + 3] = Math.round(outA)
-    }
-  }
-  return out
-}
-
-// ---------------------------------------------------------------------------
-// Desenho da lagarta holográfica (coordenadas normalizadas 0..1).
-// ---------------------------------------------------------------------------
-
-function drawCaterpillar(canvas) {
-  const W = canvas.px
-  const u = (v) => v * W
-
-  // Segmentos do corpo + cabeça à direita, leve ondulação. r em unidades u.
-  const segments = [
-    { x: 0.2, y: 0.55, r: 0.1, color: BODY },
-    { x: 0.335, y: 0.515, r: 0.115, color: BODY },
-    { x: 0.47, y: 0.53, r: 0.115, color: BODY },
-    { x: 0.605, y: 0.515, r: 0.115, color: BODY },
-    { x: 0.74, y: 0.54, r: 0.125, color: HEAD } // cabeça
-  ]
-
-  // Contorno holográfico claro (desenhado por baixo).
-  for (const s of segments) {
-    fillCircle(canvas, u(s.x), u(s.y), u(s.r + 0.016), OUTLINE)
-  }
-  // Corpo.
-  for (const s of segments) {
-    fillCircle(canvas, u(s.x), u(s.y), u(s.r), s.color)
-  }
-
-  // Antenas na cabeça (recuadas para dentro da cabeça no topo).
-  const head = segments[segments.length - 1]
-  const hx = u(head.x)
-  const hy = u(head.y)
-  const hr = u(head.r)
-  drawLine(canvas, hx + hr * 0.25, hy - hr * 0.75, hx + hr * 0.55, hy - hr * 1.55, ANTENNA)
-  drawLine(canvas, hx - hr * 0.15, hy - hr * 0.8, hx - hr * 0.35, hy - hr * 1.55, ANTENNA)
-  fillCircle(canvas, hx + hr * 0.55, hy - hr * 1.55, u(0.014), HOLO)
-  fillCircle(canvas, hx - hr * 0.35, hy - hr * 1.55, u(0.014), HOLO)
-
-  // Olhos (dois pontos claros + pupila) na cabeça.
-  const eyeDx = hr * 0.42
-  const eyeDy = hr * 0.28
-  const eyeR = Math.max(1, u(0.018))
-  for (const ex of [hx + eyeDx, hx - eyeDx * 0.15]) {
-    fillCircle(canvas, ex, hy - eyeDy, eyeR, EYE)
-    fillCircle(canvas, ex, hy - eyeDy, Math.max(1, eyeR * 0.5), PUPIL)
-  }
-
-  // Realce holográfico curto no primeiro segmento.
-  const first = segments[0]
-  drawLine(
-    canvas,
-    u(first.x - first.r * 0.4),
-    u(first.y - first.r * 0.45),
-    u(first.x + first.r * 0.3),
-    u(first.y - first.r * 0.45),
-    HOLO
-  )
-}
-
-function renderIcon(size) {
-  const canvas = makeCanvas(size)
-  drawCaterpillar(canvas)
-  return downsample(canvas)
-}
-
-// ---------------------------------------------------------------------------
-// ICO (ICONDIR + entradas PNG). Sem dependências.
-// ---------------------------------------------------------------------------
-
-function buildIco(sizes) {
-  const images = sizes.map((size) => ({ size, png: encodePng(size, size, renderIcon(size)) }))
+function buildIco(images) {
   const count = images.length
   const header = Buffer.alloc(6)
-  header.writeUInt16LE(0, 0) // reserved
-  header.writeUInt16LE(1, 2) // type: icon
+  header.writeUInt16LE(0, 0) // reservado
+  header.writeUInt16LE(1, 2) // tipo: icone
   header.writeUInt16LE(count, 4)
 
   const entries = []
   let offset = 6 + count * 16
   for (const { size, png } of images) {
     const entry = Buffer.alloc(16)
-    entry[0] = size >= 256 ? 0 : size // width (0 = 256)
-    entry[1] = size >= 256 ? 0 : size // height
-    entry[2] = 0 // color count
-    entry[3] = 0 // reserved
-    entry.writeUInt16LE(1, 4) // planes
-    entry.writeUInt16LE(32, 6) // bit count
-    entry.writeUInt32LE(png.length, 8) // bytes in resource
-    entry.writeUInt32LE(offset, 12) // offset
+    entry[0] = size >= 256 ? 0 : size // largura (0 = 256)
+    entry[1] = size >= 256 ? 0 : size // altura
+    entry[2] = 0 // contagem de cores
+    entry[3] = 0 // reservado
+    entry.writeUInt16LE(1, 4) // planos
+    entry.writeUInt16LE(32, 6) // bits por pixel
+    entry.writeUInt32LE(png.length, 8) // bytes do recurso
+    entry.writeUInt32LE(offset, 12) // deslocamento
     entries.push(entry)
     offset += png.length
   }
@@ -277,19 +341,48 @@ function buildIco(sizes) {
 
 // ---------------------------------------------------------------------------
 
+function loadSource(file, label) {
+  const sourceName = 'resources/' + basename(file)
+  let buf
+  try {
+    buf = readFileSync(file)
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error('[generate-icons] arte-mestra do ' + label + ' ausente: ' + sourceName)
+    }
+    throw error
+  }
+  return decodePng(buf, sourceName)
+}
+
 function main() {
   mkdirSync(OUT_DIR, { recursive: true })
 
+  const appSource = loadSource(APP_SOURCE, 'app')
+  const traySource = loadSource(TRAY_SOURCE, 'bandeja')
+
+  process.stdout.write(
+    '[generate-icons] fonte app: ' + appSource.width + 'x' + appSource.height + '\n'
+  )
+  process.stdout.write(
+    '[generate-icons] fonte bandeja: ' + traySource.width + 'x' + traySource.height + '\n'
+  )
+
   const icoSizes = [256, 128, 64, 48, 32, 16]
-  const ico = buildIco(icoSizes)
+  const ico = buildIco(
+    icoSizes.map((size) => ({
+      size,
+      png: encodePng(size, size, resample(appSource, size, size))
+    }))
+  )
   writeFileSync(join(OUT_DIR, 'icon.ico'), ico)
 
-  writeFileSync(join(OUT_DIR, 'icon.png'), encodePng(512, 512, renderIcon(512)))
-  writeFileSync(join(OUT_DIR, 'tray-icon.png'), encodePng(32, 32, renderIcon(32)))
-  writeFileSync(join(OUT_DIR, 'tray-icon@2x.png'), encodePng(64, 64, renderIcon(64)))
+  writeFileSync(join(OUT_DIR, 'icon.png'), encodePng(256, 256, resample(appSource, 256, 256)))
+  writeFileSync(join(OUT_DIR, 'tray-icon.png'), encodePng(32, 32, resample(traySource, 32, 32)))
+  writeFileSync(join(OUT_DIR, 'tray-icon@2x.png'), encodePng(64, 64, resample(traySource, 64, 64)))
 
   process.stdout.write('[generate-icons] icon.ico entradas: ' + icoSizes.join(',') + '\n')
-  process.stdout.write('[generate-icons] icon.png 512x512\n')
+  process.stdout.write('[generate-icons] icon.png 256x256\n')
   process.stdout.write('[generate-icons] tray-icon.png 32x32\n')
   process.stdout.write('[generate-icons] tray-icon@2x.png 64x64\n')
   process.stdout.write('[generate-icons] saida: ' + OUT_DIR + '\n')

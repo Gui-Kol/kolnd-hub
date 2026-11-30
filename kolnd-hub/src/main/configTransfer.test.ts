@@ -80,26 +80,10 @@ const validGame = {
   addedAt: '2026-01-01T00:00:00.000Z'
 }
 
-const validGamepad = {
-  profile: 'xbox' as const,
-  controllerId: 'ctrl-1',
-  controllerName: 'Controle X',
-  autoMapped: true,
-  configuredAt: '2026-01-01T00:00:00.000Z',
-  mapping: {
-    confirm: 0,
-    back: 1,
-    up: 12,
-    down: 13,
-    left: 14,
-    right: 15,
-    menu: 2,
-    options: 3,
-    tab_prev: 4,
-    tab_next: 5,
-    stick_left: null,
-    stick_right: null
-  }
+const validSection = {
+  id: 'custom-video',
+  name: 'Vídeo',
+  icon: 'video' as const
 }
 
 function seedStore(seed: Record<string, unknown>): void {
@@ -109,14 +93,13 @@ function seedStore(seed: Record<string, unknown>): void {
 // ── buildExport ──────────────────────────────────────────────────
 
 describe('buildExport', () => {
-  it('monta o envelope com app/version/exportedAt e as 6 seções', () => {
+  it('monta o envelope com app/version/exportedAt e as 5 seções', () => {
     seedStore({
       apps: [validApp],
       startupImportance: { 'app-1': 'critico' },
       games: [validGame],
       launchKloudOnStart: true,
-      bigPicture: { sounds: false },
-      gamepad: validGamepad
+      sections: [validSection]
     })
     const out = buildExport()
     expect(out.app).toBe('kolnd-hub')
@@ -128,8 +111,7 @@ describe('buildExport', () => {
     expect(out.data.startupImportance).toEqual({ 'app-1': 'critico' })
     expect(out.data.games).toHaveLength(1)
     expect(out.data.launchKloudOnStart).toBe(true)
-    expect(out.data.bigPicture).toEqual({ sounds: false })
-    expect(out.data.gamepad?.controllerId).toBe('ctrl-1')
+    expect(out.data.sections).toEqual([validSection])
   })
 
   it('store vazio → listas/objetos vazios, sem quebrar', () => {
@@ -138,8 +120,7 @@ describe('buildExport', () => {
     expect(out.data.startupImportance).toEqual({})
     expect(out.data.games).toEqual([])
     expect(out.data.launchKloudOnStart).toBe(false)
-    expect(out.data.bigPicture).toEqual({ sounds: true })
-    expect(out.data.gamepad).toBeNull()
+    expect(out.data.sections).toEqual([])
   })
 })
 
@@ -152,8 +133,7 @@ describe('validateImport', () => {
       startupImportance: { 'app-1': 'recomendado' },
       games: [validGame],
       launchKloudOnStart: true,
-      bigPicture: { sounds: false },
-      gamepad: validGamepad
+      sections: [validSection]
     })
     const exported = JSON.parse(JSON.stringify(buildExport())) as unknown
     const result = validateImport(exported)
@@ -164,20 +144,12 @@ describe('validateImport', () => {
     expect(result.data.games?.[0].id).toBe('game-1')
     expect(result.data.startupImportance).toEqual({ 'app-1': 'recomendado' })
     expect(result.data.launchKloudOnStart).toBe(true)
-    expect(result.data.bigPicture).toEqual({ sounds: false })
-    expect(result.data.gamepad?.controllerName).toBe('Controle X')
+    expect(result.data.sections).toEqual([validSection])
     // Contagem do resumo reflete o arquivo (usado na confirmação do import).
     expect(summarizeImport(result.data)).toEqual({
       apps: 1,
       games: 1,
-      sections: [
-        'apps',
-        'startupImportance',
-        'games',
-        'launchKloudOnStart',
-        'bigPicture',
-        'gamepad'
-      ]
+      sections: ['apps', 'startupImportance', 'games', 'launchKloudOnStart', 'sections']
     })
   })
 
@@ -223,37 +195,6 @@ describe('validateImport', () => {
     expect(result.ok).toBe(false)
   })
 
-  it('gamepad inválido → seção recusada sem derrubar as outras', () => {
-    const result = validateImport({
-      app: 'kolnd-hub',
-      version: 1,
-      data: {
-        apps: [validApp],
-        games: [validGame],
-        gamepad: { invalido: true }
-      }
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.data.apps).toHaveLength(1)
-    expect(result.data.games).toHaveLength(1)
-    expect(result.data.gamepad).toBeUndefined()
-    expect(result.rejected).toEqual([
-      { section: 'gamepad', error: 'Configuração de controle inválida.' }
-    ])
-  })
-
-  it('gamepad null explícito é válido (restaura "sem controle")', () => {
-    const result = validateImport({
-      app: 'kolnd-hub',
-      version: 1,
-      data: { gamepad: null }
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.data.gamepad).toBeNull()
-  })
-
   it('apps com tipo errado → seção recusada, games seguem válidas', () => {
     const result = validateImport({
       app: 'kolnd-hub',
@@ -279,16 +220,26 @@ describe('validateImport', () => {
     expect(result.rejected.map((r) => r.section)).toEqual(['launchKloudOnStart'])
   })
 
-  it('bigPicture.sounds não-booleano → seção recusada', () => {
-    const result = validateImport({
+  it('sections não-lista → seção recusada; itens inválidos são descartados', () => {
+    const wrongType = validateImport({
       app: 'kolnd-hub',
       version: 1,
-      data: { bigPicture: { sounds: 'alto' } }
+      data: { sections: 'não-é-lista' }
     })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.data.bigPicture).toBeUndefined()
-    expect(result.rejected.map((r) => r.section)).toEqual(['bigPicture'])
+    expect(wrongType.ok).toBe(true)
+    if (!wrongType.ok) return
+    expect(wrongType.data.sections).toBeUndefined()
+    expect(wrongType.rejected.map((r) => r.section)).toEqual(['sections'])
+
+    const withInvalidItems = validateImport({
+      app: 'kolnd-hub',
+      version: 1,
+      data: { sections: [validSection, { id: 'ai', name: 'IA', icon: 'cpu' }, null] }
+    })
+    expect(withInvalidItems.ok).toBe(true)
+    if (!withInvalidItems.ok) return
+    expect(withInvalidItems.data.sections).toEqual([validSection])
+    expect(withInvalidItems.rejected).toEqual([])
   })
 })
 
@@ -301,21 +252,28 @@ describe('applyImport', () => {
       startupImportance: { 'app-1': 'critico' },
       games: [validGame],
       launchKloudOnStart: true,
-      bigPicture: { sounds: false },
-      gamepad: validGamepad
+      sections: [validSection]
     })
     expect(report.failed).toEqual([])
     expect(report.applied).toEqual([
+      'sections',
       'apps',
       'startupImportance',
       'games',
-      'launchKloudOnStart',
-      'bigPicture',
-      'gamepad'
+      'launchKloudOnStart'
     ])
-    // O que foi gravado passou pelos normalizadores do store.
+    // O que foi gravado passou pelos normalizadores do store. A tabela vem
+    // ANTES dos apps para o programa nunca ficar órfão.
+    expect(holder().set).toHaveBeenCalledWith('sections', [
+      expect.objectContaining({
+        id: 'custom-video'
+      })
+    ])
     expect(holder().set).toHaveBeenCalledWith('apps', [expect.objectContaining({ id: 'app-1' })])
     expect(holder().set).toHaveBeenCalledWith('games', [expect.objectContaining({ id: 'game-1' })])
+    const sectionCall = holder().set.mock.calls.findIndex((call) => call[0] === 'sections')
+    const appsCall = holder().set.mock.calls.findIndex((call) => call[0] === 'apps')
+    expect(sectionCall).toBeLessThan(appsCall)
   })
 
   it('uma seção que falha não derruba as outras (relatório parcial)', () => {
@@ -325,13 +283,6 @@ describe('applyImport', () => {
     const report = applyImport({ apps: [validApp], games: [validGame] })
     expect(report.applied).toEqual(['apps'])
     expect(report.failed).toEqual([{ section: 'games', error: 'disco indisponível' }])
-  })
-
-  it('gamepad null aplica como reset da chave gamepad', () => {
-    const report = applyImport({ gamepad: null })
-    expect(report.failed).toEqual([])
-    expect(report.applied).toEqual(['gamepad'])
-    expect(holder().delete).toHaveBeenCalledWith('gamepad')
   })
 
   it('seções ausentes não são aplicadas nem reportadas', () => {

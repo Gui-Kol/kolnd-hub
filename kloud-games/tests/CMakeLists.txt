@@ -130,7 +130,8 @@ if(KLOUD_GAMES_ENABLE_TRAY AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Li
     set(KLOUD_GAMES_TRAY_TEST_ICONS
             KLOUD_GAMES-locked.svg
             KLOUD_GAMES-playing.svg
-            KLOUD_GAMES-pausing.svg)
+            KLOUD_GAMES-pausing.svg
+            tray-icon.png)
 
     foreach(icon IN LISTS KLOUD_GAMES_TRAY_TEST_ICONS)
         configure_file(

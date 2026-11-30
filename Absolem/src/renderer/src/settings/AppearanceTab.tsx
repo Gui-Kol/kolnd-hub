@@ -10,8 +10,12 @@ import type { OverlayLayout, OverlayPosition } from '../../../shared/config'
 import {
   OVERLAY_HEIGHT_MAX,
   OVERLAY_HEIGHT_MIN,
+  OVERLAY_SIZE_MAX,
+  OVERLAY_SIZE_MIN,
   OVERLAY_WIDTH_MAX,
-  OVERLAY_WIDTH_MIN
+  OVERLAY_WIDTH_MIN,
+  overlayFrameForSize,
+  overlaySizeForFrame
 } from '../../../shared/overlay'
 import {
   DEFAULT_THEME_PRESET_ID,
@@ -465,6 +469,31 @@ export function AppearanceTab({
           >
             Centralizar no canto inferior esquerdo
           </button>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="appearance-size" className="text-xs text-ink-secondary">
+            Tamanho do Absolem
+          </label>
+          <div className="flex items-center gap-3">
+            <input
+              id="appearance-size"
+              type="range"
+              min={OVERLAY_SIZE_MIN}
+              max={OVERLAY_SIZE_MAX}
+              step={0.01}
+              value={overlaySizeForFrame(layout)}
+              onChange={(event) => onLayoutChange(overlayFrameForSize(Number(event.target.value)))}
+              className="flex-1"
+            />
+            <output className="w-12 text-right font-mono text-xs text-ink-tertiary">
+              {Math.round(overlaySizeForFrame(layout) * 100)}%
+            </output>
+          </div>
+          <p className="text-xs text-ink-tertiary">
+            Ajusta largura e altura juntas. Você também pode segurar e arrastar o avatar diretamente
+            na tela; ele nunca sai da área visível.
+          </p>
         </div>
 
         <div className="flex flex-col gap-1.5">

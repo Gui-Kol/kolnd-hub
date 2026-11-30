@@ -69,3 +69,5 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy falhou ao copiar Absolem (codigo $LAS
 $size = (Get-ChildItem $BundleDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Host ("==> Bundle pronto em {0} ({1:N1} MB)" -f $BundleDir, $size)
 Write-Host "==> Proximo passo: npm run package (no kolnd-hub) para gerar o instalador"
+
+exit 0

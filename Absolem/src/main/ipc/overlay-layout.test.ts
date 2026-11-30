@@ -9,12 +9,19 @@ type Handler = (event: unknown, payload: unknown) => unknown
 const state = vi.hoisted(() => ({
   handlers: new Map<string, Handler>(),
   layout: {} as OverlayLayout,
+  bounds: { x: 16, y: 704, width: 320, height: 360 },
   config: { overlay: {} as OverlayLayout },
+  cursor: null as { x: number; y: number } | null,
   sent: [] as Array<{ channel: string; payload: unknown }>
 }))
 
 const window = {
   isDestroyed: () => false,
+  getBounds: () => ({ ...state.bounds }),
+  setBounds: (next: { x: number; y: number; width: number; height: number }) => {
+    state.bounds = { ...next }
+    return state.bounds
+  },
   webContents: {
     send: (channel: string, payload: unknown) => {
       state.sent.push({ channel, payload })
@@ -26,11 +33,15 @@ vi.mock('electron', () => ({
   ipcMain: {
     handle: (channel: string, handler: Handler) => {
       state.handlers.set(channel, handler)
+    },
+    on: (channel: string, handler: Handler) => {
+      state.handlers.set(channel, handler)
     }
   },
   app: { once: vi.fn() },
   screen: {
     getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
+    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
     on: vi.fn(),
     removeListener: vi.fn()
   }
@@ -46,6 +57,10 @@ vi.mock('../overlay/overlayWindow', () => ({
     return state.layout
   },
   getOverlayLayout: () => state.layout,
+  moveOverlayWindowTo: (next: { x: number; y: number; width: number; height: number }) => {
+    state.bounds = { ...next }
+    return state.bounds
+  },
   reapplyOverlayBounds: vi.fn(),
   destroyOverlayWindow: vi.fn()
 }))
@@ -57,6 +72,19 @@ vi.mock('../overlay/shortcut', () => ({
 }))
 
 vi.mock('../overlay/displays', () => ({
+  currentScreen: () => {
+    const screenApi: {
+      getDisplayNearestPoint: () => {
+        workArea: { x: number; y: number; width: number; height: number }
+      }
+      getCursorScreenPoint?: () => { x: number; y: number }
+    } = {
+      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } })
+    }
+    // Só expõe a leitura do cursor quando o teste opta (mocks antigos não têm).
+    if (state.cursor) screenApi.getCursorScreenPoint = () => ({ ...state.cursor! })
+    return screenApi
+  },
   watchDisplayChanges: () => vi.fn()
 }))
 
@@ -97,7 +125,9 @@ beforeEach(async () => {
   state.handlers.clear()
   state.sent = []
   state.layout = { ...DEFAULT_OVERLAY_LAYOUT }
+  state.bounds = { x: 16, y: 704, width: 320, height: 360 }
   state.config.overlay = { ...DEFAULT_OVERLAY_LAYOUT }
+  state.cursor = null
   ipc = await import('./overlay')
   ipc.registerOverlayIpc()
 })
@@ -162,5 +192,73 @@ describe('IPC overlay:set-layout', () => {
     const tooTall = applyLayout({ height: 9999 })
     expect(tooTall).toMatchObject({ ok: false })
     expect(state.config.overlay.height).toBe(DEFAULT_OVERLAY_LAYOUT.height)
+  })
+})
+
+describe('IPC overlay:drag', () => {
+  function drag(channel: string, point: unknown): unknown {
+    return handlerFor(channel)(undefined, point)
+  }
+
+  it('arrasta e persiste a posição final dentro da tela', () => {
+    // Janela em 16,704 (320x360). Agarra em 100,800 e solta em 400,500.
+    expect(drag(IPC.overlayDragStart, { x: 100, y: 800 })).toEqual({ ok: true })
+    expect(state.bounds).toEqual({ x: 16, y: 704, width: 320, height: 360 })
+
+    drag(IPC.overlayDragMove, { x: 400, y: 500 })
+    expect(state.bounds).toEqual({ x: 316, y: 404, width: 320, height: 360 })
+
+    const result = drag(IPC.overlayDragEnd, { x: 400, y: 500 })
+    expect(result).toMatchObject({ ok: true })
+    expect(state.config.overlay.offsetX).toBe(300)
+    expect(state.config.overlay.offsetY).toBe(-300)
+    expect(state.sent).toContainEqual({
+      channel: IPC.overlayStatusChanged,
+      payload: expect.objectContaining({
+        layout: expect.objectContaining({ offsetX: 300, offsetY: -300 })
+      })
+    })
+  })
+
+  it('não deixa a janela sair da área de trabalho', () => {
+    drag(IPC.overlayDragStart, { x: 100, y: 800 })
+    drag(IPC.overlayDragMove, { x: 9999, y: -9999 })
+
+    expect(state.bounds).toEqual({ x: 1600, y: 0, width: 320, height: 360 })
+
+    drag(IPC.overlayDragMove, { x: -9999, y: 9999 })
+    expect(state.bounds).toEqual({ x: 0, y: 720, width: 320, height: 360 })
+  })
+
+  it('move/end sem start não mexem na janela', () => {
+    drag(IPC.overlayDragMove, { x: 500, y: 500 })
+    expect(state.bounds).toEqual({ x: 16, y: 704, width: 320, height: 360 })
+
+    expect(drag(IPC.overlayDragEnd, { x: 500, y: 500 })).toMatchObject({ ok: true })
+    expect(state.config.overlay.offsetX).toBe(0)
+  })
+
+  it('cursor real do main vence o ponto enviado pelo renderer', () => {
+    // Cursor do main disponível: a âncora e os moves usam o cursor real, mesmo
+    // que o input do renderer esteja errado.
+    state.cursor = { x: 600, y: 400 }
+    expect(drag(IPC.overlayDragStart, { x: 0, y: 0 })).toEqual({ ok: true })
+    expect(state.bounds).toEqual({ x: 16, y: 704, width: 320, height: 360 })
+
+    state.cursor = { x: 700, y: 500 }
+    drag(IPC.overlayDragMove, { x: 0, y: 0 })
+    expect(state.bounds).toEqual({ x: 116, y: 720, width: 320, height: 360 })
+
+    // Encerrar solta o loop de acompanhamento e persiste onde o cursor estava.
+    const result = drag(IPC.overlayDragEnd, { x: 0, y: 0 })
+    expect(result).toMatchObject({ ok: true })
+    expect(state.bounds).toEqual({ x: 116, y: 720, width: 320, height: 360 })
+    expect(state.config.overlay.offsetX).toBe(100)
+    expect(state.config.overlay.offsetY).toBe(16)
+  })
+
+  it('payload inválido é recusado no start/end', () => {
+    expect(drag(IPC.overlayDragStart, { x: 'a', y: 1 })).toMatchObject({ ok: false })
+    expect(drag(IPC.overlayDragEnd, null)).toMatchObject({ ok: true })
   })
 })

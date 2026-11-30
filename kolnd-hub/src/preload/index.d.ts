@@ -1,7 +1,3 @@
-// Tipos de gamepad vêm de `src/shared/gamepad.ts` (05-5.4) — NÃO duplicar
-// aqui nem no `index.ts`. Qualquer mudança nos 12 controles/índices acontece
-// no shared; drift vira erro de compilação nos três processos.
-import type { GamepadConfig } from '../shared/gamepad'
 import type { DriverStatusInfo, HwSnapshot, InstallDriverResult } from '../shared/hwmon'
 import type {
   DisplayConfirmResult,
@@ -9,6 +5,7 @@ import type {
   DisplayRevertedEvent,
   DisplaySetResult
 } from '../shared/display'
+import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type { UpdateCheckResult, UpdateInstallResult, UpdateProgress } from '../shared/updates'
@@ -77,21 +74,6 @@ declare global {
       cancelUpdate: () => Promise<{ ok: boolean; cancelled: boolean }>
       onUpdateProgress: (callback: (progress: UpdateProgress) => void) => () => void
 
-      // ── Big Picture (modo tela cheia) ────────────────
-      getGamepadConfig: () => Promise<{
-        ok: boolean
-        config: GamepadConfig | null
-        error?: string
-      }>
-      setGamepadConfig: (config: GamepadConfig) => Promise<{ ok: boolean; error?: string }>
-      resetGamepadConfig: () => Promise<{ ok: boolean; error?: string }>
-      getBigPicturePrefs: () => Promise<{
-        ok: boolean
-        prefs: { sounds: boolean }
-        error?: string
-      }>
-      setBigPicturePrefs: (prefs: { sounds: boolean }) => Promise<{ ok: boolean; error?: string }>
-
       // ── Preferências do Hub ───────────────────────────
       getLaunchKloudOnStart: () => Promise<boolean>
       setLaunchKloudOnStart: (value: boolean) => Promise<{ success: boolean; error?: string }>
@@ -105,6 +87,11 @@ declare global {
       setHubAutostart: (value: boolean) => Promise<{ success: boolean; error?: string }>
 
       // ── App management ──────────────────────────────
+      previewAppIcon: (
+        command: string,
+        cwd?: string
+      ) => Promise<{ success: boolean; dataUrl?: string; error?: string }>
+
       launchApp: (
         appId: string,
         command: string,
@@ -131,7 +118,6 @@ declare global {
       minimizeWindow: () => Promise<void>
       maximizeWindow: () => Promise<void>
       closeWindow: () => Promise<void>
-      setFullScreen: (flag: boolean) => Promise<void>
 
       // ── Inicialização do PC (startup) ───────────────
       startupList: () => Promise<
@@ -265,7 +251,7 @@ declare global {
       hwmonSetInterval: (ms: number) => Promise<{ success: boolean; intervalMs: number }>
       onHwMonitorUpdate: (callback: (snapshot: HwSnapshot) => void) => () => void
 
-      // ── Tela (Meu PC) ───────────────────────────────
+      // ── Vídeo e energia (Meu PC) ─────────────────
       // Tipos canônicos em `src/shared/display.ts`.
       getDisplayInfo: () => Promise<DisplayInfo>
       setDisplayResolution: (
@@ -278,6 +264,12 @@ declare global {
       confirmDisplayChange: () => Promise<DisplayConfirmResult>
       revertDisplayChange: () => Promise<{ ok: boolean; error?: string }>
       onDisplayReverted: (callback: (event: DisplayRevertedEvent) => void) => () => void
+
+      // ── Desligamento programado (Vídeo e energia) ───
+      // Tipos canônicos em `src/shared/power.ts`.
+      getPowerSchedule: () => Promise<PowerScheduleStatus>
+      scheduleShutdown: (minutes: number) => Promise<PowerActionResult>
+      cancelShutdown: () => Promise<PowerActionResult>
 
       // ── Sobreposição (HUD) ───────────────────────────
       // Tipos canônicos em `src/shared/hud.ts`.
@@ -412,9 +404,13 @@ declare global {
       configGet: () => Promise<{
         apps: Array<Record<string, unknown>> | null
         startupImportance: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'> | null
+        sections: Array<Record<string, unknown>>
       }>
       configSetApps: (
         apps: Array<Record<string, unknown>>
+      ) => Promise<{ success: boolean; error?: string }>
+      configSetSections: (
+        sections: Array<Record<string, unknown>>
       ) => Promise<{ success: boolean; error?: string }>
       configSetStartupImportance: (
         importance: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'>

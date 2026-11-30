@@ -1,4 +1,4 @@
-// Tipos e lógica pura de escala/resolução/taxa de atualização (aba Tela em Meu PC).
+// Tipos e lógica pura de escala/resolução/taxa de atualização (aba Vídeo e energia em Meu PC).
 //
 // FRONTEIRA: este arquivo não importa nada de `main/`, `preload/` ou
 // `renderer/` — é a fonte única compartilhada pelos três processos (mesmo

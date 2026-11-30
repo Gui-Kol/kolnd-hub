@@ -146,7 +146,6 @@ setup escreve o contexto ali). Sem ele, o default é
 | `perf-startup.spec.ts` | T3: 3 aberturas (1 warm-up descartado) | FCP, first paint, `domContentLoaded`, `load`, `responseEnd`, tempos de parede até a janela/heading. JSON em `out/perf/startup-*.json`. |
 | `perf-startup.spec.ts` | B7: abrir com HUD ligado | FCP, primeiro `hud:update` (via `capturedAt` do main), spawns dos primeiros 10 s. JSON em `out/perf/b7-*.json`. |
 | `perf-frames.spec.ts` | T4: Dashboard por 60 s | frame gap p50/p95/máx, gaps > 100 ms, long tasks (`PerformanceObserver`). JSON em `out/perf/frames-dashboard-*.json`. |
-| `perf-frames.spec.ts` | B6: Big Picture com 40 jogos por 60 s | os mesmos números na grade virtualizada. JSON em `out/perf/frames-big-picture-*.json`. |
 | `perf-scenarios.spec.ts` | B1–B5 | CSV de CPU/RAM (60 s) + spawns (30 s) + cadência do `hwmon` (B4) + invocações de `winget` no `stubs.log` (B5). JSON em `out/perf/scenario-*.json`. |
 
 Cada teste cria o próprio `userData` em `%TEMP%` (flag de first-run semeada,
@@ -162,7 +161,6 @@ stubs (`winget.exe`/`msiexec.exe`), necessário no B5.
 | B3 | `window.api.hudSetVisible(true)` no renderer, espera a janela `#hud` visível, depois fecha a principal (bandeja). |
 | B4 | Meu PC → aba Monitor; `window.api.hwmonSetInterval(500)`; mede também a cadência real dos pushes (`onHwMonitorUpdate`). |
 | B5 | Meu PC → aba Atualizações, conta linhas `winget` no `stubs.log`; o stub responde `--version` e JSON em `--output json` (1 item), então a 1ª ativação faz 2 invocações e a 2ª, em < 10 min, deve ser 0 (cache do main); sai para Ferramentas e volta a Meu PC para reativar. |
-| B6 | 40 jogos semeados no `config.json`, entra no Big Picture pela UI. |
 | B7 | `config.json` com `hud.visible = true`; mede abertura + spawns dos 10 s iniciais. |
 
 ### Limitações conhecidas

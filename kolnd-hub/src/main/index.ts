@@ -16,7 +16,6 @@ import { registerLoginItemIpc } from './loginItem'
 import { registerFirstRunIpc as registerFirstRunStatusIpc } from './ipc/firstRun'
 import { registerFirstRunIpc as registerFirstRunInstallerIpc } from './firstRunInstaller'
 import { registerConfigIpc, registerPrefsIpc, getConfigSnapshot, getUsageLogPrefs } from './store'
-import { registerGamepadIpc } from './gamepad'
 import { registerWingetIpc } from './wingetUpdater'
 import { registerTempCleanerIpc } from './tempCleaner'
 import { registerRamMonitorIpc } from './ramMonitor'
@@ -29,6 +28,7 @@ import {
   setHwPollingWindowVisible
 } from './hwmon'
 import { registerDisplayIpc } from './displaySettings'
+import { registerPowerScheduleIpc } from './powerSchedule'
 import { registerHudIpc } from './hud'
 import { registerFpsIpc, startFpsCapture } from './fps'
 import { registerUninstallIpc, isAnyUninstallInProgress } from './uninstaller'
@@ -386,9 +386,6 @@ app.whenReady().then(() => {
   // Registra os canais IPC do autostart do próprio Hub no Windows (--hidden).
   registerLoginItemIpc()
 
-  // Registra os canais IPC do modo Big Picture (controle + preferências de sons).
-  registerGamepadIpc()
-
   // Registra os canais IPC do winget (listagem de atualizações).
   registerWingetIpc()
 
@@ -416,8 +413,12 @@ app.whenReady().then(() => {
   // Suspensão do polling do monitor quando a tela bloqueia ou o PC suspende.
   registerPowerMonitorWiring()
 
-  // Registra os canais IPC de escala/resolução de tela (aba Tela em Meu PC).
+  // Registra os canais IPC de escala/resolução de tela (aba Vídeo e energia em Meu PC).
   registerDisplayIpc(ctx)
+
+  // Registra os canais IPC do desligamento programado (aba Vídeo e energia em
+  // Meu PC): o timer é do Windows via shutdown.exe, vale com o Hub fechado.
+  registerPowerScheduleIpc()
 
   // Registra os canais IPC da sobreposição (HUD): atalho global + janela
   // transparente always-on-top. Restaura a preferência persistida.
@@ -452,7 +453,7 @@ app.whenReady().then(() => {
   // Registra os canais IPC de diálogos nativos (pick-path).
   registerDialogIpc(ctx)
 
-  // Registra os canais IPC de controles de janela (minimize/maximize/fullscreen/close).
+  // Registra os canais IPC de controles de janela (minimize/maximize/close).
   registerWindowIpc(ctx)
 
   // Registra os canais IPC de gestão de programas (launch/stop/status/logs/shutdown).
@@ -473,7 +474,7 @@ app.whenReady().then(() => {
   // Reencaminha os eventos do ProcessManager para o renderer (status/output).
   registerProcessEvents(ctx)
 
-  // Agendador único das consultas de processos (Dashboard/Biblioteca/BP assinam).
+  // Agendador único das consultas de processos (Dashboard/Biblioteca assinam).
   registerProcessWatchIpc(ctx)
 
   // Registra o canal IPC de exportação de diagnóstico (diagnostic:export).

@@ -2,7 +2,7 @@
 
 Hub centralizado para iniciar, parar e monitorar os programas do ecossistema Kolnd, com interface desktop moderna (glassmorphism), bandeja do sistema e logs ao vivo.
 
-> Contribuidores e agentes: regras operacionais em [AGENTS.md](AGENTS.md) e arquitetura técnica (processos, IPC, store, first-run, Big Picture, segurança) em [../docs/architecture.md](../docs/architecture.md). O histórico de mudanças fica em [../CHANGELOG.md](../CHANGELOG.md) (atualizado a cada release — ver "Como manter" lá).
+> Contribuidores e agentes: regras operacionais em [AGENTS.md](AGENTS.md) e arquitetura técnica (processos, IPC, store, first-run, segurança) em [../docs/architecture.md](../docs/architecture.md). O histórico de mudanças fica em [../CHANGELOG.md](../CHANGELOG.md) (atualizado a cada release — ver "Como manter" lá).
 
 ## Stack
 
@@ -45,7 +45,7 @@ npm run verify:build # verify + build (gate completo antes de empacotar)
 
 ## Qualidade e CI
 
-- **Vitest** cobre a lógica pura (`lib/startup.ts`, `lib/appsConfig.ts`, `lib/spatialNav.ts`, `lib/gamepad/*` (perfis e detecção), `main/commandLine.ts`, `main/steamScanner.ts`, `main/wingetUpdater.ts`) — sem Electron, sem DOM.
+- **Vitest** cobre a lógica pura (`lib/startup.ts`, `lib/appsConfig.ts`, `main/commandLine.ts`, `main/steamScanner.ts`, `main/wingetUpdater.ts`) — sem Electron, sem DOM.
 - **ESLint 10** (flat config) + **Prettier** mantêm o estilo consistente.
 - **GitHub Actions** (`.github/workflows/ci.yml`, `windows-latest`): `npm ci` → **Audit (informativo)** → typecheck → lint → format:check → testes → **Coverage (informativo)** → build → `npm run package` → **Generate SHA256SUMS** (informativo; gera `dist/SHA256SUMS.txt`). Artefatos: `dist/Kolnd Hub Setup *.exe` + `dist/SHA256SUMS.txt` e `coverage/` (ambos 7 dias).
 - **PR automático `Dev` → `main`** (`.github/workflows/dev-to-main-pr.yml`): cada push em `Dev` mantém **um único** PR aberto para `main`. Se ainda não existe PR, ele é criado; se já existe, **só a descrição é atualizada** (os commits novos entram sozinhos, porque o head do PR é a própria `Dev`). O bloco automático fica entre os marcadores `<!-- dev-to-main:auto:start -->` / `<!-- dev-to-main:auto:end -->`, então texto escrito à mão fora deles é preservado. Requer **"Allow GitHub Actions to create and approve pull requests"** em Settings → Actions → General (ou o secret `PR_TOKEN`, PAT com `pull-requests: write`; com o `GITHUB_TOKEN` o PR não dispara os checks de `pull_request` — limitação do GitHub —, mas o push em `Dev` continua rodando o CI).
@@ -77,9 +77,9 @@ npm run verify:build # verify + build (gate completo antes de empacotar)
 
 - **Acessibilidade de cor/foco (8.2 — 16/11/2026)**: tokens de texto acessível no `tailwind.config.js` (`muted` #cbd5e1 · `subtle` #94a3b8 · `nintendo-400` · `playstation-300/400` · `steam-blue-light` · `neon-purple-light`) e `:focus-visible` global no `index.css` (anel 2px neon-cyan + offset 2px). Pares texto/fundo medidos pela fórmula WCAG: ver `../docs/a11y-contrast-audit.md`.
 - **Lint de a11y** — `eslint-plugin-jsx-a11y` (perfil `recommended` via flat config, `eslint.config.mjs`) cobre **só `src/renderer/**/*.{ts,tsx}`**; main/preload não têm JSX. Rode com `npm run lint` (o mesmo gate de sempre — as regras a11y são parte dele, sem script separado).
-- **Estado (8.1 — 16/11/2026)**: 0 erros do plugin. Modais do Hub usam o focus trap compartilhado em `src/renderer/src/lib/useFocusTrap.ts` (foco inicial no `[data-autofocus]` ou no 1º focável, Tab/Shift+Tab ciclam, foco devolvido a quem abriu; Esc fica a cargo de cada modal). Regiões de status de processo e logs ao vivo usam `aria-live="polite"` (Dashboard, `AppDetailModal`, passos de desinstalação). Só existe um `aria-live="assertive"` (overlay de controle desconectado no Big Picture) — o restante é `polite` de propósito.
+- **Estado (8.1 — 16/11/2026)**: 0 erros do plugin. Modais do Hub usam o focus trap compartilhado em `src/renderer/src/lib/useFocusTrap.ts` (foco inicial no `[data-autofocus]` ou no 1º focável, Tab/Shift+Tab ciclam, foco devolvido a quem abriu; Esc fica a cargo de cada modal). Regiões de status de processo e logs ao vivo usam `aria-live="polite"` (Dashboard, `AppDetailModal`, passos de desinstalação).
 - **Exceção de peer dep conhecida**: o plugin ainda não declara suporte a ESLint 10, então o `.npmrc` carrega `legacy-peer-deps=true` (necessário para `npm ci` reproduzir o lockfile). Reavaliar quando sair release com peer `eslint@^10`.
-- **Teste manual com leitor de tela (NVDA): pendente** — ver checklist no PR/commit da tarefa 8.1. Anúncios no Big Picture (8.3) e `prefers-reduced-motion` (8.4) são tarefas à parte. Contraste/foco visível (8.2): implementado — ver `../docs/a11y-contrast-audit.md`.
+- **Teste manual com leitor de tela (NVDA): pendente** — ver checklist no PR/commit da tarefa 8.1. `prefers-reduced-motion` (8.4) é tarefa à parte. Contraste/foco visível (8.2): implementado — ver `../docs/a11y-contrast-audit.md`.
 
 ## Verificação pré-commit: `npm run verify`
 
@@ -119,6 +119,10 @@ O roteiro de validação desse fluxo em máquina/VM limpa — pré-requisitos, p
 ## Gerando o instalador com tudo embutido
 
 > O processo completo de release — bump de versão, teste em máquina limpa, build, verificação da desinstalação e publicação com checksum — está em [`../docs/RELEASE.md`](../docs/RELEASE.md) (fonte única do processo; este README não o duplica).
+
+### Convenção de tags do updater
+
+O updater compara a tag da release com o `version` do `package.json` por SemVer. A tag canônica continua `vX.Y.Z`; tags `vX.Y` também são aceitas e normalizadas para `X.Y.0` (compatibilidade com o histórico `v1.0`…`v1.3`). **Republicar a mesma versão não gera banner** (`1.3.0 == 1.3.0`) — toda re-publicação exige bump de patch. Detalhes no Passo 7 de [`../docs/RELEASE.md`](../docs/RELEASE.md).
 
 O instalador único (`Kolnd Hub Setup <versão>.exe`) embute os programas que o Hub precisa, via `extraResources` no `electron-builder.yml` (eles ficam em `<instalação>/resources/programs/...`):
 
@@ -172,9 +176,10 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 
 1. Abra o app e clique em **Iniciar** no card do programa.
 2. Clique no card para ver detalhes, abrir a pasta e acompanhar os **logs**.
-3. O botão **X** (e Alt+F4) manda o app para a bandeja; use o ícone da bandeja para reabrir.
+3. Use o botão **?** no card para ver a explicação da ferramenta e dicas de uso.
+4. O botão **X** (e Alt+F4) manda o app para a bandeja; use o ícone da bandeja para reabrir.
    Para encerrar de verdade, use **Mais → Encerrar Hub** ou o **Sair** da bandeja.
-4. Em **Configurações**, ajuste comando e diretório de trabalho de cada programa.
+5. Em **Configurações**, ajuste comando e diretório de trabalho de cada programa.
 
 Caminhos aceitam:
 
@@ -182,22 +187,11 @@ Caminhos aceitam:
 - caminhos absolutos, ex.: `C:\Program Files\KLOUD_GAMES`
 - variáveis de ambiente, ex.: `%USERPROFILE%\Documents\My Games\kloud-games`
 
-As configurações são salvas no **electron-store** (`%APPDATA%\kolnd-hub\config.json`, com schema e migrações versionadas — a mais recente é a **'1.4.0'**, que adiciona as chaves do modo Big Picture), sem mais sumir ao limpar os dados do navegador. Na primeira execução de uma versão com o store novo, o Hub migra automaticamente o que estava no `localStorage` (as chaves antigas viram `.bak`). Se o store estiver indisponível/corrompido, o app cai de volta no `localStorage` e funciona normalmente.
+As configurações são salvas no **electron-store** (`%APPDATA%\kolnd-hub\config.json`, com schema e migrações versionadas — a mais recente é a **'1.14.0'**, que remove as chaves do antigo modo Big Picture), sem mais sumir ao limpar os dados do navegador. Na primeira execução de uma versão com o store novo, o Hub migra automaticamente o que estava no `localStorage` (as chaves antigas viram `.bak`). Se o store estiver indisponível/corrompido, o app cai de volta no `localStorage` e funciona normalmente.
 
 Por padrão os comandos rodam via **shell (cmd.exe)** — preserva aspas e argumentos. Desative "Executar via shell" em Configurações apenas para comandos simples, sem aspas/argumentos complexos: nesse caso a linha é separada em argv e o processo é executado **sem** interpretação de shell.
 
 > ⚠️ A instalação do MSI do Kloud Games na primeira execução **ainda não foi validada em máquina limpa** (sem Python/winget pré-instalados e com UAC aprovado). O checklist reutilizável para essa validação está em [`../docs/FIRST-RUN-CHECKLIST.md`](../docs/FIRST-RUN-CHECKLIST.md) — **preparado (15/11/2026); execução em VM pendente**. Até que ela seja executada e registrada, qualquer afirmação de que o fluxo foi validado seria falsa. O roteiro do processo de release está em [`../docs/RELEASE.md`](../docs/RELEASE.md) (seção "Passo 2 — Teste em máquina limpa").
-
-## Modo Big Picture
-
-Interface em tela cheia otimizada para gamepad e TV (estilo Steam Big Picture).
-
-- **Entrar:** ícone **Big Picture** na topbar (ou o item **Big Picture** no menu **Mais**); com a janela do Hub em foco, o botão **PS/Guide** do controle também abre o modo. Sem controle configurado, o Hub abre a configuração antes de liberar a home ("pressione qualquer botão" detecta Xbox, PlayStation, Switch Pro ou genérico e aplica o perfil certo). Controles cujo driver não expõe esse botão (e a Barra de Jogos do Windows, que pode capturá-lo) continuam entrando pelo botão da topbar.
-- **Usar:** D-Pad ou stick esquerdo navega, A/Cross confirma, B/Circle volta, LB/RB alternam as seções (**Jogos · Controle**), Start abre as opções. Mouse e teclado funcionam por inteiro em paralelo; os jogos da Biblioteca abrem direto da grade.
-- **Configurar:** em **Configurações → Big Picture** dá para remapear botão a botão (conflito entre ações pede confirmação) e ligar/desligar os efeitos sonoros. Se o controle desconectar no meio do uso, um aviso aparece na hora e some ao reconectar.
-- **Sair:** item **Sair do Big Picture** no rail, **B** na raiz ou **Esc** — devolve ao Hub normal sem fechar nada.
-
-A configuração do controle fica no **electron-store** (chaves `gamepad` e `bigPicture`, migração **'1.4.0'**), então sobrevive a reinícios.
 
 ## Primeira execução, UAC e antivírus
 
@@ -232,14 +226,14 @@ Em **Configurações**, no fim da página, a zona **"Zona de perigo"** tem dois 
 
 ### Desinstalar Kloud Games
 
-Fluxo elevado via UAC — o MSI é per-machine: `msiexec /x {ProductCode} /qn /norestart` através de PowerShell com `-Verb RunAs`. Remove:
+Fluxo elevado via UAC — o MSI é per-machine e a limpeza das configurações precisa de Administrador. Um **único UAC** eleva o script inteiro, que roda `msiexec /x {ProductCode} /qn /norestart` **e** a remoção das configurações no mesmo processo (antes, só o `msiexec` era elevado e a limpeza falhava em `Program Files`). Remove:
 
-- Programa e dados em `C:\Program Files\KLOUD_GAMES` (incluindo `config\` e `config\credentials`);
+- Programa e dados em `C:\Program Files\KLOUD_GAMES` (incluindo `config\` e `config\credentials` — usuário, senha e dispositivos pareados);
 - Configurações fora da instalação: `%LOCALAPPDATA%\LizardByte\KLOUD_GAMES` (serviço) e `%ProgramData%\KLOUD_GAMES` (undo do driver NVIDIA);
 - Serviço `KLOUD_GAMESsvc`;
 - Regras de firewall, `PATH` e atalhos do Menu Iniciar.
 
-A pasta `config\` da instalação é criada em runtime — o MSI não a conhece —, então o Hub a apaga no **mesmo processo elevado** do `msiexec` (sem um segundo UAC), somente quando o produto foi removido de fato. Uma versão mais nova já instalada (código 1638) preserva as configurações.
+A pasta `config\` da instalação é criada em runtime — o MSI não a conhece —, então o Hub a apaga no **mesmo processo elevado** do `msiexec` (sem um segundo UAC), somente quando o produto foi removido de fato. Antes do MSI e da limpeza, o Hub para o serviço `KLOUD_GAMESsvc` e encerra o `KLOUD_GAMES.exe` (o serviço pode reerguer o app no meio do `msiexec` e segurar arquivos); a remoção usa **novas tentativas** para arquivos momentaneamente travados. Se algum item de configuração sobreviver — inclusive usuário, senha ou dispositivos pareados —, o laudo final **falha** e instrui a reiniciar o PC e tentar de novo. Uma versão mais nova já instalada (código 1638) preserva as configurações.
 
 O Hub encerra o `KLOUD_GAMES.exe` antes de chamar o MSI — streams Moonlight em andamento são interrompidas; se não conseguir encerrá-lo (duas tentativas falharam), o MSI não é chamado e o erro aparece na tela com a instrução para fechar o Kloud Games manualmente. Se a desinstalação estiver em execução, a seção fica travada (sem clique duplo/segundo botão) e a janela não fecha até o fim.
 
@@ -285,9 +279,8 @@ src/
 │                  # (firstRun*, dependencyChecker, silentInstaller,
 │                  #  programsDeployer, store), gerenciamento de processos
 ├── preload/       # bridge segura (contextBridge; sandbox habilitado)
-├── shared/        # tipos/consts compartilhados main/preload/renderer (gamepad)
-└── renderer/      # React (Dashboard, Settings, Inicialização, FirstRunInstall,
-                   # Big Picture (modo gamepad/TV)…)
+├── shared/        # tipos/consts compartilhados main/preload/renderer
+└── renderer/      # React (Dashboard, Settings, Inicialização, FirstRunInstall…)
                    # config via electron-store com fallback localStorage (lib/hubConfig.ts)
 ```
 

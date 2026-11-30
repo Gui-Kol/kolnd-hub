@@ -86,6 +86,20 @@ export function reapplyOverlayBounds(): void {
   applyBoundsIfExists()
 }
 
+/**
+ * Move a janela durante o arrasto sem recalcular a partir do layout.
+ *
+ * `lastBounds` acompanha para que a próxima exibição/reaplicação use o monitor
+ * e a posição corretos. A persistência acontece só no fim do arrasto.
+ */
+export function moveOverlayWindowTo(bounds: OverlayBounds): OverlayBounds {
+  const window = getOverlayWindow()
+  if (!window) return bounds
+  window.setBounds(bounds)
+  lastBounds = bounds
+  return bounds
+}
+
 /** Janela viva, ou `null` antes da criação/depois do `closed`. */
 export function getOverlayWindow(): BrowserWindow | null {
   if (!overlayWindow || overlayWindow.isDestroyed()) return null

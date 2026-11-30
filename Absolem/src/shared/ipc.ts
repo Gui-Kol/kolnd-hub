@@ -79,6 +79,9 @@ export const IPC = {
   overlaySetInteractive: 'overlay:set-interactive',
   overlaySetInputMode: 'overlay:set-input-mode',
   overlaySetShortcut: 'overlay:set-shortcut',
+  overlayDragStart: 'overlay:drag-start',
+  overlayDragMove: 'overlay:drag-move',
+  overlayDragEnd: 'overlay:drag-end',
   overlayStatusChanged: 'overlay:status-changed',
   avatarSetState: 'avatar:set-state',
   avatarSetLevel: 'avatar:set-level',
@@ -235,6 +238,18 @@ export interface OverlaySetLayoutRequest {
 export interface OverlaySetInteractiveRequest {
   interactive: boolean
 }
+
+/** Ponto em DIPs na área de trabalho, usado pelo arrasto do overlay. */
+export interface OverlayDragPoint {
+  x: number
+  y: number
+}
+
+/**
+ * `overlay:drag-start|move|end`: o renderer manda a posição do cursor na tela e
+ * o main move a janela, sempre limitada à área de trabalho do monitor.
+ */
+export type OverlayDragRequest = OverlayDragPoint
 
 /** `overlay:set-shortcut`: aplica e persiste o atalho global imediatamente. */
 export interface OverlaySetShortcutRequest {
@@ -548,6 +563,9 @@ export interface IpcContract {
     request: OverlaySetShortcutRequest
     response: OverlayStatusResult
   }
+  [IPC.overlayDragStart]: { request: OverlayDragRequest; response: SimpleResult }
+  [IPC.overlayDragMove]: { request: OverlayDragRequest; response: never }
+  [IPC.overlayDragEnd]: { request: OverlayDragRequest; response: OverlayStatusResult }
   [IPC.overlayStatusChanged]: { request: undefined; response: OverlayStatus }
   [IPC.avatarSetState]: { request: AvatarSetStateRequest; response: SimpleResult }
   [IPC.avatarSetLevel]: { request: AvatarSetLevelRequest; response: SimpleResult }
@@ -642,6 +660,12 @@ export interface AbsolemApi {
   overlaySetInputMode: (active: boolean) => Promise<SimpleResult>
   /** Aplica e persiste o atalho global do overlay na hora. */
   overlaySetShortcut: (shortcut: string) => Promise<OverlayStatusResult>
+  /** Inicia o arrasto do avatar a partir de um ponto da tela (DIPs). */
+  overlayDragStart: (point: OverlayDragPoint) => Promise<SimpleResult>
+  /** Move o avatar durante o arrasto (sem promise: caminho de alta frequência). */
+  overlayDragMove: (point: OverlayDragPoint) => void
+  /** Finaliza o arrasto, persiste a posição e devolve o status. */
+  overlayDragEnd: (point: OverlayDragPoint) => Promise<OverlayStatusResult>
   onOverlayStatusChanged: (listener: (status: OverlayStatus) => void) => () => void
   avatar: {
     setState: (state: AvatarState) => Promise<SimpleResult>

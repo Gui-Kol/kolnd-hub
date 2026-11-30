@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   isAnyUninstallInProgress: vi.fn(() => false),
   shutdownHub: vi.fn(),
   logWarn: vi.fn(),
-  getVersion: vi.fn(() => '1.2.2')
+  getVersion: vi.fn(() => '1.2.2'),
+  previewAppIcon: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -34,6 +35,7 @@ vi.mock('./lifecycle', () => ({ shutdownHub: mocks.shutdownHub }))
 vi.mock('../logger', () => ({
   logger: { info: vi.fn(), warn: mocks.logWarn, error: vi.fn(), debug: vi.fn() }
 }))
+vi.mock('../appIcon', () => ({ previewAppIcon: mocks.previewAppIcon }))
 
 import { registerAppIpc } from './app'
 import type { IpcContext } from './lifecycle'
@@ -201,6 +203,17 @@ describe('app:stop', () => {
       error: 'elevado falhou'
     })
     expect(mocks.killProcessesForCommand).not.toHaveBeenCalled()
+  })
+})
+
+describe('app:preview-icon', () => {
+  it('delega comando e cwd ao resolvedor de ícone', async () => {
+    mocks.previewAppIcon.mockResolvedValue({ success: true, dataUrl: 'data:image/png;base64,x' })
+    expect(await call('app:preview-icon', 'Absolem.exe', 'C:\\absolem')).toEqual({
+      success: true,
+      dataUrl: 'data:image/png;base64,x'
+    })
+    expect(mocks.previewAppIcon).toHaveBeenCalledWith('Absolem.exe', 'C:\\absolem')
   })
 })
 

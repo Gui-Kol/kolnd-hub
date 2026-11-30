@@ -46,6 +46,14 @@ function fakeScreen(
           rect.y < item.bounds.y + item.bounds.height &&
           rect.y + rect.height > item.bounds.y
       ) ?? primary,
+    getDisplayNearestPoint: (point) =>
+      displays.find(
+        (item) =>
+          point.x >= item.bounds.x &&
+          point.x < item.bounds.x + item.bounds.width &&
+          point.y >= item.bounds.y &&
+          point.y < item.bounds.y + item.bounds.height
+      ) ?? primary,
     on: (event, listener) => {
       handlers.set(event, [...(handlers.get(event) ?? []), listener])
     },

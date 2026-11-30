@@ -2,9 +2,12 @@ import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type { IpcError, OverlayStatusResult, SimpleResult } from '../../shared/ipc'
 import {
+  beginOverlayDragFromRequest,
   deactivateOverlayInputMode,
+  endOverlayDragFromRequest,
   getOverlayStatus,
   hideOverlay,
+  moveOverlayDragFromRequest,
   setOverlayInputModeFromRequest,
   setOverlayInteractiveFromRequest,
   setOverlayLayoutFromRequest,
@@ -54,6 +57,13 @@ function voidChannel(
  * pelo controlador.
  */
 export function registerOverlayIpc(ctx?: IpcContext): void {
+  /** Só a janela do overlay pode arrastar a si mesma. */
+  function isOverlaySender(event: { sender?: unknown }): boolean {
+    if (!ctx) return true
+    const overlay = ctx.getOverlayWindow()
+    return Boolean(overlay && !overlay.isDestroyed() && overlay.webContents === event.sender)
+  }
+
   ipcMain.handle(
     IPC.overlayShow,
     voidChannel(IPC.overlayShow, () => ({ ok: true, status: showOverlay() }))
@@ -98,14 +108,40 @@ export function registerOverlayIpc(ctx?: IpcContext): void {
     }
   })
 
+  // Arrasto: início e fim usam invoke; o movimento é fire-and-forget para não
+  // criar centenas de promises por segundo.
+  ipcMain.handle(IPC.overlayDragStart, (event, payload: unknown): SimpleResult => {
+    if (!isOverlaySender(event)) return failure('Apenas o overlay pode ser arrastado.')
+    try {
+      return beginOverlayDragFromRequest(payload)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return failure(`Falha em ${IPC.overlayDragStart}: ${message}`)
+    }
+  })
+
+  ipcMain.on(IPC.overlayDragMove, (event, payload: unknown) => {
+    if (!isOverlaySender(event)) return
+    try {
+      moveOverlayDragFromRequest(payload)
+    } catch {
+      // Evento de alta frequência: um ponto ruim é descartado, o próximo vem.
+    }
+  })
+
+  ipcMain.handle(IPC.overlayDragEnd, (event, payload: unknown): OverlayStatusResult => {
+    if (!isOverlaySender(event)) return failure('Apenas o overlay pode ser arrastado.')
+    try {
+      return endOverlayDragFromRequest(payload)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return failure(`Falha em ${IPC.overlayDragEnd}: ${message}`)
+    }
+  })
+
   // Foco temporário do campo de texto: só a janela do overlay pode pedir.
   ipcMain.handle(IPC.overlaySetInputMode, (event, payload: unknown): SimpleResult => {
-    if (ctx) {
-      const overlay = ctx.getOverlayWindow()
-      if (!overlay || overlay.isDestroyed() || overlay.webContents !== event.sender) {
-        return failure('Apenas o overlay pode ativar o campo de texto.')
-      }
-    }
+    if (!isOverlaySender(event)) return failure('Apenas o overlay pode ativar o campo de texto.')
     try {
       return setOverlayInputModeFromRequest(payload)
     } catch (err) {

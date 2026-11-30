@@ -34,7 +34,8 @@ const mocks = vi.hoisted(() => ({
   getAllStatus: vi.fn(async () => ({})),
   systemPcName: vi.fn(async () => 'PC-TESTE'),
   startupList: vi.fn(async () => []),
-  getLaunchKloudOnStart: vi.fn(async () => false)
+  getLaunchKloudOnStart: vi.fn(async () => false),
+  previewAppIcon: vi.fn(async () => ({ success: false }))
 }))
 
 vi.mock('./components/Layout', async () => {
@@ -65,11 +66,12 @@ vi.mock('framer-motion', async () => {
   return { AnimatePresence: passthrough, motion: { div: passthrough } }
 })
 vi.mock('./lib/motion', () => ({ useReducedMotion: () => true }))
-vi.mock('./hooks/useGuideButtonShortcut', () => ({ useGuideButtonShortcut: () => undefined }))
 vi.mock('./lib/hubConfig', () => ({
   loadAppConfigs: vi.fn(async () => []),
   saveAppConfigs: vi.fn(async () => undefined),
-  loadImportanceMap: vi.fn(async () => ({}))
+  loadImportanceMap: vi.fn(async () => ({})),
+  loadAppSections: vi.fn(async () => []),
+  saveAppSections: vi.fn(async () => undefined)
 }))
 
 let container: HTMLDivElement
@@ -96,7 +98,8 @@ beforeEach(() => {
     getAllStatus: mocks.getAllStatus,
     systemPcName: mocks.systemPcName,
     startupList: mocks.startupList,
-    getLaunchKloudOnStart: mocks.getLaunchKloudOnStart
+    getLaunchKloudOnStart: mocks.getLaunchKloudOnStart,
+    previewAppIcon: mocks.previewAppIcon
   }
   visibility = 'visible'
   Object.defineProperty(document, 'visibilityState', {

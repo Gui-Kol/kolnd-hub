@@ -127,6 +127,13 @@ function fakeChildThatClosesWith(code: number | null, stdoutText = '') {
   return child
 }
 
+/** Decodifica o `-EncodedCommand` (UTF-16LE/base64) do comando externo. */
+function decodeEncodedPowerShell(command: string): string {
+  const match = /-EncodedCommand','([A-Za-z0-9+/=]+)'/.exec(command)
+  if (!match) throw new Error(`Sem -EncodedCommand no comando: ${command.slice(0, 120)}`)
+  return Buffer.from(match[1], 'base64').toString('utf16le')
+}
+
 beforeEach(() => {
   vi.mocked(execFileSync).mockReset()
   vi.mocked(spawn).mockReset()
@@ -320,8 +327,9 @@ describe('fluxo uninstall — vertentes da matriz', () => {
     const report = await u.uninstall(() => {})
     expect(vi.mocked(spawn)).toHaveBeenCalledTimes(1) // o msiexec rodou
     const args = vi.mocked(spawn).mock.calls[0]?.[1] as unknown as string[]
-    expect(args[2]).toContain('/x')
-    expect(args[2]).toContain('{512A3D1B-BE16-401B-A0D1-59BBA3942FB8}')
+    const inner = decodeEncodedPowerShell(args[2])
+    expect(inner).toContain('/x')
+    expect(inner).toContain('{512A3D1B-BE16-401B-A0D1-59BBA3942FB8}')
     expect(report.success).toBe(true)
   })
 
@@ -394,7 +402,7 @@ describe('limpeza das configurações do Kloud Games', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('msiexec com sucesso remove config\\ elevado e as pastas por usuário', async () => {
+  it('msiexec com sucesso: UMA elevação, stop+wipe no script elevado e pastas por usuário apagadas', async () => {
     mkdirSync(join(root, 'Local', 'LizardByte', 'KLOUD_GAMES'), { recursive: true })
     mkdirSync(join(root, 'ProgramData', 'KLOUD_GAMES'), { recursive: true })
     writeFileSync(join(root, 'Local', 'LizardByte', 'KLOUD_GAMES', 'config.json'), '{}')
@@ -406,11 +414,58 @@ describe('limpeza das configurações do Kloud Games', () => {
 
     expect(report.success).toBe(true)
     const command = String(vi.mocked(spawn).mock.calls[0]?.[1]?.[2] ?? '')
-    expect(command).toContain('Remove-Item')
-    expect(command).toContain('KLOUD_GAMES')
-    expect(command).toContain('$p.ExitCode -eq 0')
+    // A elevação acontece UMA vez, no wrapper; stop + msiexec + wipe vivem no
+    // script codificado que roda como Administrador — nunca no processo do Hub.
+    expect(command).toContain('-Verb RunAs')
+    expect(command).toContain('-EncodedCommand')
+    const inner = decodeEncodedPowerShell(command)
+    expect(inner).toContain('msiexec.exe')
+    expect(inner).toContain('/x')
+    expect(inner).toContain('sc.exe stop KLOUD_GAMESsvc')
+    expect(inner).toContain('Stop-Process')
+    expect(inner).toContain('Remove-Item -LiteralPath $t')
+    expect(inner).toContain('$p.ExitCode -eq 0')
+    expect(inner).not.toContain('-Verb RunAs')
     expect(existsSync(join(root, 'Local', 'LizardByte', 'KLOUD_GAMES'))).toBe(false)
     expect(existsSync(join(root, 'ProgramData', 'KLOUD_GAMES'))).toBe(false)
+  })
+
+  it('configs resistindo ao wipe (configGone false) → falha no laudo, sem duplicar a mensagem', async () => {
+    const laudo =
+      'As configurações do Kloud Games (usuário, senha e dispositivos pareados) ainda estão presentes (config\\ da instalação, %LOCALAPPDATA%\\LizardByte\\KLOUD_GAMES ou %ProgramData%\\KLOUD_GAMES).'
+    verifyKloudGamesRemovalMock.mockReturnValue({
+      ...ALL_GONE,
+      configGone: false,
+      remaining: [laudo]
+    })
+
+    fakeChildThatClosesWith(0)
+    const events: Array<{ stepId: string; status: string }> = []
+    const u = new Uninstaller()
+    const report = await u.uninstall((evt) => events.push(evt))
+
+    expect(report.success).toBe(false)
+    expect(report.stage).toBe('cleanup')
+    expect(report.error).toContain('configurações')
+    expect(report.error).toContain('dispositivos pareados')
+    expect(report.remaining.filter((item) => item === laudo)).toHaveLength(1)
+    expect(events).toContainEqual(expect.objectContaining({ stepId: 'cleanup', status: 'error' }))
+  })
+
+  it('versão mais nova (1638) com configGone false continua sucesso (configs preservadas)', async () => {
+    verifyKloudGamesRemovalMock.mockReturnValue({
+      ...ALL_GONE,
+      configGone: false,
+      remaining: ['As configurações ainda estão presentes.']
+    })
+
+    fakeChildThatClosesWith(1638)
+    const u = new Uninstaller()
+    const report = await u.uninstall(() => {})
+
+    expect(report.msiexecKind).toBe('newer-version')
+    expect(report.success).toBe(true)
+    expect(report.stage).toBe('done')
   })
 
   it('versão mais nova (1638) não apaga as configurações da instalação existente', async () => {

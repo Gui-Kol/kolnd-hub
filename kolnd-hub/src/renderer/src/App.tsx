@@ -19,15 +19,22 @@ import {
   Game,
   IMPORTANCE_LABELS
 } from './types'
-import { executableName, matchesProcess, classifyImportance } from './lib/startup'
-import { loadAppConfigs, saveAppConfigs, loadImportanceMap } from './lib/hubConfig'
+import { executableName, classifyImportance } from './lib/startup'
+import { resolveAppState, withoutAppProcesses } from './lib/appState'
+import {
+  loadAppConfigs,
+  saveAppConfigs,
+  loadImportanceMap,
+  loadAppSections,
+  saveAppSections
+} from './lib/hubConfig'
+import type { AppSection } from '../../shared/sections'
 import { once } from './lib/once'
-import { useGuideButtonShortcut } from './hooks/useGuideButtonShortcut'
 
 // Code splitting: páginas fora da inicial viajam em chunks próprios, carregados
-// só quando visitadas (o boot deixa de pagar Settings/Inicialização/Big Picture
-// inteiros). Fallback `null`: nenhum spinner/texto novo — a transição de página
-// existente continua idêntica.
+// só quando visitadas (o boot deixa de pagar Settings/Inicialização inteiros).
+// Fallback `null`: nenhum spinner/texto novo — a transição de página existente
+// continua idêntica.
 const Settings = lazy(() => import('./components/Settings').then((m) => ({ default: m.Settings })))
 const Inicializacao = lazy(() =>
   import('./components/Inicializacao').then((m) => ({ default: m.Inicializacao }))
@@ -36,9 +43,6 @@ const Biblioteca = lazy(() =>
   import('./components/Biblioteca').then((m) => ({ default: m.Biblioteca }))
 )
 const Chat = lazy(() => import('./components/Chat').then((m) => ({ default: m.Chat })))
-const BigPicture = lazy(() =>
-  import('./components/BigPicture').then((m) => ({ default: m.BigPicture }))
-)
 const FirstRunInstall = lazy(() =>
   import('./components/FirstRunInstall').then((m) => ({ default: m.FirstRunInstall }))
 )
@@ -75,6 +79,12 @@ function isFirstRunFromQuery(): boolean {
  */
 let pendingUpdateCheck: Promise<UpdateCheckResult> | null = null
 
+/** Apps padrão cujo ícone é extraído do próprio .exe (não o emoji do config). */
+const DEFAULT_ICON_APP_IDS = new Set(['absolem', 'kloud-games'])
+
+/** Ícone já materializado (emoji do config não casa com este padrão). */
+const DATA_ICON_PATTERN = /^data:image\//
+
 function checkForUpdatesOnce(): Promise<UpdateCheckResult> {
   pendingUpdateCheck ??= Promise.resolve()
     .then(() => window.api.checkForUpdates())
@@ -93,6 +103,11 @@ function App(): JSX.Element {
   const [currentPage, setCurrentPage] = useState<Page>('dashboard')
   const [appStates, setAppStates] = useState<Record<string, AppState>>({})
   const [apps, setApps] = useState<AppConfig[]>(defaultApps)
+  // `true` quando o store já respondeu (evita extrair ícone do default e ser
+  // sobrescrito pela config salva logo em seguida).
+  const [appsLoaded, setAppsLoaded] = useState(false)
+  // Tabelas personalizadas da página Ferramentas (vazio até a leitura do store).
+  const [sections, setSections] = useState<AppSection[]>([])
   const [notice, setNotice] = useState<Notice | null>(null)
   // A loading screen só sai quando DOIS eventos ocorreram:
   //  1. os dados essenciais terminaram de carregar (perfil, inicialização, status);
@@ -103,6 +118,11 @@ function App(): JSX.Element {
   const handleLoadingReady = useCallback((): void => setAnimationDone(true), [])
   const [pcName, setPcName] = useState<string | null>(null)
   const [bgProcesses, setBgProcesses] = useState<SystemProcess[]>([])
+  // Paradas em andamento (UI otimista): o card mostra "Parando…" e o botão
+  // bloqueia novos cliques até o main confirmar. O ref evita disparar duas
+  // paradas antes do próximo render.
+  const [stoppingAppIds, setStoppingAppIds] = useState<ReadonlySet<string>>(() => new Set())
+  const stoppingAppIdsRef = useRef<Set<string>>(new Set())
   const [startupItems, setStartupItems] = useState<StartupItem[]>([])
   const [startupImportance, setStartupImportance] = useState<Record<string, ImportanceLevel>>({})
   const [isFirstRun, setIsFirstRun] = useState<boolean>(isFirstRunFromQuery())
@@ -116,12 +136,9 @@ function App(): JSX.Element {
   const [updateDismissed, setUpdateDismissed] = useState(false)
   // Busca global (atalho "/"): overlay discreto com apps + jogos.
   const [searchOpen, setSearchOpen] = useState<boolean>(false)
-  // Modo Big Picture: 'hidden' = shell normal; 'setup' = gate (sem controle
-  // configurado, exibe a tela de configuração antes da home); 'transitioning'
-  // = transição cinematográfica (T7) antes da home liberar; 'active' = home.
-  const [bigPicture, setBigPicture] = useState<'hidden' | 'setup' | 'transitioning' | 'active'>(
-    'hidden'
-  )
+  // Chat (Go Live): monta na primeira visita e nunca desmonta — trocar de aba
+  // esconde o guest em vez de destruí-lo, preservando login/posição no site.
+  const [chatStarted, setChatStarted] = useState<boolean>(false)
   // Garante que o autostart do Kloud Games seja avaliado uma única vez por
   // sessão (StrictMode invoca os efeitos duas vezes em dev).
   const kloudAutoLaunchTriedRef = useRef(false)
@@ -129,6 +146,13 @@ function App(): JSX.Element {
   // Fechar o toast é estável (o primitivo <Toast/> gerencia o timer de 7 s;
   // identidade estável evita resetar o auto-dismiss a cada render do App).
   const closeNotice = useCallback((): void => setNotice(null), [])
+
+  // Navegação: a primeira ida ao Chat monta o <webview>; depois disso ele nunca
+  // desmonta — trocar de aba só alterna a visibilidade (preserva sessão/scroll).
+  const navigate = useCallback((page: Page): void => {
+    if (page === 'chat') setChatStarted(true)
+    setCurrentPage(page)
+  }, [])
 
   // Registro de uso: uma chamada por troca de página. O ref evita evento
   // duplicado quando o StrictMode monta o efeito duas vezes no dev.
@@ -164,10 +188,58 @@ function App(): JSX.Element {
       .catch(() => {
         // Ignora — mantém os defaults
       })
+      .finally(() => {
+        if (mounted) setAppsLoaded(true)
+      })
+    // Tabelas são opcionais: falha na leitura mantém a lista vazia (só grupos
+    // fixos) e nunca impede a página Ferramentas de abrir.
+    loadAppSections()
+      .then((saved) => {
+        if (mounted) setSections(saved)
+      })
+      .catch(() => {
+        // Mantém []
+      })
     return (): void => {
       mounted = false
     }
   }, [])
+
+  // Ícones reais do Absolem e do Kloud Games: extraídos do .exe com o mesmo
+  // pipeline da Biblioteca. Roda só depois da config carregada (senão o
+  // `setApps` da leitura sobrescreveria o ícone) e só enquanto o app ainda
+  // estiver com emoji — um ícone já resolvido nunca é re-extraído.
+  useEffect(() => {
+    if (!appsLoaded) return
+    let mounted = true
+    const pending = apps.filter(
+      (app) => DEFAULT_ICON_APP_IDS.has(app.id) && !DATA_ICON_PATTERN.test(app.icon) && app.command
+    )
+    if (pending.length === 0) return
+
+    for (const app of pending) {
+      void window.api
+        .previewAppIcon(app.command, app.cwd)
+        .then((result) => {
+          if (!mounted || !result?.success || !result.dataUrl) return
+          const dataUrl = result.dataUrl
+          setApps((prev) =>
+            prev.map((item) =>
+              item.id === app.id && !DATA_ICON_PATTERN.test(item.icon)
+                ? { ...item, icon: dataUrl }
+                : item
+            )
+          )
+        })
+        .catch(() => {
+          // Sem ícone extraível/instalado: mantém o emoji padrão do card.
+        })
+    }
+
+    return (): void => {
+      mounted = false
+    }
+  }, [apps, appsLoaded])
 
   // Kloud Games: revalida os caminhos salvos em resources/programs/kloud-games
   // (kloud-games.paths.json) e ajusta a config do app para o caminho real do .exe.
@@ -310,8 +382,8 @@ function App(): JSX.Element {
 
   // Processos do sistema em segundo plano: o main tem UM agendador (WMI a cada
   // 15 s com a janela visível, 60 s na bandeja). Antes este efeito tinha o
-  // próprio setTimeout recursivo e consultava o WMI em paralelo ao Big
-  // Picture/Biblioteca. O badge "em segundo plano" usa o mesmo estado.
+  // próprio setTimeout recursivo e consultava o WMI em paralelo à Biblioteca.
+  // O badge "em segundo plano" usa o mesmo estado.
   useEffect(() => {
     let active = true
     const consumerId = 'app:background-processes'
@@ -437,22 +509,17 @@ function App(): JSX.Element {
   )
 
   // ── Estado efetivo de cada app ────────────────────────────────
-  // Prioridade: processo lançado pelo Hub > detectado em segundo plano > parado.
+  // Prioridade: parada em andamento > processo lançado pelo Hub > detectado
+  // em segundo plano > parado (ver lib/appState.ts, testado à parte).
   const appEffectiveState = useCallback(
-    (app: AppConfig): AppState => {
-      const hub = appStates[app.id]
-      if (hub?.status === 'running') {
-        return { ...hub, source: 'hub' }
-      }
-
-      const runningInBackground = bgProcesses.some((p) => matchesProcess(app, p))
-      if (runningInBackground) {
-        return { status: 'running', source: 'background' }
-      }
-
-      return hub ?? { status: 'stopped' }
-    },
-    [appStates, bgProcesses]
+    (app: AppConfig): AppState =>
+      resolveAppState({
+        app,
+        hubState: appStates[app.id],
+        backgroundProcesses: bgProcesses,
+        stopping: stoppingAppIds.has(app.id)
+      }),
+    [appStates, bgProcesses, stoppingAppIds]
   )
 
   const effectiveStates = useMemo(() => {
@@ -465,6 +532,10 @@ function App(): JSX.Element {
 
   const handleLaunch = useCallback(
     async (app: AppConfig): Promise<void> => {
+      // Uma parada em andamento pode terminar depois do clique em "Iniciar"
+      // (ex.: UAC do Kloud Games); nesse caso o launch é ignorado.
+      if (stoppingAppIdsRef.current.has(app.id)) return
+
       // Kloud Games: procura o .exe; se não existir, abre o MSI embutido
       // para instalação e salva os caminhos detectados.
       if (app.id === 'kloud-games') {
@@ -496,19 +567,39 @@ function App(): JSX.Element {
 
   const handleStop = useCallback(
     async (appId: string): Promise<void> => {
+      // Segundo clique no "Parar" enquanto a primeira parada roda: não há o
+      // que fazer (o main compartilha a operação, mas a UI não deve piscar).
+      if (stoppingAppIdsRef.current.has(appId)) return
+
+      stoppingAppIdsRef.current.add(appId)
+      setStoppingAppIds(new Set(stoppingAppIdsRef.current))
+
       const app = apps.find((a) => a.id === appId)
-      const result = await window.api.stopApp(appId, app?.command)
-      if (!result.success) {
-        setNotice({
-          id: Date.now(),
-          text: `Não foi possível parar o programa: ${result.error ?? 'erro desconhecido'}`
-        })
-      } else {
-        // Atualiza a UI imediatamente para processos encerrados fora do Hub.
+      try {
+        const result = await window.api.stopApp(appId, app?.command)
+        if (!result.success) {
+          setNotice({
+            id: Date.now(),
+            text: `Não foi possível parar o programa: ${result.error ?? 'erro desconhecido'}`
+          })
+          return
+        }
+        // O card volta a "Parado" na hora: o retrato de processos em segundo
+        // plano só é atualizado a cada 15 s e ainda listaria o app encerrado,
+        // fazendo o botão "Parar" parecer que não funcionou.
         setAppStates((prev) => ({
           ...prev,
-          [appId]: { ...prev[appId], status: 'stopped' }
+          [appId]: { ...prev[appId], status: 'stopped', stopping: false }
         }))
+        if (app) setBgProcesses((prev) => withoutAppProcesses(app, prev))
+      } catch (err) {
+        setNotice({
+          id: Date.now(),
+          text: `Erro ao parar o programa: ${err instanceof Error ? err.message : String(err)}`
+        })
+      } finally {
+        stoppingAppIdsRef.current.delete(appId)
+        setStoppingAppIds(new Set(stoppingAppIdsRef.current))
       }
     },
     [apps]
@@ -556,13 +647,13 @@ function App(): JSX.Element {
   )
 
   // "/" abre a busca global — apenas fora de campos editáveis, sem modificadores,
-  // com o overlay fechado e fora do Big Picture (que tem navegação própria).
+  // com o overlay fechado.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== '/') return
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (searchOpen) return
-      if (bigPicture !== 'hidden' || isFirstRun || isLoading || exitModalOpen) return
+      if (isFirstRun || isLoading || exitModalOpen) return
       const target = event.target
       if (target instanceof HTMLElement) {
         const tag = target.tagName
@@ -575,11 +666,44 @@ function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return (): void => window.removeEventListener('keydown', onKeyDown, true)
-  }, [searchOpen, bigPicture, isFirstRun, isLoading, exitModalOpen])
+  }, [searchOpen, isFirstRun, isLoading, exitModalOpen])
 
   const handleSaveApps = useCallback((updatedApps: AppConfig[]): void => {
     setApps(updatedApps)
     void saveAppConfigs(updatedApps)
+  }, [])
+
+  // Tabelas personalizadas: estado otimista + persistência best-effort no store.
+  const handleSaveSections = useCallback((next: AppSection[]): void => {
+    setSections(next)
+    void saveAppSections(next)
+  }, [])
+
+  // Programas de tabelas personalizadas entram/saem direto da lista de apps
+  // (mesma gravação usada pelo Settings), preservando a ordem existente.
+  const handleAddApp = useCallback((app: AppConfig): void => {
+    setApps((prev) => {
+      const next = [...prev, app]
+      void saveAppConfigs(next)
+      return next
+    })
+  }, [])
+
+  const handleRemoveApp = useCallback((appId: string): void => {
+    setApps((prev) => {
+      const next = prev.filter((app) => app.id !== appId)
+      void saveAppConfigs(next)
+      return next
+    })
+  }, [])
+
+  const handleRemoveSectionApps = useCallback((sectionId: string): void => {
+    setApps((prev) => {
+      const next = prev.filter((app) => app.category !== sectionId)
+      if (next.length === prev.length) return prev
+      void saveAppConfigs(next)
+      return next
+    })
   }, [])
 
   // Repassa o toast do App para a Zona de perigo (onToast opcional).
@@ -606,57 +730,6 @@ function App(): JSX.Element {
     }
   }, [])
 
-  // ── Big Picture: entrada sempre passa pelo gate ─────────────
-  // Único ponto de decisão (todos os caminhos de entrada — botão da topbar,
-  // mega menu, deep-links futuros — passam por aqui):
-  //   controle configurado (ou store ilegível tratada como ausente) inexistente
-  //   → gate de configuração ('setup'); config válida → home ('active').
-  const enterBigPicture = useCallback((): void => {
-    // ?first-run=1 nunca abre o Big Picture (P12) — recusa silenciosa.
-    if (isFirstRunFromQuery()) {
-      console.warn('[big-picture] entrada recusada durante a primeira execução')
-      return
-    }
-    void (async () => {
-      let hasConfig: boolean
-      try {
-        const result = await window.api.getGamepadConfig()
-        // Config ausente/inválida/erro (store corrompido) → gate ("não configurado").
-        hasConfig = result.ok && result.config !== null
-      } catch {
-        hasConfig = false
-      }
-      void window.api.setFullScreen(true)
-      // Config válida → transição cinematográfica (T7); sem config → gate (T6).
-      setBigPicture(hasConfig ? 'transitioning' : 'setup')
-    })()
-  }, [])
-
-  // Atalho do botão PS/Guide (índice 16): só com o Hub em foco (gate dentro do
-  // hook) e no shell normal — setup/transição/home do Big Picture, modais,
-  // busca e primeira execução ficam de fora. Passar pelo `enterBigPicture`
-  // mantém o gate de configuração como única porta de entrada.
-  useGuideButtonShortcut({
-    enabled: !isFirstRun && !isLoading && bigPicture === 'hidden' && !exitModalOpen && !searchOpen,
-    onTrigger: enterBigPicture
-  })
-
-  const exitBigPicture = useCallback((): void => {
-    void window.api.setFullScreen(false)
-    setBigPicture('hidden')
-  }, [])
-
-  // Setup do gate concluído (config persistida): transição cinematográfica
-  // direto para a home — nunca volta para o Hub no meio do caminho.
-  const handleBigPictureSetupComplete = useCallback((): void => {
-    setBigPicture('transitioning')
-  }, [])
-
-  // T7: transição cinematográfica concluída (ou pulada) → home liberada.
-  const handleBigPictureTransitionComplete = useCallback((): void => {
-    setBigPicture('active')
-  }, [])
-
   const saveDefaultAppConfigs = useCallback((): void => {
     setApps(defaultApps)
     void saveAppConfigs(defaultApps)
@@ -664,11 +737,11 @@ function App(): JSX.Element {
 
   const runningCount = Object.values(effectiveStates).filter((s) => s.status === 'running').length
 
-  // Toast de aviso/erro/sucesso — compartilhado entre o shell normal,
-  // o Big Picture e a Zona de perigo (via onToast). Mesmo canto inferior
-  // direito e 7 s do aviso anterior, agora via primitivo <Toast/> (cores/ícones
-  // tokenizados). `kind` ausente vira 'error' — mesmo tom vermelho de antes;
-  // `key` por id reinicia o timer de 7 s e reanuncia a cada aviso novo.
+  // Toast de aviso/erro/sucesso — compartilhado entre o shell normal e a Zona
+  // de perigo (via onToast). Mesmo canto inferior direito e 7 s do aviso
+  // anterior, agora via primitivo <Toast/> (cores/ícones tokenizados). `kind`
+  // ausente vira 'error' — mesmo tom vermelho de antes; `key` por id reinicia o
+  // timer de 7 s e reanuncia a cada aviso novo.
   const noticeToast = notice && (
     <Toast
       key={notice.id}
@@ -695,30 +768,16 @@ function App(): JSX.Element {
         </Suspense>
       ) : isLoading ? (
         <LoadingScreen onReady={handleLoadingReady} />
-      ) : bigPicture !== 'hidden' ? (
-        <>
-          {/* ── Big Picture: takeover em tela cheia (no lugar do Layout) ── */}
-          <Suspense fallback={null}>
-            <BigPicture
-              mode={bigPicture}
-              onExit={exitBigPicture}
-              onSetupComplete={handleBigPictureSetupComplete}
-              onTransitionComplete={handleBigPictureTransitionComplete}
-            />
-          </Suspense>
-          {noticeToast}
-        </>
       ) : (
         <>
           <Layout
             currentPage={currentPage}
-            onNavigate={setCurrentPage}
+            onNavigate={navigate}
             runningCount={runningCount}
             toolCount={apps.length}
             fullBleed={currentPage === 'chat'}
             pcName={pcName}
             onExit={() => setExitModalOpen(true)}
-            onEnterBigPicture={enterBigPicture}
             onOpenSearch={() => setSearchOpen(true)}
             updateBanner={
               updateInfo && !updateDismissed ? (
@@ -735,16 +794,19 @@ function App(): JSX.Element {
             {/* ── Transição única de página (13.19): fade + slide ≤ 8 px, 200 ms,
                 easing --ease-standard; uma camada por página. Com reduce: 0 ms.
                 O <main> rolável vem do Layout; o wrapper anima só a troca. ── */}
-            {currentPage === 'chat' ? (
-              // D7: o <webview> fica FORA do motion — transform no ancestral
-              // quebra a composição do guest. O Layout em fullBleed remove
-              // padding/rolagem; sair da página desmonta o webview.
+            {/* D7: o <webview> fica FORA do motion — transform no ancestral
+                quebra a composição do guest. Ele monta na primeira visita e
+                nunca desmonta: trocar de aba esconde o guest e preserva o
+                lugar no site. As outras páginas seguem no AnimatePresence. */}
+            {chatStarted && (
               <ErrorBoundary>
                 <Suspense fallback={null}>
-                  <Chat />
+                  <Chat active={currentPage === 'chat'} />
                 </Suspense>
               </ErrorBoundary>
-            ) : (
+            )}
+
+            {currentPage !== 'chat' && (
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={currentPage}
@@ -759,8 +821,13 @@ function App(): JSX.Element {
                     <Dashboard
                       apps={apps}
                       appStates={effectiveStates}
+                      sections={sections}
                       onLaunch={handleLaunch}
                       onStop={handleStop}
+                      onSaveSections={handleSaveSections}
+                      onAddApp={handleAddApp}
+                      onRemoveApp={handleRemoveApp}
+                      onRemoveSectionApps={handleRemoveSectionApps}
                       onToast={onToast}
                       onOpenSettings={() => setCurrentPage('settings')}
                     />
@@ -789,7 +856,12 @@ function App(): JSX.Element {
                     </ErrorBoundary>
                   ) : (
                     <Suspense fallback={null}>
-                      <Settings apps={apps} onSave={handleSaveApps} onToast={onToast} />
+                      <Settings
+                        apps={apps}
+                        sections={sections}
+                        onSave={handleSaveApps}
+                        onToast={onToast}
+                      />
                     </Suspense>
                   )}
                 </motion.div>

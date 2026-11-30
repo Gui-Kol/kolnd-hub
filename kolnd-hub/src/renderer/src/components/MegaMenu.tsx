@@ -34,7 +34,6 @@ export interface MegaMenuProps {
   onNavigate: (page: Page) => void
   onOpenSearch: () => void
   onExit?: () => void
-  onEnterBigPicture?: () => void
   /** Fecha o menu; o Topbar decide o que fazer com o foco. */
   onClose: () => void
 }
@@ -54,7 +53,6 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
     onNavigate,
     onOpenSearch,
     onExit,
-    onEnterBigPicture,
     onClose
   }: MegaMenuProps,
   ref
@@ -105,8 +103,7 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
     }
   ]
 
-  // Ações reais do app. Big Picture só aparece quando existe entrada (o App
-  // oculta em ?first-run=1), mesmo comportamento do botão antigo da sidebar.
+  // Ações reais do app.
   const actions: MegaMenuItem[] = [
     {
       id: 'search',
@@ -116,17 +113,6 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
       kbd: '/',
       action: onOpenSearch
     },
-    ...(onEnterBigPicture
-      ? [
-          {
-            id: 'big-picture',
-            label: 'Big Picture',
-            description: 'Modo console com gamepad',
-            icon: Gamepad2,
-            action: onEnterBigPicture
-          }
-        ]
-      : []),
     ...(onExit
       ? [
           {

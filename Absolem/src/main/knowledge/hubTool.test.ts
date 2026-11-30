@@ -70,7 +70,7 @@ describe('ferramenta hub_help', () => {
 
     expect(result.sections).toEqual([])
     expect(result.overview.length).toBeGreaterThan(0)
-    expect(result.topics).toHaveLength(13)
+    expect(result.topics).toHaveLength(12)
     expect(result.topics?.map((topic) => topic.id)).toContain('desinstalacao')
   })
 
@@ -79,7 +79,7 @@ describe('ferramenta hub_help', () => {
     expect(callHubHelp(entry, { topic: '  biblioteca  ' }).sections[0]?.id).toBe('biblioteca')
     const empty = callHubHelp(entry, { topic: '   ' })
     expect(empty.sections).toEqual([])
-    expect(empty.topics).toHaveLength(13)
+    expect(empty.topics).toHaveLength(12)
   })
 
   it('registra no registry via registerActionTools', () => {

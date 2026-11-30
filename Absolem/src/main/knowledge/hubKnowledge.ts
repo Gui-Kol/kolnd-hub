@@ -8,7 +8,7 @@
  * `hub_help`; o bloco compacto do prompt vem de `buildHubOverview()`.
  */
 
-export const HUB_KNOWLEDGE_VERSION = '1.0.0'
+export const HUB_KNOWLEDGE_VERSION = '1.1.0'
 
 export interface HubKnowledgeSection {
   readonly id: string
@@ -41,7 +41,7 @@ export interface HubKnowledgeSearchOptions {
   readonly limit?: number
 }
 
-/** Ordem fixa das 13 seções. */
+/** Ordem fixa das 12 seções. */
 export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
   {
     id: 'visao-geral',
@@ -149,27 +149,6 @@ export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
     ]
   },
   {
-    id: 'big-picture',
-    title: 'Big Picture',
-    body:
-      'Big Picture: interface em tela cheia para gamepad e TV, no estilo de videogame. Entra pelo botão Big Picture ' +
-      'na barra superior ou pelo menu Mais; com o Hub em foco, o botão PS/Guide do controle também abre. ' +
-      'D-Pad ou stick navegam, A/Cross confirma, B/Circle volta, LB/RB alternam as seções e Start abre as opções. ' +
-      'Mouse e teclado continuam funcionando. A configuração do controle fica em Configurações > Big Picture e ' +
-      'sobrevive a reinícios; B na raiz ou Esc sai.',
-    keywords: [
-      'big picture',
-      'gamepad',
-      'controle',
-      'tv',
-      'tela cheia',
-      'fullscreen',
-      'ps',
-      'guide',
-      'console'
-    ]
-  },
-  {
     id: 'acesso-remoto',
     title: 'Acesso remoto',
     body:
@@ -221,7 +200,7 @@ export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
     title: 'Configurações',
     body:
       'Página Configurações: seções Ao abrir o Hub (iniciar Kloud Games junto, iniciar o Hub com o Windows), ' +
-      'Notificações, Acesso remoto, Big Picture, Gerenciador de títulos (comando, diretório de trabalho, executar ' +
+      'Notificações, Acesso remoto, Gerenciador de títulos (comando, diretório de trabalho, executar ' +
       'via shell, reiniciar se cair e logs por app), Diagnóstico, Registro de uso, Backup e restauração e Zona de ' +
       'perigo. "Salvar alterações" grava no config.json; "Resetar tudo" volta aos valores atuais. Caminhos aceitam ' +
       '%VAR%, valores absolutos e relativos à instalação do Hub.',
@@ -379,8 +358,8 @@ export function hubQueryTokens(query: string): string[] {
 export function buildHubOverview(): string {
   return [
     'Kolnd Hub (Windows): central de controle do ecossistema Kolnd.',
-    'Páginas: Ferramentas (cards de Absolem e Kloud Games: iniciar, parar, detalhes e logs), Biblioteca (jogos de Steam, Epic e Minecraft, mais .exe: capas, favoritos, coleções e tempo de jogo), Chat (Go Live embutido), Meu PC (abas Inicialização, Tela, Atualizações, Limpeza, Memória, Benchmark e Monitor com HUD) e Configurações (programas, acesso remoto, Big Picture, backup, diagnóstico, registro de uso e Zona de perigo).',
-    'Extras: Big Picture em tela cheia para gamepad/TV; HUD sobreposto ao jogo (Shift+Insert); acesso remoto com Kloud Games + ZeroTier + Moonlight.',
+    'Páginas: Ferramentas (cards de Absolem e Kloud Games: iniciar, parar, detalhes e logs), Biblioteca (jogos de Steam, Epic e Minecraft, mais .exe: capas, favoritos, coleções e tempo de jogo), Chat (Go Live embutido), Meu PC (abas Inicialização, Tela, Atualizações, Limpeza, Memória, Benchmark e Monitor com HUD) e Configurações (programas, acesso remoto, backup, diagnóstico, registro de uso e Zona de perigo).',
+    'Extras: HUD sobreposto ao jogo (Shift+Insert); acesso remoto com Kloud Games + ZeroTier + Moonlight.',
     'Dados: configuração, biblioteca, logs e ícones em %APPDATA%\\kolnd-hub; Absolem em %APPDATA%\\absolem. Sem telemetria.',
     'Regras: responda em passos curtos com os nomes exatos das telas; nunca invente recurso nem diga que abriu ou alterou algo; se não estiver nesta base, diga que não está documentado e indique onde ver no app; não abra telas por conta própria.'
   ].join('\n')

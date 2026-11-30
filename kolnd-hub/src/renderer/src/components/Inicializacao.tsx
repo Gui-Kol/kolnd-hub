@@ -15,7 +15,7 @@ import {
   MemoryStick
 } from 'lucide-react'
 import { PcCleanup } from './PcCleanup'
-import { Badge, Button, Card, EmptyState } from './ui'
+import { Badge, Button, Card, EmptyState, AppIcon } from './ui'
 import {
   StartupItem,
   ImportanceLevel,
@@ -27,8 +27,8 @@ import {
 import { AppConfig } from '../types'
 import { classifyImportance } from '../lib/startup'
 
-// Painéis pesados (Monitor, Benchmark, Atualizações, Tela) só baixam ao abrir a
-// aba correspondente. Fallback null: sem spinner/texto novo.
+// Painéis pesados (Monitor, Benchmark, Atualizações, Vídeo e energia) só baixam
+// ao abrir a aba correspondente. Fallback null: sem spinner/texto novo.
 const PcUpdates = lazy(() => import('./PcUpdates').then((m) => ({ default: m.PcUpdates })))
 const PcBenchmark = lazy(() => import('./PcBenchmark').then((m) => ({ default: m.PcBenchmark })))
 const PcMonitor = lazy(() => import('./PcMonitor').then((m) => ({ default: m.PcMonitor })))
@@ -40,7 +40,7 @@ type PcTab =
 
 const PC_TABS: Array<{ id: PcTab; label: string; icon: typeof Monitor }> = [
   { id: 'inicializacao', label: 'Inicialização', icon: Monitor },
-  { id: 'tela', label: 'Tela', icon: MonitorCog },
+  { id: 'tela', label: 'Vídeo e energia', icon: MonitorCog },
   { id: 'atualizacoes', label: 'Atualizações', icon: ArrowUpCircle },
   { id: 'limpeza', label: 'Limpeza', icon: Trash2 },
   { id: 'memoria', label: 'Memória', icon: MemoryStick },
@@ -108,7 +108,7 @@ export function Inicializacao({
   // A aba Atualizações só é montada na primeira visita — e fica montada (oculta)
   // depois disso, para não desmontar a fila de atualizações em andamento.
   const [atualizacoesMounted, setAtualizacoesMounted] = useState(false)
-  // Tela: montar uma vez evita recompilar o C# do script a cada troca de aba.
+  // Vídeo e energia: montar uma vez evita recompilar o C# do script a cada troca de aba.
   const [telaMounted, setTelaMounted] = useState(false)
 
   const handleRefresh = async (): Promise<void> => {
@@ -468,10 +468,12 @@ export function Inicializacao({
                       </div>
 
                       <div className="flex min-w-0 flex-1 flex-col gap-4 md:flex-row md:items-center">
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-[var(--border-subtle)] bg-surface-2">
-                          <span className="text-lg" aria-hidden="true">
-                            {app.icon}
-                          </span>
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-[var(--border-subtle)] bg-surface-2 text-lg">
+                          <AppIcon
+                            icon={app.icon}
+                            alt={`Ícone de ${app.name}`}
+                            imgClassName="h-full w-full object-contain"
+                          />
                         </div>
                         <div className="flex min-w-0 flex-col">
                           <div
@@ -552,7 +554,7 @@ export function Inicializacao({
         </>
       )}
 
-      {/* ── Aba: Tela (escala + resolução) — montada na 1ª visita e mantida ── */}
+      {/* ── Aba: Vídeo e energia (escala/resolução + desligamento) — 1ª visita ── */}
       {telaMounted && (
         <div className={activeTab === 'tela' ? '' : 'hidden'}>
           <Suspense fallback={null}>

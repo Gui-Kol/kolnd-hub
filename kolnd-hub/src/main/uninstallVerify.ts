@@ -137,7 +137,7 @@ export function verifyKloudGamesRemoval(): KloudGamesUninstallReport {
   const configGone = checkConfigGone()
   if (!configGone) {
     remaining.push(
-      'As configurações do Kloud Games ainda estão presentes (config\\ da instalação, %LOCALAPPDATA%\\LizardByte\\KLOUD_GAMES ou %ProgramData%\\KLOUD_GAMES).'
+      'As configurações do Kloud Games (usuário, senha e dispositivos pareados) ainda estão presentes (config\\ da instalação, %LOCALAPPDATA%\\LizardByte\\KLOUD_GAMES ou %ProgramData%\\KLOUD_GAMES).'
     )
   }
 

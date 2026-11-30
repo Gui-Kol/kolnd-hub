@@ -4,6 +4,9 @@
 > **Escopo:** `kolnd-hub/src/renderer` + `index.css` + `tailwind.config.js` · **Plano:** `gerente/tasks/2.0/13-13.20-acessibilidade-e-contraste.md` (13.20) · `gerente/tasks/2.0/08-8.2-contraste-e-foco-visivel.md` (8.2)
 > **Método:** cálculo WCAG 2.x por composição de cores — `(L1 + 0.05) / (L2 + 0.05)`, luminância relativa com coeficientes 0.2126/0.7152/0.0722. Badges e fundos de input foram medidos por **alfa-composição** (fundo efetivo = `cor com alpha × fg + (1−alpha) × bg`).
 > **Screenshots de antes/depois:** **fora do alcance (ambiente headless) — pendentes de revisão visual do usuário.**
+>
+> **Nota (30/11/2026):** o modo Big Picture foi removido do app. Menções a ele neste
+> documento são históricas e não descrevem mais o código atual.
 
 Critério AA: **≥ 4.5:1** texto normal · **≥ 3:1** texto grande (≥ 24 px ou ≥ 18.66 px bold) e componentes/indicadores · **≥ 3:1** ícones com significado (1.4.11). Elementos de UI **desabilitados** são isentos de 1.4.3. Meta 10-foot (Big Picture): **≥ 7:1** nos textos primários.
 

@@ -7,7 +7,8 @@ export interface AppConfig {
   gradient: string
   command: string
   cwd: string
-  category: 'ai' | 'gaming' | 'streaming' | 'dev'
+  /** Grupo fixo (`ai|gaming|streaming|dev`) ou id de uma tabela personalizada. */
+  category: string
   tags: string[]
   url?: string
   /**
@@ -37,17 +38,14 @@ export interface AppState {
   status: AppStatus
   startedAt?: string
   source?: 'hub' | 'background'
+  /**
+   * Parada em andamento (estado só de UI): o card fecha na hora ao clicar em
+   * "Parar" e mostra "Parando…" até o main confirmar o encerramento.
+   */
+  stopping?: boolean
 }
 
 export type Page = 'dashboard' | 'settings' | 'inicializacao' | 'biblioteca' | 'chat'
-
-// Tipos do modo Big Picture (lib/gamepad, T1) re-exportados para consumo único.
-export type {
-  GamepadProfile,
-  GamepadAction,
-  GamepadButtonMapping,
-  GamepadConfig
-} from './lib/gamepad'
 
 // Tipos do monitor de hardware (Fase A) — fonte única em `src/shared/hwmon.ts`.
 export type {
@@ -69,7 +67,7 @@ export type {
   InstallDriverResult
 } from '../../shared/hwmon'
 
-// Tipos de escala/resolução de tela (aba Tela em Meu PC) — `src/shared/display.ts`.
+// Tipos de escala/resolução de tela (aba Vídeo e energia em Meu PC) — `src/shared/display.ts`.
 export type {
   DisplayChangeTicket,
   DisplayConfirmResult,
@@ -81,6 +79,9 @@ export type {
   DisplayScaleInfo,
   DisplaySetResult
 } from '../../shared/display'
+
+// Desligamento programado (aba Vídeo e energia em Meu PC) — `src/shared/power.ts`.
+export type { PowerActionResult, PowerScheduleStatus } from '../../shared/power'
 
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'
@@ -127,7 +128,7 @@ export interface Game {
   origin: GameOrigin
   steamAppId?: number
   addedAt: string
-  /** Marcado como favorito na Biblioteca/Big Picture. */
+  /** Marcado como favorito na Biblioteca. */
   favorite?: boolean
   /** Coleções do jogo (máx. 8 nomes, 1–24 chars cada). */
   collections?: string[]

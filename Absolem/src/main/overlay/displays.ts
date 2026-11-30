@@ -23,6 +23,9 @@ export interface ScreenLike {
   getAllDisplays(): OverlayDisplay[]
   getPrimaryDisplay(): OverlayDisplay
   getDisplayMatching(rect: OverlayBounds): OverlayDisplay
+  getDisplayNearestPoint(point: { x: number; y: number }): OverlayDisplay
+  /** Opcional: mocks antigos não expõem; o arrasto cai no ponto do renderer. */
+  getCursorScreenPoint?(): { x: number; y: number }
   on(event: string, listener: () => void): void
   removeListener(event: string, listener: () => void): void
 }

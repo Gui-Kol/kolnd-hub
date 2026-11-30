@@ -162,7 +162,8 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
     }
 
     const installedVersion = app.getVersion()
-    if (!parseVersionTag(release.tag)) {
+    const releaseVersion = parseVersionTag(release.tag)
+    if (!releaseVersion) {
       // Tag fora do SemVer não é atualização: melhor ignorar do que adivinhar
       // a ordem de uma numeração desconhecida.
       logger.info(
@@ -176,6 +177,15 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
       isReleaseNewerThanInstalled(release.tag, installedVersion)
     if (updateAvailable) {
       logger.info('updates', `atualização disponível: ${release.tag} (release ${release.id})`)
+    } else {
+      const normalizedVersion = releaseVersion
+        ? `${releaseVersion.major}.${releaseVersion.minor}.${releaseVersion.patch}` +
+          (releaseVersion.prerelease.length ? `-${releaseVersion.prerelease.join('.')}` : '')
+        : 'tag inválida'
+      logger.info(
+        'updates',
+        `sem atualização: release ${release.tag} (${normalizedVersion}) vs instalado ${installedVersion}`
+      )
     }
 
     // Sem hash publicado ou fora do app instalado a UI cai para "abrir a

@@ -7,7 +7,7 @@
 //
 // Estados: hover, active (scale 0.98), disabled, focus-visible (anel global --focus-ring).
 // Uso: <IconButton aria-label="Fechar aviso"><X size={16} /></IconButton>
-// Big Picture (alvo de 44 px) fica para depois — aqui só sm/md.
+// Alvos maiores (44 px) ficam para depois — aqui só sm/md.
 import { forwardRef } from 'react'
 import type { ButtonHTMLAttributes, Ref } from 'react'
 import { BUTTON_BASE_CLASSES, BUTTON_VARIANT_CLASSES } from './Button'

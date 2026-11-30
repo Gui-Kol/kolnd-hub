@@ -131,7 +131,7 @@
    body      14–15 px  · corpo de texto padrão                       → text-sm/text-[15px]
    title-sm  16–18 px  · cards/painéis                               → text-base/text-lg
    title     20–24 px  · títulos de seção                            → text-xl/text-2xl
-   display   28–40 px  · headers/Big Picture, clamp em 3xl (1920px)   → text-3xl · 40px/3xl:
+   display   28–40 px  · headers de página                        → text-3xl · 40px
 
    Pesos: 400 corpo · 500 ênfase · 600 títulos · 700–800 display.
    `tracking-tight` no display; números/contadores/relógio com `tabular-nums`
@@ -181,7 +181,6 @@
   /* Acessibilidade: quem pediu menos movimento recebe menos movimento (T8) */
   @media (prefers-reduced-motion: reduce) {
     .animate-pulse,
-    .animate-pulse-slow,
     .animate-skew,
     .skeleton {
       animation: none !important;
@@ -211,8 +210,8 @@
 }
 
 @layer components {
-  /* Glass — RESTRITO a modal/toast/overlay do Big Picture (13.2 §5, §8).
-     Proibido em cards, painéis, nav, botões, inputs, badges, titlebar. */
+  /* Glass — usado pela busca global (overlay). Proibido em cards, painéis,
+     nav, botões, inputs, badges, titlebar. */
   .glass {
     background: var(--surface-3);
     border: 1px solid var(--border-subtle);
@@ -332,7 +331,7 @@
     @apply badge bg-playstation-500/10 border border-playstation-500/30 text-playstation-300;
   }
 
-  /* @deprecated(13.7/13.10) — usado ao vivo por AppCard/GameCard/BigPictureGames (origem steam) */
+  /* @deprecated(13.7/13.10) — usado ao vivo por AppCard/GameCard (origem steam) */
   .badge-steam {
     @apply badge bg-steam-blue/10 border border-steam-blue/30 text-steam-blue-light;
   }
@@ -347,7 +346,7 @@
     @apply badge bg-neon-purple/10 border border-neon-purple/30 text-neon-purple-light;
   }
 
-  /* @deprecated(13.7/13.10/13.16) — usado ao vivo por AppCard/GameCard/BigPictureGames (origem kloud) */
+  /* @deprecated(13.7/13.10/13.16) — usado ao vivo por AppCard/GameCard (origem kloud) */
   .badge-kloud {
     @apply badge bg-kloud-500/10 border border-kloud-500/30 text-kloud-500;
   }
@@ -411,25 +410,14 @@
 }
 
 @layer utilities {
-  /* Números tabulares (13.5): relógio/contadores/latência do Big Picture não "pulam" ao mudar o dígito */
+  /* Números tabulares (13.5): contadores não "pulam" ao mudar o dígito */
   .tnum {
     font-variant-numeric: tabular-nums;
-  }
-
-  /* @deprecated(13.7+) — usado ao vivo por Layout/GamepadSetup/GamepadMappingRow;
-     trocar por `animate-pulse` discreto na migração das telas */
-  .animate-pulse-slow {
-    animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   }
 
   /* @deprecated(13.7+) — usado ao vivo por LoadingScreen (shimmer da barra de progresso) */
   .animate-skew {
     animation: skew 2s linear infinite;
-  }
-
-  /* Só Big Picture/hero (13.2 §7) */
-  .text-shadow {
-    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
   }
 }
 

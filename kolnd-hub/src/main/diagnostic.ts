@@ -2,13 +2,7 @@ import { app } from 'electron'
 import { closeSync, existsSync, openSync, readSync, statSync } from 'fs'
 import { release } from 'os'
 import { join } from 'path'
-import {
-  getBigPicturePrefs,
-  getConfigSnapshot,
-  getGamepadConfig,
-  getLaunchKloudOnStart,
-  getStoredGames
-} from './store'
+import { getConfigSnapshot, getLaunchKloudOnStart, getStoredGames } from './store'
 import { getKloudGamesInstallLogPath, getKloudGamesUninstallLogPath } from './kloudGames'
 
 /**
@@ -83,9 +77,6 @@ export function collectStoreSummary(): string[] {
     lines.push(`  (${breakdown})`)
   }
   lines.push(`launchKloudOnStart: ${getLaunchKloudOnStart() ? 'sim' : 'não'}`)
-  lines.push(`Controle (Big Picture) configurado: ${getGamepadConfig() ? 'sim' : 'não'}`)
-  const sounds = safe(() => getBigPicturePrefs())?.sounds ?? true
-  lines.push(`Big Picture — efeitos sonoros: ${sounds ? 'ativados' : 'desativados'}`)
 
   if (apps.length > 0) {
     lines.push('Apps (id · categoria · useShell):')
