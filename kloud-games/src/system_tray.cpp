@@ -7,24 +7,28 @@
 
   /**
    * @def TRAY_ICON
-   * @brief Path to the default system tray icon.
+   * @brief Caminho do icone padrao da bandeja. Os quatro estados usam a arte do app em PNG;
+   * o renderizador SVG do Qt (perfil Tiny) nao rasteriza a arte.
    */
-  #define TRAY_ICON WEB_DIR "images/logo-KLOUD_GAMES.svg"
+  #define TRAY_ICON WEB_DIR "images/tray-icon.png"
   /**
    * @def TRAY_ICON_PLAYING
-   * @brief Path to the system tray icon used while streaming.
+   * @brief Caminho do icone da bandeja durante o streaming. Usa a arte do app em PNG;
+   * o renderizador SVG do Qt (perfil Tiny) nao rasteriza a arte.
    */
-  #define TRAY_ICON_PLAYING WEB_DIR "images/KLOUD_GAMES-playing.svg"
+  #define TRAY_ICON_PLAYING WEB_DIR "images/tray-icon.png"
   /**
    * @def TRAY_ICON_PAUSING
-   * @brief Path to the system tray icon used while streaming is paused.
+   * @brief Caminho do icone da bandeja com o streaming pausado. Usa a arte do app em PNG;
+   * o renderizador SVG do Qt (perfil Tiny) nao rasteriza a arte.
    */
-  #define TRAY_ICON_PAUSING WEB_DIR "images/KLOUD_GAMES-pausing.svg"
+  #define TRAY_ICON_PAUSING WEB_DIR "images/tray-icon.png"
   /**
    * @def TRAY_ICON_LOCKED
-   * @brief Path to the system tray icon used for pairing requests.
+   * @brief Caminho do icone da bandeja para pedidos de pareamento. Usa a arte do app em PNG;
+   * o renderizador SVG do Qt (perfil Tiny) nao rasteriza a arte.
    */
-  #define TRAY_ICON_LOCKED WEB_DIR "images/KLOUD_GAMES-locked.svg"
+  #define TRAY_ICON_LOCKED WEB_DIR "images/tray-icon.png"
   /**
    * @def TRAY_ICON_VIRTUALHID
    * @brief Path to the Virtual HID Broker notification icon.
