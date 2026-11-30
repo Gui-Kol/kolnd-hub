@@ -2,6 +2,13 @@
   "env": {},
   "apps": [
     {
+      "name": "Kolnd Hub Big Picture",
+      "cmd": "kolnd-hub://big-picture",
+      "auto-detach": true,
+      "wait-all": true,
+      "image-path": "kolnd-hub.png"
+    },
+    {
       "name": "Desktop",
       "image-path": "desktop.png"
     },

@@ -163,6 +163,18 @@ const api = {
   setBigPicturePrefs: (prefs: { sounds: boolean }): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('bigpicture:set-prefs', prefs),
 
+  // ── Deep link do Big Picture ─────────────────────
+  // Consumida uma única vez no mount do renderer; a segunda instância entrega
+  // o pedido pelo evento abaixo quando a janela já está carregada.
+  consumeLaunchIntent: (): Promise<{ bigPicture: boolean }> =>
+    ipcRenderer.invoke('app:consume-launch-intent'),
+
+  onBigPictureRequest: (callback: () => void): (() => void) => {
+    const handler = (): void => callback()
+    ipcRenderer.on('app:big-picture-request', handler)
+    return () => ipcRenderer.removeListener('app:big-picture-request', handler)
+  },
+
   // ── App management ──────────────────────────────
   launchApp: (
     appId: string,

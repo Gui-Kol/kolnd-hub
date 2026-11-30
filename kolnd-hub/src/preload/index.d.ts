@@ -92,6 +92,10 @@ declare global {
       }>
       setBigPicturePrefs: (prefs: { sounds: boolean }) => Promise<{ ok: boolean; error?: string }>
 
+      // ── Deep link do Big Picture ─────────────────────
+      consumeLaunchIntent: () => Promise<{ bigPicture: boolean }>
+      onBigPictureRequest: (callback: () => void) => () => void
+
       // ── Preferências do Hub ───────────────────────────
       getLaunchKloudOnStart: () => Promise<boolean>
       setLaunchKloudOnStart: (value: boolean) => Promise<{ success: boolean; error?: string }>

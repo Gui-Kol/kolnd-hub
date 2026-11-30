@@ -606,31 +606,61 @@ function App(): JSX.Element {
     }
   }, [])
 
-  // ── Big Picture: entrada sempre passa pelo gate ─────────────
-  // Único ponto de decisão (todos os caminhos de entrada — botão da topbar,
-  // mega menu, deep-links futuros — passam por aqui):
+  // ── Big Picture: entradas normais passam pelo gate ─────────
+  // Único ponto de decisão (botão da topbar, mega menu, atalho PS/Guide):
   //   controle configurado (ou store ilegível tratada como ausente) inexistente
   //   → gate de configuração ('setup'); config válida → home ('active').
-  const enterBigPicture = useCallback((): void => {
+  // O deep link usa o mesmo caminho com `skipConfigGate` (pedido explícito).
+  const startBigPicture = useCallback((skipConfigGate: boolean): void => {
     // ?first-run=1 nunca abre o Big Picture (P12) — recusa silenciosa.
     if (isFirstRunFromQuery()) {
       console.warn('[big-picture] entrada recusada durante a primeira execução')
       return
     }
     void (async () => {
-      let hasConfig: boolean
-      try {
-        const result = await window.api.getGamepadConfig()
-        // Config ausente/inválida/erro (store corrompido) → gate ("não configurado").
-        hasConfig = result.ok && result.config !== null
-      } catch {
-        hasConfig = false
+      let hasConfig = false
+      if (!skipConfigGate) {
+        try {
+          const result = await window.api.getGamepadConfig()
+          // Config ausente/inválida/erro (store corrompido) → gate ("não configurado").
+          hasConfig = result.ok && result.config !== null
+        } catch {
+          hasConfig = false
+        }
       }
       void window.api.setFullScreen(true)
       // Config válida → transição cinematográfica (T7); sem config → gate (T6).
-      setBigPicture(hasConfig ? 'transitioning' : 'setup')
+      // Deep link: pedido explícito entra direto na transição, sem o gate.
+      setBigPicture(skipConfigGate || hasConfig ? 'transitioning' : 'setup')
     })()
   }, [])
+
+  const enterBigPicture = useCallback((): void => startBigPicture(false), [startBigPicture])
+
+  // Deep link `kolnd-hub://big-picture` (app padrão do Kloud Games) e o alias
+  // `--big-picture`: mouse/teclado funcionam e o pedido é explícito, então o
+  // gate de controle é pulado. Na primeira execução a entrada segue recusada.
+  const enterBigPictureDirect = useCallback((): void => startBigPicture(true), [startBigPicture])
+
+  // Consome a intenção pendente uma vez e assina o evento da segunda instância.
+  // O ref sobrevive ao mount duplo do StrictMode (dev), evitando perder o
+  // pedido entre o primeiro consume e o remount.
+  const launchIntentConsumedRef = useRef(false)
+  useEffect(() => {
+    const unsubscribe = window.api.onBigPictureRequest(() => enterBigPictureDirect())
+    if (!launchIntentConsumedRef.current) {
+      launchIntentConsumedRef.current = true
+      void window.api
+        .consumeLaunchIntent()
+        .then((intent) => {
+          if (intent.bigPicture) enterBigPictureDirect()
+        })
+        .catch(() => {
+          // Deep link é opcional: sem main, o Hub segue no shell normal.
+        })
+    }
+    return unsubscribe
+  }, [enterBigPictureDirect])
 
   // Atalho do botão PS/Guide (índice 16): só com o Hub em foco (gate dentro do
   // hook) e no shell normal — setup/transição/home do Big Picture, modais,

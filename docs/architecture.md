@@ -309,6 +309,14 @@ na topbar (ícone) ou no mega menu do "Mais" (`Topbar.tsx`/`MegaMenu.tsx`) e, co
 em foco, o botão **PS/Guide** (índice 16) do controle; sem controle configurado, o Hub abre
 a configuração antes de liberar a home.
 
+- **Deep link / protocolo**: o instalador registra o esquema `kolnd-hub` (`protocols` no
+  `electron-builder.yml`). `kolnd-hub://big-picture` (ou o alias `--big-picture`) vira
+  `pendingLaunchIntent` no main — parser puro em `src/main/launchIntent.ts` — e o renderer
+  consome uma única vez no mount por `app:consume-launch-intent`; com a janela já carregada,
+  a segunda instância entrega `app:big-picture-request`. A intenção vence `--hidden` (janela
+  visível) e entra direto em `transitioning`, **sem o gate de controle** (mouse/teclado
+  funcionam); a primeira execução segue recusando o pedido. O Kloud Games cadastra o Hub como
+  app padrão (`apps.json`, item `Kolnd Hub Big Picture`).
 - **Tela cheia**: IPC `window:set-fullscreen` usa `setFullScreen` (NÃO `maximize`, NÃO
   `kiosk`) — Alt+F4 oculta a janela para a bandeja (como o X), sem encerrar. Os bounds da janela são guardados antes de
   entrar e restaurados no `leave-full-screen` (janelas maximizadas ficam fora dessa

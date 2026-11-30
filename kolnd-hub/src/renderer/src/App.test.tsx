@@ -34,7 +34,9 @@ const mocks = vi.hoisted(() => ({
   getAllStatus: vi.fn(async () => ({})),
   systemPcName: vi.fn(async () => 'PC-TESTE'),
   startupList: vi.fn(async () => []),
-  getLaunchKloudOnStart: vi.fn(async () => false)
+  getLaunchKloudOnStart: vi.fn(async () => false),
+  onBigPictureRequest: vi.fn(() => vi.fn()),
+  consumeLaunchIntent: vi.fn(async () => ({ bigPicture: false }))
 }))
 
 vi.mock('./components/Layout', async () => {
@@ -96,7 +98,9 @@ beforeEach(() => {
     getAllStatus: mocks.getAllStatus,
     systemPcName: mocks.systemPcName,
     startupList: mocks.startupList,
-    getLaunchKloudOnStart: mocks.getLaunchKloudOnStart
+    getLaunchKloudOnStart: mocks.getLaunchKloudOnStart,
+    onBigPictureRequest: mocks.onBigPictureRequest,
+    consumeLaunchIntent: mocks.consumeLaunchIntent
   }
   visibility = 'visible'
   Object.defineProperty(document, 'visibilityState', {
