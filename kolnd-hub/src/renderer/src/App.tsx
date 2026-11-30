@@ -20,7 +20,14 @@ import {
   IMPORTANCE_LABELS
 } from './types'
 import { executableName, matchesProcess, classifyImportance } from './lib/startup'
-import { loadAppConfigs, saveAppConfigs, loadImportanceMap } from './lib/hubConfig'
+import {
+  loadAppConfigs,
+  saveAppConfigs,
+  loadImportanceMap,
+  loadAppSections,
+  saveAppSections
+} from './lib/hubConfig'
+import type { AppSection } from '../../shared/sections'
 import { once } from './lib/once'
 import { useGuideButtonShortcut } from './hooks/useGuideButtonShortcut'
 
@@ -75,6 +82,12 @@ function isFirstRunFromQuery(): boolean {
  */
 let pendingUpdateCheck: Promise<UpdateCheckResult> | null = null
 
+/** Apps padrão cujo ícone é extraído do próprio .exe (não o emoji do config). */
+const DEFAULT_ICON_APP_IDS = new Set(['absolem', 'kloud-games'])
+
+/** Ícone já materializado (emoji do config não casa com este padrão). */
+const DATA_ICON_PATTERN = /^data:image\//
+
 function checkForUpdatesOnce(): Promise<UpdateCheckResult> {
   pendingUpdateCheck ??= Promise.resolve()
     .then(() => window.api.checkForUpdates())
@@ -93,6 +106,11 @@ function App(): JSX.Element {
   const [currentPage, setCurrentPage] = useState<Page>('dashboard')
   const [appStates, setAppStates] = useState<Record<string, AppState>>({})
   const [apps, setApps] = useState<AppConfig[]>(defaultApps)
+  // `true` quando o store já respondeu (evita extrair ícone do default e ser
+  // sobrescrito pela config salva logo em seguida).
+  const [appsLoaded, setAppsLoaded] = useState(false)
+  // Tabelas personalizadas da página Ferramentas (vazio até a leitura do store).
+  const [sections, setSections] = useState<AppSection[]>([])
   const [notice, setNotice] = useState<Notice | null>(null)
   // A loading screen só sai quando DOIS eventos ocorreram:
   //  1. os dados essenciais terminaram de carregar (perfil, inicialização, status);
@@ -164,10 +182,58 @@ function App(): JSX.Element {
       .catch(() => {
         // Ignora — mantém os defaults
       })
+      .finally(() => {
+        if (mounted) setAppsLoaded(true)
+      })
+    // Tabelas são opcionais: falha na leitura mantém a lista vazia (só grupos
+    // fixos) e nunca impede a página Ferramentas de abrir.
+    loadAppSections()
+      .then((saved) => {
+        if (mounted) setSections(saved)
+      })
+      .catch(() => {
+        // Mantém []
+      })
     return (): void => {
       mounted = false
     }
   }, [])
+
+  // Ícones reais do Absolem e do Kloud Games: extraídos do .exe com o mesmo
+  // pipeline da Biblioteca. Roda só depois da config carregada (senão o
+  // `setApps` da leitura sobrescreveria o ícone) e só enquanto o app ainda
+  // estiver com emoji — um ícone já resolvido nunca é re-extraído.
+  useEffect(() => {
+    if (!appsLoaded) return
+    let mounted = true
+    const pending = apps.filter(
+      (app) => DEFAULT_ICON_APP_IDS.has(app.id) && !DATA_ICON_PATTERN.test(app.icon) && app.command
+    )
+    if (pending.length === 0) return
+
+    for (const app of pending) {
+      void window.api
+        .previewAppIcon(app.command, app.cwd)
+        .then((result) => {
+          if (!mounted || !result?.success || !result.dataUrl) return
+          const dataUrl = result.dataUrl
+          setApps((prev) =>
+            prev.map((item) =>
+              item.id === app.id && !DATA_ICON_PATTERN.test(item.icon)
+                ? { ...item, icon: dataUrl }
+                : item
+            )
+          )
+        })
+        .catch(() => {
+          // Sem ícone extraível/instalado: mantém o emoji padrão do card.
+        })
+    }
+
+    return (): void => {
+      mounted = false
+    }
+  }, [apps, appsLoaded])
 
   // Kloud Games: revalida os caminhos salvos em resources/programs/kloud-games
   // (kloud-games.paths.json) e ajusta a config do app para o caminho real do .exe.
@@ -582,6 +648,39 @@ function App(): JSX.Element {
     void saveAppConfigs(updatedApps)
   }, [])
 
+  // Tabelas personalizadas: estado otimista + persistência best-effort no store.
+  const handleSaveSections = useCallback((next: AppSection[]): void => {
+    setSections(next)
+    void saveAppSections(next)
+  }, [])
+
+  // Programas de tabelas personalizadas entram/saem direto da lista de apps
+  // (mesma gravação usada pelo Settings), preservando a ordem existente.
+  const handleAddApp = useCallback((app: AppConfig): void => {
+    setApps((prev) => {
+      const next = [...prev, app]
+      void saveAppConfigs(next)
+      return next
+    })
+  }, [])
+
+  const handleRemoveApp = useCallback((appId: string): void => {
+    setApps((prev) => {
+      const next = prev.filter((app) => app.id !== appId)
+      void saveAppConfigs(next)
+      return next
+    })
+  }, [])
+
+  const handleRemoveSectionApps = useCallback((sectionId: string): void => {
+    setApps((prev) => {
+      const next = prev.filter((app) => app.category !== sectionId)
+      if (next.length === prev.length) return prev
+      void saveAppConfigs(next)
+      return next
+    })
+  }, [])
+
   // Repassa o toast do App para a Zona de perigo (onToast opcional).
   const onToast = useCallback((msg: string, kind: 'success' | 'error' | 'info'): void => {
     setNotice({ id: Date.now(), text: msg, kind })
@@ -789,8 +888,13 @@ function App(): JSX.Element {
                     <Dashboard
                       apps={apps}
                       appStates={effectiveStates}
+                      sections={sections}
                       onLaunch={handleLaunch}
                       onStop={handleStop}
+                      onSaveSections={handleSaveSections}
+                      onAddApp={handleAddApp}
+                      onRemoveApp={handleRemoveApp}
+                      onRemoveSectionApps={handleRemoveSectionApps}
                       onToast={onToast}
                       onOpenSettings={() => setCurrentPage('settings')}
                     />
@@ -819,7 +923,12 @@ function App(): JSX.Element {
                     </ErrorBoundary>
                   ) : (
                     <Suspense fallback={null}>
-                      <Settings apps={apps} onSave={handleSaveApps} onToast={onToast} />
+                      <Settings
+                        apps={apps}
+                        sections={sections}
+                        onSave={handleSaveApps}
+                        onToast={onToast}
+                      />
                     </Suspense>
                   )}
                 </motion.div>

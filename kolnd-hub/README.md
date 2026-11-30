@@ -176,9 +176,10 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 
 1. Abra o app e clique em **Iniciar** no card do programa.
 2. Clique no card para ver detalhes, abrir a pasta e acompanhar os **logs**.
-3. O botão **X** (e Alt+F4) manda o app para a bandeja; use o ícone da bandeja para reabrir.
+3. Use o botão **?** no card para ver a explicação da ferramenta e dicas de uso.
+4. O botão **X** (e Alt+F4) manda o app para a bandeja; use o ícone da bandeja para reabrir.
    Para encerrar de verdade, use **Mais → Encerrar Hub** ou o **Sair** da bandeja.
-4. Em **Configurações**, ajuste comando e diretório de trabalho de cada programa.
+5. Em **Configurações**, ajuste comando e diretório de trabalho de cada programa.
 
 Caminhos aceitam:
 
@@ -186,7 +187,7 @@ Caminhos aceitam:
 - caminhos absolutos, ex.: `C:\Program Files\KLOUD_GAMES`
 - variáveis de ambiente, ex.: `%USERPROFILE%\Documents\My Games\kloud-games`
 
-As configurações são salvas no **electron-store** (`%APPDATA%\kolnd-hub\config.json`, com schema e migrações versionadas — a mais recente é a **'1.4.0'**, que adiciona as chaves do modo Big Picture), sem mais sumir ao limpar os dados do navegador. Na primeira execução de uma versão com o store novo, o Hub migra automaticamente o que estava no `localStorage` (as chaves antigas viram `.bak`). Se o store estiver indisponível/corrompido, o app cai de volta no `localStorage` e funciona normalmente.
+As configurações são salvas no **electron-store** (`%APPDATA%\kolnd-hub\config.json`, com schema e migrações versionadas — a mais recente é a **'1.13.0'**, que adiciona as tabelas personalizadas da página Ferramentas), sem mais sumir ao limpar os dados do navegador. Na primeira execução de uma versão com o store novo, o Hub migra automaticamente o que estava no `localStorage` (as chaves antigas viram `.bak`). Se o store estiver indisponível/corrompido, o app cai de volta no `localStorage` e funciona normalmente.
 
 Por padrão os comandos rodam via **shell (cmd.exe)** — preserva aspas e argumentos. Desative "Executar via shell" em Configurações apenas para comandos simples, sem aspas/argumentos complexos: nesse caso a linha é separada em argv e o processo é executado **sem** interpretação de shell.
 

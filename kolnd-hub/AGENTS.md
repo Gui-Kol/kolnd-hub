@@ -43,7 +43,7 @@ arquivo de código alterado quando a tarefa é docs-only.
 - **Nunca reintroduzir Playnite/SteamGridDB.** Decisão registrada no projeto; o Hub
   tem sua própria biblioteca de jogos.
 - **Nunca editar uma migração de store já lançada.** Adicione uma nova com chave maior
-  que `'1.4.0'` (a mais recente) — clientes antigos aplicam as pendentes em ordem.
+  que `'1.13.0'` (a mais recente) — clientes antigos aplicam as pendentes em ordem.
   Chave nova entra no schema **e** na migração que a introduz.
 - **Nunca usar `writeFileSync`/escrita direta fora do padrão do store sem justificativa**
   explícita no PR. O padrão de escrita do app é o electron-store; usos diretos existentes

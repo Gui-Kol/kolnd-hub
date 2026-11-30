@@ -1,13 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { entranceProps, useReducedMotion } from '../lib/motion'
-import { Activity, Cpu, Gamepad2, Wifi, Code, Clock, LayoutGrid, AppWindow } from 'lucide-react'
+import {
+  Activity,
+  Cpu,
+  Gamepad2,
+  Wifi,
+  Code,
+  Clock,
+  LayoutGrid,
+  AppWindow,
+  Plus,
+  Pencil,
+  Layers
+} from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { AppCard } from './AppCard'
 import { AppDetailModal } from './AppDetailModal'
+import { AppHelpModal } from './AppHelpModal'
 import { RemoteHelpModal } from './RemoteHelpModal'
-import { Badge, EmptyState } from './ui'
+import { SectionFormModal } from './sections/SectionFormModal'
+import { AddProgramModal } from './sections/AddProgramModal'
+import { SECTION_ICONS } from './sections/sectionIcons'
+import { Badge, Button, EmptyState, IconButton } from './ui'
 import { AppConfig, AppState, Game } from '../types'
+import { isCustomSectionId, MAX_APP_SECTIONS, type AppSection } from '../../../shared/sections'
 import type { RemoteModeReason, ZeroTierInfo } from '../../../shared/remote'
 import { bestRemoteAddress, parseRemoteStatus } from '../lib/remoteAccess'
 import { formatLastPlayed, recentGames } from '../lib/gameStats'
@@ -21,8 +38,15 @@ import {
 interface DashboardProps {
   apps: AppConfig[]
   appStates: Record<string, AppState>
+  /** Tabelas personalizadas, na ordem de exibição. */
+  sections: AppSection[]
   onLaunch: (app: AppConfig) => void
   onStop: (appId: string) => void
+  onSaveSections: (sections: AppSection[]) => void
+  onAddApp: (app: AppConfig) => void
+  onRemoveApp: (appId: string) => void
+  /** Remove todos os programas de uma tabela antes de excluí-la. */
+  onRemoveSectionApps: (sectionId: string) => void
   onToast?: (msg: string, kind: 'success' | 'error' | 'info') => void
   /** Navega para Configurações (seção Acesso remoto) a partir da ajuda. */
   onOpenSettings: () => void
@@ -78,12 +102,25 @@ function hexWithAlpha(hex: string | undefined, alpha: number): string | null {
 export function Dashboard({
   apps,
   appStates,
+  sections,
   onLaunch,
   onStop,
+  onSaveSections,
+  onAddApp,
+  onRemoveApp,
+  onRemoveSectionApps,
   onToast,
   onOpenSettings
 }: DashboardProps): JSX.Element {
   const [selectedApp, setSelectedApp] = useState<AppConfig | null>(null)
+  // Modal "Sobre a ferramenta" (botão ? do card) — independente do detalhe.
+  const [helpApp, setHelpApp] = useState<AppConfig | null>(null)
+  // Modal de tabela: criar ou editar (edit carrega a seção atual).
+  const [sectionModal, setSectionModal] = useState<
+    { mode: 'create' } | { mode: 'edit'; section: AppSection } | null
+  >(null)
+  // Tabela de destino do modal "Adicionar programa" (null = fechado).
+  const [addProgramSection, setAddProgramSection] = useState<AppSection | null>(null)
   // Entradas decorativas (header, grupos em cascata, cards) viram fade curto com reduce.
   const reduced = useReducedMotion()
   // Modo remoto do Kloud Games: lido do store (null = carregando).
@@ -441,6 +478,41 @@ export function Dashboard({
     }))
     .filter((g) => g.apps.length > 0)
 
+  const customSectionIds = new Set(sections.map((section) => section.id))
+  // Programa cuja categoria é `custom-…` sem tabela correspondente (tabela
+  // apagada por fora, backup antigo): aparece num grupo de recuperação em vez
+  // de sumir silenciosamente da página.
+  const orphanApps = apps.filter(
+    (app) =>
+      !(categories as readonly string[]).includes(app.category) &&
+      !customSectionIds.has(app.category)
+  )
+
+  const handleSectionSave = (section: AppSection): void => {
+    if (sectionModal?.mode === 'edit') {
+      onSaveSections(sections.map((item) => (item.id === section.id ? section : item)))
+    } else {
+      onSaveSections([...sections, section])
+    }
+    setSectionModal(null)
+  }
+
+  const handleSectionDelete = (section: AppSection): void => {
+    onRemoveSectionApps(section.id)
+    onSaveSections(sections.filter((item) => item.id !== section.id))
+    // O programa selecionado pode pertencer à tabela excluída.
+    if (selectedApp?.category === section.id) setSelectedApp(null)
+    setSectionModal(null)
+    onToast?.(`Tabela "${section.name}" removida.`, 'info')
+  }
+
+  const selectedSection = selectedApp
+    ? sections.find((section) => section.id === selectedApp.category)
+    : undefined
+  // `isCustomSectionId` (e não só a lista atual) cobre programas órfãos de uma
+  // tabela removida/importada — eles continuam removíveis pelo detalhe.
+  const selectedIsCustom = selectedApp ? isCustomSectionId(selectedApp.category) : false
+
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       {/* ── Header-hero (assinatura B, refresh Modelo 03) ── */}
@@ -462,6 +534,20 @@ export function Dashboard({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={sections.length >= MAX_APP_SECTIONS}
+              title={
+                sections.length >= MAX_APP_SECTIONS
+                  ? `Limite de ${MAX_APP_SECTIONS} tabelas personalizadas atingido`
+                  : undefined
+              }
+              onClick={() => setSectionModal({ mode: 'create' })}
+            >
+              <Plus size={14} aria-hidden="true" />
+              Nova tabela
+            </Button>
             <Badge tone="neutral" className="px-3 py-1 text-[11px]">
               <LayoutGrid size={12} aria-hidden="true" />
               <span className="tnum">{apps.length} títulos</span>
@@ -630,6 +716,7 @@ export function Dashboard({
                   onLaunch={() => onLaunch(app)}
                   onStop={() => onStop(app.id)}
                   onClick={() => setSelectedApp(app)}
+                  onHelp={() => setHelpApp(app)}
                   delay={0.15 + gi * 0.05 + i * 0.03}
                   remote={
                     app.id === KLOUD_APP_ID
@@ -656,6 +743,124 @@ export function Dashboard({
         )
       })}
 
+      {/* ── Tabelas personalizadas ───────────────────────── */}
+      {sections.map((section, si) => {
+        const Icon = SECTION_ICONS[section.icon] ?? Layers
+        const sectionApps = apps.filter((app) => app.category === section.id)
+        return (
+          <motion.section
+            key={section.id}
+            aria-label={section.name}
+            {...entranceProps(
+              reduced,
+              { y: 20 },
+              { delay: 0.1 + (groupedApps.length + si) * 0.05 }
+            )}
+            className="space-y-3"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-[var(--border-subtle)] bg-surface-2 text-ink-secondary">
+                <Icon size={15} aria-hidden="true" />
+              </div>
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-secondary">
+                {section.name}
+              </h3>
+              <span className="tnum rounded-pill border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-ink-tertiary">
+                {sectionApps.length}
+              </span>
+              <span aria-hidden="true" className="h-px flex-1 bg-[var(--border-subtle)]" />
+              <IconButton
+                variant="ghost"
+                size="sm"
+                title="Editar tabela"
+                aria-label={`Editar tabela ${section.name}`}
+                onClick={() => setSectionModal({ mode: 'edit', section })}
+              >
+                <Pencil size={14} aria-hidden="true" />
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                size="sm"
+                title="Adicionar programa"
+                aria-label={`Adicionar programa em ${section.name}`}
+                onClick={() => setAddProgramSection(section)}
+              >
+                <Plus size={14} aria-hidden="true" />
+              </IconButton>
+            </div>
+
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {sectionApps.map((app, i) => (
+                <AppCard
+                  key={app.id}
+                  app={app}
+                  state={appStates[app.id]}
+                  onLaunch={() => onLaunch(app)}
+                  onStop={() => onStop(app.id)}
+                  onClick={() => setSelectedApp(app)}
+                  onHelp={() => setHelpApp(app)}
+                  delay={0.15 + (groupedApps.length + si) * 0.05 + i * 0.03}
+                  badgeLabel={section.name}
+                />
+              ))}
+              {/* Card tracejado: mantém a tabela vazia utilizável sem outro botão. */}
+              <button
+                type="button"
+                onClick={() => setAddProgramSection(section)}
+                className="flex min-h-[188px] flex-col items-center justify-center gap-2 rounded-card border border-dashed border-[var(--border-strong)] bg-surface-1 p-5 text-ink-tertiary transition-colors duration-2 ease-standard hover:border-[var(--accent-border)] hover:bg-surface-2 hover:text-ink-secondary"
+                aria-label={`Adicionar programa em ${section.name}`}
+              >
+                <Plus size={24} aria-hidden="true" />
+                <span className="text-[11px] font-semibold uppercase tracking-wider">
+                  Adicionar programa
+                </span>
+              </button>
+            </div>
+          </motion.section>
+        )
+      })}
+
+      {/* ── Órfãos de tabelas removidas (nunca invisíveis) ── */}
+      {orphanApps.length > 0 && (
+        <motion.section
+          aria-label="Programas personalizados"
+          {...entranceProps(
+            reduced,
+            { y: 20 },
+            { delay: 0.1 + (groupedApps.length + sections.length) * 0.05 }
+          )}
+          className="space-y-3"
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-[var(--border-subtle)] bg-surface-2 text-ink-secondary">
+              <Layers size={15} aria-hidden="true" />
+            </div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-secondary">
+              Programas personalizados
+            </h3>
+            <span className="tnum rounded-pill border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-ink-tertiary">
+              {orphanApps.length}
+            </span>
+            <span aria-hidden="true" className="h-px flex-1 bg-[var(--border-subtle)]" />
+          </div>
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {orphanApps.map((app, i) => (
+              <AppCard
+                key={app.id}
+                app={app}
+                state={appStates[app.id]}
+                onLaunch={() => onLaunch(app)}
+                onStop={() => onStop(app.id)}
+                onClick={() => setSelectedApp(app)}
+                onHelp={() => setHelpApp(app)}
+                delay={0.15 + i * 0.03}
+                badgeLabel="Personalizado"
+              />
+            ))}
+          </div>
+        </motion.section>
+      )}
+
       {/* ── Detalhe modal ────────────────────────────── */}
       <AnimatePresence>
         {selectedApp && (
@@ -665,9 +870,45 @@ export function Dashboard({
             onLaunch={() => onLaunch(selectedApp)}
             onStop={() => onStop(selectedApp.id)}
             onClose={() => setSelectedApp(null)}
+            badgeLabel={selectedSection?.name}
+            onRemove={selectedIsCustom ? () => onRemoveApp(selectedApp.id) : undefined}
           />
         )}
       </AnimatePresence>
+
+      {/* ── Ajuda da ferramenta (botão ? do card) ─────── */}
+      <AnimatePresence>
+        {helpApp && <AppHelpModal app={helpApp} onClose={() => setHelpApp(null)} />}
+      </AnimatePresence>
+
+      {/* ── Criar/editar tabela personalizada ───────────── */}
+      {sectionModal && (
+        <SectionFormModal
+          {...(sectionModal.mode === 'edit'
+            ? { mode: 'edit' as const, section: sectionModal.section }
+            : { mode: 'create' as const })}
+          onClose={() => setSectionModal(null)}
+          onSave={handleSectionSave}
+          onDelete={
+            sectionModal.mode === 'edit'
+              ? () => handleSectionDelete(sectionModal.section)
+              : undefined
+          }
+        />
+      )}
+
+      {/* ── Adicionar programa à tabela ─────────────────── */}
+      {addProgramSection && (
+        <AddProgramModal
+          section={addProgramSection}
+          onClose={() => setAddProgramSection(null)}
+          onCreate={(app) => {
+            onAddApp(app)
+            setAddProgramSection(null)
+            onToast?.(`Programa "${app.name}" adicionado em ${addProgramSection.name}.`, 'success')
+          }}
+        />
+      )}
 
       {/* ── Ajuda: conectar no Moonlight (local/remoto) ── */}
       {remoteHelp && (

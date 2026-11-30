@@ -31,6 +31,8 @@ import {
   normalizeRamAutoIntervalMinutes,
   type RamAutoPrefs
 } from '../shared/ram'
+// Tabelas personalizadas da página Ferramentas: validação única no shared.
+import { isCustomSectionId, normalizeAppSections, type AppSection } from '../shared/sections'
 export type {
   GamepadProfile,
   GamepadAction,
@@ -38,6 +40,8 @@ export type {
   GamepadConfig
 } from '../shared/gamepad'
 export type { HudConfig } from '../shared/hud'
+export { isCustomSectionId, normalizeAppSections }
+export type { AppSection }
 
 /**
  * Configuração persistente do Kolnd Hub em `%APPDATA%/<app>/config.json`.
@@ -98,7 +102,8 @@ export interface StoredAppConfig {
   gradient: string
   command: string
   cwd: string
-  category: 'ai' | 'gaming' | 'streaming' | 'dev'
+  /** Grupo fixo (`ai|gaming|streaming|dev`) ou id de uma tabela personalizada. */
+  category: string
   tags: string[]
   url?: string
   useShell?: boolean
@@ -120,6 +125,8 @@ export interface StoredAppConfig {
 
 export interface HubStoreSchema {
   apps: StoredAppConfig[]
+  /** Tabelas personalizadas da página Ferramentas (ordem de exibição). */
+  sections: AppSection[]
   startupImportance: Record<string, ImportanceLevelName>
   games: StoredGame[]
   /** Coleções de jogos da Biblioteca (máx. 30, nomes 1–24 chars, únicos). */
@@ -333,9 +340,14 @@ export function normalizeAppConfig(input: unknown): StoredAppConfig | null {
   const cwd = typeof raw.cwd === 'string' ? raw.cwd : ''
   if (!id || !command) return null
 
-  const category = APP_CATEGORIES.includes(raw.category as (typeof APP_CATEGORIES)[number])
-    ? (raw.category as StoredAppConfig['category'])
-    : 'dev'
+  // Categoria desconhecida não pode virar texto livre (app invisível na UI):
+  // só grupos fixos e ids `custom-…` são preservados; o resto cai em `dev`.
+  const rawCategory = typeof raw.category === 'string' ? raw.category : ''
+  const category = APP_CATEGORIES.includes(rawCategory as (typeof APP_CATEGORIES)[number])
+    ? rawCategory
+    : isCustomSectionId(rawCategory)
+      ? rawCategory
+      : 'dev'
 
   const tags = Array.isArray(raw.tags)
     ? raw.tags.filter((t): t is string => typeof t === 'string')
@@ -764,12 +776,30 @@ const schema: Store.Schema<HubStoreSchema> = {
         gradient: { type: 'string' },
         command: { type: 'string', minLength: 1 },
         cwd: { type: 'string' },
-        category: { type: 'string', enum: [...APP_CATEGORIES] },
+        // Grupo fixo ou id de tabela personalizada (`custom-…`): sem `enum`
+        // de propósito — a normalização é feita em normalizeAppConfig().
+        category: { type: 'string', minLength: 1, maxLength: 40 },
         tags: { type: 'array', items: { type: 'string' } },
         url: { type: 'string' },
         useShell: { type: 'boolean' },
         autoRestart: { type: 'boolean' },
         persistLogs: { type: 'boolean' }
+      }
+    }
+  },
+  // Tabelas personalizadas (Ferramentas). Sem `enum` no ícone: um valor antigo
+  // desconhecido cai em `layers` na normalização, sem derrubar a leitura.
+  sections: {
+    type: 'array',
+    default: [],
+    items: {
+      type: 'object',
+      required: ['id', 'name', 'icon'],
+      additionalProperties: true,
+      properties: {
+        id: { type: 'string', minLength: 1 },
+        name: { type: 'string', minLength: 1 },
+        icon: { type: 'string' }
       }
     }
   },
@@ -980,6 +1010,7 @@ function createStore(): Store<HubStoreSchema> | null {
       // 1.10.0 existiu para as chaves do OpenOffice, recurso removido.
       // 1.11.0 garante a chave `usageLog` (registro de uso local, ligado, 30 dias).
       // 1.12.0 garante a chave `ramAuto` (otimização automática de RAM desligada).
+      // 1.13.0 garante a chave `sections` (tabelas personalizadas da página Ferramentas).
       // `notifyOnCrash` (07-7.2) entra só pelo default do schema — sem migração.
       migrations: {
         '1.0.0': (): void => {
@@ -1085,6 +1116,15 @@ function createStore(): Store<HubStoreSchema> | null {
           } catch {
             // Arquivo inconsistente — o schema cuida dos defaults na leitura/escrita.
           }
+        },
+        '1.13.0': (s): void => {
+          try {
+            // Tabelas personalizadas: descarta ids/nomes inválidos, deduplica
+            // e aplica o cap. A lista vazia é o estado normal de quem nunca criou.
+            s.set('sections', normalizeAppSections(s.get('sections', [])))
+          } catch {
+            // Arquivo inconsistente — o schema cuida dos defaults na leitura/escrita.
+          }
         }
       }
     })
@@ -1112,22 +1152,51 @@ export function isStoreAvailable(): boolean {
 export interface HubConfigSnapshot {
   apps: StoredAppConfig[] | null
   startupImportance: Record<string, ImportanceLevelName> | null
+  sections: AppSection[]
 }
 
 /** Lê a config persistida. Retorna null nas chaves ausentes/vazias. */
 export function getConfigSnapshot(): HubConfigSnapshot {
-  if (!store) return { apps: null, startupImportance: null }
+  if (!store) return { apps: null, startupImportance: null, sections: [] }
   try {
     const apps = store.get('apps', [])
     const importance = store.get('startupImportance', {})
     return {
       // Lista vazia = nunca migrado/salvo — o renderer deve cair no fallback localStorage.
       apps: apps.length > 0 ? apps : null,
-      startupImportance: Object.keys(importance).length > 0 ? importance : null
+      startupImportance: Object.keys(importance).length > 0 ? importance : null,
+      // Tabelas personalizadas nunca têm fallback: vazio é o estado inicial.
+      sections: normalizeAppSections(store.get('sections', []))
     }
   } catch (err) {
     logger.error('store', 'Falha ao ler config.json:', err)
-    return { apps: null, startupImportance: null }
+    return { apps: null, startupImportance: null, sections: [] }
+  }
+}
+
+/** Lê as tabelas personalizadas persistidas (sempre normalizadas). */
+export function getAppSections(): AppSection[] {
+  if (!store) return []
+  try {
+    return normalizeAppSections(store.get('sections', []))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler sections:', err)
+    return []
+  }
+}
+
+/** Normaliza e persiste as tabelas personalizadas (valida id, nome e ícone). */
+export function setAppSections(input: unknown): { success: boolean; error?: string } {
+  const normalized = normalizeAppSections(input)
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('sections', normalized)
+    logger.info('store', `${normalized.length} tabela(s) personalizada(s) salvas em config.json`)
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar sections:', message)
+    return { success: false, error: message }
   }
 }
 
@@ -1785,6 +1854,8 @@ export function registerConfigIpc(): void {
   ipcMain.handle('config:get', () => getConfigSnapshot())
 
   ipcMain.handle('config:setApps', (_event, apps: unknown) => setApps(apps))
+
+  ipcMain.handle('config:setSections', (_event, sections: unknown) => setAppSections(sections))
 
   ipcMain.handle('config:setStartupImportance', (_event, importance: unknown) =>
     setStartupImportance(importance)

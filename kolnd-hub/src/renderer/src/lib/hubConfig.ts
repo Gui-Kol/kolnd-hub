@@ -1,5 +1,6 @@
 import { AppConfig, ImportanceLevel } from '../types'
 import { apps as defaultApps } from '../config/apps'
+import { normalizeAppSections, type AppSection } from '../../../shared/sections'
 import {
   LEGACY_APPS_KEY,
   LEGACY_APPS_BACKUP_KEY,
@@ -25,6 +26,7 @@ import {
 type ConfigSnapshot = {
   apps: Array<Record<string, unknown>> | null
   startupImportance: Record<string, ImportanceLevel> | null
+  sections: Array<Record<string, unknown>>
 }
 
 // Snapshot do store: uma leitura por processo. No dev o StrictMode monta os
@@ -98,6 +100,32 @@ export async function saveAppConfigs(apps: AppConfig[]): Promise<void> {
       `[hubConfig] Falha ao salvar no store (${err instanceof Error ? err.message : String(err)}) — fallback para localStorage`
     )
     localStorage.setItem(LEGACY_APPS_KEY, JSON.stringify(apps))
+  }
+}
+
+export async function loadAppSections(refresh = false): Promise<AppSection[]> {
+  try {
+    const snap = await readConfigSnapshot(refresh)
+    return normalizeAppSections(snap?.sections)
+  } catch {
+    // Tabelas são opcionais: falha de IPC devolve [] e a página Ferramentas
+    // continua mostrando apenas os grupos fixos.
+    return []
+  }
+}
+
+export async function saveAppSections(sections: AppSection[]): Promise<void> {
+  const payload = sections as unknown as Array<Record<string, unknown>>
+  try {
+    const result = await window.api.configSetSections(payload)
+    if (result?.success) return
+    throw new Error(result?.error ?? 'config:setSections falhou')
+  } catch (err) {
+    // Sem fallback em localStorage: tabelas são um recurso novo e o store é a
+    // fonte de verdade. A UI já refletiu o estado otimista; só registramos.
+    console.warn(
+      `[hubConfig] Falha ao salvar tabelas personalizadas (${err instanceof Error ? err.message : String(err)})`
+    )
   }
 }
 

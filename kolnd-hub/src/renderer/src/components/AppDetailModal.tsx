@@ -7,10 +7,11 @@ import {
   ExternalLink,
   FolderOpen,
   ScrollText,
-  FileText
+  FileText,
+  Trash2
 } from 'lucide-react'
 import { AppConfig, AppState } from '../types'
-import { Button, IconButton, Modal } from './ui'
+import { AppIcon, Badge, Button, IconButton, Modal } from './ui'
 
 // API pública IDÊNTICA (AppDetailModalProps) — Dashboard não muda.
 interface AppDetailModalProps {
@@ -19,6 +20,10 @@ interface AppDetailModalProps {
   onLaunch: () => void
   onStop: () => void
   onClose: () => void
+  /** Presente só para programas de tabelas personalizadas (remoção pelo Hub). */
+  onRemove?: () => void
+  /** Nome da tabela personalizada exibido como selo. */
+  badgeLabel?: string
 }
 
 export function AppDetailModal({
@@ -26,7 +31,9 @@ export function AppDetailModal({
   state,
   onLaunch,
   onStop,
-  onClose
+  onClose,
+  onRemove,
+  badgeLabel
 }: AppDetailModalProps): JSX.Element {
   const isRunning = state?.status === 'running'
   const isError = state?.status === 'error'
@@ -34,6 +41,8 @@ export function AppDetailModal({
 
   const [showLogs, setShowLogs] = useState(false)
   const [logs, setLogs] = useState('')
+  // Remoção em dois passos: o primeiro clique arma, o segundo remove de fato.
+  const [confirmRemove, setConfirmRemove] = useState(false)
 
   // Carrega logs capturados e mantém escutando enquanto o modal está aberto.
   useEffect(() => {
@@ -105,11 +114,15 @@ export function AppDetailModal({
         {/* ── Info do app ───────────────────────────── */}
         <div className="relative z-10 mb-6 flex items-center gap-4">
           <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-control border border-[var(--border-subtle)] bg-surface-2 text-4xl">
-            {app.icon}
+            <AppIcon
+              icon={app.icon}
+              alt={`Ícone de ${app.name}`}
+              imgClassName="h-full w-full object-contain"
+            />
           </div>
           <div className="min-w-0 flex-1">
             <h3 className="text-2xl font-bold tracking-tight text-ink-primary">{app.name}</h3>
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <div className={`h-2.5 w-2.5 rounded-pill ${statusDot}`} />
               <span
                 className={`text-xs font-bold uppercase tracking-wider ${statusText}`}
@@ -119,6 +132,7 @@ export function AppDetailModal({
               >
                 {statusLabel}
               </span>
+              {badgeLabel && <Badge tone="neutral">{badgeLabel}</Badge>}
             </div>
           </div>
         </div>
@@ -249,6 +263,24 @@ export function AppDetailModal({
           >
             <FileText size={16} aria-hidden="true" />
           </IconButton>
+          {onRemove && (
+            <Button
+              variant={confirmRemove ? 'danger' : 'subtle-danger'}
+              size="sm"
+              className="ml-auto"
+              onClick={() => {
+                if (!confirmRemove) {
+                  setConfirmRemove(true)
+                  return
+                }
+                onRemove()
+                onClose()
+              }}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              {confirmRemove ? 'Confirmar remoção' : 'Remover programa'}
+            </Button>
+          )}
         </div>
       </div>
     </Modal>

@@ -177,6 +177,14 @@ const api = {
   },
 
   // ── App management ──────────────────────────────
+  // Ícone real do .exe de um app padrão (Absolem/Kloud Games), resolvido no
+  // main com as mesmas regras de caminho do launch.
+  previewAppIcon: (
+    command: string,
+    cwd?: string
+  ): Promise<{ success: boolean; dataUrl?: string; error?: string }> =>
+    ipcRenderer.invoke('app:preview-icon', command, cwd),
+
   launchApp: (
     appId: string,
     command: string,
@@ -646,11 +654,17 @@ const api = {
   configGet: (): Promise<{
     apps: Array<Record<string, unknown>> | null
     startupImportance: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'> | null
+    sections: Array<Record<string, unknown>>
   }> => ipcRenderer.invoke('config:get'),
 
   configSetApps: (
     apps: Array<Record<string, unknown>>
   ): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('config:setApps', apps),
+
+  configSetSections: (
+    sections: Array<Record<string, unknown>>
+  ): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('config:setSections', sections),
 
   configSetStartupImportance: (
     importance: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'>

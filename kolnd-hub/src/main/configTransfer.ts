@@ -29,10 +29,14 @@ import {
   normalizeStartupImportance,
   normalizeGames,
   normalizeGamepadConfig,
+  getAppSections,
+  setAppSections,
+  normalizeAppSections,
   type StoredAppConfig,
   type StoredGame,
   type ImportanceLevelName,
-  type BigPicturePrefs
+  type BigPicturePrefs,
+  type AppSection
 } from './store'
 import type { GamepadConfig } from '../shared/gamepad'
 import { logger } from './logger'
@@ -46,6 +50,8 @@ export interface HubConfigExportData {
   launchKloudOnStart: boolean
   bigPicture: BigPicturePrefs
   gamepad: GamepadConfig | null
+  /** Tabelas personalizadas da página Ferramentas (ordem de exibição). */
+  sections: AppSection[]
 }
 
 export interface HubConfigExport {
@@ -67,6 +73,7 @@ export interface NormalizedImportData {
   bigPicture?: BigPicturePrefs
   /** `null` explícito = "sem controle configurado" (o apply reseta a chave). */
   gamepad?: GamepadConfig | null
+  sections?: AppSection[]
 }
 
 export interface RejectedSection {
@@ -108,7 +115,8 @@ export function buildExport(): HubConfigExport {
       games: getStoredGames(),
       launchKloudOnStart: getLaunchKloudOnStart(),
       bigPicture: getBigPicturePrefs(),
-      gamepad: getGamepadConfig()
+      gamepad: getGamepadConfig(),
+      sections: getAppSections()
     }
   }
 }
@@ -206,6 +214,12 @@ export function validateImport(raw: unknown): ValidateImportResult {
       else rejected.push({ section: 'gamepad', error: 'Configuração de controle inválida.' })
     }
   }
+  if ('sections' in d) {
+    // Somente o tipo é fatal aqui; itens inválidos são descartados pela
+    // normalização (backup editado à mão não perde as tabelas válidas).
+    if (Array.isArray(d.sections)) data.sections = normalizeAppSections(d.sections)
+    else rejected.push({ section: 'sections', error: '"sections" deve ser uma lista.' })
+  }
 
   return { ok: true, data, rejected }
 }
@@ -213,9 +227,9 @@ export function validateImport(raw: unknown): ValidateImportResult {
 // ── Import: aplicação ────────────────────────────────────────────
 
 /**
- * Aplica as seções presentes em `data`, uma a uma (ordem: apps → games →
- * prefs → gamepad). Uma seção que falha não derruba as outras — o relatório
- * lista o que foi aplicado e o que falhou.
+ * Aplica as seções presentes em `data`, uma a uma (ordem: sections → apps →
+ * games → prefs → gamepad). Uma seção que falha não derruba as outras — o
+ * relatório lista o que foi aplicado e o que falhou.
  */
 export function applyImport(data: NormalizedImportData): ImportApplyReport {
   const applied: string[] = []
@@ -231,6 +245,11 @@ export function applyImport(data: NormalizedImportData): ImportApplyReport {
     }
   }
 
+  // Tabelas ANTES dos apps: um programa personalizado aponta para o id da
+  // tabela; se a seção falhasse depois, os apps ficariam órfãos no store.
+  if (data.sections !== undefined) {
+    applySection('sections', () => setAppSections(data.sections))
+  }
   if (data.apps !== undefined) applySection('apps', () => setApps(data.apps))
   if (data.startupImportance !== undefined) {
     applySection('startupImportance', () => setStartupImportance(data.startupImportance))

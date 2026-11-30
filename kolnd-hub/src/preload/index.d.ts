@@ -110,6 +110,11 @@ declare global {
       setHubAutostart: (value: boolean) => Promise<{ success: boolean; error?: string }>
 
       // ── App management ──────────────────────────────
+      previewAppIcon: (
+        command: string,
+        cwd?: string
+      ) => Promise<{ success: boolean; dataUrl?: string; error?: string }>
+
       launchApp: (
         appId: string,
         command: string,
@@ -423,9 +428,13 @@ declare global {
       configGet: () => Promise<{
         apps: Array<Record<string, unknown>> | null
         startupImportance: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'> | null
+        sections: Array<Record<string, unknown>>
       }>
       configSetApps: (
         apps: Array<Record<string, unknown>>
+      ) => Promise<{ success: boolean; error?: string }>
+      configSetSections: (
+        sections: Array<Record<string, unknown>>
       ) => Promise<{ success: boolean; error?: string }>
       configSetStartupImportance: (
         importance: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'>

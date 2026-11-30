@@ -13,7 +13,7 @@ import { entranceProps, useReducedMotion } from '../lib/motion'
 import { zeroTierBadge } from '../lib/remoteAccess'
 import { appWarning } from '../lib/appWarnings'
 import type { ZeroTierInfo } from '../../../shared/remote'
-import { Badge, Button, IconButton } from './ui'
+import { Badge, Button, IconButton, AppIcon } from './ui'
 
 /** Controles de modo remoto injetados apenas no card do Kloud Games. */
 export interface RemoteControls {
@@ -33,7 +33,6 @@ export interface RemoteControls {
   onHelp: () => void
 }
 
-// API pública IDÊNTICA (AppCardProps) — Dashboard não muda.
 interface AppCardProps {
   app: AppConfig
   state?: AppState
@@ -42,6 +41,10 @@ interface AppCardProps {
   onClick: () => void
   delay: number
   remote?: RemoteControls
+  /** Nome da tabela personalizada para o selo (substitui CUSTOM-…). */
+  badgeLabel?: string
+  /** Abre o modal "Sobre a ferramenta" (botão ?) sem abrir o detalhe. */
+  onHelp: () => void
 }
 
 // Categorias mapeadas para tons do Badge (13-13.8): ai→accent, demais→neutro.
@@ -60,7 +63,9 @@ export function AppCard({
   onStop,
   onClick,
   delay,
-  remote
+  remote,
+  badgeLabel,
+  onHelp
 }: AppCardProps): JSX.Element {
   const isRunning = state?.status === 'running'
   const isError = state?.status === 'error'
@@ -68,9 +73,12 @@ export function AppCard({
   // Movimento decorativo (entrada com stagger, tap) some com reduce.
   const reduced = useReducedMotion()
 
-  const badge = categoryBadge[app.category] ?? {
-    label: app.category.toUpperCase(),
-    tone: 'neutral' as const
+  const category = categoryBadge[app.category]
+  const badge: { label: string; tone: 'accent' | 'neutral' } = {
+    // Tabelas personalizadas passam o nome pelo Dashboard; sem ele o id fica
+    // como fallback (o selo é uppercase pelo próprio Badge).
+    label: badgeLabel ?? category?.label ?? app.category.toUpperCase(),
+    tone: category?.tone ?? 'neutral'
   }
 
   const statusLabel = isBackground
@@ -109,7 +117,7 @@ export function AppCard({
           onClick()
         }
       }}
-      className="group relative flex cursor-pointer flex-col rounded-card border border-[var(--border-subtle)] bg-surface-1 p-5 pt-11 text-left shadow-elevation-1 transition-all duration-2 ease-standard hover:border-[var(--accent-border)] hover:bg-surface-2 hover:shadow-elevation-2"
+      className="group relative flex cursor-pointer flex-col items-center gap-3 rounded-card border border-[var(--border-subtle)] bg-surface-1 p-5 pt-12 text-center shadow-elevation-1 transition-all duration-2 ease-standard hover:border-[var(--accent-border)] hover:bg-surface-2 hover:shadow-elevation-2"
       onClick={onClick}
       data-testid="app-card"
     >
@@ -118,57 +126,82 @@ export function AppCard({
         <Badge tone={badge.tone}>{badge.label}</Badge>
       </div>
 
-      {/* Pill Online (discreta, só quando rodando) */}
-      {isRunning && (
-        <div className="absolute right-4 top-4 z-10">
-          <Badge tone="success" role="status">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-pill bg-success animate-pulse motion-reduce:animate-none"
-            />
-            Online
-          </Badge>
-        </div>
-      )}
+      {/* Ajuda da ferramenta (canto superior-direito) — não abre o detalhe */}
+      <div className="absolute right-3 top-3 z-10">
+        <IconButton
+          variant="ghost"
+          size="sm"
+          data-testid="app-help"
+          title={`Sobre ${app.name}`}
+          aria-label={`Sobre ${app.name}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            onHelp()
+          }}
+        >
+          <HelpCircle size={16} aria-hidden="true" />
+        </IconButton>
+      </div>
 
-      {/* Conteúdo do card */}
-      <div className="flex grow flex-col">
-        {/* Cabeçalho com ícone e nome */}
-        <div className="mb-3 flex items-start justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-[var(--border-subtle)] bg-surface-2 text-xl transition-transform duration-2 ease-standard group-hover:scale-105">
-              {app.icon}
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h3 className="text-base font-semibold tracking-tight text-ink-primary">
-                  {app.name}
-                </h3>
-                {warning && (
-                  <span
-                    className="flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-pill border border-warn-border bg-warn-bg text-[10px] font-bold leading-none text-warn"
-                    title={warning}
-                    aria-label={warning}
-                    data-testid="app-warning"
-                  >
-                    !
-                  </span>
-                )}
-              </div>
-              <div className="mt-1 flex items-center gap-1.5">
-                <div className={`h-2 w-2 rounded-pill transition-colors ${statusDot}`} />
-                <span
-                  className={`text-[10px] font-bold uppercase tracking-wider ${statusText}`}
-                  title={isBackground ? 'Rodando em segundo plano' : undefined}
-                >
-                  {statusLabel}
-                </span>
-              </div>
-            </div>
-          </div>
+      {/* Ícone grande centralizado (visual da Biblioteca) */}
+      <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-control border border-[var(--border-subtle)] bg-surface-2 text-4xl transition-transform duration-2 ease-standard group-hover:scale-105">
+        <AppIcon
+          icon={app.icon}
+          alt={`Ícone de ${app.name}`}
+          imgClassName="h-full w-full object-contain"
+        />
+      </div>
 
-          {/* Atalho URL */}
-          {app.url && isRunning && (
+      {/* Nome (único h3 do card) + aviso eventual ao lado */}
+      <div className="flex w-full items-start justify-center gap-1.5">
+        <h3 className="line-clamp-2 text-base font-semibold tracking-tight text-ink-primary">
+          {app.name}
+        </h3>
+        {warning && (
+          <span
+            className="mt-0.5 flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-pill border border-warn-border bg-warn-bg text-[10px] font-bold leading-none text-warn"
+            title={warning}
+            aria-label={warning}
+            data-testid="app-warning"
+          >
+            !
+          </span>
+        )}
+      </div>
+
+      {/* Status centralizado */}
+      <div className="flex items-center gap-1.5">
+        <div className={`h-2 w-2 rounded-pill transition-colors ${statusDot}`} />
+        <span
+          className={`text-[10px] font-bold uppercase tracking-wider ${statusText}`}
+          title={isBackground ? 'Rodando em segundo plano' : undefined}
+        >
+          {statusLabel}
+        </span>
+      </div>
+
+      {/* Descrição */}
+      <p className="line-clamp-2 w-full text-[11px] font-medium leading-relaxed text-ink-secondary">
+        {app.description}
+      </p>
+
+      {/* Tags (neutras, tokenizadas, centralizadas) */}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {app.tags.map((tag) => (
+          <span
+            key={tag}
+            className="rounded-pill border border-[var(--border-subtle)] px-2 py-0.5 text-[9px] font-semibold text-ink-secondary"
+          >
+            {tag}
+          </span>
+        ))}
+      </div>
+
+      {/* Barra de ação — margin-top auto empurra para o rodapé do card */}
+      <div className="mt-auto w-full">
+        {/* Atalho URL (app com interface web, só enquanto rodando) */}
+        {app.url && isRunning && (
+          <div className="mb-2 flex justify-end">
             <IconButton
               variant="ghost"
               size="sm"
@@ -182,137 +215,117 @@ export function AppCard({
             >
               <ExternalLink size={14} aria-hidden="true" />
             </IconButton>
-          )}
-        </div>
+          </div>
+        )}
 
-        {/* Descrição */}
-        <p className="mb-5 line-clamp-2 text-[11px] font-medium leading-relaxed text-ink-secondary">
-          {app.description}
-        </p>
-
-        {/* Tags (neutras, tokenizadas) */}
-        <div className="mb-6 flex flex-wrap items-center gap-2">
-          {app.tags.map((tag) => (
-            <span
-              key={tag}
-              className="rounded-pill border border-[var(--border-subtle)] px-2 py-0.5 text-[9px] font-semibold text-ink-secondary"
-            >
-              {tag}
-            </span>
-          ))}
-        </div>
-
-        {/* Barra de ação — margin-top auto empurra para o rodapé do card */}
-        <div className="mt-auto">
-          {/* Modo remoto (só Kloud Games): toggle + ajuda de pareamento. */}
-          {remote && (
-            <>
-              <div className="mb-2 flex items-center gap-2">
-                <Button
-                  variant={remote.enabled ? 'primary' : 'secondary'}
-                  size="sm"
-                  className="flex-1"
-                  aria-pressed={remote.enabled}
-                  disabled={remote.busy || remote.loading || remote.installing}
-                  title={
-                    remote.installing
-                      ? 'Instalando o ZeroTier — aguarde…'
-                      : remote.enabled
-                        ? 'Desativar o modo remoto do Hub (não desliga o ZeroTier)'
-                        : 'Ativar o modo remoto (requer ZeroTier conectado)'
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    remote.onToggle()
-                  }}
-                >
-                  {remote.busy || remote.installing ? (
-                    <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Globe2 size={12} aria-hidden="true" />
-                  )}
-                  {remote.installing
-                    ? 'Instalando ZeroTier…'
+        {/* Modo remoto (só Kloud Games): toggle + ajuda de pareamento. */}
+        {remote && (
+          <>
+            <div className="mb-2 flex items-center gap-2">
+              <Button
+                variant={remote.enabled ? 'primary' : 'secondary'}
+                size="sm"
+                className="flex-1"
+                aria-pressed={remote.enabled}
+                disabled={remote.busy || remote.loading || remote.installing}
+                title={
+                  remote.installing
+                    ? 'Instalando o ZeroTier — aguarde…'
                     : remote.enabled
-                      ? 'Remoto ativo'
-                      : 'Modo remoto'}
-                </Button>
-                <IconButton
-                  variant="ghost"
-                  size="sm"
-                  title="Como conectar no Moonlight (local e remoto)"
-                  aria-label="Como conectar no Moonlight (local e remoto)"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    remote.onHelp()
-                  }}
-                >
-                  <HelpCircle size={15} aria-hidden="true" />
-                </IconButton>
-              </div>
+                      ? 'Desativar o modo remoto do Hub (não desliga o ZeroTier)'
+                      : 'Ativar o modo remoto (requer ZeroTier conectado)'
+                }
+                onClick={(e) => {
+                  e.stopPropagation()
+                  remote.onToggle()
+                }}
+              >
+                {remote.busy || remote.installing ? (
+                  <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Globe2 size={12} aria-hidden="true" />
+                )}
+                {remote.installing
+                  ? 'Instalando ZeroTier…'
+                  : remote.enabled
+                    ? 'Remoto ativo'
+                    : 'Modo remoto'}
+              </Button>
+              <IconButton
+                variant="ghost"
+                size="sm"
+                title="Como conectar no Moonlight (local e remoto)"
+                aria-label="Como conectar no Moonlight (local e remoto)"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  remote.onHelp()
+                }}
+              >
+                <HelpCircle size={15} aria-hidden="true" />
+              </IconButton>
+            </div>
 
-              {remote.enabled && (powerBadge || remote.address) && (
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  {powerBadge ? <Badge tone={powerBadge.tone}>{powerBadge.label}</Badge> : <span />}
-                  {remote.address && (
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      title="Copiar IP do ZeroTier"
-                      aria-label="Copiar IP do ZeroTier"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        remote.onCopyAddress()
-                      }}
-                    >
-                      <ClipboardCopy size={14} aria-hidden="true" />
-                    </IconButton>
-                  )}
-                </div>
-              )}
-              {remote.enabled && remote.address && (
-                <p
-                  className="mb-2 flex items-center gap-1.5 truncate text-[10px] text-ink-tertiary"
-                  title={remote.address}
-                >
-                  Moonlight:
-                  <code className="truncate font-mono text-[11px] font-semibold text-accent">
-                    {remote.address}
-                  </code>
-                </p>
-              )}
-              {remote.enabled && !remote.address && !remote.loading && (
-                <p className="mb-2 text-[10px] leading-snug text-warn">
-                  ZeroTier desconectado — abra o ZeroTier para receber conexões.
-                </p>
-              )}
+            {remote.enabled && (powerBadge || remote.address) && (
+              <div className="mb-2 flex items-center justify-between gap-2">
+                {powerBadge ? <Badge tone={powerBadge.tone}>{powerBadge.label}</Badge> : <span />}
+                {remote.address && (
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    title="Copiar IP do ZeroTier"
+                    aria-label="Copiar IP do ZeroTier"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      remote.onCopyAddress()
+                    }}
+                  >
+                    <ClipboardCopy size={14} aria-hidden="true" />
+                  </IconButton>
+                )}
+              </div>
+            )}
+            {remote.enabled && remote.address && (
+              <p
+                className="mb-2 flex items-center gap-1.5 truncate text-[10px] text-ink-tertiary"
+                title={remote.address}
+              >
+                Moonlight:
+                <code className="truncate font-mono text-[11px] font-semibold text-accent">
+                  {remote.address}
+                </code>
+              </p>
+            )}
+            {remote.enabled && !remote.address && !remote.loading && (
+              <p className="mb-2 text-[10px] leading-snug text-warn">
+                ZeroTier desconectado — abra o ZeroTier para receber conexões.
+              </p>
+            )}
+          </>
+        )}
+
+        <Button
+          variant={isRunning ? 'danger' : 'primary'}
+          size="md"
+          className="w-full"
+          onClick={(e) => {
+            e.stopPropagation()
+            if (isRunning) {
+              onStop()
+            } else {
+              onLaunch()
+            }
+          }}
+        >
+          {isRunning ? (
+            <>
+              <Square size={14} aria-hidden="true" /> Parar
+            </>
+          ) : (
+            <>
+              <Play size={14} aria-hidden="true" /> Iniciar
             </>
           )}
-
-          <Button
-            variant={isRunning ? 'danger' : 'primary'}
-            size="md"
-            className="w-full"
-            onClick={(e) => {
-              e.stopPropagation()
-              if (isRunning) {
-                onStop()
-              } else {
-                onLaunch()
-              }
-            }}
-          >
-            {isRunning ? (
-              <>
-                <Square size={14} aria-hidden="true" /> Parar
-              </>
-            ) : (
-              <>
-                <Play size={14} aria-hidden="true" /> Iniciar
-              </>
-            )}
-          </Button>
-        </div>
+        </Button>
       </div>
     </motion.div>
   )

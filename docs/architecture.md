@@ -129,7 +129,9 @@ React puro (sem acesso a Node/DOM do main). Estrutura:
 
 A topbar expõe **5 páginas**: Ferramentas, Biblioteca, Chat, Meu PC (Inicialização) e
 Configurações. Só a página **Chat** renderiza um `<webview>` (Go Live) e fica fora das
-transições animadas; as demais seguem no `AnimatePresence` do `App.tsx`.
+transições animadas; as demais seguem no `AnimatePresence` do `App.tsx`. A página
+**Ferramentas** agrupa os programas por categoria e permite criar tabelas personalizadas
+(`shared/sections.ts`, persistidas em `sections`).
 
 Fallback de config no renderer: `lib/hubConfig.ts` lê/grava via IPC (`config:*`); se o
 store estiver indisponível/corrompido, cai no `localStorage` (e na primeira abertura
@@ -145,7 +147,7 @@ mais handlers inline em `index.ts`:
 
 | Registro                                 | Arquivo                                                                        | Canais (exemplos)                                                                                                                                                                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `registerConfigIpc` / `registerPrefsIpc` | `store.ts`                                                                     | `config:get`, `config:setApps`, `config:migrate`, `prefs:get`/`prefs:set`                                                                                                                                                             |
+| `registerConfigIpc` / `registerPrefsIpc` | `store.ts`                                                                     | `config:get`, `config:setApps`, `config:setSections`, `config:migrate`, `prefs:get`/`prefs:set`                                                                                                                                        |
 | `registerGamepadIpc`                     | `gamepad.ts`                                                                   | `gamepad:get`/`set`/`reset`, `bigpicture:get-prefs`/`set-prefs`                                                                                                                                                                       |
 | `registerFirstRunIpc`                    | `firstRunInstaller.ts`                                                         | `firstRun:start`/`cancel`/`retry-kloud-games` + eventos `firstRun:*`                                                                                                                                                                  |
 | `registerWingetIpc`                      | `wingetUpdater.ts`                                                             | `winget:list-upgrades`, `winget:upgrade-one`, `winget:kill-upgrade`                                                                                                                                                                   |
@@ -159,7 +161,7 @@ mais handlers inline em `index.ts`:
 | `registerRemoteAccessIpc`                | `ipc/remoteAccess.ts`                                                          | `remote:status`/`get-mode`/`set-mode`/`public-ip`/`install-zerotier`/`open-zerotier`/`set-zerotier-open`/`open-kloud-web`/`copy`                                                                                                      |
 | `registerUpdatesIpc`                     | `ipc/updates.ts`                                                               | `updates:check`, `updates:install`, `updates:cancel` + evento `update:progress`                                                                                                                                                       |
 | `registerUninstallIpc`                   | `uninstaller.ts` (barrel; domínio em `uninstall/{shared,kloud,hub}.ts`)        | `uninstall:kloud-status`/`kloud-games`/`kloud-orphan`/`remove-kloud-service`, `uninstall:hub-status`, `uninstall:backup-data`, `uninstall:open-logs` + eventos `uninstall:progress/log/complete`                                      |
-| inline em `index.ts`                     | —                                                                              | `app:launch`/`stop`/`status`/`all-status`/`logs`/`shutdown`, `kloud-games:launch`/`status`, `window:*`, `shell:*`, `system:*`, `startup:*`, `dialog:pick-path`, `diagnostic:export`, `firstRun:check`/`markComplete`, `uninstall:hub` |
+| inline em `index.ts`                     | —                                                                              | `app:launch`/`stop`/`status`/`all-status`/`logs`/`shutdown`/`preview-icon`, `kloud-games:launch`/`status`, `window:*`, `shell:*`, `system:*`, `startup:*`, `dialog:pick-path`, `diagnostic:export`, `firstRun:check`/`markComplete`, `uninstall:hub` |
 
 ### Atualizações do PC (winget)
 
@@ -219,13 +221,14 @@ Chaves do schema (`HubStoreSchema`):
 | Chave                | Conteúdo                                                                 |
 | -------------------- | ------------------------------------------------------------------------ |
 | `apps`               | lista de `StoredAppConfig` (id, command, cwd, category, …)               |
+| `sections`           | tabelas personalizadas da página Ferramentas (`AppSection[]`, máx. 20)   |
 | `startupImportance`  | `Record<string, 'critico' \| 'recomendado' \| 'opcional' \| 'inutil'>`   |
 | `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom) |
 | `launchKloudOnStart` | boolean, default `false`                                                 |
 | `gamepad`            | `GamepadConfig \| null` (null = não configurado)                         |
 | `bigPicture`         | `{ sounds: boolean }`, default `{ sounds: true }`                        |
 
-Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.9.0'`**:
+Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.13.0'`**:
 
 - `1.0.0` — baseline (nada a fazer; defaults vêm do schema)
 - `1.1.0` — normaliza `apps` (campos faltantes/`useShell`) e `startupImportance`
@@ -234,11 +237,15 @@ Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.9
 - `1.4.0` — garante `gamepad` (null se ausente/inválido) e `bigPicture` (`{ sounds: true }`)
 - `1.5.0`/`1.6.0`/`1.7.0` — `benchmarkHistory` e `hud` (atalho/tamanho)
 - `1.8.0`/`1.9.0` — `remoteAccess` (IP público e "Modo remoto")
+- `1.10.0` — chaves do OpenOffice (recurso removido; hoje no-op)
+- `1.11.0` — `usageLog` (registro de uso local)
+- `1.12.0` — `ramAuto` (otimização automática de RAM)
+- `1.13.0` — `sections` (tabelas personalizadas da página Ferramentas)
 
 Regras para quem mexer no store:
 
 1. **Nunca editar uma migração já lançada.** Adicione uma nova com chave maior que
-   `'1.9.0'` — clientes antigos aplicam as migrações pendentes em ordem na primeira
+   `'1.13.0'` — clientes antigos aplicam as migrações pendentes em ordem na primeira
    abertura da versão nova.
 2. Toda chave nova entra no schema **e** na migração que a introduz (com default seguro).
 3. Toda leitura passa pelos `normalize*` — entrada inválida nunca derruba a leitura;

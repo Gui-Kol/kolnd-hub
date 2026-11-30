@@ -202,6 +202,15 @@ describe('normalizeAppConfig', () => {
     expect(out.category).toBe('dev')
   })
 
+  it('categoria de tabela personalizada (custom-…) é preservada', () => {
+    const out = normalizeAppConfig({
+      id: 'x',
+      command: 'x.exe',
+      category: 'custom-video' as never
+    }) as StoredAppConfig
+    expect(out.category).toBe('custom-video')
+  })
+
   it('url e useShell opcionais são preservados quando válidos', () => {
     const out = normalizeAppConfig({
       id: 'x',
@@ -549,7 +558,7 @@ describe('normalizeBigPicturePrefs', () => {
 
 describe('getConfigSnapshot', () => {
   it('store sem apps/importância → {apps: null, startupImportance: null}', () => {
-    expect(getConfigSnapshot()).toEqual({ apps: null, startupImportance: null })
+    expect(getConfigSnapshot()).toEqual({ apps: null, startupImportance: null, sections: [] })
   })
 
   it('store com apps e importância → snapshot preenchido', () => {
@@ -896,7 +905,7 @@ describe('config.json corrompido (leitura lançando)', () => {
       throw new Error('Unexpected token } in JSON at position 42')
     })
     // Nenhuma exceção pode vazar para o consumidor:
-    expect(getConfigSnapshot()).toEqual({ apps: null, startupImportance: null })
+    expect(getConfigSnapshot()).toEqual({ apps: null, startupImportance: null, sections: [] })
     expect(getStoredGames()).toEqual([])
     expect(getLaunchKloudOnStart()).toBe(false)
     expect(getNotifyOnCrash()).toBe(true)
@@ -920,7 +929,7 @@ describe('config.json corrompido (leitura lançando)', () => {
     // Arquivo com `null` literal: store.get('apps', []) devolve null →
     // `apps.length` lançaria, mas cai no catch de getConfigSnapshot → defaults.
     holder().get.mockImplementation(() => null)
-    expect(getConfigSnapshot()).toEqual({ apps: null, startupImportance: null })
+    expect(getConfigSnapshot()).toEqual({ apps: null, startupImportance: null, sections: [] })
     expect(getStoredGames()).toEqual([])
     expect(getLaunchKloudOnStart()).toBe(false)
     expect(getNotifyOnCrash()).toBe(true)
@@ -1715,7 +1724,7 @@ describe('store indisponível (construtor do electron-store lança)', () => {
       const mod = await import('./store')
 
       // get* não lançam: caem para defaults / comportamento de fallback
-      expect(mod.getConfigSnapshot()).toEqual({ apps: null, startupImportance: null })
+      expect(mod.getConfigSnapshot()).toEqual({ apps: null, startupImportance: null, sections: [] })
       expect(mod.getStoredGames()).toEqual([])
       expect(mod.getLaunchKloudOnStart()).toBe(false)
       expect(mod.getNotifyOnCrash()).toBe(true)

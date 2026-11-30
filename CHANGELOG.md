@@ -2,15 +2,28 @@
 
 Todas as mudanças notáveis do **Kolnd Hub** são documentadas neste arquivo.
 
-O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento [SemVer](https://semver.org/lang/pt-BR/). Datas no formato `AAAA-MM-DD` e correspondem à data do commit que bumpou a versão — as releases publicadas no GitHub vão da `v1.0` à `v1.2.2` (ver [Notas](#notas)); onde o git não permitir datar com precisão, consta `(a confirmar)`.
+O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento [SemVer](https://semver.org/lang/pt-BR/). Datas no formato `AAAA-MM-DD` e correspondem à data do commit que bumpou a versão — as releases publicadas no GitHub vão da `v1.0` à `v1.3` (ver [Notas](#notas)); onde o git não permitir datar com precisão, consta `(a confirmar)`.
 
 Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+### Alterado
+
+- **Cards da página Ferramentas redesenhados**: os cards agora seguem o visual da Biblioteca — ícone grande centralizado, nome abaixo, categoria no canto superior esquerdo e status/descrição/tags centralizados. Cada card ganhou o botão **?**, que abre o modal **Sobre a ferramenta** com a descrição completa e dicas de uso (inclusive dicas específicas do Absolem e do Kloud Games). O aviso "ainda em desenvolvimento" do Absolem foi removido — o programa está funcional.
+
+## [1.3.1] - 2026-11-30
+
 ### Adicionado
 
 - **Desligamento programado em Vídeo e energia**: a aba **Tela** de Meu PC virou **Vídeo e energia** e ganhou o card **Desligamento programado**, que agenda o PC para desligar em 1 minuto a 24 horas, mostra a contagem regressiva e permite cancelar. O timer é do próprio Windows (`shutdown.exe`), então continua valendo com o Hub fechado; a deadline fica no electron-store (chave `power`, sem migração) e o reset/cancelamento é feito pelo próprio card
+- **Tabelas personalizadas na página Ferramentas**: o dashboard ganhou o botão **Nova tabela** e até **20** tabelas por usuário, cada uma com nome de até 32 caracteres e ícone escolhido entre 30 chaves do conjunto fixo (lucide). Cada tabela agrupa programas da categoria `custom-…`, mostra o nome no selo do card e oferece **editar** (renomear/trocar ícone/excluir) e **adicionar programa** (modal com seletor de `.exe` absoluto, nome derivado do arquivo e ícone extraído do próprio executável pelo mesmo pipeline da Biblioteca). O detalhe do programa permite removê-lo do Hub em dois cliques, e programas de tabelas apagadas ou vindos de backup antigo aparecem no grupo **Programas personalizados** em vez de sumirem. As tabelas vivem na chave `sections` do electron-store (migração **1.13.0**, cap de 20), entram no backup de configuração (`export`/`import` — aplicadas antes dos apps para não deixar programas órfãos) e a categoria aceita só grupos fixos ou ids `custom-…` (qualquer outro valor cai em `dev`)
+- **Ícones reais do Absolem e do Kloud Games no dashboard**: os cards desses dois programas deixam de mostrar o emoji e passam a exibir o ícone extraído do próprio `.exe` pelo novo IPC `app:preview-icon`, resolvido no main com as mesmas regras de caminho do lançamento (relativo do Absolem e `%ProgramFiles%` do Kloud Games). O componente `AppIcon` passou a renderizar os ícones também no detalhe do app, em Configurações e na aba de inicialização; sem ícone extraível, o emoji padrão continua. A extração só roda depois de a config carregar e nunca re-extrai um ícone já resolvido
+- **Novo ícone do Absolem a partir de artes-mestras**: `resources/icon-source.png` e `resources/tray-source.png` (PNG RGBA 256×256, obra do autor) passaram a ser a fonte dos ícones; o `scripts/generate-icons.cjs` deriva `icon.ico` (256 a 16), `icon.png` (256), `tray-icon.png` (32) e `tray-icon@2x.png` (64) das artes por reamostragem por área, sem dependências novas. `CREDITS.md` e o README de recursos documentam a origem e a regra de nunca editar os derivados à mão
+
+### Alterado
+
+- **Rótulo da categoria nos cards de Configurações**: programas de tabelas personalizadas mostram o nome da tabela (em vez do id `custom-…`) e os grupos fixos usam os mesmos nomes longos da página Ferramentas (Inteligência Artificial, Gaming, Streaming e Development)
 
 ## [1.3.0] - 2026-11-29
 
@@ -176,7 +189,7 @@ Commit: `c110ca62`. Versão inicial registrada neste repositório. Sem tags git 
 
 ## Notas
 
-- **Tags e releases**: o repositório tem as tags `v1.0`, `v1.1`, `v1.2`, `v1.2.1`, `v1.2.2` — todas com GitHub Release publicada e o instalador `Kolnd Hub Setup <versao>.exe` anexado — e a pré-release `v1.1.0-beta`. As seções históricas continuam citando **hashes de commit** em vez de links de comparação; a partir da `v1.3.0` o link `compare` pode ser adicionado.
+- **Tags e releases**: o repositório tem as tags `v1.0`, `v1.1`, `v1.2`, `v1.2.1`, `v1.2.2` e `v1.3` — todas com GitHub Release publicada e o instalador `Kolnd Hub Setup <versao>.exe` anexado — e a pré-release `v1.1.0-beta`. As seções históricas continuam citando **hashes de commit** em vez de links de comparação; a partir da `v1.3` o link `compare` pode ser adicionado.
 - **Numeração interna (1.2.0–1.4.0)**: antes de existirem tags, o `package.json` foi bumpado internamente para `1.2.0`, `1.3.0` e `1.4.0` (a `1.1.0` foi pulada). Nenhuma dessas versões teve tag ou release própria; todo o conteúdo foi consolidado na `1.1.0` para alinhar a versão do app à tag. Instaladores gerados nessa fase se identificam como `1.4.0` e, pela comparação **SemVer** do updater, não recebem a oferta da `1.1.0` — é preciso instalar o Setup `1.1.0` manualmente.
 - **Datas**: correspondem ao commit de bump no `package.json`, não a uma publicação de instalador; a geração e a publicação do artefato são passos separados (ver `docs/RELEASE.md`).
 - **Licenças**: o código do Kolnd Hub (`kolnd-hub/`) é MIT (ver `kolnd-hub/package.json`) e o Absolem (`Absolem/`) também é MIT (ver `Absolem/LICENSE`). Os demais componentes têm licenças próprias: `kloud-games/` é GPL-3.0 (fork do Sunshine da LizardByte) e os binários de terceiros embarcados em `resources/` mantêm suas licenças originais (PresentMon 2.6.0 em `resources/fps/COPYING`, PawnIO em `resources/pawnio/COPYING`). Veja a seção **Licenças** do README raiz. A tarefa 11-11.5 (NOTICE no instalador) está pendente.

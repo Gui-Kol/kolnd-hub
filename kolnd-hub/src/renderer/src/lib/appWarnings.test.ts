@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { APP_WARNINGS, appWarning } from './appWarnings'
 
 describe('appWarning', () => {
-  it('retorna a mensagem exata do Absolem', () => {
-    expect(appWarning('absolem')).toBe('Ainda em desenvolvimento, não recomendado utilização')
+  it('não tem aviso para o Absolem (app já funcional)', () => {
+    expect(appWarning('absolem')).toBeNull()
   })
 
   it('retorna null para apps sem aviso e para id desconhecido', () => {
@@ -11,7 +11,7 @@ describe('appWarning', () => {
     expect(appWarning('app-inexistente')).toBeNull()
   })
 
-  it('mantém somente o Absolem mapeado', () => {
-    expect(Object.keys(APP_WARNINGS)).toEqual(['absolem'])
+  it('mantém o mapa de avisos vazio', () => {
+    expect(Object.keys(APP_WARNINGS)).toEqual([])
   })
 })

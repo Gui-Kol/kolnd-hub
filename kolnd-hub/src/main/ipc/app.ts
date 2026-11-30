@@ -7,6 +7,7 @@ import { isAnyUninstallInProgress } from '../uninstaller'
 import { shutdownHub } from './lifecycle'
 import type { IpcContext } from './lifecycle'
 import { logger } from '../logger'
+import { previewAppIcon } from '../appIcon'
 
 export function registerAppIpc(ctx: IpcContext): void {
   // ── IPC: App management ─────────────────────────
@@ -70,6 +71,13 @@ export function registerAppIpc(ctx: IpcContext): void {
     // processo ficou órfão), encerra pelo executável do comando.
     return killProcessesForCommand(command)
   })
+
+  // Ícone embutido no executável do programa (cards da página Ferramentas).
+  // Mesmo pipeline da Biblioteca; a resolução do comando/cwd fica no main para
+  // aceitar caminhos relativos (`Absolem.exe`) e `%ProgramFiles%` (Kloud Games).
+  ipcMain.handle('app:preview-icon', async (_event, command: unknown, cwd?: unknown) =>
+    previewAppIcon(command, cwd)
+  )
 
   ipcMain.handle('app:status', async (_event, appId: unknown) => {
     if (typeof appId !== 'string') return { status: 'stopped', logCount: 0 }

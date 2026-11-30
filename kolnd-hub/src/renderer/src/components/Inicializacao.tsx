@@ -15,7 +15,7 @@ import {
   MemoryStick
 } from 'lucide-react'
 import { PcCleanup } from './PcCleanup'
-import { Badge, Button, Card, EmptyState } from './ui'
+import { Badge, Button, Card, EmptyState, AppIcon } from './ui'
 import {
   StartupItem,
   ImportanceLevel,
@@ -468,10 +468,12 @@ export function Inicializacao({
                       </div>
 
                       <div className="flex min-w-0 flex-1 flex-col gap-4 md:flex-row md:items-center">
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-[var(--border-subtle)] bg-surface-2">
-                          <span className="text-lg" aria-hidden="true">
-                            {app.icon}
-                          </span>
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-[var(--border-subtle)] bg-surface-2 text-lg">
+                          <AppIcon
+                            icon={app.icon}
+                            alt={`Ícone de ${app.name}`}
+                            imgClassName="h-full w-full object-contain"
+                          />
                         </div>
                         <div className="flex min-w-0 flex-col">
                           <div

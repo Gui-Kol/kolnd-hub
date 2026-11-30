@@ -7,7 +7,8 @@ export interface AppConfig {
   gradient: string
   command: string
   cwd: string
-  category: 'ai' | 'gaming' | 'streaming' | 'dev'
+  /** Grupo fixo (`ai|gaming|streaming|dev`) ou id de uma tabela personalizada. */
+  category: string
   tags: string[]
   url?: string
   /**

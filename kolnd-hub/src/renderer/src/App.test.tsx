@@ -36,7 +36,8 @@ const mocks = vi.hoisted(() => ({
   startupList: vi.fn(async () => []),
   getLaunchKloudOnStart: vi.fn(async () => false),
   onBigPictureRequest: vi.fn(() => vi.fn()),
-  consumeLaunchIntent: vi.fn(async () => ({ bigPicture: false }))
+  consumeLaunchIntent: vi.fn(async () => ({ bigPicture: false })),
+  previewAppIcon: vi.fn(async () => ({ success: false }))
 }))
 
 vi.mock('./components/Layout', async () => {
@@ -71,7 +72,9 @@ vi.mock('./hooks/useGuideButtonShortcut', () => ({ useGuideButtonShortcut: () =>
 vi.mock('./lib/hubConfig', () => ({
   loadAppConfigs: vi.fn(async () => []),
   saveAppConfigs: vi.fn(async () => undefined),
-  loadImportanceMap: vi.fn(async () => ({}))
+  loadImportanceMap: vi.fn(async () => ({})),
+  loadAppSections: vi.fn(async () => []),
+  saveAppSections: vi.fn(async () => undefined)
 }))
 
 let container: HTMLDivElement
@@ -100,7 +103,8 @@ beforeEach(() => {
     startupList: mocks.startupList,
     getLaunchKloudOnStart: mocks.getLaunchKloudOnStart,
     onBigPictureRequest: mocks.onBigPictureRequest,
-    consumeLaunchIntent: mocks.consumeLaunchIntent
+    consumeLaunchIntent: mocks.consumeLaunchIntent,
+    previewAppIcon: mocks.previewAppIcon
   }
   visibility = 'visible'
   Object.defineProperty(document, 'visibilityState', {
