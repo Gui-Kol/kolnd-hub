@@ -238,14 +238,14 @@ Em **Configurações**, no fim da página, a zona **"Zona de perigo"** tem dois 
 
 ### Desinstalar Kloud Games
 
-Fluxo elevado via UAC — o MSI é per-machine: `msiexec /x {ProductCode} /qn /norestart` através de PowerShell com `-Verb RunAs`. Remove:
+Fluxo elevado via UAC — o MSI é per-machine e a limpeza das configurações precisa de Administrador. Um **único UAC** eleva o script inteiro, que roda `msiexec /x {ProductCode} /qn /norestart` **e** a remoção das configurações no mesmo processo (antes, só o `msiexec` era elevado e a limpeza falhava em `Program Files`). Remove:
 
-- Programa e dados em `C:\Program Files\KLOUD_GAMES` (incluindo `config\` e `config\credentials`);
+- Programa e dados em `C:\Program Files\KLOUD_GAMES` (incluindo `config\` e `config\credentials` — usuário, senha e dispositivos pareados);
 - Configurações fora da instalação: `%LOCALAPPDATA%\LizardByte\KLOUD_GAMES` (serviço) e `%ProgramData%\KLOUD_GAMES` (undo do driver NVIDIA);
 - Serviço `KLOUD_GAMESsvc`;
 - Regras de firewall, `PATH` e atalhos do Menu Iniciar.
 
-A pasta `config\` da instalação é criada em runtime — o MSI não a conhece —, então o Hub a apaga no **mesmo processo elevado** do `msiexec` (sem um segundo UAC), somente quando o produto foi removido de fato. Uma versão mais nova já instalada (código 1638) preserva as configurações.
+A pasta `config\` da instalação é criada em runtime — o MSI não a conhece —, então o Hub a apaga no **mesmo processo elevado** do `msiexec` (sem um segundo UAC), somente quando o produto foi removido de fato. Antes do MSI e da limpeza, o Hub para o serviço `KLOUD_GAMESsvc` e encerra o `KLOUD_GAMES.exe` (o serviço pode reerguer o app no meio do `msiexec` e segurar arquivos); a remoção usa **novas tentativas** para arquivos momentaneamente travados. Se algum item de configuração sobreviver — inclusive usuário, senha ou dispositivos pareados —, o laudo final **falha** e instrui a reiniciar o PC e tentar de novo. Uma versão mais nova já instalada (código 1638) preserva as configurações.
 
 O Hub encerra o `KLOUD_GAMES.exe` antes de chamar o MSI — streams Moonlight em andamento são interrompidas; se não conseguir encerrá-lo (duas tentativas falharam), o MSI não é chamado e o erro aparece na tela com a instrução para fechar o Kloud Games manualmente. Se a desinstalação estiver em execução, a seção fica travada (sem clique duplo/segundo botão) e a janela não fecha até o fim.
 

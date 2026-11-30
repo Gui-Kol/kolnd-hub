@@ -10,7 +10,7 @@
 import { EventEmitter } from 'events'
 import { execFileSync, spawn } from 'child_process'
 import { existsSync, readdirSync, rmdirSync, rmSync } from 'fs'
-import { basename, dirname, join, resolve } from 'path'
+import { basename, dirname, join } from 'path'
 import {
   detectKloudGames,
   mapMsiexecExitCode,
@@ -28,10 +28,10 @@ import {
   appendKloudGamesUninstallLog
 } from '../kloudGames'
 import {
-  escapePowerShellLiteral,
-  getKloudGamesInstallConfigDirs,
   getKloudGamesPerUserConfigDirs,
+  isProgramFilesKloudGamesDir,
   KLOUD_GAMES_DATA_BASENAME,
+  buildKloudGamesUninstallElevatedCommand,
   wipeConfigFolder
 } from './appConfigs'
 import {
@@ -40,6 +40,8 @@ import {
   type UninstallProgress,
   type UninstallReport
 } from './shared'
+
+export { isProgramFilesKloudGamesDir } from './appConfigs'
 
 export const KLOUD_PROCESS_NAME = 'KLOUD_GAMES.exe'
 export const KLOUD_TEMP_DIR_NAME = 'KLOUD_GAMES'
@@ -52,6 +54,10 @@ export const POWERSHELL_BLOCKED_MESSAGE =
 export const KLOUD_KILL_FAILED_MESSAGE =
   'Não foi possível encerrar o processo KLOUD_GAMES.exe. Feche-o pelo Gerenciador de Tarefas (Ctrl + Shift + Esc → aba Detalhes → KLOUD_GAMES.exe → Finalizar tarefa) e tente de novo.'
 
+/** O MSI removeu o Kloud Games, mas as configurações (credenciais/pareamentos) sobraram. */
+export const KLOUD_CONFIG_CLEANUP_FAILED_MESSAGE =
+  'O Kloud Games foi removido, mas as configurações (usuário, senha e dispositivos pareados) não puderam ser apagadas. Reinicie o PC e tente de novo.'
+
 /**
  * Detecta o wrapper PowerShell "sem saída": código não-zero/nulo e nada no
  * stdout/stderr — assinatura de PowerShell bloqueado por política de execução.
@@ -63,18 +69,6 @@ export function looksLikePowerShellBlocked(result: {
   output: string
 }): boolean {
   return (result.exitCode === null || result.exitCode !== 0) && result.output.trim() === ''
-}
-
-/**
- * Só apaga pastas que casam EXATAMENTE com o padrão oficial de instalação
- * per-machine do Kloud Games (`<drive>:\Program Files\KLOUD_GAMES` ou
- * `…\Program Files (x86)\KLOUD_GAMES`). Qualquer outro caminho é recusado —
- * a remoção manual nunca toca pastas fora do padrão. Exportada para testes.
- */
-export function isProgramFilesKloudGamesDir(target: string): boolean {
-  if (typeof target !== 'string') return false
-  const normalized = resolve(target).replace(/[\\/]+$/, '')
-  return /^[a-z]:\\program files( \(x86\))?\\kloud_games$/i.test(normalized)
 }
 
 /**
@@ -148,8 +142,8 @@ export function deleteKloudGamesOrphanFolder(
  * Apaga as configurações POR USUÁRIO do Kloud Games que o MSI não conhece:
  * `%LOCALAPPDATA%\LizardByte\KLOUD_GAMES` (config do serviço) e
  * `%ProgramData%\KLOUD_GAMES` (undo do driver NVIDIA). A pasta `config\` da
- * instalação per-machine é removida pelo processo elevado do msiexec — ver
- * `buildInstallConfigCleanupCommand`.
+ * instalação per-machine é removida pelo script ELEVADO do msiexec — ver
+ * `buildKloudGamesUninstallElevatedCommand` em `appConfigs.ts`.
  */
 export function removeKloudGamesPerUserConfigs(log: (line: string) => void): HubWipeResult {
   const combined: HubWipeResult = { inventory: [], deleted: [], errors: [] }
@@ -160,22 +154,6 @@ export function removeKloudGamesPerUserConfigs(log: (line: string) => void): Hub
     combined.errors.push(...wipe.errors)
   }
   return combined
-}
-
-/**
- * Trecho PowerShell que apaga as configurações dentro da instalação
- * per-machine (`<Program Files>\KLOUD_GAMES\config`, incluindo
- * `credentials\`) no MESMO processo elevado do msiexec — sem um segundo UAC.
- * Só entram caminhos que casam com o padrão oficial de instalação.
- */
-function buildInstallConfigCleanupCommand(): string {
-  return getKloudGamesInstallConfigDirs()
-    .filter((dir) => isProgramFilesKloudGamesDir(dirname(dir)))
-    .map((dir) => {
-      const escaped = escapePowerShellLiteral(dir)
-      return `if (Test-Path -LiteralPath '${escaped}') { Remove-Item -LiteralPath '${escaped}' -Recurse -Force -ErrorAction SilentlyContinue }`
-    })
-    .join(' ')
 }
 
 /** Resultado da execução elevada de um comando PowerShell. */
@@ -339,16 +317,13 @@ export class Uninstaller extends EventEmitter {
       progress('msiexec', 'running', 25, 'Desinstalando o Kloud Games…')
       log('[msiexec] Iniciando desinstalação elevada do MSI (msiexec /x)…\n')
 
-      const escapedGuid = productCode.replace(/'/g, "''")
-      // Remove a pasta `config\` criada em runtime dentro da instalação no
-      // MESMO processo elevado do msiexec (sem segundo UAC), mas só quando o
-      // MSI realmente removeu o produto. 1638 (versão mais nova) preserva as
+      // Um único UAC eleva o script INTEIRO (stop do serviço + msiexec /x +
+      // wipe de `config\` e das pastas por usuário). O processo do Hub NÃO é
+      // elevado: um `Remove-Item` aqui falharia com acesso negado em Program
+      // Files — era exatamente a causa das credenciais e dos pareamentos
+      // sobrevivendo à desinstalação. 1638 (versão mais nova) preserva as
       // configurações porque o Kloud Games continua instalado.
-      const configCleanup = buildInstallConfigCleanupCommand()
-      const configCleanupStep = configCleanup
-        ? ` if ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010 -or $p.ExitCode -eq 1641 -or $p.ExitCode -eq 1605 -or $p.ExitCode -eq 1612) { ${configCleanup} };`
-        : ''
-      const command = `$p = Start-Process msiexec.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '/x','"${escapedGuid}"','/qn','/norestart';${configCleanupStep} exit $p.ExitCode`
+      const command = buildKloudGamesUninstallElevatedCommand(productCode)
 
       appendKloudGamesUninstallLog(
         `Início da desinstalação do Kloud Games\nProductCode: ${productCode}\nComando: powershell.exe -NoProfile -Command ${command}`
@@ -464,9 +439,9 @@ export class Uninstaller extends EventEmitter {
       log('[cleanup] Limpando %TEMP%\\KLOUD_GAMES e as configurações do Kloud Games…\n')
       resetKloudGamesState()
       removeTempKloudGamesDir()
-      // A pasta `config\` da instalação foi removida no processo elevado do
-      // msiexec; aqui saem as pastas por usuário que o MSI não conhece. Em
-      // `newer-version` o produto continua instalado — nada é apagado.
+      // A pasta `config\` da instalação foi removida no script ELEVADO do
+      // msiexec; aqui saem as pastas por usuário que o MSI não conhece (em
+      // `newer-version` o produto continua instalado — nada é apagado).
       if (!preserveConfig) {
         const configWipe = removeKloudGamesPerUserConfigs(log)
         if (configWipe.errors.length > 0) {
@@ -492,6 +467,20 @@ export class Uninstaller extends EventEmitter {
         log(`[cleanup] Laudo de remoção (remanescentes): ${verify.remaining.join('; ')}\n`)
       } else {
         log('[cleanup] Laudo de remoção: sem remanescentes.\n')
+      }
+
+      // O produto saiu, mas usuário/senha/pareamentos ficaram no disco: é uma
+      // falha real (não um aviso) — a promessa do modal é apagar tudo. Em
+      // `newer-version` as configurações pertencem à instalação que continua,
+      // então o sucesso é preservado. A mensagem do laudo já está em
+      // `report.remaining` (mesclada acima, sem duplicar).
+      if (!preserveConfig && !verify.configGone) {
+        report.success = false
+        report.stage = 'cleanup'
+        report.error = KLOUD_CONFIG_CLEANUP_FAILED_MESSAGE
+        progress('cleanup', 'error', 100, KLOUD_CONFIG_CLEANUP_FAILED_MESSAGE)
+        log(`[cleanup] ${KLOUD_CONFIG_CLEANUP_FAILED_MESSAGE}\n`)
+        return report
       }
 
       progress('cleanup', 'done', 100, 'Limpeza concluída.')
@@ -747,7 +736,11 @@ export async function removeKloudGamesService(): Promise<{
   }
 }
 
-/** Executa um comando PowerShell elevado capturando saída e código de saída. */
+/**
+ * Executa o comando no PowerShell NÃO elevado do Hub e captura saída/código.
+ * A elevação é responsabilidade do PRÓPRIO comando (`Start-Process … -Verb
+ * RunAs`): o script elevado roda em outro processo e devolve o exit code.
+ */
 function runElevatedPowerShell(command: string): Promise<ElevatedResult> {
   return new Promise((resolve) => {
     let output = ''

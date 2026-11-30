@@ -12,7 +12,7 @@
  */
 import { app } from 'electron'
 import { existsSync, readdirSync, rmdirSync, rmSync } from 'fs'
-import { basename, join } from 'path'
+import { basename, dirname, join, resolve } from 'path'
 import type { HubWipeResult } from './shared'
 
 /** Nome esperado da pasta de dados do Absolem — trava de segurança do wipe. */
@@ -64,9 +64,146 @@ export function getKloudGamesConfigDirs(): string[] {
   return [...getKloudGamesInstallConfigDirs(), ...getKloudGamesPerUserConfigDirs()]
 }
 
+/**
+ * Só apaga pastas que casam EXATAMENTE com o padrão oficial de instalação
+ * per-machine do Kloud Games (`<drive>:\Program Files\KLOUD_GAMES` ou
+ * `…\Program Files (x86)\KLOUD_GAMES`). Qualquer outro caminho é recusado —
+ * a remoção manual nunca toca pastas fora do padrão. Exportada para testes.
+ */
+export function isProgramFilesKloudGamesDir(target: string): boolean {
+  if (typeof target !== 'string') return false
+  const normalized = resolve(target).replace(/[\\/]+$/, '')
+  return /^[a-z]:\\program files( \(x86\))?\\kloud_games$/i.test(normalized)
+}
+
 /** Escapa um caminho para uso dentro de uma string single-quoted do PowerShell. */
 export function escapePowerShellLiteral(value: string): string {
   return value.replace(/'/g, "''")
+}
+
+/**
+ * Codifica um script para `powershell.exe -EncodedCommand` (UTF-16LE em
+ * base64). Usado para elevar o script SEM gravar um `.ps1` em pasta gravável
+ * pelo usuário — a regra do projeto é nunca deixar um artefato elevado onde o
+ * usuário possa trocá-lo entre o UAC e a execução.
+ */
+export function encodePowerShellCommand(script: string): string {
+  return Buffer.from(script, 'utf16le').toString('base64')
+}
+
+/**
+ * Trecho PowerShell que para o serviço KLOUD_GAMESsvc e encerra o app antes
+ * de apagar as configurações. Precisa rodar ELEVADO: sem UAC, parar o
+ * serviço e matar o processo do serviço falham (acesso negado) e o app é
+ * reerguido no meio da desinstalação. `$svcWasRunning` guarda o estado
+ * original (sem sobrescrever uma chamada anterior) para o chamador religar o
+ * serviço quando o produto NÃO for removido (1638/erro/cancelamento).
+ */
+export function buildKloudGamesStopCommand(): string {
+  return [
+    "$svc = 'KLOUD_GAMESsvc'",
+    'if ($null -eq $svcWasRunning) { $svcWasRunning = $false }',
+    '$svcInfo = Get-Service -Name $svc -ErrorAction SilentlyContinue',
+    'if ($null -ne $svcInfo) {',
+    "  if ($svcInfo.Status -eq 'Running') { $svcWasRunning = $true }",
+    '  sc.exe stop KLOUD_GAMESsvc | Out-Null',
+    '  Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue',
+    '  for ($i = 0; $i -lt 20; $i++) {',
+    '    $current = Get-Service -Name $svc -ErrorAction SilentlyContinue',
+    "    if ($null -eq $current -or $current.Status -eq 'Stopped') { break }",
+    '    Start-Sleep -Milliseconds 500',
+    '  }',
+    '}',
+    "foreach ($n in @('KLOUD_GAMES', 'KLOUD_GAMESsvc')) {",
+    '  Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue',
+    '}',
+    'Start-Sleep -Milliseconds 500'
+  ].join('\n')
+}
+
+/**
+ * Script que apaga as configurações do Kloud Games com novas tentativas
+ * (o serviço/app pode segurar arquivos por alguns instantes após o stop).
+ *
+ * Alvos: `<Program Files>\KLOUD_GAMES\config` (só caminhos que casam com o
+ * padrão oficial, via `isProgramFilesKloudGamesDir`) e as pastas por usuário
+ * de `getKloudGamesPerUserConfigDirs()` — todos escopados e deduplicados.
+ * `stop` inclui antes o stop do serviço + kill do app.
+ *
+ * NUNCA eleva aqui (`-Verb RunAs`): este trecho é embutido no script que já
+ * roda ELEVADO (`buildKloudGamesUninstallInnerScript`).
+ */
+export function buildKloudGamesConfigCleanupScript(stop: boolean): string {
+  const targets: string[] = []
+  const seen = new Set<string>()
+  const add = (dir: string): void => {
+    const key = dir.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    targets.push(dir)
+  }
+  for (const dir of getKloudGamesInstallConfigDirs()) {
+    if (isProgramFilesKloudGamesDir(dirname(dir))) add(dir)
+  }
+  for (const dir of getKloudGamesPerUserConfigDirs()) add(dir)
+
+  const lines: string[] = []
+  if (stop) lines.push(buildKloudGamesStopCommand())
+  lines.push(
+    targets.length > 0
+      ? `$targets = @(${targets.map((target) => `'${escapePowerShellLiteral(target)}'`).join(', ')})`
+      : '$targets = @()'
+  )
+  lines.push('foreach ($t in $targets) {')
+  lines.push('  if (-not (Test-Path -LiteralPath $t)) { continue }')
+  lines.push('  for ($i = 0; $i -lt 15; $i++) {')
+  lines.push('    try { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction Stop } catch {}')
+  lines.push('    if (-not (Test-Path -LiteralPath $t)) { break }')
+  lines.push('    Start-Sleep -Milliseconds 400')
+  lines.push('  }')
+  lines.push('}')
+  return lines.join('\n')
+}
+
+/**
+ * Script que roda ELEVADO: para o serviço/app, desinstala pelo MSI e, só
+ * quando o produto realmente saiu (0/3010/1641/1605/1612), apaga as
+ * configurações — `config\` (incluindo `credentials`) e as pastas por
+ * usuário — no MESMO processo elevado. Se o MSI não removeu o produto,
+ * religa o serviço que estava rodando; nada é apagado (1638 preserva as
+ * configurações da instalação ainda existente).
+ *
+ * Sem `-Verb RunAs`: quem chama já está elevado. A elevação acontece uma
+ * única vez em `buildKloudGamesUninstallElevatedCommand`.
+ */
+export function buildKloudGamesUninstallInnerScript(productCode: string): string {
+  const escapedGuid = escapePowerShellLiteral(productCode)
+  return [
+    buildKloudGamesStopCommand(),
+    `$p = Start-Process msiexec.exe -Wait -PassThru -WindowStyle Hidden -ArgumentList '/x','"${escapedGuid}"','/qn','/norestart'`,
+    'if ($null -eq $p) { exit 1 }',
+    'if ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010 -or $p.ExitCode -eq 1641 -or $p.ExitCode -eq 1605 -or $p.ExitCode -eq 1612) {',
+    buildKloudGamesConfigCleanupScript(true),
+    '} else {',
+    "  if ($svcWasRunning) { Start-Service -Name 'KLOUD_GAMESsvc' -ErrorAction SilentlyContinue }",
+    '}',
+    'exit $p.ExitCode'
+  ].join('\n')
+}
+
+/**
+ * Comando executado pelo PowerShell NÃO elevado do Hub: um único UAC lança o
+ * script inteiro (stop + msiexec + wipe) elevado via `-EncodedCommand`.
+ *
+ * A causa do bug corrigido: antes, `Start-Process msiexec.exe -Verb RunAs`
+ * elevava SÓ o msiexec e o `Remove-Item` seguinte continuava no processo do
+ * Hub (não elevado) — em Program Files ele falhava com acesso negado e o
+ * `-ErrorAction SilentlyContinue` escondia o erro, deixando credenciais e
+ * pareamentos para trás.
+ */
+export function buildKloudGamesUninstallElevatedCommand(productCode: string): string {
+  const encoded = encodePowerShellCommand(buildKloudGamesUninstallInnerScript(productCode))
+  return `$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'; if ($null -eq $p) { exit 1 }; exit $p.ExitCode`
 }
 
 /**

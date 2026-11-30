@@ -12,6 +12,10 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 - **Cards da página Ferramentas redesenhados**: os cards agora seguem o visual da Biblioteca — ícone grande centralizado, nome abaixo, categoria no canto superior esquerdo e status/descrição/tags centralizados. Cada card ganhou o botão **?**, que abre o modal **Sobre a ferramenta** com a descrição completa e dicas de uso (inclusive dicas específicas do Absolem e do Kloud Games). O aviso "ainda em desenvolvimento" do Absolem foi removido — o programa está funcional.
 
+### Corrigido
+
+- **Desinstalação do Kloud Games agora apaga as configurações de verdade**: a limpeza de `config\` (incluindo `credentials` — usuário, senha e dispositivos pareados) rodava no PowerShell **não elevado** do Hub enquanto só o `msiexec` era elevado; em `Program Files` o `Remove-Item` falhava com acesso negado (escondido por `-ErrorAction SilentlyContinue`) e as credenciais/pareamentos sobreviviam. Agora um único UAC eleva o script inteiro (via `-EncodedCommand`, sem `.ps1` em pasta gravável): ele para o serviço `KLOUD_GAMESsvc`, encerra o app, roda o `msiexec /x` e apaga `config\` e as pastas por usuário com novas tentativas. Se algo de configuração sobrar, o laudo falha com instrução de reiniciar o PC — e uma versão mais nova (1638) continua preservando as configurações.
+
 ## [1.3.1] - 2026-11-30
 
 ### Adicionado

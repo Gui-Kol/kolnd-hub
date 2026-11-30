@@ -357,7 +357,7 @@ export function UninstallKloudGamesModal({
     { label: 'Arquivos temporários (%TEMP%\\KLOUD_GAMES)', ok: report?.tempCleaned },
     {
       label:
-        'Configurações (config\\, %LOCALAPPDATA%\\LizardByte\\KLOUD_GAMES e %ProgramData%\\KLOUD_GAMES)',
+        'Configurações (usuário, senha e dispositivos pareados) — config\\, %LOCALAPPDATA%\\LizardByte\\KLOUD_GAMES e %ProgramData%\\KLOUD_GAMES',
       ok: report?.configGone
     }
   ]
@@ -458,7 +458,7 @@ export function UninstallKloudGamesModal({
                   <Package size={12} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
                   <span>
                     Programa e dados em C:\Program Files\KLOUD_GAMES — incluindo config\ e
-                    config\credentials
+                    config\credentials (usuário, senha e dispositivos pareados)
                   </span>
                 </li>
                 <li className="flex items-center gap-2">
