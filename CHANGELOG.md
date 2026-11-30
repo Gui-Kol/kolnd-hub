@@ -2,11 +2,13 @@
 
 Todas as mudanças notáveis do **Kolnd Hub** são documentadas neste arquivo.
 
-O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento [SemVer](https://semver.org/lang/pt-BR/). Datas no formato `AAAA-MM-DD` e correspondem à data do commit que bumpou a versão — as tags `v1.0` e `v1.1.0-beta` existem no repositório, mas não há GitHub Releases publicadas com instalador (ver [Notas](#notas)); onde o git não permitir datar com precisão, consta `(a confirmar)`.
+O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento [SemVer](https://semver.org/lang/pt-BR/). Datas no formato `AAAA-MM-DD` e correspondem à data do commit que bumpou a versão — as releases publicadas no GitHub vão da `v1.0` à `v1.2.2` (ver [Notas](#notas)); onde o git não permitir datar com precisão, consta `(a confirmar)`.
 
 Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
+
+## [1.3.0] - 2026-11-29
 
 ### Adicionado
 
@@ -15,7 +17,7 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 - **Aba Memória em Meu PC**: monitoramento local da RAM com uso, total, disponível, cache/standby, commit e os 10 programas que mais consomem memória, atualizado a cada ~3 s apenas enquanto a aba está aberta. Duas otimizações por clique, sempre explícitas: **Liberar memória dos programas** devolve os working sets ao sistema sem UAC (nunca fecha nada e preserva o Hub e processos essenciais) e **Otimização avançada (UAC)** limpa a memória standby com elevação por `-EncodedCommand` (sem gravar scripts em pasta do usuário). A recusa do UAC vira mensagem amigável. Nada roda automaticamente e nada sai da máquina
 - **Otimização automática de RAM opcional**: a aba Memória ganhou um card para ligar a liberação de working sets em intervalos de 1 a 60 minutos (padrão 10), com a preferência `ramAuto` no electron-store (migração 1.12.0). Roda **somente o trim, sem UAC**, nunca fecha programas e nunca dispara a limpeza standby; desligada por padrão, e nada roda com o Hub fechado
 - **Vídeo explicativo do modo remoto**: o tutorial **Como conectar no Moonlight** do card do Kloud Games ganhou o botão **Assistir ao vídeo explicativo** e o botão **Baixar ZeroTier**, que abrem, respectivamente, o vídeo e a página oficial de download do ZeroTier no navegador externo e só no clique do usuário
-- **Absolem em Ferramentas de IA**: novo card default `absolem` no dashboard (categoria `ai`, ícone 🐛), com o build Electron embutido em `resources/programs/Absolem` e implantado na primeira execução (produção usa o bundle do instalador; em dev copia `Absolem/dist/win-unpacked`). Sai junto com a pasta do Hub na desinstalação; os dados em `%APPDATA%\absolem` seguem a escolha de dados do desinstalador (por padrão preservados). Inclui o script `scripts/build-absolem.ps1` (`-SkipBuild` reaproveita o build existente) e o `build-all.ps1` agora com 3 etapas
+- **Absolem em Ferramentas de IA**: novo card default `absolem` no dashboard (categoria `ai`, ícone 🐛), com o build Electron embutido em `resources/programs/Absolem` e implantado na primeira execução (produção usa o bundle do instalador; em dev copia `Absolem/dist/win-unpacked`). O assistente conversa por **voz em tempo real** (Gemini Live, com barge-in), tem **avatar holográfico** no overlay, **memória de longo prazo local** (SQLite), **visão de tela**, **controle do computador** e **pesquisa na web com fontes** — os três últimos sempre opt-in e sob permissões explícitas, com pausa por `Control+Alt+P`. A chave do Gemini é cifrada com DPAPI em `%APPDATA%\absolem` e nada sai da máquina sem a chave do usuário. Sai junto com a pasta do Hub na desinstalação; os dados em `%APPDATA%\absolem` seguem a escolha de dados do desinstalador (por padrão preservados). Inclui o script `scripts/build-absolem.ps1` (`-SkipBuild` reaproveita o build existente) e o `build-all.ps1` agora com 3 etapas
 
 ### Removido
 
@@ -170,11 +172,11 @@ Commit: `c110ca62`. Versão inicial registrada neste repositório. Sem tags git 
 
 ## Notas
 
-- **Tags**: o repositório tem `v1.0` (17/11/2026, commit `e65d90e0`) e `v1.1.0-beta` (11/11/2026, commit `4a0e61fb`); não há GitHub Releases publicadas com instalador. Por isso as seções citam **hashes de commit** em vez de links de comparação (`compare/v1.0...v1.1.0`). Se releases futuras forem publicadas, os links podem ser adicionados.
+- **Tags e releases**: o repositório tem as tags `v1.0`, `v1.1`, `v1.2`, `v1.2.1`, `v1.2.2` — todas com GitHub Release publicada e o instalador `Kolnd Hub Setup <versao>.exe` anexado — e a pré-release `v1.1.0-beta`. As seções históricas continuam citando **hashes de commit** em vez de links de comparação; a partir da `v1.3.0` o link `compare` pode ser adicionado.
 - **Numeração interna (1.2.0–1.4.0)**: antes de existirem tags, o `package.json` foi bumpado internamente para `1.2.0`, `1.3.0` e `1.4.0` (a `1.1.0` foi pulada). Nenhuma dessas versões teve tag ou release própria; todo o conteúdo foi consolidado na `1.1.0` para alinhar a versão do app à tag. Instaladores gerados nessa fase se identificam como `1.4.0` e, pela comparação **SemVer** do updater, não recebem a oferta da `1.1.0` — é preciso instalar o Setup `1.1.0` manualmente.
 - **Datas**: correspondem ao commit de bump no `package.json`, não a uma publicação de instalador; a geração e a publicação do artefato são passos separados (ver `docs/RELEASE.md`).
-- **Licenças**: o código do Kolnd Hub (`kolnd-hub/`) é MIT (ver `kolnd-hub/package.json`). Os demais componentes têm licenças próprias: `kloud-games/` é GPL-3.0 (fork do Sunshine da LizardByte) e `Mark-LVI/` — ver `Mark-LVI/LICENSE`. Veja a seção **Licenças** do README raiz. A tarefa 11-11.5 (NOTICE no instalador) está pendente.
-- **Conteúdo reconstruído de archaeologia de git** (`git log` + diffs de `package.json`); releases não foram publicadas e não há notas oficiais para confrontar — por isso **a revisão do usuário é etapa obrigatória** (T4) antes de tratar este arquivo como fonte definitiva das release notes.
+- **Licenças**: o código do Kolnd Hub (`kolnd-hub/`) é MIT (ver `kolnd-hub/package.json`) e o Absolem (`Absolem/`) também é MIT (ver `Absolem/LICENSE`). Os demais componentes têm licenças próprias: `kloud-games/` é GPL-3.0 (fork do Sunshine da LizardByte) e os binários de terceiros embarcados em `resources/` mantêm suas licenças originais (PresentMon 2.6.0 em `resources/fps/COPYING`, PawnIO em `resources/pawnio/COPYING`). Veja a seção **Licenças** do README raiz. A tarefa 11-11.5 (NOTICE no instalador) está pendente.
+- **Conteúdo reconstruído de archaeologia de git** (`git log` + diffs de `package.json`); as versões antigas não tinham notas oficiais para confrontar — por isso **a revisão do usuário é etapa obrigatória** (T4) antes de tratar este arquivo como fonte definitiva das release notes.
 
 ## Como manter
 
