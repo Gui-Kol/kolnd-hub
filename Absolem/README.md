@@ -126,11 +126,14 @@ O Absolem nao tem entrada propria em "Aplicativos". Feche o Absolem antes (pela 
 
 ## Empacotamento (dist/, resources/)
 
-- **`resources/`** - recursos de build (`buildResources`): `icon.ico` (256,128,64,48,32,16),
-  `icon.png` 512, `tray-icon.png` 32, `tray-icon@2x.png` 64, `CREDITS.md`. **Obra propria,
-  gerada por codigo** (`node scripts/generate-icons.cjs`, Node builtins, sem asset de
-  terceiros). `tray-icon.png` -> `<resources>/tray-icon.png` no pacote. `app.setAppUserModelId(
-'com.kolnd.absolem')`.
+- **`resources/`** - recursos de build (`buildResources`): `icon-source.png` (arte-mestra
+  do app) e `tray-source.png` (arte-mestra da bandeja), ambas PNG 256x256, obra do
+  usuario; `icon.ico` (256,128,64,48,32,16), `icon.png` 256, `tray-icon.png` 32,
+  `tray-icon@2x.png` 64, `CREDITS.md`. Os quatro icones sao **gerados a partir das
+  artes-mestras** por `node scripts/generate-icons.cjs` (Node builtins, sem asset de
+  terceiros): `icon.ico`/`icon.png` de `icon-source.png`; `tray-icon*.png` de
+  `tray-source.png`. `tray-icon.png` -> `<resources>/tray-icon.png` no pacote.
+  `app.setAppUserModelId('com.kolnd.absolem')`.
 - **`dist/`** - saida do electron-builder (`directories.output=dist`, gitignored).
   `npm run package:dir` -> `dist/win-unpacked/Absolem.exe`. **Nao ha instalador proprio nem
   nome de artefato versionado:** a Hub copia `win-unpacked` para
@@ -169,7 +172,7 @@ npm run package:dir      # electron-builder --dir -> dist/win-unpacked
 npx electron-builder --dir
 npx electron-builder install-app-deps   # rebuild nativo better-sqlite3 (Electron ABI)
 
-# Icones por codigo (sem asset de terceiros)
+# Icones derivados das artes-mestras em resources/ (sem dependencias novas)
 node scripts/generate-icons.cjs
 ```
 
