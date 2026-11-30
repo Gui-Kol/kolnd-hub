@@ -1,9 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-// Tipos de gamepad vêm de `src/shared/gamepad.ts` (05-5.4) — NÃO duplicar
-// aqui nem no `index.d.ts`. Qualquer mudança nos 12 controles/índices
-// acontece no shared; drift vira erro de compilação nos três processos.
-import type { GamepadConfig } from '../shared/gamepad'
 import type { DriverStatusInfo, HwSnapshot, InstallDriverResult } from '../shared/hwmon'
 import type {
   DisplayConfirmResult,
@@ -142,40 +138,6 @@ const api = {
   setHubAutostart: (value: boolean): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('hub:setAutostart', value),
 
-  // ── Big Picture (modo tela cheia) ────────────────
-  getGamepadConfig: (): Promise<{
-    ok: boolean
-    config: GamepadConfig | null
-    error?: string
-  }> => ipcRenderer.invoke('gamepad:get'),
-
-  setGamepadConfig: (config: GamepadConfig): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('gamepad:set', config),
-
-  resetGamepadConfig: (): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('gamepad:reset'),
-
-  getBigPicturePrefs: (): Promise<{
-    ok: boolean
-    prefs: { sounds: boolean }
-    error?: string
-  }> => ipcRenderer.invoke('bigpicture:get-prefs'),
-
-  setBigPicturePrefs: (prefs: { sounds: boolean }): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('bigpicture:set-prefs', prefs),
-
-  // ── Deep link do Big Picture ─────────────────────
-  // Consumida uma única vez no mount do renderer; a segunda instância entrega
-  // o pedido pelo evento abaixo quando a janela já está carregada.
-  consumeLaunchIntent: (): Promise<{ bigPicture: boolean }> =>
-    ipcRenderer.invoke('app:consume-launch-intent'),
-
-  onBigPictureRequest: (callback: () => void): (() => void) => {
-    const handler = (): void => callback()
-    ipcRenderer.on('app:big-picture-request', handler)
-    return () => ipcRenderer.removeListener('app:big-picture-request', handler)
-  },
-
   // ── App management ──────────────────────────────
   // Ícone real do .exe de um app padrão (Absolem/Kloud Games), resolvido no
   // main com as mesmas regras de caminho do launch.
@@ -217,8 +179,6 @@ const api = {
   minimizeWindow: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
   maximizeWindow: (): Promise<void> => ipcRenderer.invoke('window:maximize'),
   closeWindow: (): Promise<void> => ipcRenderer.invoke('window:close'),
-  setFullScreen: (flag: boolean): Promise<void> =>
-    ipcRenderer.invoke('window:set-fullscreen', flag),
 
   // ── Encerramento completo do Hub ────────────────
   shutdownHub: (): Promise<{ success: boolean; error?: string }> =>

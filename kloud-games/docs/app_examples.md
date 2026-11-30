@@ -60,25 +60,6 @@ and applications to KLOUD_GAMES.
   }
 }
 
-### Kolnd Hub Big Picture
-
-> [!NOTE]
-> Windows only. The Kolnd Hub installer registers the `kolnd-hub` protocol, so the command is a
-> deep link that opens the Hub straight into Big Picture (fullscreen, without the controller setup
-> gate). The link is detected by the Hub itself, not by KLOUD_GAMES.
-
-@tabs_grouped{platform|:|
-  @tab{Windows |:| <!-- -->
-    \| Field            \| Value                                                                   \|
-    \|------------------\|-------------------------------------------------------------------------\|
-    \| Application Name \| @code{}Kolnd Hub Big Picture@endcode                                     \|
-    \| Command          \| @code{}kolnd-hub://big-picture@endcode                                   \|
-    \| Auto-detach      \| Enabled (@code{}auto-detach: true@endcode)                             \|
-    \| Wait-all         \| Enabled (@code{}wait-all: true@endcode)                                \|
-    \| Image            \| @code{}kolnd-hub.png@endcode                                             \|
-  }
-}
-
 ### Epic Game Store game
 
 > [!NOTE]

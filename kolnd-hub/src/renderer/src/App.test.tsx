@@ -35,8 +35,6 @@ const mocks = vi.hoisted(() => ({
   systemPcName: vi.fn(async () => 'PC-TESTE'),
   startupList: vi.fn(async () => []),
   getLaunchKloudOnStart: vi.fn(async () => false),
-  onBigPictureRequest: vi.fn(() => vi.fn()),
-  consumeLaunchIntent: vi.fn(async () => ({ bigPicture: false })),
   previewAppIcon: vi.fn(async () => ({ success: false }))
 }))
 
@@ -68,7 +66,6 @@ vi.mock('framer-motion', async () => {
   return { AnimatePresence: passthrough, motion: { div: passthrough } }
 })
 vi.mock('./lib/motion', () => ({ useReducedMotion: () => true }))
-vi.mock('./hooks/useGuideButtonShortcut', () => ({ useGuideButtonShortcut: () => undefined }))
 vi.mock('./lib/hubConfig', () => ({
   loadAppConfigs: vi.fn(async () => []),
   saveAppConfigs: vi.fn(async () => undefined),
@@ -102,8 +99,6 @@ beforeEach(() => {
     systemPcName: mocks.systemPcName,
     startupList: mocks.startupList,
     getLaunchKloudOnStart: mocks.getLaunchKloudOnStart,
-    onBigPictureRequest: mocks.onBigPictureRequest,
-    consumeLaunchIntent: mocks.consumeLaunchIntent,
     previewAppIcon: mocks.previewAppIcon
   }
   visibility = 'visible'

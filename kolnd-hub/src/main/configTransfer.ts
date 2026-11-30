@@ -2,10 +2,10 @@
  * Exportar/importar a configuração do Hub (07-7.6): backup manual em 1 clique.
  *
  * O arquivo exportado é um JSON com tudo o que o usuário configurou
- * (apps completos — inclusive command/cwd, biblioteca de jogos, importação
- * do startup, prefs do Big Picture e controle) para levar de uma máquina
- * para outra. NÃO inclui logs, ícones de jogos, first-run-flag nem dados
- * internos dos programas gerenciados (chaves e memórias vivem fora do config.json).
+ * (apps completos — inclusive command/cwd, biblioteca de jogos e importação
+ * do startup) para levar de uma máquina para outra. NÃO inclui logs, ícones
+ * de jogos, first-run-flag nem dados internos dos programas gerenciados
+ * (chaves e memórias vivem fora do config.json).
  *
  * Import é SUBSTITUIÇÃO com backup prévio (feito pelo IPC antes de aplicar),
  * nunca merge. Seções ausentes no arquivo são toleradas (o valor atual
@@ -16,29 +16,21 @@ import {
   getConfigSnapshot,
   getStoredGames,
   getLaunchKloudOnStart,
-  getBigPicturePrefs,
-  getGamepadConfig,
   setApps,
   setStartupImportance,
   setStoredGames,
   setLaunchKloudOnStart,
-  setBigPicturePrefs,
-  setGamepadConfig,
-  resetGamepadConfig,
   normalizeAppConfigs,
   normalizeStartupImportance,
   normalizeGames,
-  normalizeGamepadConfig,
   getAppSections,
   setAppSections,
   normalizeAppSections,
   type StoredAppConfig,
   type StoredGame,
   type ImportanceLevelName,
-  type BigPicturePrefs,
   type AppSection
 } from './store'
-import type { GamepadConfig } from '../shared/gamepad'
 import { logger } from './logger'
 
 // ── Tipos ────────────────────────────────────────────────────────
@@ -48,8 +40,6 @@ export interface HubConfigExportData {
   startupImportance: Record<string, ImportanceLevelName>
   games: StoredGame[]
   launchKloudOnStart: boolean
-  bigPicture: BigPicturePrefs
-  gamepad: GamepadConfig | null
   /** Tabelas personalizadas da página Ferramentas (ordem de exibição). */
   sections: AppSection[]
 }
@@ -70,9 +60,6 @@ export interface NormalizedImportData {
   startupImportance?: Record<string, ImportanceLevelName>
   games?: StoredGame[]
   launchKloudOnStart?: boolean
-  bigPicture?: BigPicturePrefs
-  /** `null` explícito = "sem controle configurado" (o apply reseta a chave). */
-  gamepad?: GamepadConfig | null
   sections?: AppSection[]
 }
 
@@ -114,8 +101,6 @@ export function buildExport(): HubConfigExport {
       startupImportance: snapshot.startupImportance ?? {},
       games: getStoredGames(),
       launchKloudOnStart: getLaunchKloudOnStart(),
-      bigPicture: getBigPicturePrefs(),
-      gamepad: getGamepadConfig(),
       sections: getAppSections()
     }
   }
@@ -193,27 +178,6 @@ export function validateImport(raw: unknown): ValidateImportResult {
         error: '"launchKloudOnStart" deve ser booleano.'
       })
   }
-  if ('bigPicture' in d) {
-    const value = d.bigPicture
-    if (!isPlainObject(value)) {
-      rejected.push({ section: 'bigPicture', error: '"bigPicture" deve ser um objeto.' })
-    } else {
-      const sounds = value.sounds
-      if (sounds === undefined) data.bigPicture = { sounds: true }
-      else if (typeof sounds === 'boolean') data.bigPicture = { sounds }
-      else rejected.push({ section: 'bigPicture', error: '"bigPicture.sounds" deve ser booleano.' })
-    }
-  }
-  if ('gamepad' in d) {
-    const value = d.gamepad
-    // `null` explícito = "sem controle configurado" — aplica como reset.
-    if (value === null) data.gamepad = null
-    else {
-      const normalized = normalizeGamepadConfig(value)
-      if (normalized) data.gamepad = normalized
-      else rejected.push({ section: 'gamepad', error: 'Configuração de controle inválida.' })
-    }
-  }
   if ('sections' in d) {
     // Somente o tipo é fatal aqui; itens inválidos são descartados pela
     // normalização (backup editado à mão não perde as tabelas válidas).
@@ -228,8 +192,8 @@ export function validateImport(raw: unknown): ValidateImportResult {
 
 /**
  * Aplica as seções presentes em `data`, uma a uma (ordem: sections → apps →
- * games → prefs → gamepad). Uma seção que falha não derruba as outras — o
- * relatório lista o que foi aplicado e o que falhou.
+ * games → prefs). Uma seção que falha não derruba as outras — o relatório
+ * lista o que foi aplicado e o que falhou.
  */
 export function applyImport(data: NormalizedImportData): ImportApplyReport {
   const applied: string[] = []
@@ -257,14 +221,6 @@ export function applyImport(data: NormalizedImportData): ImportApplyReport {
   if (data.games !== undefined) applySection('games', () => setStoredGames(data.games))
   if (data.launchKloudOnStart !== undefined) {
     applySection('launchKloudOnStart', () => setLaunchKloudOnStart(data.launchKloudOnStart))
-  }
-  if (data.bigPicture !== undefined) {
-    applySection('bigPicture', () => setBigPicturePrefs(data.bigPicture))
-  }
-  if (data.gamepad !== undefined) {
-    // null explícito = restaurar "sem controle configurado".
-    if (data.gamepad === null) applySection('gamepad', () => resetGamepadConfig())
-    else applySection('gamepad', () => setGamepadConfig(data.gamepad))
   }
 
   logger.info(

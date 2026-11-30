@@ -32,6 +32,9 @@ vi.mock('electron', () => ({
   ipcMain: {
     handle: (channel: string, handler: Handler) => {
       state.handlers.set(channel, handler)
+    },
+    on: (channel: string, handler: Handler) => {
+      state.handlers.set(channel, handler)
     }
   },
   app: { once: vi.fn() },

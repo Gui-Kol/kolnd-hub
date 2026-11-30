@@ -48,11 +48,6 @@ let getLaunchKloudOnStart: typeof import('./store').getLaunchKloudOnStart
 let setLaunchKloudOnStart: typeof import('./store').setLaunchKloudOnStart
 let getNotifyOnCrash: typeof import('./store').getNotifyOnCrash
 let setNotifyOnCrash: typeof import('./store').setNotifyOnCrash
-let getGamepadConfig: typeof import('./store').getGamepadConfig
-let setGamepadConfig: typeof import('./store').setGamepadConfig
-let resetGamepadConfig: typeof import('./store').resetGamepadConfig
-let getBigPicturePrefs: typeof import('./store').getBigPicturePrefs
-let setBigPicturePrefs: typeof import('./store').setBigPicturePrefs
 let normalizeAppConfig: typeof import('./store').normalizeAppConfig
 let normalizeAppConfigs: typeof import('./store').normalizeAppConfigs
 let normalizeStartupImportance: typeof import('./store').normalizeStartupImportance
@@ -62,8 +57,6 @@ let normalizeGameCollections: typeof import('./store').normalizeGameCollections
 let normalizePlaytimeDays: typeof import('./store').normalizePlaytimeDays
 let getGameCollections: typeof import('./store').getGameCollections
 let setGameCollections: typeof import('./store').setGameCollections
-let normalizeGamepadConfig: typeof import('./store').normalizeGamepadConfig
-let normalizeBigPicturePrefs: typeof import('./store').normalizeBigPicturePrefs
 let normalizeBenchmarkEntry: typeof import('./store').normalizeBenchmarkEntry
 let normalizeBenchmarkHistory: typeof import('./store').normalizeBenchmarkHistory
 let getBenchmarkHistory: typeof import('./store').getBenchmarkHistory
@@ -103,11 +96,6 @@ beforeAll(async () => {
   setLaunchKloudOnStart = storeMod.setLaunchKloudOnStart
   getNotifyOnCrash = storeMod.getNotifyOnCrash
   setNotifyOnCrash = storeMod.setNotifyOnCrash
-  getGamepadConfig = storeMod.getGamepadConfig
-  setGamepadConfig = storeMod.setGamepadConfig
-  resetGamepadConfig = storeMod.resetGamepadConfig
-  getBigPicturePrefs = storeMod.getBigPicturePrefs
-  setBigPicturePrefs = storeMod.setBigPicturePrefs
   normalizeAppConfig = storeMod.normalizeAppConfig
   normalizeAppConfigs = storeMod.normalizeAppConfigs
   normalizeStartupImportance = storeMod.normalizeStartupImportance
@@ -117,8 +105,6 @@ beforeAll(async () => {
   normalizePlaytimeDays = storeMod.normalizePlaytimeDays
   getGameCollections = storeMod.getGameCollections
   setGameCollections = storeMod.setGameCollections
-  normalizeGamepadConfig = storeMod.normalizeGamepadConfig
-  normalizeBigPicturePrefs = storeMod.normalizeBigPicturePrefs
   normalizeBenchmarkEntry = storeMod.normalizeBenchmarkEntry
   normalizeBenchmarkHistory = storeMod.normalizeBenchmarkHistory
   getBenchmarkHistory = storeMod.getBenchmarkHistory
@@ -161,7 +147,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-import type { StoredAppConfig, StoredGame, GamepadConfig, BigPicturePrefs } from './store'
+import type { StoredAppConfig, StoredGame } from './store'
 
 // ── normalizeAppConfig ──────────────────────────────────────────
 
@@ -453,107 +439,6 @@ describe('gameCollections', () => {
   })
 })
 
-// ── normalizeGamepadConfig ─────────────────────────────────────
-
-const validGamepadInput = {
-  profile: 'xbox',
-  controllerId: 'Xbox Controller',
-  controllerName: 'Controle Xbox',
-  configuredAt: '2026-01-01T00:00:00.000Z',
-  autoMapped: true,
-  vendorId: '045e',
-  productId: '028e',
-  mapping: {
-    confirm: 0,
-    back: 1,
-    up: 12,
-    down: 13,
-    left: 14,
-    right: 15,
-    menu: 9,
-    options: 8,
-    tab_prev: 4,
-    tab_next: 5,
-    stick_left: 10,
-    stick_right: 11
-  }
-}
-
-describe('normalizeGamepadConfig', () => {
-  it('config válida é normalizada', () => {
-    const out = normalizeGamepadConfig(validGamepadInput) as GamepadConfig
-    expect(out.profile).toBe('xbox')
-    expect(out.controllerId).toBe('Xbox Controller')
-    expect(out.mapping.confirm).toBe(0)
-    expect(out.vendorId).toBe('045e')
-    expect(out.autoMapped).toBe(true)
-  })
-
-  it('rejeita não-objeto, array, perfil inválido', () => {
-    expect(normalizeGamepadConfig(null)).toBeNull()
-    expect(normalizeGamepadConfig([1] as never)).toBeNull()
-    expect(
-      normalizeGamepadConfig({ ...validGamepadInput, profile: 'invalido' as never })
-    ).toBeNull()
-  })
-
-  it('exige controllerId, controllerName, configuredAt, autoMapped', () => {
-    const base = { ...validGamepadInput }
-    expect(normalizeGamepadConfig({ ...base, controllerId: '' })).toBeNull()
-    expect(normalizeGamepadConfig({ ...base, controllerName: '' })).toBeNull()
-    expect(normalizeGamepadConfig({ ...base, configuredAt: '' })).toBeNull()
-    expect(normalizeGamepadConfig({ ...base, autoMapped: 'sim' as never })).toBeNull()
-  })
-
-  it('mapeamento incompleto (ação ausente) → null', () => {
-    const { confirm, ...rest } = validGamepadInput.mapping
-    expect(normalizeGamepadConfig({ ...validGamepadInput, mapping: rest })).toBeNull()
-  })
-
-  it('índice 16 (Guide) e fora de 0-15 → null; null explícito é permitido', () => {
-    expect(
-      normalizeGamepadConfig({
-        ...validGamepadInput,
-        mapping: { ...validGamepadInput.mapping, confirm: 16 }
-      })
-    ).toBeNull()
-    expect(
-      normalizeGamepadConfig({
-        ...validGamepadInput,
-        mapping: { ...validGamepadInput.mapping, confirm: -1 }
-      })
-    ).toBeNull()
-    expect(
-      normalizeGamepadConfig({
-        ...validGamepadInput,
-        mapping: { ...validGamepadInput.mapping, confirm: null }
-      })
-    ).not.toBeNull()
-  })
-
-  it('vendorId/productId opcionais', () => {
-    const out = normalizeGamepadConfig({
-      ...validGamepadInput,
-      vendorId: '',
-      productId: ''
-    }) as GamepadConfig
-    expect(out.vendorId).toBeUndefined()
-    expect(out.productId).toBeUndefined()
-  })
-})
-
-// ── normalizeBigPicturePrefs ────────────────────────────────────
-
-describe('normalizeBigPicturePrefs', () => {
-  it('default { sounds: true } para qualquer entrada inconsistente', () => {
-    expect(normalizeBigPicturePrefs(null)).toEqual({ sounds: true })
-    expect(normalizeBigPicturePrefs({} as never)).toEqual({ sounds: true })
-    expect(normalizeBigPicturePrefs({ sounds: 'sim' as never })).toEqual({ sounds: true })
-    expect(normalizeBigPicturePrefs({ sounds: false })).toEqual({ sounds: false })
-    expect(normalizeBigPicturePrefs({ sounds: true })).toEqual({ sounds: true })
-  })
-})
-
 // ── store-get/set wrappers (store simulado via globalThis holder) ──
 
 describe('getConfigSnapshot', () => {
@@ -676,7 +561,7 @@ describe('getStoredGames / setStoredGames', () => {
   })
 })
 
-describe('preferências (launchKloudOnStart / notifyOnCrash / gamepad / bigPicture)', () => {
+describe('preferências (launchKloudOnStart / notifyOnCrash)', () => {
   it('getLaunchKloudOnStart default false', () => {
     expect(getLaunchKloudOnStart()).toBe(false)
     holder().get.mockImplementation(() => true)
@@ -710,42 +595,6 @@ describe('preferências (launchKloudOnStart / notifyOnCrash / gamepad / bigPictu
     const res2 = setNotifyOnCrash(true)
     expect(res2.success).toBe(true)
     expect(holder().set).toHaveBeenCalledWith('notifyOnCrash', true)
-  })
-
-  it('getGamepadConfig / setGamepadConfig / resetGamepadConfig', () => {
-    expect(getGamepadConfig()).toBeNull()
-    const res = setGamepadConfig(validGamepadInput)
-    expect(res.success).toBe(true)
-    expect(holder().set).toHaveBeenCalledWith(
-      'gamepad',
-      expect.objectContaining({ profile: 'xbox' })
-    )
-    expect(resetGamepadConfig().success).toBe(true)
-    expect(holder().delete).toHaveBeenCalledWith('gamepad')
-  })
-
-  it('setGamepadConfig recusa config inválida e preserva configuredAt quando igual', () => {
-    expect(setGamepadConfig({ profile: 'invalido' as never }).success).toBe(false)
-    const r1 = setGamepadConfig(validGamepadInput)
-    expect(r1.success).toBe(true)
-    const configuredAt1 = (holder().set.mock.lastCall?.[1] as GamepadConfig).configuredAt
-    setGamepadConfig({ ...validGamepadInput })
-    const configuredAt2 = (holder().set.mock.lastCall?.[1] as GamepadConfig).configuredAt
-    expect(configuredAt2).toBe(configuredAt1) // igual → não troca o carimbo
-  })
-
-  it('getBigPicturePrefs / setBigPicturePrefs', () => {
-    expect(getBigPicturePrefs()).toEqual({ sounds: true })
-    holder().get.mockImplementation(() => ({ sounds: false }) as never)
-    expect(getBigPicturePrefs()).toEqual({ sounds: false })
-    expect(setBigPicturePrefs(null)).toEqual({ success: false, error: 'Preferências inválidas.' })
-    expect(setBigPicturePrefs({} as never)).toEqual({
-      success: false,
-      error: 'Preferências inválidas: `sounds` deve ser booleano.'
-    })
-    const res = setBigPicturePrefs({ sounds: false })
-    expect(res.success).toBe(true)
-    expect(holder().set).toHaveBeenCalledWith('bigPicture', { sounds: false })
   })
 })
 
@@ -909,8 +758,6 @@ describe('config.json corrompido (leitura lançando)', () => {
     expect(getStoredGames()).toEqual([])
     expect(getLaunchKloudOnStart()).toBe(false)
     expect(getNotifyOnCrash()).toBe(true)
-    expect(getGamepadConfig()).toBeNull()
-    expect(getBigPicturePrefs()).toEqual({ sounds: true })
     expect(getHudConfig()).toEqual({
       shortcut: 'Shift+Insert',
       visible: false,
@@ -933,8 +780,6 @@ describe('config.json corrompido (leitura lançando)', () => {
     expect(getStoredGames()).toEqual([])
     expect(getLaunchKloudOnStart()).toBe(false)
     expect(getNotifyOnCrash()).toBe(true)
-    expect(getGamepadConfig()).toBeNull()
-    expect(getBigPicturePrefs()).toEqual({ sounds: true })
     expect(getHudConfig()).toEqual({
       shortcut: 'Shift+Insert',
       visible: false,
@@ -956,22 +801,20 @@ describe('config.json corrompido (leitura lançando)', () => {
     expect(setStoredGames(null).success).toBe(false)
     expect(setLaunchKloudOnStart(true).success).toBe(false)
     expect(setNotifyOnCrash(true).success).toBe(false)
-    expect(setGamepadConfig(validGamepadInput).success).toBe(false)
-    expect(setBigPicturePrefs({ sounds: false }).success).toBe(false)
     expect(setHudShortcut('Control+Alt+K').success).toBe(false)
     expect(setHudVisible(true).success).toBe(false)
     expect(migrateFromLegacy({ apps: [] }).success).toBe(false)
-    expect(resetGamepadConfig().success).toBe(false)
   })
 })
 
-// ── migrações de schema (cadeia 1.0.0 → 1.9.0) ─────────────────
+// ── migrações de schema (cadeia 1.0.0 → 1.14.0) ─────────────────
 
-describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
+describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
   type FakeStore = {
     data: Record<string, unknown>
     get: (key: string, def?: unknown) => unknown
     set: (key: string, value: unknown) => void
+    delete: (key: string) => void
   }
 
   const makeFakeStore = (data: Record<string, unknown>): FakeStore => ({
@@ -979,6 +822,9 @@ describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
     get: (key: string, def?: unknown) => (key in data ? data[key] : def),
     set: (key: string, value: unknown) => {
       data[key] = value
+    },
+    delete: (key: string) => {
+      delete data[key]
     }
   })
 
@@ -1005,13 +851,16 @@ describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
       '1.8.0',
       '1.9.0',
       '1.10.0',
-      '1.11.0'
+      '1.11.0',
+      '1.12.0',
+      '1.13.0',
+      '1.14.0'
     ]) {
       migrationsOf()[version](s)
     }
   }
 
-  it('config 1.0.0 (sem games/launchKloudOnStart/gamepad/bigPicture) migra para o formato atual', () => {
+  it('config 1.0.0 (sem games/launchKloudOnStart) migra para o formato atual', () => {
     const s = makeFakeStore({
       // Formato pré-1.1.0: apps com campos faltantes e entradas inválidas.
       apps: [
@@ -1020,7 +869,7 @@ describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
         'lixo' // inválido → descartado
       ],
       startupImportance: { a: 'critico', b: 'urgente', c: 7 }
-      // sem `games`, `launchKloudOnStart`, `gamepad`, `bigPicture`
+      // sem `games`, `launchKloudOnStart`
     })
     runChain(s)
     // apps: normalizados; inválidos eliminados; campos preenchidos
@@ -1034,9 +883,6 @@ describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
     expect(s.data.games).toEqual([])
     // 1.3.0 garantiu launchKloudOnStart boolean
     expect(s.data.launchKloudOnStart).toBe(false)
-    // 1.4.0 garantiu gamepad (null) e bigPicture (default)
-    expect(s.data.gamepad).toBeNull()
-    expect(s.data.bigPicture).toEqual({ sounds: true })
     // 1.5.0 garantiu benchmarkHistory vazio
     expect(s.data.benchmarkHistory).toEqual([])
     // 1.6.0/1.7.0 garantiram hud com atalho padrão, oculto e tamanho padrão
@@ -1078,7 +924,7 @@ describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
     expect(game.addedAt).toMatch(/\d{4}-\d{2}-\d{2}/)
   })
 
-  it('gamepad presente mas inválido volta a null; bigPicture inválida cai no default', () => {
+  it('1.14.0 apaga gamepad e bigPicture do config legado', () => {
     const s = makeFakeStore({
       // Objeto sem as chaves obrigatórias do GamepadConfig
       gamepad: { profile: 'nao-existe' },
@@ -1086,8 +932,8 @@ describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
       bigPicture: { sounds: 'sim' }
     })
     runChain(s)
-    expect(s.data.gamepad).toBeNull()
-    expect(s.data.bigPicture).toEqual({ sounds: true })
+    expect(s.data).not.toHaveProperty('gamepad')
+    expect(s.data).not.toHaveProperty('bigPicture')
   })
 
   it('1.8.0/1.9.0 normalizam remoteAccess (IP inválido volta a null, modo é preservado)', () => {
@@ -1150,6 +996,9 @@ describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
       },
       set: () => {
         throw new Error('arquivo inconsistente')
+      },
+      delete: () => {
+        throw new Error('arquivo inconsistente')
       }
     }
     for (const version of [
@@ -1164,7 +1013,10 @@ describe('migrações de schema (cadeia 1.0.0 → 1.9.0)', () => {
       '1.8.0',
       '1.9.0',
       '1.10.0',
-      '1.11.0'
+      '1.11.0',
+      '1.12.0',
+      '1.13.0',
+      '1.14.0'
     ]) {
       expect(() => migrationsOf()[version](s)).not.toThrow()
     }
@@ -1728,8 +1580,6 @@ describe('store indisponível (construtor do electron-store lança)', () => {
       expect(mod.getStoredGames()).toEqual([])
       expect(mod.getLaunchKloudOnStart()).toBe(false)
       expect(mod.getNotifyOnCrash()).toBe(true)
-      expect(mod.getGamepadConfig()).toBeNull()
-      expect(mod.getBigPicturePrefs()).toEqual({ sounds: true })
       expect(mod.getHudConfig()).toEqual({
         shortcut: 'Shift+Insert',
         visible: false,
@@ -1756,8 +1606,6 @@ describe('store indisponível (construtor do electron-store lança)', () => {
       expect(mod.setStoredGames(null).success).toBe(false)
       expect(mod.setLaunchKloudOnStart(true).success).toBe(false)
       expect(mod.setNotifyOnCrash(true).success).toBe(false)
-      expect(mod.setGamepadConfig(validGamepadInput).success).toBe(false)
-      expect(mod.setBigPicturePrefs({ sounds: false }).success).toBe(false)
       expect(mod.setHudShortcut('Control+Alt+K').success).toBe(false)
       expect(mod.setHudVisible(true).success).toBe(false)
       expect(mod.setHudSize({ width: 400 }).success).toBe(false)
@@ -1765,7 +1613,6 @@ describe('store indisponível (construtor do electron-store lança)', () => {
       expect(mod.setRemoteMode(true).success).toBe(false)
       expect(mod.setHwmonIntervalMs(500).success).toBe(false)
       expect(mod.migrateFromLegacy({ apps: [] }).success).toBe(false)
-      expect(mod.resetGamepadConfig().success).toBe(false)
 
       // O erro de construção foi registrado no log (escopo 'store', modo fallback)
       expect(loggerError).toHaveBeenCalled()

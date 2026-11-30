@@ -2,18 +2,30 @@
 //
 // O <webview> é criado imperativamente (e não via JSX) porque ele é um guest
 // do Chromium: `partition` e `src` precisam estar definidos antes de anexar ao
-// DOM, e o cleanup remove o elemento (sair da página encerra o guest). Fora do
-// `AnimatePresence` do App: transform/filter no ancestral quebram a composição
-// do webview. O main valida o src e as permissões (src/main/chat.ts).
-import { useCallback, useEffect, useRef, useState } from 'react'
+// DOM. O componente fica montado enquanto o Hub está aberto; ao trocar de aba
+// só a visibilidade muda (o guest não é destruído). Fora do `AnimatePresence`
+// do App: transform/filter no ancestral quebram a composição do webview. O
+// main valida o src e as permissões (src/main/chat.ts).
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
 import { ArrowLeft, Home, RotateCw } from 'lucide-react'
 import { Button, ErrorState, Spinner } from './ui'
 import { CHAT_PARTITION, CHAT_URL } from '../../../shared/chat'
 
-export function Chat(): JSX.Element {
+interface ChatProps {
+  /**
+   * `false` mantém a página montada e escondida: sair do DOM destruiria o
+   * guest e perderia login/posição no site ao voltar.
+   */
+  active: boolean
+}
+
+export function Chat({ active }: ChatProps): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<WebviewTag | null>(null)
+  // Tamanho do guest na última vez ativo: ao esconder a página o guest não
+  // pode crescer (o <main> perde o fullBleed), senão o site reajusta o scroll.
+  const lastGuestSizeRef = useRef<{ width: number; height: number } | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [canGoBack, setCanGoBack] = useState(false)
@@ -38,6 +50,11 @@ export function Chat(): JSX.Element {
     view.setAttribute('data-testid', 'chat-webview')
     view.setAttribute('partition', CHAT_PARTITION)
     view.setAttribute('src', CHAT_URL)
+    // `allowpopups` NÃO abre janela no Hub: o main nega todo popup e manda só
+    // http/https/mailto para o navegador padrão (setWindowOpenHandler). Sem o
+    // atributo, `window.open`/`target=_blank` são descartados antes do handler
+    // e o link externo não abriria em lugar nenhum.
+    view.setAttribute('allowpopups', '')
     view.className = 'h-full w-full'
 
     const handleStartLoading = (): void => {
@@ -79,6 +96,38 @@ export function Chat(): JSX.Element {
     }
   }, [syncHistory])
 
+  // Enquanto ativo, lembra o tamanho real do guest (inclui redimensionar a
+  // janela). Não depende de `active` na recriação do webview: só observa.
+  useEffect(() => {
+    if (!active) return
+    const host = hostRef.current
+    if (!host) return
+    const remember = (): void => {
+      lastGuestSizeRef.current = { width: host.clientWidth, height: host.clientHeight }
+    }
+    remember()
+    const observer = new ResizeObserver(remember)
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [active])
+
+  // Ao esconder, congela o tamanho do guest na última medida ativa. Sem isso
+  // ele cresce (o <main> deixa de ser fullBleed) e o site pode clampar o
+  // scroll; ao voltar, removemos o tamanho inline e ele volta a ocupar tudo.
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    if (active) {
+      view.style.removeProperty('width')
+      view.style.removeProperty('height')
+      return
+    }
+    const size = lastGuestSizeRef.current
+    if (!size) return
+    view.style.width = `${size.width}px`
+    view.style.height = `${size.height}px`
+  }, [active])
+
   const goBack = (): void => {
     const view = viewRef.current
     if (!view) return
@@ -105,8 +154,15 @@ export function Chat(): JSX.Element {
     }
   }
 
+  // Inativo continua no DOM com tamanho real (visibility, não display:none):
+  // o guest não é redimensionado a 0×0 nem para de compor. `absolute` tira do
+  // fluxo para não interferir no layout/rolagem da página visível.
+  const rootClassName = active
+    ? 'flex h-full min-h-0 w-full flex-col'
+    : 'pointer-events-none invisible absolute inset-0 flex h-full min-h-0 w-full flex-col'
+
   return (
-    <div data-testid="chat-root" className="flex h-full min-h-0 w-full flex-col">
+    <div data-testid="chat-root" className={rootClassName} aria-hidden={!active}>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
         <div className="min-w-0">
           <h1 className="text-sm font-semibold text-ink-primary">Chat</h1>

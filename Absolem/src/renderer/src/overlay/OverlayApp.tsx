@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { DEFAULT_AVATAR_ACCENT } from '../../../shared/avatar'
 import { VOICE_REASONS, VOICE_STATE_LABELS, type VoiceState } from '../../../shared/voice'
 import type { AvatarHandle } from './avatar'
@@ -68,6 +68,17 @@ export function OverlayApp() {
   const [conversationKey, setConversationKey] = useState(0)
   const [transcript, setTranscript] = useState<string | null>(null)
   const voiceToggleRef = useRef<() => void>(() => undefined)
+  // Arrasto do avatar: clique curto continua alternando a voz; segurar e mover
+  // a partir de 4 px vira arrasto da janela. O main é quem amostra o cursor real
+  // (`screen.getCursorScreenPoint`) e acompanha em ~16 ms; os pontos daqui são
+  // só fallback. O main limita à tela.
+  const dragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    dragging: boolean
+  } | null>(null)
+  const lastDragPointRef = useRef({ x: 0, y: 0 })
   // Ao dispensar o cartão, o avatar aparece sob o ponteiro e o navegador
   // dispara um `pointerenter` sintético; ignoramos até o ponteiro sair.
   const suppressAvatarHoverRef = useRef(false)
@@ -320,14 +331,14 @@ export function OverlayApp() {
       }
     }
 
-    const onAvatarPointerDown = (): void => {
+    const onAvatarActivate = (): void => {
       setInteractive(true)
       void (async () => {
         await ensurePlayback()
         await window.absolem.voice.toggle()
       })()
     }
-    voiceToggleRef.current = onAvatarPointerDown
+    voiceToggleRef.current = onAvatarActivate
 
     const onMotionChange = (): void => {
       handle?.setReducedMotion(motionMedia?.matches === true || themeReducedMotion)
@@ -574,12 +585,82 @@ export function OverlayApp() {
     setInteractive(false)
   }, [configured, firstRunDismissed])
 
+  function handleAvatarPointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (event.button !== 0) return
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.screenX,
+      startY: event.screenY,
+      dragging: false
+    }
+    lastDragPointRef.current = { x: event.screenX, y: event.screenY }
+    setInteractive(true)
+    try {
+      // Mantém os pointermove chegando mesmo quando o ponteiro alcança a borda
+      // da tela e a janela para de acompanhar.
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Navegador de teste sem pointer capture: o arrasto ainda funciona.
+    }
+  }
+
+  function handleAvatarPointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    // Segurança: se o `pointerup` se perdeu (captura liberada fora da janela),
+    // o primeiro move sem botão pressionado encerra o arrasto.
+    if (drag.dragging && event.buttons === 0) {
+      finishAvatarPointer(event, false)
+      return
+    }
+    lastDragPointRef.current = { x: event.screenX, y: event.screenY }
+    if (!drag.dragging) {
+      const distance = Math.hypot(event.screenX - drag.startX, event.screenY - drag.startY)
+      if (distance < 4) return
+      drag.dragging = true
+      document.documentElement.dataset.avatarDragging = 'true'
+      void window.absolem.overlayDragStart({ x: drag.startX, y: drag.startY })
+    }
+    window.absolem.overlayDragMove({ x: event.screenX, y: event.screenY })
+  }
+
+  function finishAvatarPointer(event: ReactPointerEvent<HTMLDivElement>, activate: boolean): void {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragRef.current = null
+    delete document.documentElement.dataset.avatarDragging
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // Captura já liberada pelo navegador.
+    }
+
+    if (drag.dragging) {
+      // O ponto final vai no próprio evento; o main ainda prefere o cursor
+      // real que ele amostra. `lastDragPointRef` é só para os moves.
+      void window.absolem.overlayDragEnd({ x: event.screenX, y: event.screenY })
+      // Se o arrasto terminou na borda da tela, o cursor pode estar fora da
+      // janela; devolver o clique ao desktop evita um frame transparente preso.
+      const overAvatar = document
+        .elementFromPoint(event.clientX, event.clientY)
+        ?.closest('.overlay-avatar__hit')
+      if (!overAvatar) setInteractive(false)
+      return
+    }
+    // Clique curto (sem arrasto) mantém o comportamento original: alterna a voz.
+    if (activate) voiceToggleRef.current()
+  }
+
   return (
     <div className="overlay-root" data-theme-preset={themePresetId} data-voice-state={voiceState}>
-      {/* Clique no avatar = toggle da voz (task 06). O pointerdown também
-          mantém a janela interativa enquanto o mouse está sobre o avatar. A
-          área de clique é a elipse central do frame (task 22, T1); o canto
-          vazio continua atravessando para o desktop. */}
+      {/* Clique curto no avatar = toggle da voz (task 06); segurar e arrastar
+          move a janela. O main amostra o cursor real e acompanha em ~16 ms; os
+          pontos do renderer são fallback. O pointerdown também mantém a janela
+          interativa enquanto o mouse está sobre o avatar. A área de clique é a
+          elipse central do frame (task 22, T1); o canto vazio continua
+          atravessando para o desktop. */}
       <AvatarArea
         layout={layout}
         canvasRef={canvasRef}
@@ -593,10 +674,15 @@ export function OverlayApp() {
           setInteractive(true)
         }}
         onPointerLeave={() => {
+          if (dragRef.current?.dragging) return
           suppressAvatarHoverRef.current = false
           setInteractive(false)
         }}
-        onPointerDown={() => voiceToggleRef.current()}
+        onPointerDown={handleAvatarPointerDown}
+        onPointerMove={handleAvatarPointerMove}
+        onPointerUp={(event) => finishAvatarPointer(event, true)}
+        onPointerCancel={(event) => finishAvatarPointer(event, false)}
+        onLostPointerCapture={(event) => finishAvatarPointer(event, false)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()

@@ -11,8 +11,8 @@
 
 O Kolnd Hub é a central de controle do ecossistema Kolnd: inicia/para/monitora os
 programas (Kloud Games e Absolem), gerencia a inicialização do PC, a biblioteca de
-jogos (Steam, Epic Games e Minecraft Launcher), o modo Big Picture (gamepad/TV) e a própria
-desinstalação. É um app Electron empacotado como instalador NSIS único.
+jogos (Steam, Epic Games e Minecraft Launcher) e a própria desinstalação. É um app
+Electron empacotado como instalador NSIS único.
 
 Stack (ver [`kolnd-hub/package.json`](../kolnd-hub/package.json)):
 
@@ -109,9 +109,6 @@ Processo Node completo. Responsabilidades principais:
 por canal IPC (invocações) e helpers de assinatura/remoção para eventos
 (`onStatusChanged`, `onAppOutput`, `onFirstRunProgress`…). O renderer **nunca** vê
 `ipcRenderer`, `require` ou Node. `index.d.ts` tipifica `window.api` para o renderer.
-O preload consome os tipos de gamepad de `src/shared/gamepad.ts` (ver §6) —
-não há espelho manual; qualquer mudança nos 12 controles/índices acontece lá
-e quebra os três processos em compilação, se esquecida.
 
 ### Renderer (`src/renderer/`)
 
@@ -119,19 +116,22 @@ React puro (sem acesso a Node/DOM do main). Estrutura:
 
 - `components/` — Dashboard, Settings, Inicializacao (startup do PC), Biblioteca,
   Chat (`Chat.tsx`, `<webview>` do Go Live em partição própria, fora das transições
-  animadas), Big Picture (`BigPicture*.tsx`), FirstRunInstall, Uninstall* (zona de
-  perigo), etc.
-- `hooks/` — `useGamepad.ts`, `useGamesRunning.ts`, `useGuideButtonShortcut.ts`
-- `lib/` — lógica pura e testável (`appsConfig.ts`, `hubConfig.ts`, `spatialNav.ts`,
-  `gamepad/`, `sfx.ts`, `startup.ts`, `uninstall.ts`…). Testes Vitest co-localizados
+  animadas e mantido montado ao trocar de página), FirstRunInstall, Uninstall* (zona
+  de perigo), etc.
+- `hooks/` — `useGamesRunning.ts`
+- `lib/` — lógica pura e testável (`appsConfig.ts`, `hubConfig.ts`,
+  `startup.ts`, `uninstall.ts`…). Testes Vitest co-localizados
   (`*.test.ts`).
 - `config/apps.ts` — definição estática dos apps padrão do Hub.
 
 A topbar expõe **5 páginas**: Ferramentas, Biblioteca, Chat, Meu PC (Inicialização) e
 Configurações. Só a página **Chat** renderiza um `<webview>` (Go Live) e fica fora das
-transições animadas; as demais seguem no `AnimatePresence` do `App.tsx`. A página
-**Ferramentas** agrupa os programas por categoria e permite criar tabelas personalizadas
-(`shared/sections.ts`, persistidas em `sections`).
+transições animadas; as demais seguem no `AnimatePresence` do `App.tsx`. Depois da
+primeira visita o Chat **permanece montado** ao trocar de aba — fica escondido com
+`visibility: hidden`/`pointer-events: none` e o guest não é destruído (a sessão, o
+login e o scroll do site continuam intactos). A página **Ferramentas** agrupa os
+programas por categoria e permite criar tabelas personalizadas (`shared/sections.ts`,
+persistidas em `sections`).
 
 Fallback de config no renderer: `lib/hubConfig.ts` lê/grava via IPC (`config:*`); se o
 store estiver indisponível/corrompido, cai no `localStorage` (e na primeira abertura
@@ -148,7 +148,6 @@ mais handlers inline em `index.ts`:
 | Registro                                 | Arquivo                                                                        | Canais (exemplos)                                                                                                                                                                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `registerConfigIpc` / `registerPrefsIpc` | `store.ts`                                                                     | `config:get`, `config:setApps`, `config:setSections`, `config:migrate`, `prefs:get`/`prefs:set`                                                                                                                                        |
-| `registerGamepadIpc`                     | `gamepad.ts`                                                                   | `gamepad:get`/`set`/`reset`, `bigpicture:get-prefs`/`set-prefs`                                                                                                                                                                       |
 | `registerFirstRunIpc`                    | `firstRunInstaller.ts`                                                         | `firstRun:start`/`cancel`/`retry-kloud-games` + eventos `firstRun:*`                                                                                                                                                                  |
 | `registerWingetIpc`                      | `wingetUpdater.ts`                                                             | `winget:list-upgrades`, `winget:upgrade-one`, `winget:kill-upgrade`                                                                                                                                                                   |
 | `registerTempCleanerIpc`                 | `tempCleaner.ts`                                                               | `system:clean-temp`                                                                                                                                                                                                                   |
@@ -193,14 +192,13 @@ imediato) e aplicam, conforme o canal:
   `cwd` string ≤ 1024; `shell:openPath` — string ≤ 1024; `app:stop`/`app:status`/`app:logs`
   exigem string.
 - **Whitelists/enums**: `isAllowedExternalUrl` (apenas `https:`/`http:`/`mailto:`);
-  categorias de app (`APP_CATEGORIES`), níveis de importância, origens de jogo, perfis de
-  gamepad e índices de botão 0–15 (`normalizeButtonIndex`, rejeita 16 = Guide/Home).
+  categorias de app (`APP_CATEGORIES`), níveis de importância e origens de jogo.
 - **Validadores dedicados**: `isValidId` / `isValidExePath` (`games.ts`); caminhos de ícone
   resolvidos com `resolveIconInsideGameIcons` — só aceita absoluto **dentro** de
   `%APPDATA%\kolnd-hub\game-icons`; `store.ts` normaliza tudo que entra/sai do disco
-  (`normalizeAppConfigs`, `normalizeGames`, `normalizeGamepadConfig`, …).
-- **Booleanos e objetos estritos**: `window:set-fullscreen` exige `boolean`;
-  `setBigPicturePrefs` exige `sounds: boolean`.
+  (`normalizeAppConfigs`, `normalizeGames`, …).
+- **Booleanos e objetos estritos**: `prefs:set` exige boolean; `hud:*` valida atalho,
+  largura e escala.
 - **Invariantes de fluxo**: durante desinstalação destrutiva, `app:shutdown`,
   `window:close`, o X da janela e tray "Sair" são travados (`isAnyUninstallInProgress`);
   `uninstall:hub` recusa reentrância (`uninstaller.isBusy()`).
@@ -225,10 +223,9 @@ Chaves do schema (`HubStoreSchema`):
 | `startupImportance`  | `Record<string, 'critico' \| 'recomendado' \| 'opcional' \| 'inutil'>`   |
 | `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom) |
 | `launchKloudOnStart` | boolean, default `false`                                                 |
-| `gamepad`            | `GamepadConfig \| null` (null = não configurado)                         |
-| `bigPicture`         | `{ sounds: boolean }`, default `{ sounds: true }`                        |
+| `hud`                | atalho global, visibilidade e tamanho da sobreposição                    |
 
-Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.13.0'`**:
+Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.14.0'`**:
 
 - `1.0.0` — baseline (nada a fazer; defaults vêm do schema)
 - `1.1.0` — normaliza `apps` (campos faltantes/`useShell`) e `startupImportance`
@@ -241,11 +238,12 @@ Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.1
 - `1.11.0` — `usageLog` (registro de uso local)
 - `1.12.0` — `ramAuto` (otimização automática de RAM)
 - `1.13.0` — `sections` (tabelas personalizadas da página Ferramentas)
+- `1.14.0` — remove `gamepad`/`bigPicture` (modo Big Picture removido)
 
 Regras para quem mexer no store:
 
 1. **Nunca editar uma migração já lançada.** Adicione uma nova com chave maior que
-   `'1.13.0'` — clientes antigos aplicam as migrações pendentes em ordem na primeira
+   `'1.14.0'` — clientes antigos aplicam as migrações pendentes em ordem na primeira
    abertura da versão nova.
 2. Toda chave nova entra no schema **e** na migração que a introduz (com default seguro).
 3. Toda leitura passa pelos `normalize*` — entrada inválida nunca derruba a leitura;
@@ -309,51 +307,7 @@ python/pip  --silent    via UAC        e Absolem       flag e pronto
 
 Em execuções seguintes, `isFirstRun()` retorna `false` e o app vai direto para o dashboard.
 
-## 6. Big Picture
-
-Modo TV/gamepad em tela cheia (estilo Steam Big Picture). Entrada: botão **Big Picture**
-na topbar (ícone) ou no mega menu do "Mais" (`Topbar.tsx`/`MegaMenu.tsx`) e, com a janela
-em foco, o botão **PS/Guide** (índice 16) do controle; sem controle configurado, o Hub abre
-a configuração antes de liberar a home.
-
-- **Deep link / protocolo**: o instalador registra o esquema `kolnd-hub` (`protocols` no
-  `electron-builder.yml`). `kolnd-hub://big-picture` (ou o alias `--big-picture`) vira
-  `pendingLaunchIntent` no main — parser puro em `src/main/launchIntent.ts` — e o renderer
-  consome uma única vez no mount por `app:consume-launch-intent`; com a janela já carregada,
-  a segunda instância entrega `app:big-picture-request`. A intenção vence `--hidden` (janela
-  visível) e entra direto em `transitioning`, **sem o gate de controle** (mouse/teclado
-  funcionam); a primeira execução segue recusando o pedido. O Kloud Games cadastra o Hub como
-  app padrão (`apps.json`, item `Kolnd Hub Big Picture`).
-- **Tela cheia**: IPC `window:set-fullscreen` usa `setFullScreen` (NÃO `maximize`, NÃO
-  `kiosk`) — Alt+F4 oculta a janela para a bandeja (como o X), sem encerrar. Os bounds da janela são guardados antes de
-  entrar e restaurados no `leave-full-screen` (janelas maximizadas ficam fora dessa
-  restauração).
-- **Gamepad**: `hooks/useGamepad.ts` (detecção/leitura via Gamepad API), `lib/gamepad/`
-  (`profiles.ts` — xbox/playstation/switch/generic, `detect.ts`, `types.ts` — re-export
-  dos tipos canônicos de `src/shared/gamepad.ts`, única fonte para main/preload/renderer).
-- **Atalho PS/Guide**: `hooks/useGuideButtonShortcut.ts` faz poll de 150 ms em
-  `navigator.getGamepads()` e chama o mesmo `enterBigPicture` do shell normal somente na
-  borda de pressão do índice 16 e com `document.hasFocus()` verdadeiro — janela em segundo
-  plano/minimizada nunca abre o modo. O primeiro poll após (re)armar é silencioso (prime),
-  então segurar o PS ao sair do Big Picture não o reabre; o detector puro
-  (`lib/gamepad/guideButton.ts`) ignora pads que não exponham o índice 16. Detecção apenas:
-  o mapeamento das 12 ações continua proibindo o 16.
-- **Navegação espacial**: `lib/spatialNav.ts` (`nearestInDirection`) — calcula o focável
-  mais próximo por direção (semiplano + ângulo de desvio, desempate por eixo
-  perpendicular). Função pura, coberta por testes.
-- **Componentes**: `BigPicture.tsx` (shell), `BigPictureGames` (grade da biblioteca),
-  `BigPictureRail`, `BigPictureSettings`, `BigPictureFocus`, `BigPictureControls`,
-  `BigPictureTransition`.
-- **Persistência**: chaves `gamepad` (mapeamento por perfil) e `bigPicture`
-  (`{ sounds }`) no store — migração **`'1.4.0'`**. `null` em `gamepad` = "não
-  configurado"; índice de botão 16 (Guide/Home) é rejeitado de propósito.
-- **Saída**: "Sair do Big Picture" no rail, **B** na raiz ou **Esc**.
-- **Limitações do atalho PS/Guide**: controles cujo driver não expõe o índice 16 ao
-  Chromium (alguns modelos/bluetooth) não têm o atalho, e a **Barra de Jogos** do Windows
-  pode interceptar o botão e roubar o foco — nesses casos o botão da topbar continua sendo
-  a entrada.
-
-## 7. Tray e desinstalação
+## 6. Tray e desinstalação
 
 **Tray** (`createTray` em `index.ts`): ícone em `resources/tray-icon.png`, tooltip
 "Kolnd Hub", menu **Abrir Kolnd Hub** (show/focus; recria a janela se ela não existir) e
@@ -395,7 +349,7 @@ nem `%APPDATA%\absolem` (config, flag de first-run e logs sobrevivem por padrão
 janela e o `app:shutdown` ficam travados (`lockMainWindowForUninstall` /
 `isAnyUninstallInProgress`).
 
-## 8. Segurança
+## 7. Segurança
 
 - **Isolamento**: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`;
   preload expõe só `window.api` tipado (`src/preload/index.d.ts`).
@@ -407,11 +361,15 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   handler `will-attach-webview` valida o `src` pela allowlist (`isChatUrl`, https no host
   exato), apaga o `preload` e força `nodeIntegration: false`, `contextIsolation: true`,
   `sandbox: true`, `webviewTag: false` e `nodeIntegrationInSubFrames: false` no guest;
-  a partição é fixada em `persist:golive` e `allowpopups` é removido. Nesse guest
-  (`did-attach-webview`), links externos abrem no navegador via `isAllowedExternalUrl` e
-  popups são negados; `will-navigate`/`will-redirect` só permitem `golive.nemtudo.me` e os
-  hosts do login (`apigolive.nemtudo.me` e `discord.com`), para o OAuth do Discord concluir
-  dentro do próprio webview.
+  a partição é fixada em `persist:golive`. O elemento tem `allowpopups` (sem ele o
+  Chromium descarta `window.open`/`target="_blank"` antes do handler) e, nesse guest
+  (`did-attach-webview`), o `setWindowOpenHandler` **nega toda janela** (`action: 'deny'`)
+  e encaminha somente `http:`/`https:`/`mailto:` externos para o navegador padrão via
+  `isAllowedExternalUrl` — nenhum popup é criado no Hub. `will-navigate`/`will-redirect`
+  só permitem `golive.nemtudo.me` e os hosts do login (`apigolive.nemtudo.me` e
+  `discord.com`), para o OAuth do Discord concluir dentro do próprio webview; link
+  simples para outro host também abre no navegador. Depois da primeira visita o Chat
+  continua montado (escondido) ao trocar de aba, com o guest vivo.
   Na sessão da partição, `media`/`display-capture`/`fullscreen`/
   `clipboard-sanitized-write` são concedidos **apenas** à origem do site (o resto é negado
   e logado), o compartilhamento de tela usa a tela primária + loopback quando possível e
@@ -448,7 +406,7 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   `system:running-processes`; `process-watch:stop` remove o consumidor. Existe **um**
   timer, no menor intervalo ativo, com uma consulta em voo (tick concorrente é
   ignorado) e sem timer quando não há consumidor. O Dashboard assina com 15 s visível /
-  60 s na bandeja; Biblioteca e Big Picture com 10 s. Os dois caminhos dividem o cache
+  60 s na bandeja; Biblioteca com 10 s. Os dois caminhos dividem o cache
   de 5 s, então o custo real é uma consulta por ciclo, não uma por consumidor.
   `stopProcessWatch()` no `will-quit` encerra o timer.
 - **Shell externo**: `shell:openExternal` com allowlist de esquemas; `shell:openPath`
@@ -459,7 +417,7 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   de cada cópia antes de rodar; a elevação vai por `-EncodedCommand` — nada de `.ps1` em
   `%APPDATA%` esperando o UAC.
 
-## 9. Sensores elevados
+## 8. Sensores elevados
 
 - **Monitor sem privilégio (`src/main/hwmon/`)**: o polling compartilhado (aba Monitor e HUD)
   faz as consultas caras (CIM dinâmico/estático e NVML) em **um** `powershell.exe` persistente
@@ -511,7 +469,7 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   `KolndFpsEtw.exe` e diretório antigo). `...\capture` é o diretório NOVO da
   captura e não é tratado como sobra; um teste de regressão trava isso.
 
-## 10. Mapa de arquivos
+## 9. Mapa de arquivos
 
 | Assunto                                 | Arquivo                                                                                                                                                                                 |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -534,10 +492,8 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
 | FPS do app em foco (PresentMon)         | `kolnd-hub/src/main/fps/` (`engine.ts`, `agent.ts`, `paths.ts`, `reader.ts`, `target.ts`, `aggregate.ts`, `index.ts`), `src/shared/fps.ts`, `resources/fps/`                            |
 | Monitor sem privilégio (CIM/NVML)       | `kolnd-hub/src/main/hwmon/` (`collector.ts`, `cimScripts.ts`, `nativeSensors.ts`, `nvml.ts`, `index.ts`)                                                                                |
 | Preload (`window.api`)                  | `kolnd-hub/src/preload/index.ts` (+ `index.d.ts`)                                                                                                                                       |
-| Big Picture (nav. espacial)             | `kolnd-hub/src/renderer/src/lib/spatialNav.ts`                                                                                                                                          |
 | Chat (Go Live embutido)                 | `kolnd-hub/src/main/chat.ts`, `kolnd-hub/src/shared/chat.ts`, `kolnd-hub/src/renderer/src/components/Chat.tsx`                                                                          |
-| Gamepad (perfis/detecção)               | `kolnd-hub/src/renderer/src/lib/gamepad/`                                                                                                                                               |
-| Tipos compartilhados (gamepad)          | `kolnd-hub/src/shared/gamepad.ts`                                                                                                                                                       |
+| Legado de migração (Big Picture)        | `kolnd-hub/src/main/legacyGamepadConfig.ts` (usado só pelas migrações 1.4.0/1.14.0)                                                                                                      |
 | Fallback de config                      | `kolnd-hub/src/renderer/src/lib/hubConfig.ts`                                                                                                                                           |
 | Build                                   | `kolnd-hub/electron.vite.config.ts`, `electron-builder.yml`                                                                                                                             |
 | Testes                                  | `kolnd-hub/vitest.config.ts` (co-localizados, `src/**/*.test.ts(x)`)                                                                                                                    |

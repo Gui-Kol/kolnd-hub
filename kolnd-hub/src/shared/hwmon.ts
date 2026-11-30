@@ -2,7 +2,7 @@
 //
 // FRONTEIRA: este arquivo não importa nada de `main/`, `preload/` ou
 // `renderer/` — é a fonte única compartilhada pelos três processos (mesmo
-// padrão de `gamepad.ts`). Tipos puros, sem runtime de plataforma.
+// padrão dos demais tipos compartilhados). Tipos puros, sem runtime de plataforma.
 
 export type DriverStatus = 'absent' | 'present' | 'ready'
 

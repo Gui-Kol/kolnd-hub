@@ -1,7 +1,3 @@
-// Tipos de gamepad vêm de `src/shared/gamepad.ts` (05-5.4) — NÃO duplicar
-// aqui nem no `index.ts`. Qualquer mudança nos 12 controles/índices acontece
-// no shared; drift vira erro de compilação nos três processos.
-import type { GamepadConfig } from '../shared/gamepad'
 import type { DriverStatusInfo, HwSnapshot, InstallDriverResult } from '../shared/hwmon'
 import type {
   DisplayConfirmResult,
@@ -78,25 +74,6 @@ declare global {
       cancelUpdate: () => Promise<{ ok: boolean; cancelled: boolean }>
       onUpdateProgress: (callback: (progress: UpdateProgress) => void) => () => void
 
-      // ── Big Picture (modo tela cheia) ────────────────
-      getGamepadConfig: () => Promise<{
-        ok: boolean
-        config: GamepadConfig | null
-        error?: string
-      }>
-      setGamepadConfig: (config: GamepadConfig) => Promise<{ ok: boolean; error?: string }>
-      resetGamepadConfig: () => Promise<{ ok: boolean; error?: string }>
-      getBigPicturePrefs: () => Promise<{
-        ok: boolean
-        prefs: { sounds: boolean }
-        error?: string
-      }>
-      setBigPicturePrefs: (prefs: { sounds: boolean }) => Promise<{ ok: boolean; error?: string }>
-
-      // ── Deep link do Big Picture ─────────────────────
-      consumeLaunchIntent: () => Promise<{ bigPicture: boolean }>
-      onBigPictureRequest: (callback: () => void) => () => void
-
       // ── Preferências do Hub ───────────────────────────
       getLaunchKloudOnStart: () => Promise<boolean>
       setLaunchKloudOnStart: (value: boolean) => Promise<{ success: boolean; error?: string }>
@@ -141,7 +118,6 @@ declare global {
       minimizeWindow: () => Promise<void>
       maximizeWindow: () => Promise<void>
       closeWindow: () => Promise<void>
-      setFullScreen: (flag: boolean) => Promise<void>
 
       // ── Inicialização do PC (startup) ───────────────
       startupList: () => Promise<

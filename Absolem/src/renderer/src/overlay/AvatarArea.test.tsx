@@ -93,4 +93,32 @@ describe('área do avatar x frame do overlay', () => {
     expect(clicks).toBe(1)
     expect(hit.getAttribute('role')).toBe('button')
   })
+
+  it('encaminha pointermove/pointerup/pointercancel/lostpointercapture para o arrasto', () => {
+    const events: string[] = []
+    act(() => {
+      root.render(
+        <AvatarArea
+          layout={{ ...DEFAULT_OVERLAY_LAYOUT }}
+          canvasRef={canvasRef}
+          ariaLabel="Avatar do Absolem"
+          ariaPressed={false}
+          onPointerMove={() => events.push('move')}
+          onPointerUp={() => events.push('up')}
+          onPointerCancel={() => events.push('cancel')}
+          onLostPointerCapture={() => events.push('lost')}
+        />
+      )
+    })
+    const hit = container.querySelector('.overlay-avatar__hit') as HTMLDivElement
+
+    act(() => {
+      hit.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
+      hit.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+      hit.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true }))
+      hit.dispatchEvent(new MouseEvent('lostpointercapture', { bubbles: true }))
+    })
+
+    expect(events).toEqual(['move', 'up', 'cancel', 'lost'])
+  })
 })

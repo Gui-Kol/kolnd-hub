@@ -3,15 +3,16 @@ import { ipcMain } from 'electron'
 import { isIP } from 'net'
 import { isAbsolute } from 'path'
 import { logger } from './logger'
-// Fonte única dos tipos/consts de gamepad (05-5.4). Re-exportados para não
-// quebrar imports existentes de `./store` (gamepad.ts, store.test.ts…).
+// Legado do modo Big Picture (removido): tipos/consts mantidos APENAS para a
+// migração 1.4.0 já lançada — migrações não podem ser reescritas. A 1.14.0
+// apaga as chaves `gamepad`/`bigPicture`; nada novo deve importar este módulo.
 import {
   GAMEPAD_ACTIONS,
   GAMEPAD_PROFILES,
   type GamepadProfile,
   type GamepadButtonMapping,
   type GamepadConfig
-} from '../shared/gamepad'
+} from './legacyGamepadConfig'
 import {
   HUD_DEFAULT_SCALE,
   HUD_DEFAULT_SHORTCUT,
@@ -33,12 +34,6 @@ import {
 } from '../shared/ram'
 // Tabelas personalizadas da página Ferramentas: validação única no shared.
 import { isCustomSectionId, normalizeAppSections, type AppSection } from '../shared/sections'
-export type {
-  GamepadProfile,
-  GamepadAction,
-  GamepadButtonMapping,
-  GamepadConfig
-} from '../shared/gamepad'
 export type { HudConfig } from '../shared/hud'
 export { isCustomSectionId, normalizeAppSections }
 export type { AppSection }
@@ -79,7 +74,7 @@ export interface StoredGame {
   steamAppId?: number
   /** ISO timestamp de quando o jogo entrou na biblioteca. */
   addedAt: string
-  /** Marcado como favorito na Biblioteca/Big Picture. */
+  /** Marcado como favorito na Biblioteca. */
   favorite?: boolean
   /** Nomes das coleções do jogo (máx. 8, 1–24 chars cada, únicos sem diferenciar caixa). */
   collections?: string[]
@@ -135,10 +130,6 @@ export interface HubStoreSchema {
   launchKloudOnStart: boolean
   /** Preferência: notificar quando um programa gerenciado morrer inesperadamente (default true, opt-out). */
   notifyOnCrash: boolean
-  /** Mapeamento de controle do modo Big Picture; null = nunca configurado. */
-  gamepad: GamepadConfig | null
-  /** Preferências do modo Big Picture (ex.: efeitos sonoros). */
-  bigPicture: BigPicturePrefs
   /** Últimas execuções do benchmark de CPU (mais recente primeiro, cap 20). */
   benchmarkHistory: BenchmarkEntry[]
   /** Sobreposição (HUD): atalho global e visibilidade persistida. */
@@ -174,15 +165,13 @@ export interface HubStoreSchema {
   power: PowerPrefs
 }
 
-// ── Big Picture: controle (gamepad) ──────────────────────
-// Fonte única dos tipos/consts: `src/shared/gamepad.ts` (05-5.4). O main não
-// importa o renderer; o shared é importável pelos dois projetos tsconfig.
-// Re-exportados acima para não quebrar imports existentes (`./store`).
-// Qualquer alteração nos 12 controles/índices acontece no shared — drift
-// vira erro de compilação nos três processos.
+// ── Legado: controle (gamepad) / Big Picture ─────────────
+// O modo Big Picture foi removido. O normalizador e o tipo abaixo existem só
+// porque a migração 1.4.0 (já lançada, imutável) os referencia. A 1.14.0 apaga
+// as chaves antigas do config.json.
 
-/** Preferências do modo Big Picture (chave `bigPicture`). */
-export interface BigPicturePrefs {
+/** Preferências do modo Big Picture (chave `bigPicture`, legado). */
+interface BigPicturePrefs {
   sounds: boolean
 }
 
@@ -587,12 +576,10 @@ function normalizeButtonIndex(value: unknown): number | null {
 }
 
 /**
- * Valida/normaliza a configuração de controle do Big Picture vinda do
- * renderer/devtools ou do disco. Qualquer inconsistência → null (o gate de
- * primeira execução trata null como "não configurado"). O índice 16
- * (Guide/Home) é rejeitado de propósito — muitos drivers o capturam.
+ * Valida/normaliza a configuração de controle do Big Picture (legado).
+ * Usado apenas pela migração 1.4.0 — a 1.14.0 apaga a chave.
  */
-export function normalizeGamepadConfig(input: unknown): GamepadConfig | null {
+function normalizeGamepadConfig(input: unknown): GamepadConfig | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const raw = input as Record<string, unknown>
 
@@ -640,26 +627,10 @@ export function normalizeGamepadConfig(input: unknown): GamepadConfig | null {
 }
 
 /**
- * Chave canônica para comparar duas configs ignorando `configuredAt`.
- * Usada para não regravar `configuredAt` quando nada mudou de verdade
- * (evita churn no config.json a cada salvamento idêntico).
+ * Normaliza as preferências do Big Picture (legado); qualquer inconsistência
+ * cai no default `{ sounds: true }`. Usado apenas pela migração 1.4.0.
  */
-function gamepadConfigFingerprint(config: GamepadConfig): string {
-  const mapping: Record<string, number | null> = {}
-  for (const action of GAMEPAD_ACTIONS) mapping[action] = config.mapping[action]
-  return JSON.stringify({
-    profile: config.profile,
-    controllerId: config.controllerId,
-    controllerName: config.controllerName,
-    vendorId: config.vendorId ?? null,
-    productId: config.productId ?? null,
-    mapping,
-    autoMapped: config.autoMapped
-  })
-}
-
-/** Normaliza as preferências do Big Picture; qualquer inconsistência cai no default `{ sounds: true }`. */
-export function normalizeBigPicturePrefs(input: unknown): BigPicturePrefs {
+function normalizeBigPicturePrefs(input: unknown): BigPicturePrefs {
   if (input && typeof input === 'object' && !Array.isArray(input)) {
     const sounds = (input as Record<string, unknown>).sounds
     if (typeof sounds === 'boolean') return { sounds }
@@ -856,20 +827,6 @@ const schema: Store.Schema<HubStoreSchema> = {
     type: 'boolean',
     default: true
   },
-  // Objeto livre de propósito — o conteúdo é validado por normalizeGamepadConfig().
-  // `type: ['object', 'null']` é obrigatório: um `type: 'object'` simples quebra
-  // a leitura quando o valor é null.
-  gamepad: {
-    type: ['object', 'null'],
-    default: null
-  },
-  bigPicture: {
-    type: 'object',
-    default: { sounds: true },
-    properties: {
-      sounds: { type: 'boolean' }
-    }
-  },
   // Histórico local do benchmark (fonte de verdade da comparação "melhor
   // resultado nesta máquina"). O conteúdo é normalizado no getter/setter.
   benchmarkHistory: {
@@ -1011,6 +968,7 @@ function createStore(): Store<HubStoreSchema> | null {
       // 1.11.0 garante a chave `usageLog` (registro de uso local, ligado, 30 dias).
       // 1.12.0 garante a chave `ramAuto` (otimização automática de RAM desligada).
       // 1.13.0 garante a chave `sections` (tabelas personalizadas da página Ferramentas).
+      // 1.14.0 remove as chaves `gamepad`/`bigPicture` (modo Big Picture removido).
       // `notifyOnCrash` (07-7.2) entra só pelo default do schema — sem migração.
       migrations: {
         '1.0.0': (): void => {
@@ -1124,6 +1082,17 @@ function createStore(): Store<HubStoreSchema> | null {
             s.set('sections', normalizeAppSections(s.get('sections', [])))
           } catch {
             // Arquivo inconsistente — o schema cuida dos defaults na leitura/escrita.
+          }
+        },
+        '1.14.0': (s): void => {
+          try {
+            // Modo Big Picture removido: as chaves não existem mais no schema.
+            // Apagá-las evita carregar lixo permanente no config.json. O cast
+            // é necessário porque o tipo do store só aceita chaves do schema.
+            s.delete('gamepad' as never)
+            s.delete('bigPicture' as never)
+          } catch {
+            // Arquivo inconsistente — as chaves ficam inativas no máximo.
           }
         }
       }
@@ -1502,95 +1471,6 @@ export function setPowerShutdownAt(input: unknown): { success: boolean; error?: 
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar power:', message)
-    return { success: false, error: message }
-  }
-}
-
-/** Lê a configuração de controle do Big Picture (null = não configurado/inválida). */
-export function getGamepadConfig(): GamepadConfig | null {
-  if (!store) return null
-  try {
-    return normalizeGamepadConfig(store.get('gamepad', null))
-  } catch (err) {
-    logger.error('store', 'Falha ao ler gamepad:', err)
-    return null
-  }
-}
-
-/**
- * Normaliza e persiste a configuração de controle.
- * Config inválida → `{ success: false }` sem gravar nada.
- * Se o restante da config for idêntico à atual, `configuredAt` é preservado
- * (evita churn no config.json a cada salvamento igual).
- */
-export function setGamepadConfig(input: unknown): { success: boolean; error?: string } {
-  const config = normalizeGamepadConfig(input)
-  if (!config) {
-    return {
-      success: false,
-      error: 'Configuração de controle inválida (perfil, mapeamento ou índice de botão 0–15).'
-    }
-  }
-  if (!store) return { success: false, error: 'Store persistente indisponível' }
-  try {
-    const current = getGamepadConfig()
-    if (current && gamepadConfigFingerprint(current) === gamepadConfigFingerprint(config)) {
-      config.configuredAt = current.configuredAt
-    }
-    store.set('gamepad', config)
-    logger.info(
-      'store',
-      `Controle configurado salvo: ${config.controllerName} (perfil ${config.profile})`
-    )
-    return { success: true }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    logger.error('store', 'Falha ao salvar gamepad:', message)
-    return { success: false, error: message }
-  }
-}
-
-/** Apaga a chave `gamepad` (volta a null = não configurado). */
-export function resetGamepadConfig(): { success: boolean; error?: string } {
-  if (!store) return { success: false, error: 'Store persistente indisponível' }
-  try {
-    store.delete('gamepad')
-    logger.info('store', 'Configuração de controle apagada')
-    return { success: true }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    logger.error('store', 'Falha ao apagar gamepad:', message)
-    return { success: false, error: message }
-  }
-}
-
-/** Lê as preferências do Big Picture (default `{ sounds: true }`). */
-export function getBigPicturePrefs(): BigPicturePrefs {
-  if (!store) return { sounds: true }
-  try {
-    return normalizeBigPicturePrefs(store.get('bigPicture', { sounds: true }))
-  } catch (err) {
-    logger.error('store', 'Falha ao ler bigPicture:', err)
-    return { sounds: true }
-  }
-}
-
-/** Persiste as preferências do Big Picture. Apenas `sounds` (boolean) é aceito. */
-export function setBigPicturePrefs(input: unknown): { success: boolean; error?: string } {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    return { success: false, error: 'Preferências inválidas.' }
-  }
-  const sounds = (input as Record<string, unknown>).sounds
-  if (typeof sounds !== 'boolean') {
-    return { success: false, error: 'Preferências inválidas: `sounds` deve ser booleano.' }
-  }
-  if (!store) return { success: false, error: 'Store persistente indisponível' }
-  try {
-    store.set('bigPicture', { sounds })
-    return { success: true }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    logger.error('store', 'Falha ao salvar bigPicture:', message)
     return { success: false, error: message }
   }
 }

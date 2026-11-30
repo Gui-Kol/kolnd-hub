@@ -26,7 +26,7 @@ describe('appHelpTips', () => {
     expect(tips).toEqual([
       'Clique em Iniciar para abrir Absolem pelo Hub — o mesmo botão encerra o programa.',
       'Clique no card para ver o comando, a pasta e a saída do programa.',
-      'Fale ou escreva para o Absolem; a chave do Gemini é configurada dentro do próprio app.',
+      'A chave do Gemini é gratuita e gerada no Google AI Studio — use o atalho Obter API Key do card e siga o passo a passo da seção Chave do Gemini.',
       'Peça para ele olhar a tela quando precisar de ajuda com o que está vendo.'
     ])
   })

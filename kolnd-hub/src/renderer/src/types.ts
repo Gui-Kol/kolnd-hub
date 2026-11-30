@@ -42,14 +42,6 @@ export interface AppState {
 
 export type Page = 'dashboard' | 'settings' | 'inicializacao' | 'biblioteca' | 'chat'
 
-// Tipos do modo Big Picture (lib/gamepad, T1) re-exportados para consumo único.
-export type {
-  GamepadProfile,
-  GamepadAction,
-  GamepadButtonMapping,
-  GamepadConfig
-} from './lib/gamepad'
-
 // Tipos do monitor de hardware (Fase A) — fonte única em `src/shared/hwmon.ts`.
 export type {
   DriverStatus,
@@ -131,7 +123,7 @@ export interface Game {
   origin: GameOrigin
   steamAppId?: number
   addedAt: string
-  /** Marcado como favorito na Biblioteca/Big Picture. */
+  /** Marcado como favorito na Biblioteca. */
   favorite?: boolean
   /** Coleções do jogo (máx. 8 nomes, 1–24 chars cada). */
   collections?: string[]

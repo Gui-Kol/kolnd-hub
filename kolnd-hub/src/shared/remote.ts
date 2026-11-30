@@ -1,7 +1,7 @@
 // Acesso remoto (ZeroTier + diagnóstico de rede).
 //
 // FRONTEIRA: este arquivo é importável por `main/`, `preload/` e `renderer/`
-// (mesmo padrão de `shared/hud.ts` e `shared/gamepad.ts`). Só entram aqui
+// (mesmo padrão de `shared/hud.ts`). Só entram aqui
 // tipos e lógica PURA — nada de Electron, `fs`, `net` ou `child_process`.
 //
 // Por que ZeroTier e não um proxy HTTP: o Moonlight transmite vídeo, áudio e

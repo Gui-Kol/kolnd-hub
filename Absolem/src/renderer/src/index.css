@@ -138,6 +138,12 @@ html.region-route #root {
   border-radius: 50%;
   pointer-events: auto;
   background: transparent;
+  /* Arrastar o Absolem é possível segurando e movendo o avatar. */
+  cursor: grab;
+}
+
+html[data-avatar-dragging='true'] .overlay-avatar__hit {
+  cursor: grabbing;
 }
 
 .overlay-canvas {

@@ -3,10 +3,6 @@ module.exports = {
   content: ['./src/renderer/index.html', './src/renderer/src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
-      screens: {
-        // TVs 4K / monitores grandes (≥ 1920 px) — tipografia e alvos maiores.
-        '3xl': '1920px'
-      },
       fontFamily: {
         // 13.5: Inter empacotada offline (OFL) — única família; fallback system preservado
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
@@ -102,15 +98,6 @@ module.exports = {
         muted: '#cbd5e1', // slate-300 — ≥ 11.5:1 sobre os fundos do tema
         subtle: '#94a3b8' // slate-400 — ≥ 6.7:1 sobre os fundos do tema
       },
-      backgroundImage: {
-        // @deprecated(13.16) — BigPicture.tsx (bg-gradient-gaming) ainda usa;
-        // sai com o rebuild do backdrop do Big Picture (13.16).
-        'gradient-gaming': 'linear-gradient(135deg, #0b1d29 0%, #0a0a0f 50%, #1a1014 100%)'
-        // Removidos no 13.4 (§8 "o que sai"): gradient-kloud / gradient-nintendo /
-        // gradient-playstation / gradient-steam / gradient-rainbow —
-        // nenhum uso vivo confirmado (classes `gradient-rainbow` no código são
-        // referências mortas, nunca geradas pelo Tailwind; ver relatório 13.4).
-      },
       boxShadow: {
         // ── Elevação 13.2/13.4: fria, curta — sem glow ──
         'elevation-1': 'var(--shadow-sm)',
@@ -119,9 +106,9 @@ module.exports = {
         highlight: 'var(--highlight)',
 
         // ── @deprecated(13.7+) — glow gamer: sai com a migração das telas.
-        //    Usos vivos mapeados em 13.4 (AppCard, BigPicture*, Dashboard,
-        //    Inicializacao, LoadingScreen, Sidebar, Layout, PcUpdates, Settings,
-        //    FirstRunInstall, App/AppDetailModal). NÃO usar em código novo. ──
+        //    Usos vivos mapeados em 13.4 (AppCard, Dashboard, Inicializacao,
+        //    LoadingScreen, Sidebar, Layout, PcUpdates, Settings, FirstRunInstall,
+        //    App/AppDetailModal). NÃO usar em código novo. ──
         'glow-cyan': '0 0 30px -8px rgba(0, 243, 255, 0.35)',
         'glow-purple': '0 0 30px -8px rgba(188, 19, 254, 0.35)',
         'glow-red': '0 0 30px -8px rgba(230, 0, 18, 0.35)',

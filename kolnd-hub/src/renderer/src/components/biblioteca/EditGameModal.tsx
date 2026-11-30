@@ -502,8 +502,8 @@ export const EditGameModal = memo(function EditGameModal({
                 </Button>
               )}
               <p className="text-[10px] leading-snug text-ink-tertiary">
-                PNG, JPG ou WebP até 8 MB. A capa aparece na Biblioteca e no Big Picture; sem capa o
-                card segue com o ícone.
+                PNG, JPG ou WebP até 8 MB. A capa aparece na Biblioteca; sem capa o card segue com o
+                ícone.
               </p>
             </div>
           </div>

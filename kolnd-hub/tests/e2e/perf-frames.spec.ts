@@ -1,14 +1,6 @@
 import { test, expect, _electron as electron } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync
-} from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { cpus, tmpdir } from 'os'
 import { delimiter, join } from 'path'
 import type { E2eContext } from './global-setup'
@@ -21,7 +13,7 @@ test.skip(process.env.KOLDND_HUB_PERF !== '1', 'harness de medicao: rode com KOL
  *
  * Reaproveita a tecnica do benchmark-stress.spec.ts (frame gaps por rAF) e
  * acrescenta p50, gaps > 100 ms e PerformanceObserver('longtask'). Mede 60 s na
- * Dashboard (T4) e 60 s na grade do Big Picture com 40 jogos semeados (B6).
+ * Dashboard (T4).
  *
  * Fora do CI: e instrumento de baseline, nao um gate funcional. O criterio duro
  * aqui e "coletou amostras"; o p95 e registrado com a carga da maquina ao lado
@@ -31,7 +23,6 @@ test.skip(process.env.KOLDND_HUB_PERF !== '1', 'harness de medicao: rode com KOL
 const CONTEXT_FILE =
   process.env.KOLDND_HUB_E2E_CONTEXT ?? join(tmpdir(), 'kolnd-hub-e2e-context.json')
 const OUT_DIR = join(process.cwd(), 'out', 'perf')
-const GAME_COUNT = 40
 const PROBE_MS = 60_000
 
 function loadContext(): E2eContext {
@@ -61,70 +52,12 @@ function systemCpuPercentBetween(before: SystemCpuSample, after: SystemCpuSample
   return total > 0 ? Math.round((busy / total) * 1000) / 10 : 0
 }
 
-/** Executaveis reais e distintos do Windows (o store deduplica por exePath). */
-function seedExePaths(count: number): string[] {
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
-  const dirs = [
-    join(systemRoot, 'System32'),
-    join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0')
-  ]
-  const paths: string[] = []
-  for (const dir of dirs) {
-    if (!existsSync(dir)) continue
-    for (const name of readdirSync(dir)) {
-      if (paths.length >= count) break
-      if (!name.toLowerCase().endsWith('.exe')) continue
-      const full = join(dir, name)
-      if (paths.includes(full)) continue
-      paths.push(full)
-    }
-  }
-  return paths
-}
-
-function seededGamepad(): Record<string, unknown> {
-  return {
-    profile: 'xbox',
-    controllerId: 'e2e-controller',
-    controllerName: 'Controle E2E',
-    mapping: {
-      confirm: 0,
-      back: 1,
-      up: 12,
-      down: 13,
-      left: 14,
-      right: 15,
-      menu: 9,
-      options: 8,
-      tab_prev: 4,
-      tab_next: 5,
-      stick_left: 10,
-      stick_right: 11
-    },
-    autoMapped: true,
-    configuredAt: '2026-01-01T00:00:00.000Z'
-  }
-}
-
-function seedUserData(withGames: boolean): string {
+function seedUserData(): string {
   const dir = mkdtempSync(join(tmpdir(), 'kolnd-perf-frames-'))
   writeFileSync(join(dir, 'first-run-complete.flag'), '1', 'utf8')
   const config: Record<string, unknown> = {
     projectVersion: '1.4.0',
     hwmonIntervalMs: 500
-  }
-  if (withGames) {
-    const exePaths = seedExePaths(GAME_COUNT)
-    expect(exePaths.length, 'System32 precisa ter 40 executaveis distintos').toBe(GAME_COUNT)
-    config.games = exePaths.map((exePath, index) => ({
-      id: `e2e-game-${index + 1}`,
-      name: `Jogo de Teste ${index + 1}`,
-      exePath,
-      iconPath: null,
-      origin: 'custom',
-      addedAt: '2026-01-01T00:00:00.000Z'
-    }))
-    config.gamepad = seededGamepad()
   }
   writeFileSync(join(dir, 'config.json'), JSON.stringify(config, null, 2), 'utf8')
   return dir
@@ -333,7 +266,7 @@ async function measureFrames(
 test('frames: Dashboard por 60 s', async () => {
   test.setTimeout(300_000)
   const ctx = loadContext()
-  const userDataDir = seedUserData(false)
+  const userDataDir = seedUserData()
   const app = await launchApp(userDataDir, ctx.stubsDir)
   try {
     const window = await app.firstWindow()
@@ -344,35 +277,6 @@ test('frames: Dashboard por 60 s', async () => {
     await window.waitForTimeout(3000)
 
     await measureFrames(app, window, 'dashboard', {})
-  } finally {
-    await closeApp(app)
-    try {
-      rmSync(userDataDir, { recursive: true, force: true })
-    } catch {
-      // best-effort
-    }
-  }
-})
-
-test('B6: Big Picture com 40 jogos -- frames/long tasks por 60 s', async () => {
-  test.setTimeout(300_000)
-  const ctx = loadContext()
-  const userDataDir = seedUserData(true)
-  const app = await launchApp(userDataDir, ctx.stubsDir)
-  try {
-    const window = await app.firstWindow()
-    await expect(window.getByRole('heading', { name: 'Ferramentas' })).toBeVisible({
-      timeout: 60_000
-    })
-
-    await window.getByRole('button', { name: 'Entrar no modo Big Picture' }).click()
-    const listbox = window.getByRole('listbox', { name: 'Jogos na sua biblioteca' })
-    await expect(listbox).toBeVisible({ timeout: 30_000 })
-    await expect(window.getByText('40 jogos', { exact: true })).toBeVisible()
-
-    // Grade estavel, sem navegacao: mede o custo de manter o Big Picture vivo.
-    await window.waitForTimeout(2000)
-    await measureFrames(app, window, 'big-picture', { games: GAME_COUNT })
   } finally {
     await closeApp(app)
     try {

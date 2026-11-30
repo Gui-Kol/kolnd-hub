@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest'
 
 const testDir = dirname(fileURLToPath(import.meta.url))
 const appsPath = resolve(testDir, '../../src_assets/windows/assets/apps.json')
-const coverPath = resolve(testDir, '../../src_assets/common/assets/kolnd-hub.png')
 
 function readAppsConfig() {
   return JSON.parse(readFileSync(appsPath, 'utf8'))
@@ -20,14 +19,11 @@ describe('default Windows apps', () => {
     expect(config.apps.length).toBeGreaterThan(0)
   })
 
-  it('ships Kolnd Hub Big Picture as the first app', () => {
+  it('starts with the Desktop entry', () => {
     const [first] = readAppsConfig().apps
     expect(first).toEqual({
-      name: 'Kolnd Hub Big Picture',
-      cmd: 'kolnd-hub://big-picture',
-      'auto-detach': true,
-      'wait-all': true,
-      'image-path': 'kolnd-hub.png'
+      name: 'Desktop',
+      'image-path': 'desktop.png'
     })
   })
 
@@ -35,12 +31,5 @@ describe('default Windows apps', () => {
     const names = readAppsConfig().apps.map((app) => app.name)
     expect(names).toContain('Desktop')
     expect(names).toContain('Steam Big Picture')
-  })
-
-  it('ships a 600x800 PNG cover', () => {
-    const cover = readFileSync(coverPath)
-    expect(cover.subarray(1, 4).toString('ascii')).toBe('PNG')
-    expect(cover.readUInt32BE(16)).toBe(600)
-    expect(cover.readUInt32BE(20)).toBe(800)
   })
 })

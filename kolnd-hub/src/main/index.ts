@@ -3,7 +3,7 @@
 // outro módulo do main ser avaliado (ver src/main/crashReporting.ts).
 import './crashReporting'
 import { registerChildProcessCleanup } from './crashReporting'
-import { app, shell, BrowserWindow, Tray, Menu, nativeImage, powerMonitor, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, Tray, Menu, nativeImage, powerMonitor } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join, dirname } from 'path'
 import { existsSync } from 'fs'
@@ -16,7 +16,6 @@ import { registerLoginItemIpc } from './loginItem'
 import { registerFirstRunIpc as registerFirstRunStatusIpc } from './ipc/firstRun'
 import { registerFirstRunIpc as registerFirstRunInstallerIpc } from './firstRunInstaller'
 import { registerConfigIpc, registerPrefsIpc, getConfigSnapshot, getUsageLogPrefs } from './store'
-import { registerGamepadIpc } from './gamepad'
 import { registerWingetIpc } from './wingetUpdater'
 import { registerTempCleanerIpc } from './tempCleaner'
 import { registerRamMonitorIpc } from './ramMonitor'
@@ -59,8 +58,6 @@ import {
 } from './usageLog'
 import type { IpcContext } from './ipc/lifecycle'
 import { isQuitting, markQuitting } from './quitState'
-import { parseLaunchIntent } from './launchIntent'
-import type { LaunchIntent } from './launchIntent'
 import { logger } from './logger'
 
 /**
@@ -76,15 +73,6 @@ if (testUserData) {
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
-
-// Deep link `kolnd-hub://big-picture` (ou o alias `--big-picture`): a intenção
-// fica pendente no main até o renderer consumi-la no mount. A segunda instância
-// chega aqui antes de qualquer janela existir, então o estado não pode viver
-// só no renderer.
-let pendingLaunchIntent: LaunchIntent = null
-// `did-finish-load` marca o renderer pronto para receber `app:big-picture-request`.
-// Enquanto ele não carregou, a intenção continua pendente para o consume.
-let rendererLoaded = false
 
 // Registro de uso local (task logs-uso-detalhados): uma sessão por execução do
 // Hub. O id é aleatório e nenhum dado sensível entra no arquivo.
@@ -138,23 +126,11 @@ const ctx: IpcContext = {
 // registrar handlers de limpeza/desinstalação e sem tocar no disco.
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (gotSingleInstanceLock) {
-  app.on('second-instance', (_event, argv) => {
-    const intent = parseLaunchIntent(argv)
-    if (intent) {
-      // A segunda instância foi aberta pelo deep link: mostra a janela e deixa
-      // a intenção pronta para o renderer (evento se já carregou; senão, o
-      // consume do mount pega o pendente).
-      logger.info('window', 'pedido de Big Picture recebido por deep link')
-      pendingLaunchIntent = intent
-    }
+  app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
       mainWindow.show()
       mainWindow.focus()
-      if (intent && rendererLoaded) {
-        mainWindow.webContents.send('app:big-picture-request')
-        pendingLaunchIntent = null
-      }
     } else {
       createWindow()
     }
@@ -202,13 +178,6 @@ function createWindow(isFirstRunMode = false, startHidden = false): void {
 
   // Valida o src, remove o preload e força isolamento/sandbox no guest.
   installChatGuards(mainWindow)
-
-  // Deep link: o renderer só recebe evento quando já terminou de carregar.
-  // Antes disso, uma intenção nova fica pendente para o consume do mount.
-  rendererLoaded = false
-  mainWindow.webContents.on('did-finish-load', () => {
-    rendererLoaded = true
-  })
 
   // O polling do monitor só roda com alguém olhando: X para a bandeja oculta a
   // janela e pausa o timer (o HUD, se visível, mantém). `--hidden` nasce oculta
@@ -417,9 +386,6 @@ app.whenReady().then(() => {
   // Registra os canais IPC do autostart do próprio Hub no Windows (--hidden).
   registerLoginItemIpc()
 
-  // Registra os canais IPC do modo Big Picture (controle + preferências de sons).
-  registerGamepadIpc()
-
   // Registra os canais IPC do winget (listagem de atualizações).
   registerWingetIpc()
 
@@ -487,20 +453,11 @@ app.whenReady().then(() => {
   // Registra os canais IPC de diálogos nativos (pick-path).
   registerDialogIpc(ctx)
 
-  // Registra os canais IPC de controles de janela (minimize/maximize/fullscreen/close).
+  // Registra os canais IPC de controles de janela (minimize/maximize/close).
   registerWindowIpc(ctx)
 
   // Registra os canais IPC de gestão de programas (launch/stop/status/logs/shutdown).
   registerAppIpc(ctx)
-
-  // Deep link do Big Picture: o renderer consome a intenção uma única vez no
-  // mount e o pendente é zerado (o evento app:big-picture-request cobre a
-  // segunda instância com a janela já carregada).
-  ipcMain.handle('app:consume-launch-intent', () => {
-    const bigPicture = pendingLaunchIntent === 'big-picture'
-    pendingLaunchIntent = null
-    return { bigPicture }
-  })
 
   // Registra os canais IPC do Kloud Games (launch/status).
   registerKloudGamesIpc(ctx)
@@ -517,7 +474,7 @@ app.whenReady().then(() => {
   // Reencaminha os eventos do ProcessManager para o renderer (status/output).
   registerProcessEvents(ctx)
 
-  // Agendador único das consultas de processos (Dashboard/Biblioteca/BP assinam).
+  // Agendador único das consultas de processos (Dashboard/Biblioteca assinam).
   registerProcessWatchIpc(ctx)
 
   // Registra o canal IPC de exportação de diagnóstico (diagnostic:export).
@@ -541,15 +498,7 @@ app.whenReady().then(() => {
   // --hidden: o Windows lança o Hub com essa flag (args registrados no Run,
   // ver loginItem.ts) para subir direto para a bandeja. Ignorado na primeira
   // execução — o wizard de onboarding sempre aparece.
-  const launchIntent = parseLaunchIntent(process.argv) ?? pendingLaunchIntent
-  pendingLaunchIntent = launchIntent
-  // Deep link vence --hidden: o pedido explícito do usuário precisa de janela
-  // visível para entrar no Big Picture. Na primeira execução o renderer recusa
-  // a entrada (comportamento existente de `enterBigPicture`).
-  const startHidden = process.argv.includes('--hidden') && !firstRun && launchIntent === null
-  if (launchIntent) {
-    logger.info('window', 'deep link do Big Picture: janela visível e entrada direta')
-  }
+  const startHidden = process.argv.includes('--hidden') && !firstRun
   if (startHidden) {
     logger.info('window', 'Iniciado com --hidden: janela oculta, apenas a bandeja')
   }

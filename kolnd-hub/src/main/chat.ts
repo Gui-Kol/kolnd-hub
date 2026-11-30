@@ -156,7 +156,9 @@ export function installChatGuards(window: BrowserWindow): void {
     webPreferences.allowRunningInsecureContent = false
 
     params.partition = CHAT_PARTITION
-    delete params.allowpopups
+    // `allowpopups` fica: o Chromium só entrega `window.open`/`target=_blank`
+    // ao `setWindowOpenHandler` (did-attach) quando o guest permite popups.
+    // O handler nega TODA janela — só abre a URL externa no navegador padrão.
   })
 
   window.webContents.on('did-attach-webview', (_event, guest) => {

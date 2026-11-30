@@ -6,7 +6,7 @@ Central de controle do ecossistema Kolnd — um aplicativo desktop para **inicia
 
 | Pasta / arquivo            | O que é                                                                                                                                                                                                      | Stack                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `kolnd-hub/`               | O aplicativo Hub em si (dashboard, biblioteca de jogos, Meu PC, Big Picture, configurações, bandeja, primeira execução)                                                                                      | Electron 28 + electron-vite + React 18 + TypeScript + Tailwind CSS |
+| `kolnd-hub/`               | O aplicativo Hub em si (dashboard, biblioteca de jogos, Meu PC, configurações, bandeja, primeira execução)                                                                                                   | Electron 28 + electron-vite + React 18 + TypeScript + Tailwind CSS |
 | `Absolem/`                 | **Absolem** — assistente de IA na área de trabalho, com avatar holográfico, voz em tempo real, memória local e Gemini                                                                                        | Electron 28 + electron-vite + React 18 + TypeScript                |
 | `kloud-games/`             | **Kloud Games** — servidor self-hosted de streaming de jogos para Moonlight (fork do Sunshine, da LizardByte)                                                                                                | C++ / CMake / MSYS2 (UCRT64), gerado como MSI via WiX              |
 | `build-installer.bat`      | Build completo em um único comando: compila o Kloud Games → MSI, depois empacota o Hub → `.exe`                                                                                                              | CMD + PowerShell                                                   |
@@ -16,9 +16,8 @@ Central de controle do ecossistema Kolnd — um aplicativo desktop para **inicia
 
 - **Dashboard** com o status de cada programa do ecossistema (rodando/parado, PID, logs ao vivo), iniciar/parar individual e ações em lote, ícone real extraído do `.exe` dos programas embutidos e **tabelas personalizadas** (até 20 grupos com nome e ícone próprios, com programas adicionados por `.exe` e ícone lido do executável).
 - **Biblioteca de jogos**: busca e adiciona automaticamente os jogos instalados na Steam, Epic Games e Minecraft Launcher (ou adiciona qualquer `.exe`), extrai o ícone do executável, permite escolher uma capa, renomeia/troca ícone, capa e `.exe`, inicia o jogo (ou foca a janela se já estiver aberto) e encerra a árvore de processos.
-- **Chat**: o Go Live (grupos e salas de voz/texto) roda dentro do Hub em uma página própria, com microfone, câmera e compartilhamento de tela liberados apenas para a origem do site; links externos abrem no navegador padrão.
+- **Chat**: o Go Live (grupos e salas de voz/texto) roda dentro do Hub em uma página própria, com microfone, câmera e compartilhamento de tela liberados apenas para a origem do site; a página continua aberta (e no mesmo lugar do site) ao trocar de aba, e links externos — inclusive `target="_blank"`/`window.open` — abrem no navegador padrão.
 - **Meu PC**: programas que iniciam com o Windows (com classificação de importância e remoção), **vídeo e energia** (escala/resolução de tela e desligamento programado de 1 min a 24 h, que continua valendo com o Hub fechado), atualizações via `winget`, limpeza de temporários, **memória** (uso, cache/standby, commit, top processos, otimizações por clique e otimização automática opcional a cada 1–60 min, desligada por padrão — nada roda com o Hub fechado), benchmark de CPU e monitor de hardware (CPU/GPU, temperaturas, energia) com intervalo ajustável e **HUD** sobreposto ao jogo, com **FPS do app em primeiro plano**.
-- **Big Picture**: interface em tela cheia navegável por controle (gamepad/TV).
 - **Acesso remoto** (ZeroTier) e **atualização pelo próprio app**, descritos abaixo.
 - **Bandeja do sistema** com abrir/ocultar, autostart opcional e encerramento; fechar a janela (X) mantém o Hub na bandeja.
 
@@ -259,12 +258,10 @@ kolnd-hub/src/
 ├── preload/    # bridge segura (contextBridge, sandbox habilitado)
 └── renderer/   # React: Dashboard, Biblioteca, Meu PC (inicialização, tela,
                 # atualizações, limpeza, memória, benchmark, monitor + HUD),
-                # Configurações, FirstRunInstall e Big Picture (gamepad/TV)…
+                # Configurações e FirstRunInstall…
 ```
 
-Os comandos e diretórios de cada programa ficam configuráveis no app (**Configurações**) e são salvos no **electron-store** (`%APPDATA%\kolnd-hub\config.json`, com schema e migrações versionadas; o Hub migra automaticamente o que estava no `localStorage` na primeira execução, mantendo-o como fallback; a migração mais recente é a **'1.13.0'**). Caminhos aceitam variáveis de ambiente (`%ProgramFiles%`, `%LOCALAPPDATA%`…), caminhos absolutos e relativos. Comandos rodam via shell por padrão; em Configurações dá para desativar "Executar via shell" por comando.
-
-O Hub também tem um **Modo Big Picture** (estilo Steam Big Picture): clique em **Big Picture** no rodapé da barra lateral e a janela entra em tela cheia com uma transição cinematográfica. A interface é navegável 100% por controle (D-Pad/stick + botões; LB/RB alternam Jogos · Ferramentas · Controle; B/Esc sai de volta ao Hub) — sem controle configurado, o primeiro acesso abre a configuração (detecção automática do modelo via "pressione qualquer botão", ajuste manual em **Configurações → Big Picture**). Mouse e teclado funcionam em paralelo, e a configuração do controle sobrevive a reinícios (`electron-store`, chaves `gamepad`/`bigPicture`). Também dá para abrir direto no Big Picture pelo deep link `kolnd-hub://big-picture` — é o atalho **Kolnd Hub Big Picture** que o Kloud Games traz por padrão na aba **Aplicativos**.
+Os comandos e diretórios de cada programa ficam configuráveis no app (**Configurações**) e são salvos no **electron-store** (`%APPDATA%\kolnd-hub\config.json`, com schema e migrações versionadas; o Hub migra automaticamente o que estava no `localStorage` na primeira execução, mantendo-o como fallback; a migração mais recente é a **'1.14.0'**). Caminhos aceitam variáveis de ambiente (`%ProgramFiles%`, `%LOCALAPPDATA%`…), caminhos absolutos e relativos. Comandos rodam via shell por padrão; em Configurações dá para desativar "Executar via shell" por comando.
 
 ## Segurança e distribuição
 
@@ -296,7 +293,7 @@ Binários de terceiros embarcados em `kolnd-hub/resources/` mantêm suas licenç
 - `kolnd-hub/README.md` — detalhes do aplicativo (comandos, qualidade/CI, primeira execução, UAC e antivírus, solução de problemas)
 - `CHANGELOG.md` — histórico de mudanças (Keep a Changelog + SemVer, pt-BR); é a base das release notes
 - `kolnd-hub/AGENTS.md` — regras operacionais para agentes e contribuidores do Hub
-- `docs/architecture.md` — arquitetura técnica do Hub (processos, IPC, store + migrações, first-run, Big Picture, segurança)
+- `docs/architecture.md` — arquitetura técnica do Hub (processos, IPC, store + migrações, first-run, segurança)
 - `docs/RELEASE.md` — guia/checklist de release passo a passo (fonte única do processo)
 - `docs/FIRST-RUN-CHECKLIST.md` — checklist de validação em máquina limpa do fluxo de primeira execução (preparado; execução em VM pendente)
 - `kloud-games/AGENTS.md` — instruções de build/teste do Kloud Games

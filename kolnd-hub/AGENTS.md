@@ -90,8 +90,6 @@ arquivo de código alterado quando a tarefa é docs-only.
 - **Primeira execução**: ausência do flag `%APPDATA%\kolnd-hub\first-run-complete.flag`
   define o modo first-run; as etapas vivem em `firstRunInstaller.ts` e uma falha do
   Kloud Games **não** bloqueia o Hub.
-- **Fullscreen do Big Picture**: use `window:set-fullscreen` (`setFullScreen`), nunca
-  `maximize` nem `kiosk`; bounds são restaurados no `leave-full-screen`.
 
 ## Testes
 
@@ -111,6 +109,6 @@ etc. seguem o arquivo vizinho — na dúvida, imite o padrão existente.
 
 ## Onde ler mais
 
-- [`../docs/architecture.md`](../docs/architecture.md) — arquitetura (processos, IPC, store, first-run, Big Picture, segurança)
+- [`../docs/architecture.md`](../docs/architecture.md) — arquitetura (processos, IPC, store, first-run, segurança)
 - [`README.md`](README.md) — comandos, qualidade/CI, desinstalação, solução de problemas
 - [`../docs/RELEASE.md`](../docs/RELEASE.md) — release, máquina limpa, desinstalação verificada

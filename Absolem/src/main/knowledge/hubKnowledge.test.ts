@@ -13,7 +13,6 @@ const EXPECTED_IDS = [
   'biblioteca',
   'meu-pc',
   'hud',
-  'big-picture',
   'acesso-remoto',
   'primeira-execucao',
   'configuracoes',
@@ -24,11 +23,11 @@ const EXPECTED_IDS = [
 ]
 
 describe('base de conhecimento do Kolnd Hub', () => {
-  it('tem versão 1.0.0 e as 13 seções obrigatórias, sem id repetido', () => {
-    expect(HUB_KNOWLEDGE_VERSION).toBe('1.0.0')
-    expect(HUB_KNOWLEDGE_SECTIONS).toHaveLength(13)
+  it('tem versão 1.1.0 e as 12 seções obrigatórias, sem id repetido', () => {
+    expect(HUB_KNOWLEDGE_VERSION).toBe('1.1.0')
+    expect(HUB_KNOWLEDGE_SECTIONS).toHaveLength(12)
     expect(HUB_KNOWLEDGE_SECTIONS.map((section) => section.id)).toEqual(EXPECTED_IDS)
-    expect(new Set(HUB_KNOWLEDGE_SECTIONS.map((section) => section.id)).size).toBe(13)
+    expect(new Set(HUB_KNOWLEDGE_SECTIONS.map((section) => section.id)).size).toBe(12)
   })
 
   it('mantém cada body com até 600 caracteres e a base inteira com até 8 KB', () => {
@@ -52,15 +51,7 @@ describe('base de conhecimento do Kolnd Hub', () => {
 
   it('resume as telas e as regras no bloco compacto', () => {
     const overview = buildHubOverview()
-    for (const label of [
-      'Ferramentas',
-      'Biblioteca',
-      'Chat',
-      'Meu PC',
-      'Configurações',
-      'Big Picture',
-      'HUD'
-    ]) {
+    for (const label of ['Ferramentas', 'Biblioteca', 'Chat', 'Meu PC', 'Configurações', 'HUD']) {
       expect(overview).toContain(label)
     }
     expect(overview).toContain('%APPDATA%\\kolnd-hub')
@@ -103,17 +94,17 @@ describe('base de conhecimento do Kolnd Hub', () => {
     expect(searchHubKnowledge('zerotier').sections[0]?.id).toBe('acesso-remoto')
   })
 
-  it('sem resultado devolve overview e a lista com os 13 tópicos', () => {
+  it('sem resultado devolve overview e a lista com os 12 tópicos', () => {
     const result = searchHubKnowledge('receita de bolo de cenoura')
     expect(result.sections).toEqual([])
     expect(result.overview).toBe(buildHubOverview())
-    expect(result.topics).toHaveLength(13)
+    expect(result.topics).toHaveLength(12)
     expect(result.topics.map((topic) => topic.title)).toContain('HUD')
   })
 
   it('respeita o limite de seções', () => {
     const result = searchHubKnowledge('hub kloud games biblioteca', { limit: 1 })
     expect(result.sections).toHaveLength(1)
-    expect(searchHubKnowledge('hub', { limit: 99 }).sections.length).toBeLessThanOrEqual(13)
+    expect(searchHubKnowledge('hub', { limit: 99 }).sections.length).toBeLessThanOrEqual(12)
   })
 })

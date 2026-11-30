@@ -1,14 +1,9 @@
-// Tipos e constantes canônicas do gamepad (modo Big Picture).
+// Legado do modo Big Picture (removido): tipos/constantes usados APENAS pela
+// migração de store 1.4.0 (já lançada, imutável) e pela 1.14.0 que apaga as
+// chaves antigas. Nada novo deve importar este módulo.
 //
-// FRONTEIRA: este arquivo NÃO pode importar nada de `main/`, `preload/` ou
-// `renderer/` — ele é a única fonte de verdade compartilhada pelos três
-// processos. Qualquer mudança aqui quebra os três juntos (é o objetivo:
-// drift vira erro de compilação). Tipos puros + consts; nada de runtime de
-// plataforma (sem Electron, sem DOM, sem Node).
-//
-// Formato persistido em `config.json` (chave `gamepad`) NÃO muda por causa
-// daqui — `normalizeGamepadConfig()` (main) continua tolerante e sem schema
-// migration.
+// Módulo isolado no main: tipos puros + consts, sem runtime de plataforma — a
+// migração 1.4.0 é a única consumidora (a 1.14.0 apaga as chaves antigas).
 
 export type GamepadProfile = 'xbox' | 'playstation' | 'switch' | 'generic'
 
@@ -56,13 +51,6 @@ export const GAMEPAD_PROFILES = [
   'switch',
   'generic'
 ] as const satisfies readonly GamepadProfile[]
-
-/**
- * Índice do botão Guide/Home (PS no DualShock/DualSense, Xbox Guide no
- * XInputGetStateEx) na Gamepad API. Usado APENAS para detecção (atalho de
- * entrada no Big Picture) — o mapeamento das 12 ações continua proibindo 16.
- */
-export const GAMEPAD_GUIDE_BUTTON_INDEX = 16
 
 /** As 12 ações, na ordem canônica — iteração/validação/serialização. */
 export const GAMEPAD_ACTIONS = [

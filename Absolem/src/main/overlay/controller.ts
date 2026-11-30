@@ -18,7 +18,8 @@ import type { IpcContext } from '../ipc/lifecycle'
 import { logger } from '../logger'
 import { registerShutdownHook } from '../shutdown'
 import { getStoreValue, setStoreValue } from '../store'
-import { watchDisplayChanges } from './displays'
+import { currentScreen, watchDisplayChanges } from './displays'
+import { clampBoundsToArea, layoutPatchFromBounds } from './dragging'
 import { getForegroundWindow, shouldHideForFullscreen } from './foreground'
 import { isInteractive, setInteractive } from './interactive'
 import {
@@ -27,6 +28,7 @@ import {
   getOverlayWindow,
   hideOverlayWindow,
   isOverlayVisible,
+  moveOverlayWindowTo,
   reapplyOverlayBounds,
   setOverlayLayout,
   showOverlayWindow
@@ -60,6 +62,30 @@ let pollBusy = false
 let stopDisplayWatch: (() => void) | null = null
 let initialized = false
 let inputModeTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Intervalo do loop que acompanha o cursor real durante o arrasto. */
+export const DRAG_FOLLOW_MS = 16
+
+/**
+ * Arrasto em curso: deslocamento entre o cursor e o canto da janela, tamanho
+ * pinado no início (não relido a cada move) e último ponto aplicado.
+ */
+interface DragSession {
+  offsetX: number
+  offsetY: number
+  width: number
+  height: number
+  point: { x: number; y: number }
+  timer: ReturnType<typeof setInterval> | null
+}
+
+let dragSession: DragSession | null = null
+
+/** Encerra a sessão de arrasto e o loop de acompanhamento, se houver. */
+function cancelDragSession(): void {
+  if (dragSession?.timer) clearInterval(dragSession.timer)
+  dragSession = null
+}
 
 /** Tempo sem digitação antes de o overlay voltar a não focável. */
 export const OVERLAY_INPUT_IDLE_MS = 30_000
@@ -139,6 +165,7 @@ async function pollForeground(): Promise<void> {
 
     if (fullscreen && !autoHidden) {
       autoHidden = true
+      cancelDragSession()
       hideOverlayWindow()
       logger.info('overlay', 'ocultada automaticamente (tela cheia)')
       broadcastStatus()
@@ -168,6 +195,7 @@ function applyVisible(next: boolean, persist: boolean): OverlayStatus {
     if (!wasVisible) emitOverlayShown()
   } else {
     autoHidden = false
+    cancelDragSession()
     hideOverlayWindow()
     stopFullscreenWatch()
   }
@@ -244,6 +272,150 @@ export function setOverlayInteractiveFromRequest(input: unknown): OverlayStatusR
   setInteractive(input.interactive)
   logger.info('overlay', `interativo: ${input.interactive ? 'sim' : 'não'}`)
   return { ok: true, status: broadcastStatus() }
+}
+
+function dragPointFromInput(input: unknown): { x: number; y: number } | null {
+  if (!isPlainRecord(input)) return null
+  if (typeof input.x !== 'number' || !Number.isFinite(input.x)) return null
+  if (typeof input.y !== 'number' || !Number.isFinite(input.y)) return null
+  return { x: input.x, y: input.y }
+}
+
+/**
+ * Prefere o cursor real do main (`screen.getCursorScreenPoint`, em DIPs) e cai
+ * no ponto informado pelo renderer quando a plataforma não expõe a leitura
+ * (ou devolve algo inválido). É o que elimina o atraso de `pointermove`.
+ */
+function cursorDragPoint(
+  fallback: { x: number; y: number } | null
+): { x: number; y: number } | null {
+  try {
+    const cursor = currentScreen().getCursorScreenPoint?.()
+    if (
+      cursor &&
+      typeof cursor.x === 'number' &&
+      typeof cursor.y === 'number' &&
+      Number.isFinite(cursor.x) &&
+      Number.isFinite(cursor.y)
+    ) {
+      return { x: cursor.x, y: cursor.y }
+    }
+  } catch {
+    // Plataforma/serviço de tela indisponível: usa o fallback.
+  }
+  return fallback
+}
+
+function hasCursorSampling(): boolean {
+  return typeof currentScreen().getCursorScreenPoint === 'function'
+}
+
+/**
+ * Converte o cursor para a posição da janela mantendo o ponto agarrado sob o
+ * ponteiro. O tamanho vem da sessão (pinado no início do arrasto) e o retângulo
+ * é limitado à área de trabalho do monitor do cursor, então é impossível
+ * arrastar o Absolem para fora da tela.
+ */
+function applyDragPoint(point: { x: number; y: number }): void {
+  const session = dragSession
+  if (!session) return
+  const window = getOverlayWindow()
+  if (!window) {
+    cancelDragSession()
+    return
+  }
+
+  session.point = point
+  const desired = {
+    x: Math.round(point.x - session.offsetX),
+    y: Math.round(point.y - session.offsetY),
+    width: session.width,
+    height: session.height
+  }
+  const display = currentScreen().getDisplayNearestPoint(point)
+  const next = clampBoundsToArea(desired, display.workArea)
+  // O loop de acompanhamento roda a ~60 Hz; sem esta comparação, um cursor
+  // parado (ou já no limite da tela) chamaria `setBounds` à toa.
+  const current = window.getBounds()
+  if (
+    current.x === next.x &&
+    current.y === next.y &&
+    current.width === next.width &&
+    current.height === next.height
+  ) {
+    return
+  }
+  moveOverlayWindowTo(next)
+}
+
+/**
+ * `overlay:drag-start`: ancora o arrasto no ponto pressionado. O cursor real do
+ * main vence o input; com ele disponível, um loop de ~16 ms reposiciona a janela
+ * sem depender da entrega de `pointermove` do renderer.
+ */
+export function beginOverlayDragFromRequest(input: unknown): SimpleResult {
+  const inputPoint = dragPointFromInput(input)
+  if (!inputPoint) return { ok: false, error: 'Ponto inválido para overlay:drag-start.' }
+
+  const window = getOverlayWindow()
+  if (!window) return { ok: false, error: 'Overlay indisponível.' }
+
+  cancelDragSession()
+  const bounds = window.getBounds()
+  const anchor = cursorDragPoint(inputPoint) ?? inputPoint
+  const session: DragSession = {
+    offsetX: anchor.x - bounds.x,
+    offsetY: anchor.y - bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    point: anchor,
+    timer: null
+  }
+  dragSession = session
+
+  if (hasCursorSampling()) {
+    session.timer = setInterval(() => {
+      if (dragSession !== session) return
+      const cursor = cursorDragPoint(null)
+      if (cursor) applyDragPoint(cursor)
+    }, DRAG_FOLLOW_MS)
+    ;(session.timer as unknown as { unref?: () => void }).unref?.()
+  }
+  return { ok: true }
+}
+
+/**
+ * `overlay:drag-move`: alta frequência, sem resposta e sem log por evento. Com
+ * cursor do main disponível, lê o ponteiro de verdade; o input é só fallback.
+ */
+export function moveOverlayDragFromRequest(input: unknown): void {
+  if (!dragSession) return
+  const point = cursorDragPoint(dragPointFromInput(input))
+  if (point) applyDragPoint(point)
+}
+
+/**
+ * `overlay:drag-end`: para o loop, aplica o ponto final (cursor do main primeiro,
+ * input como fallback), converte os bounds de volta para `position` + offsets e
+ * persiste. A posição final já está dentro da tela.
+ */
+export function endOverlayDragFromRequest(input: unknown): OverlayStatusResult {
+  const session = dragSession
+  const window = getOverlayWindow()
+  if (!session || !window) {
+    cancelDragSession()
+    return { ok: true, status: getOverlayStatus() }
+  }
+
+  const point = cursorDragPoint(dragPointFromInput(input)) ?? session.point
+  applyDragPoint(point)
+  cancelDragSession()
+
+  const bounds = window.getBounds()
+  const area = currentScreen().getDisplayNearestPoint(point).workArea
+  const patch = layoutPatchFromBounds(bounds, area, getOverlayLayout().position)
+  logger.info('overlay', `posição arrastada: ${bounds.x},${bounds.y}`)
+  return setOverlayLayoutFromRequest(patch)
 }
 
 /**
@@ -371,6 +543,7 @@ export function initializeOverlay(
 export function shutdownOverlay(): void {
   stopFullscreenWatch()
   deactivateOverlayInputMode()
+  cancelDragSession()
   stopDisplayWatch?.()
   stopDisplayWatch = null
   destroyOverlayWindow()
@@ -387,5 +560,6 @@ export function resetOverlayControllerForTests(): void {
   hideOnFullscreen = false
   autoHidden = false
   pollBusy = false
+  cancelDragSession()
   initialized = false
 }

@@ -179,6 +179,20 @@ describe('overlayWindow', () => {
     expect(hidden).toHaveBeenCalledTimes(1)
   })
 
+  it('move para os bounds do arrasto e lembra a última posição', () => {
+    const window = mod.showOverlayWindow() as unknown as FakeWindow
+
+    mod.moveOverlayWindowTo({ x: 300, y: 200, width: 320, height: 360 })
+
+    expect(window.bounds).toEqual({ x: 300, y: 200, width: 320, height: 360 })
+    expect(window.setBounds).toHaveBeenCalledWith({
+      x: 300,
+      y: 200,
+      width: 320,
+      height: 360
+    })
+  })
+
   it('closed esquece a janela', () => {
     const window = mod.createOverlayWindow() as unknown as FakeWindow
     window.handlers.get('closed')?.()

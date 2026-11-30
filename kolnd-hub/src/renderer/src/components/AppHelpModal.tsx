@@ -1,5 +1,7 @@
+import { ExternalLink, KeyRound } from 'lucide-react'
 import type { AppConfig } from '../types'
 import { appHelpTips } from '../lib/appHelp'
+import { GEMINI_API_KEY_URL, geminiKeySteps } from '../lib/geminiKey'
 import { AppIcon, Button, Modal } from './ui'
 
 interface AppHelpModalProps {
@@ -9,11 +11,13 @@ interface AppHelpModalProps {
 
 /**
  * Modal dedicado do botão **?** do card: explica o que a ferramenta é e como
- * usá-la. Puro (sem estado, IPC ou `window.api`) — o clique no card continua
- * abrindo o AppDetailModal, que tem as ações e os logs.
+ * usá-la. Sem estado e sem IPC, exceto o atalho da chave do Gemini (Absolem),
+ * que usa `window.api.openExternal` como o restante da UI. O clique no card
+ * continua abrindo o AppDetailModal, que tem as ações e os logs.
  */
 export function AppHelpModal({ app, onClose }: AppHelpModalProps): JSX.Element {
   const tips = appHelpTips(app)
+  const isAbsolem = app.id === 'absolem'
 
   return (
     <Modal
@@ -51,6 +55,46 @@ export function AppHelpModal({ app, onClose }: AppHelpModalProps): JSX.Element {
           </h4>
           <p className="text-sm leading-relaxed text-ink-secondary">{app.description}</p>
         </section>
+
+        {/* ── Chave do Gemini (só Absolem) ──────────────── */}
+        {isAbsolem && (
+          <section className="mb-6 rounded-control border border-[var(--border-subtle)] bg-surface-2 p-4">
+            <div className="mb-2 flex items-center gap-2">
+              <KeyRound size={14} className="shrink-0 text-accent" aria-hidden="true" />
+              <h4 className="text-[10px] font-bold uppercase tracking-wider text-ink-secondary">
+                Chave do Gemini
+              </h4>
+            </div>
+            <p className="mb-3 text-sm leading-relaxed text-ink-secondary">
+              O Absolem precisa de uma chave da API do Gemini para conversar por voz e texto. A
+              chave é gratuita dentro da cota do Google e fica cifrada no seu PC — cada usuário usa
+              a própria conta.
+            </p>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void window.api.openExternal(GEMINI_API_KEY_URL)}
+            >
+              <ExternalLink size={12} aria-hidden="true" /> Abrir Google AI Studio
+            </Button>
+            <p className="mt-4 mb-2 text-[10px] font-bold uppercase tracking-wider text-ink-secondary">
+              Como obter a chave
+            </p>
+            <ol className="space-y-2">
+              {geminiKeySteps.map((step, index) => (
+                <li key={step} className="flex gap-2 text-sm leading-relaxed text-ink-secondary">
+                  <span
+                    aria-hidden="true"
+                    className="tnum mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-pill border border-[var(--border-subtle)] bg-surface-3 text-[10px] font-bold text-accent"
+                  >
+                    {index + 1}
+                  </span>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
 
         {/* ── Como usar ───────────────────────────────── */}
         <section className="mb-6">

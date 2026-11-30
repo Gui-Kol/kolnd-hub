@@ -1,6 +1,6 @@
 // processWatch — agendador único das consultas de processos do Windows.
 //
-// Antes cada consumidor (Dashboard, Biblioteca, Big Picture) tinha o próprio
+// Antes cada consumidor (Dashboard, Biblioteca) tinha o próprio
 // timer; os intervalos de 4 s/10 s furavam o cache de 5 s e o WMI era
 // consultado várias vezes por minuto. Aqui existe UM timer no main, no menor
 // intervalo pedido, e o resultado é empurrado para o renderer. O cache e o

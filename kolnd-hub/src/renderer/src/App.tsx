@@ -29,12 +29,11 @@ import {
 } from './lib/hubConfig'
 import type { AppSection } from '../../shared/sections'
 import { once } from './lib/once'
-import { useGuideButtonShortcut } from './hooks/useGuideButtonShortcut'
 
 // Code splitting: páginas fora da inicial viajam em chunks próprios, carregados
-// só quando visitadas (o boot deixa de pagar Settings/Inicialização/Big Picture
-// inteiros). Fallback `null`: nenhum spinner/texto novo — a transição de página
-// existente continua idêntica.
+// só quando visitadas (o boot deixa de pagar Settings/Inicialização inteiros).
+// Fallback `null`: nenhum spinner/texto novo — a transição de página existente
+// continua idêntica.
 const Settings = lazy(() => import('./components/Settings').then((m) => ({ default: m.Settings })))
 const Inicializacao = lazy(() =>
   import('./components/Inicializacao').then((m) => ({ default: m.Inicializacao }))
@@ -43,9 +42,6 @@ const Biblioteca = lazy(() =>
   import('./components/Biblioteca').then((m) => ({ default: m.Biblioteca }))
 )
 const Chat = lazy(() => import('./components/Chat').then((m) => ({ default: m.Chat })))
-const BigPicture = lazy(() =>
-  import('./components/BigPicture').then((m) => ({ default: m.BigPicture }))
-)
 const FirstRunInstall = lazy(() =>
   import('./components/FirstRunInstall').then((m) => ({ default: m.FirstRunInstall }))
 )
@@ -134,12 +130,9 @@ function App(): JSX.Element {
   const [updateDismissed, setUpdateDismissed] = useState(false)
   // Busca global (atalho "/"): overlay discreto com apps + jogos.
   const [searchOpen, setSearchOpen] = useState<boolean>(false)
-  // Modo Big Picture: 'hidden' = shell normal; 'setup' = gate (sem controle
-  // configurado, exibe a tela de configuração antes da home); 'transitioning'
-  // = transição cinematográfica (T7) antes da home liberar; 'active' = home.
-  const [bigPicture, setBigPicture] = useState<'hidden' | 'setup' | 'transitioning' | 'active'>(
-    'hidden'
-  )
+  // Chat (Go Live): monta na primeira visita e nunca desmonta — trocar de aba
+  // esconde o guest em vez de destruí-lo, preservando login/posição no site.
+  const [chatStarted, setChatStarted] = useState<boolean>(false)
   // Garante que o autostart do Kloud Games seja avaliado uma única vez por
   // sessão (StrictMode invoca os efeitos duas vezes em dev).
   const kloudAutoLaunchTriedRef = useRef(false)
@@ -147,6 +140,13 @@ function App(): JSX.Element {
   // Fechar o toast é estável (o primitivo <Toast/> gerencia o timer de 7 s;
   // identidade estável evita resetar o auto-dismiss a cada render do App).
   const closeNotice = useCallback((): void => setNotice(null), [])
+
+  // Navegação: a primeira ida ao Chat monta o <webview>; depois disso ele nunca
+  // desmonta — trocar de aba só alterna a visibilidade (preserva sessão/scroll).
+  const navigate = useCallback((page: Page): void => {
+    if (page === 'chat') setChatStarted(true)
+    setCurrentPage(page)
+  }, [])
 
   // Registro de uso: uma chamada por troca de página. O ref evita evento
   // duplicado quando o StrictMode monta o efeito duas vezes no dev.
@@ -376,8 +376,8 @@ function App(): JSX.Element {
 
   // Processos do sistema em segundo plano: o main tem UM agendador (WMI a cada
   // 15 s com a janela visível, 60 s na bandeja). Antes este efeito tinha o
-  // próprio setTimeout recursivo e consultava o WMI em paralelo ao Big
-  // Picture/Biblioteca. O badge "em segundo plano" usa o mesmo estado.
+  // próprio setTimeout recursivo e consultava o WMI em paralelo à Biblioteca.
+  // O badge "em segundo plano" usa o mesmo estado.
   useEffect(() => {
     let active = true
     const consumerId = 'app:background-processes'
@@ -622,13 +622,13 @@ function App(): JSX.Element {
   )
 
   // "/" abre a busca global — apenas fora de campos editáveis, sem modificadores,
-  // com o overlay fechado e fora do Big Picture (que tem navegação própria).
+  // com o overlay fechado.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== '/') return
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (searchOpen) return
-      if (bigPicture !== 'hidden' || isFirstRun || isLoading || exitModalOpen) return
+      if (isFirstRun || isLoading || exitModalOpen) return
       const target = event.target
       if (target instanceof HTMLElement) {
         const tag = target.tagName
@@ -641,7 +641,7 @@ function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return (): void => window.removeEventListener('keydown', onKeyDown, true)
-  }, [searchOpen, bigPicture, isFirstRun, isLoading, exitModalOpen])
+  }, [searchOpen, isFirstRun, isLoading, exitModalOpen])
 
   const handleSaveApps = useCallback((updatedApps: AppConfig[]): void => {
     setApps(updatedApps)
@@ -705,87 +705,6 @@ function App(): JSX.Element {
     }
   }, [])
 
-  // ── Big Picture: entradas normais passam pelo gate ─────────
-  // Único ponto de decisão (botão da topbar, mega menu, atalho PS/Guide):
-  //   controle configurado (ou store ilegível tratada como ausente) inexistente
-  //   → gate de configuração ('setup'); config válida → home ('active').
-  // O deep link usa o mesmo caminho com `skipConfigGate` (pedido explícito).
-  const startBigPicture = useCallback((skipConfigGate: boolean): void => {
-    // ?first-run=1 nunca abre o Big Picture (P12) — recusa silenciosa.
-    if (isFirstRunFromQuery()) {
-      console.warn('[big-picture] entrada recusada durante a primeira execução')
-      return
-    }
-    void (async () => {
-      let hasConfig = false
-      if (!skipConfigGate) {
-        try {
-          const result = await window.api.getGamepadConfig()
-          // Config ausente/inválida/erro (store corrompido) → gate ("não configurado").
-          hasConfig = result.ok && result.config !== null
-        } catch {
-          hasConfig = false
-        }
-      }
-      void window.api.setFullScreen(true)
-      // Config válida → transição cinematográfica (T7); sem config → gate (T6).
-      // Deep link: pedido explícito entra direto na transição, sem o gate.
-      setBigPicture(skipConfigGate || hasConfig ? 'transitioning' : 'setup')
-    })()
-  }, [])
-
-  const enterBigPicture = useCallback((): void => startBigPicture(false), [startBigPicture])
-
-  // Deep link `kolnd-hub://big-picture` (app padrão do Kloud Games) e o alias
-  // `--big-picture`: mouse/teclado funcionam e o pedido é explícito, então o
-  // gate de controle é pulado. Na primeira execução a entrada segue recusada.
-  const enterBigPictureDirect = useCallback((): void => startBigPicture(true), [startBigPicture])
-
-  // Consome a intenção pendente uma vez e assina o evento da segunda instância.
-  // O ref sobrevive ao mount duplo do StrictMode (dev), evitando perder o
-  // pedido entre o primeiro consume e o remount.
-  const launchIntentConsumedRef = useRef(false)
-  useEffect(() => {
-    const unsubscribe = window.api.onBigPictureRequest(() => enterBigPictureDirect())
-    if (!launchIntentConsumedRef.current) {
-      launchIntentConsumedRef.current = true
-      void window.api
-        .consumeLaunchIntent()
-        .then((intent) => {
-          if (intent.bigPicture) enterBigPictureDirect()
-        })
-        .catch(() => {
-          // Deep link é opcional: sem main, o Hub segue no shell normal.
-        })
-    }
-    return unsubscribe
-  }, [enterBigPictureDirect])
-
-  // Atalho do botão PS/Guide (índice 16): só com o Hub em foco (gate dentro do
-  // hook) e no shell normal — setup/transição/home do Big Picture, modais,
-  // busca e primeira execução ficam de fora. Passar pelo `enterBigPicture`
-  // mantém o gate de configuração como única porta de entrada.
-  useGuideButtonShortcut({
-    enabled: !isFirstRun && !isLoading && bigPicture === 'hidden' && !exitModalOpen && !searchOpen,
-    onTrigger: enterBigPicture
-  })
-
-  const exitBigPicture = useCallback((): void => {
-    void window.api.setFullScreen(false)
-    setBigPicture('hidden')
-  }, [])
-
-  // Setup do gate concluído (config persistida): transição cinematográfica
-  // direto para a home — nunca volta para o Hub no meio do caminho.
-  const handleBigPictureSetupComplete = useCallback((): void => {
-    setBigPicture('transitioning')
-  }, [])
-
-  // T7: transição cinematográfica concluída (ou pulada) → home liberada.
-  const handleBigPictureTransitionComplete = useCallback((): void => {
-    setBigPicture('active')
-  }, [])
-
   const saveDefaultAppConfigs = useCallback((): void => {
     setApps(defaultApps)
     void saveAppConfigs(defaultApps)
@@ -793,11 +712,11 @@ function App(): JSX.Element {
 
   const runningCount = Object.values(effectiveStates).filter((s) => s.status === 'running').length
 
-  // Toast de aviso/erro/sucesso — compartilhado entre o shell normal,
-  // o Big Picture e a Zona de perigo (via onToast). Mesmo canto inferior
-  // direito e 7 s do aviso anterior, agora via primitivo <Toast/> (cores/ícones
-  // tokenizados). `kind` ausente vira 'error' — mesmo tom vermelho de antes;
-  // `key` por id reinicia o timer de 7 s e reanuncia a cada aviso novo.
+  // Toast de aviso/erro/sucesso — compartilhado entre o shell normal e a Zona
+  // de perigo (via onToast). Mesmo canto inferior direito e 7 s do aviso
+  // anterior, agora via primitivo <Toast/> (cores/ícones tokenizados). `kind`
+  // ausente vira 'error' — mesmo tom vermelho de antes; `key` por id reinicia o
+  // timer de 7 s e reanuncia a cada aviso novo.
   const noticeToast = notice && (
     <Toast
       key={notice.id}
@@ -824,30 +743,16 @@ function App(): JSX.Element {
         </Suspense>
       ) : isLoading ? (
         <LoadingScreen onReady={handleLoadingReady} />
-      ) : bigPicture !== 'hidden' ? (
-        <>
-          {/* ── Big Picture: takeover em tela cheia (no lugar do Layout) ── */}
-          <Suspense fallback={null}>
-            <BigPicture
-              mode={bigPicture}
-              onExit={exitBigPicture}
-              onSetupComplete={handleBigPictureSetupComplete}
-              onTransitionComplete={handleBigPictureTransitionComplete}
-            />
-          </Suspense>
-          {noticeToast}
-        </>
       ) : (
         <>
           <Layout
             currentPage={currentPage}
-            onNavigate={setCurrentPage}
+            onNavigate={navigate}
             runningCount={runningCount}
             toolCount={apps.length}
             fullBleed={currentPage === 'chat'}
             pcName={pcName}
             onExit={() => setExitModalOpen(true)}
-            onEnterBigPicture={enterBigPicture}
             onOpenSearch={() => setSearchOpen(true)}
             updateBanner={
               updateInfo && !updateDismissed ? (
@@ -864,16 +769,19 @@ function App(): JSX.Element {
             {/* ── Transição única de página (13.19): fade + slide ≤ 8 px, 200 ms,
                 easing --ease-standard; uma camada por página. Com reduce: 0 ms.
                 O <main> rolável vem do Layout; o wrapper anima só a troca. ── */}
-            {currentPage === 'chat' ? (
-              // D7: o <webview> fica FORA do motion — transform no ancestral
-              // quebra a composição do guest. O Layout em fullBleed remove
-              // padding/rolagem; sair da página desmonta o webview.
+            {/* D7: o <webview> fica FORA do motion — transform no ancestral
+                quebra a composição do guest. Ele monta na primeira visita e
+                nunca desmonta: trocar de aba esconde o guest e preserva o
+                lugar no site. As outras páginas seguem no AnimatePresence. */}
+            {chatStarted && (
               <ErrorBoundary>
                 <Suspense fallback={null}>
-                  <Chat />
+                  <Chat active={currentPage === 'chat'} />
                 </Suspense>
               </ErrorBoundary>
-            ) : (
+            )}
+
+            {currentPage !== 'chat' && (
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={currentPage}

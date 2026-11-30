@@ -27,12 +27,12 @@ deduzido:
 
 - `README.md` (raiz): o que tem no Hub, programas gerenciados, acesso remoto,
   instalação, desinstalação e segurança/distribuição.
-- `kolnd-hub/README.md`: comandos, primeira execução, UAC, Big Picture,
+- `kolnd-hub/README.md`: comandos, primeira execução, UAC,
   desinstalação e solução de problemas.
-- `docs/architecture.md`: processos, store, first-run, HUD, Big Picture e IPC.
+- `docs/architecture.md`: processos, store, first-run, HUD e IPC.
 - `CHANGELOG.md`: recursos das versões recentes.
 - `kolnd-hub/src/renderer/src/components/Topbar.tsx` e `MegaMenu.tsx`: nomes das
-  páginas e do Big Picture.
+  páginas.
 - `kolnd-hub/src/renderer/src/components/Settings.tsx`: seções reais de
   Configurações.
 - `kolnd-hub/src/renderer/src/config/apps.ts`: cards padrão.
@@ -41,9 +41,9 @@ Se um assunto não estiver documentado, a resposta correta é dizer que **não e
 documentado** e indicar em qual página do app conferir. Não complete a lacuna por
 dedução.
 
-## As 13 seções
+## As 12 seções
 
-`visao-geral`, `ferramentas`, `biblioteca`, `meu-pc`, `hud`, `big-picture`,
+`visao-geral`, `ferramentas`, `biblioteca`, `meu-pc`, `hud`,
 `acesso-remoto`, `primeira-execucao`, `configuracoes`, `desinstalacao`,
 `privacidade-seguranca`, `problemas-comuns` e `limites`.
 
@@ -67,11 +67,11 @@ Os limites são verificados em `hubKnowledge.test.ts` e `hubTool.test.ts`.
    tela real) antes de escrever qualquer coisa.
 2. Edite a seção correspondente em `src/main/knowledge/hubKnowledge.ts`, mantendo
    o vocabulário exato das telas: **Ferramentas**, **Biblioteca**, **Chat**,
-   **Meu PC**, **Configurações** e **Big Picture**; dentro de Meu PC:
+   **Meu PC** e **Configurações**; dentro de Meu PC:
    **Inicialização**, **Tela**, **Atualizações**, **Limpeza**, **Memória**,
    **Benchmark** e **Monitor**.
 3. Ajuste as `keywords` se o tema mudou de nome.
-4. Suba `HUB_KNOWLEDGE_VERSION` (SemVer da base, hoje `1.0.0`) sempre que o
+4. Suba `HUB_KNOWLEDGE_VERSION` (SemVer da base, hoje `1.1.0`) sempre que o
    conteúdo mudar. Se o bloco do prompt ou as regras em
    `src/main/gemini/prompts.ts` mudarem, suba também `PROMPT_VERSION`.
 5. Rode `npx vitest run src/main/knowledge src/main/gemini/prompts.test.ts` e,

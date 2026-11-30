@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Globe2,
   HelpCircle,
+  KeyRound,
   Loader2,
   ClipboardCopy
 } from 'lucide-react'
@@ -12,6 +13,7 @@ import { AppConfig, AppState } from '../types'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import { zeroTierBadge } from '../lib/remoteAccess'
 import { appWarning } from '../lib/appWarnings'
+import { GEMINI_API_KEY_URL } from '../lib/geminiKey'
 import type { ZeroTierInfo } from '../../../shared/remote'
 import { Badge, Button, IconButton, AppIcon } from './ui'
 
@@ -199,6 +201,24 @@ export function AppCard({
 
       {/* Barra de ação — margin-top auto empurra para o rodapé do card */}
       <div className="mt-auto w-full">
+        {/* Atalho da API Key (só Absolem): abre o AI Studio sem iniciar o app */}
+        {app.id === 'absolem' && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mb-2 w-full"
+            title="Abrir a página de chaves de API do Google AI Studio"
+            aria-label="Obter API Key do Gemini no Google AI Studio"
+            onClick={(e) => {
+              e.stopPropagation()
+              void window.api.openExternal(GEMINI_API_KEY_URL)
+            }}
+          >
+            <KeyRound size={12} aria-hidden="true" />
+            Obter API Key
+          </Button>
+        )}
+
         {/* Atalho URL (app com interface web, só enquanto rodando) */}
         {app.url && isRunning && (
           <div className="mb-2 flex justify-end">

@@ -75,6 +75,9 @@ const absolem: AbsolemApi = {
   overlaySetInputMode: (active: boolean) => ipcRenderer.invoke(IPC.overlaySetInputMode, { active }),
   overlaySetShortcut: (shortcut: string) =>
     ipcRenderer.invoke(IPC.overlaySetShortcut, { shortcut }),
+  overlayDragStart: (point) => ipcRenderer.invoke(IPC.overlayDragStart, point),
+  overlayDragMove: (point) => ipcRenderer.send(IPC.overlayDragMove, point),
+  overlayDragEnd: (point) => ipcRenderer.invoke(IPC.overlayDragEnd, point),
   onOverlayStatusChanged: (listener: (status: OverlayStatus) => void) =>
     subscribe<OverlayStatus>(IPC.overlayStatusChanged, listener),
 

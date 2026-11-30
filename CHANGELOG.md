@@ -8,14 +8,6 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
-### Alterado
-
-- **Cards da página Ferramentas redesenhados**: os cards agora seguem o visual da Biblioteca — ícone grande centralizado, nome abaixo, categoria no canto superior esquerdo e status/descrição/tags centralizados. Cada card ganhou o botão **?**, que abre o modal **Sobre a ferramenta** com a descrição completa e dicas de uso (inclusive dicas específicas do Absolem e do Kloud Games). O aviso "ainda em desenvolvimento" do Absolem foi removido — o programa está funcional.
-
-### Corrigido
-
-- **Desinstalação do Kloud Games agora apaga as configurações de verdade**: a limpeza de `config\` (incluindo `credentials` — usuário, senha e dispositivos pareados) rodava no PowerShell **não elevado** do Hub enquanto só o `msiexec` era elevado; em `Program Files` o `Remove-Item` falhava com acesso negado (escondido por `-ErrorAction SilentlyContinue`) e as credenciais/pareamentos sobreviviam. Agora um único UAC eleva o script inteiro (via `-EncodedCommand`, sem `.ps1` em pasta gravável): ele para o serviço `KLOUD_GAMESsvc`, encerra o app, roda o `msiexec /x` e apaga `config\` e as pastas por usuário com novas tentativas. Se algo de configuração sobrar, o laudo falha com instrução de reiniciar o PC — e uma versão mais nova (1638) continua preservando as configurações.
-
 ## [1.3.1] - 2026-11-30
 
 ### Adicionado
@@ -24,10 +16,22 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 - **Tabelas personalizadas na página Ferramentas**: o dashboard ganhou o botão **Nova tabela** e até **20** tabelas por usuário, cada uma com nome de até 32 caracteres e ícone escolhido entre 30 chaves do conjunto fixo (lucide). Cada tabela agrupa programas da categoria `custom-…`, mostra o nome no selo do card e oferece **editar** (renomear/trocar ícone/excluir) e **adicionar programa** (modal com seletor de `.exe` absoluto, nome derivado do arquivo e ícone extraído do próprio executável pelo mesmo pipeline da Biblioteca). O detalhe do programa permite removê-lo do Hub em dois cliques, e programas de tabelas apagadas ou vindos de backup antigo aparecem no grupo **Programas personalizados** em vez de sumirem. As tabelas vivem na chave `sections` do electron-store (migração **1.13.0**, cap de 20), entram no backup de configuração (`export`/`import` — aplicadas antes dos apps para não deixar programas órfãos) e a categoria aceita só grupos fixos ou ids `custom-…` (qualquer outro valor cai em `dev`)
 - **Ícones reais do Absolem e do Kloud Games no dashboard**: os cards desses dois programas deixam de mostrar o emoji e passam a exibir o ícone extraído do próprio `.exe` pelo novo IPC `app:preview-icon`, resolvido no main com as mesmas regras de caminho do lançamento (relativo do Absolem e `%ProgramFiles%` do Kloud Games). O componente `AppIcon` passou a renderizar os ícones também no detalhe do app, em Configurações e na aba de inicialização; sem ícone extraível, o emoji padrão continua. A extração só roda depois de a config carregar e nunca re-extrai um ícone já resolvido
 - **Novo ícone do Absolem a partir de artes-mestras**: `resources/icon-source.png` e `resources/tray-source.png` (PNG RGBA 256×256, obra do autor) passaram a ser a fonte dos ícones; o `scripts/generate-icons.cjs` deriva `icon.ico` (256 a 16), `icon.png` (256), `tray-icon.png` (32) e `tray-icon@2x.png` (64) das artes por reamostragem por área, sem dependências novas. `CREDITS.md` e o README de recursos documentam a origem e a regra de nunca editar os derivados à mão
+- **Tamanho e arrasto do Absolem**: a aba **Aparência → Posição e tamanho** do Absolem ganhou o controle **Tamanho do Absolem** (75% a 150%, de 240x270 a 480x540), que ajusta largura e altura juntas sem perder a proporção. Na tela, segurar e arrastar o avatar agora move a janela para qualquer ponto da área de trabalho; um clique curto continua alternando a voz. O main limita o retângulo à área de trabalho do monitor do cursor, então o avatar nunca sai da tela. A posição final é persistida no mesmo formato `position` + `offsetX`/`offsetY` do store, sem migração
+- **Atalho da API Key do Gemini no card do Absolem**: a página Ferramentas ganhou o botão **Obter API Key** no card do Absolem, que abre `https://aistudio.google.com/api-keys` no navegador sem iniciar o programa. O modal **Sobre a ferramenta** (? do card) agora tem a seção **Chave do Gemini**, com o mesmo atalho e o passo a passo para criar a chave no Google AI Studio, colá-la em Configurações → Chave e custo do Absolem e entender a cota gratuita. A URL e os passos vivem em `lib/geminiKey.ts`; o link passa pela allowlist do `shell:openExternal` e cada usuário usa a própria conta Google
 
 ### Alterado
 
 - **Rótulo da categoria nos cards de Configurações**: programas de tabelas personalizadas mostram o nome da tabela (em vez do id `custom-…`) e os grupos fixos usam os mesmos nomes longos da página Ferramentas (Inteligência Artificial, Gaming, Streaming e Development)
+- **Cards da página Ferramentas redesenhados**: os cards agora seguem o visual da Biblioteca — ícone grande centralizado, nome abaixo, categoria no canto superior esquerdo e status/descrição/tags centralizados. Cada card ganhou o botão **?**, que abre o modal **Sobre a ferramenta** com a descrição completa e dicas de uso (inclusive dicas específicas do Absolem e do Kloud Games). O aviso "ainda em desenvolvimento" do Absolem foi removido — o programa está funcional
+- **Chat mantém a sessão ao trocar de aba**: a página **Chat** deixa de ser destruída ao sair e volta ao mesmo lugar do site, sem perder login nem a sala em andamento. Com a página montada, links `target="_blank"`/`window.open` passam a chegar ao handler do main e abrem no navegador padrão; nenhuma janela nova abre dentro do Hub
+
+### Corrigido
+
+- **Desinstalação do Kloud Games agora apaga as configurações de verdade**: a limpeza de `config\` (incluindo `credentials` — usuário, senha e dispositivos pareados) rodava no PowerShell **não elevado** do Hub enquanto só o `msiexec` era elevado; em `Program Files` o `Remove-Item` falhava com acesso negado (escondido por `-ErrorAction SilentlyContinue`) e as credenciais/pareamentos sobreviviam. Agora um único UAC eleva o script inteiro (via `-EncodedCommand`, sem `.ps1` em pasta gravável): ele para o serviço `KLOUD_GAMESsvc`, encerra o app, roda o `msiexec /x` e apaga `config\` e as pastas por usuário com novas tentativas. Se algo de configuração sobrar, o laudo falha com instrução de reiniciar o PC — e uma versão mais nova (1638) continua preservando as configurações
+
+### Removido
+
+- **Modo Big Picture removido por completo**: a interface em tela cheia, o gate/configuração de controle, os efeitos sonoros, o atalho PS/Guide, a navegação espacial e a grade virtualizada saíram do app. Também foram removidos os IPCs `gamepad:*`/`bigpicture:*`/`window:set-fullscreen`, o deep link `kolnd-hub://big-picture` (e o registro do protocolo no instalador), o atalho **Kolnd Hub Big Picture** dos `apps.json` do Kloud Games e as seções correspondentes em Configurações, backup de configuração e diagnóstico. No store, a migração **1.14.0** apaga as chaves `gamepad` e `bigPicture`; o schema não as declara mais. A base de conhecimento do Absolem foi atualizada (12 seções)
 
 ## [1.3.0] - 2026-11-29
 

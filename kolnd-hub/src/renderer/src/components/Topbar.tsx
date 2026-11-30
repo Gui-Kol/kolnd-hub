@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Gamepad2, Search } from 'lucide-react'
+import { ChevronDown, Search } from 'lucide-react'
 import { MegaMenu } from './MegaMenu'
-import { Badge, IconButton } from './ui'
+import { Badge } from './ui'
 import type { Page } from '../types'
 
 export interface TopbarProps {
@@ -13,7 +13,6 @@ export interface TopbarProps {
   pcName?: string | null
   onOpenSearch: () => void
   onExit?: () => void
-  onEnterBigPicture?: () => void
 }
 
 // Ordem da topbar (plano 3.1): Ferramentas · Biblioteca · Chat · Meu PC · Configurações.
@@ -30,8 +29,8 @@ const MENU_ID = 'topbar-mais-menu'
 
 /**
  * Topbar do shell "Estação" (56 px): navegação horizontal, status de ativos,
- * busca global, Big Picture e o botão "Mais" que abre o mega menu.
- * Todos os destinos/ações já existiam na sidebar — nenhuma rota nova.
+ * busca global e o botão "Mais" que abre o mega menu. Todos os destinos/ações
+ * já existiam na sidebar — nenhuma rota nova.
  */
 export function Topbar({
   currentPage,
@@ -40,8 +39,7 @@ export function Topbar({
   toolCount,
   pcName,
   onOpenSearch,
-  onExit,
-  onEnterBigPicture
+  onExit
 }: TopbarProps): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -111,7 +109,7 @@ export function Topbar({
         })}
       </nav>
 
-      {/* ── Status · busca · Big Picture · Mais ───────────── */}
+      {/* ── Status · busca · Mais ─────────────────────────── */}
       <div className="flex shrink-0 items-center gap-1.5">
         {/* aria-live preserva o anúncio do badge de ativos que vivia na titlebar */}
         <Badge
@@ -144,19 +142,6 @@ export function Topbar({
             /
           </kbd>
         </button>
-
-        {/* Big Picture sai da topbar abaixo de 980 px — continua no mega menu */}
-        {onEnterBigPicture && (
-          <IconButton
-            size="sm"
-            onClick={onEnterBigPicture}
-            aria-label="Entrar no modo Big Picture"
-            title="Big Picture — dica: o botão PS/Guide do controle abre o modo quando o Hub está em foco"
-            className="hidden min-[980px]:inline-flex"
-          >
-            <Gamepad2 size={16} />
-          </IconButton>
-        )}
 
         <button
           ref={menuButtonRef}
@@ -191,7 +176,6 @@ export function Topbar({
           onNavigate={onNavigate}
           onOpenSearch={onOpenSearch}
           onExit={onExit}
-          onEnterBigPicture={onEnterBigPicture}
           onClose={() => closeMenu(true)}
         />
       )}

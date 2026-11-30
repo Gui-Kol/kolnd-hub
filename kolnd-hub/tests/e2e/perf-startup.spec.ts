@@ -41,7 +41,7 @@ function seedUserData(hudVisible: boolean): string {
     join(dir, 'config.json'),
     JSON.stringify(
       {
-        // Mesmo formato do big-picture-games.spec: migracoes pendentes sao
+        // Mesmo formato dos demais specs: migracoes pendentes sao
         // aplicadas e o `hud` semeado (incluindo visible) e preservado.
         projectVersion: '1.4.0',
         hud: {

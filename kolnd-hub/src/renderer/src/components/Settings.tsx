@@ -32,7 +32,6 @@ import {
   History
 } from 'lucide-react'
 import { AppConfig } from '../types'
-import { BigPictureSettings } from './BigPictureSettings'
 import { RemoteAccessSettings } from './RemoteAccessSettings'
 import { UninstallDangerZone } from './UninstallDangerZone'
 import { UsageLogModal } from './UsageLogModal'
@@ -739,9 +738,6 @@ export function Settings({ apps, onSave, onToast, sections = [] }: SettingsProps
 
       {/* ── Acesso remoto (ZeroTier) ─────────────────── */}
       <RemoteAccessSettings onToast={onToast} />
-
-      {/* ── Big Picture ─────────────────────────────── */}
-      <BigPictureSettings />
 
       <SectionTitle>Gerenciador de títulos</SectionTitle>
 

@@ -72,6 +72,10 @@ export interface AvatarAreaProps {
   onPointerEnter?: PointerEventHandler<HTMLDivElement>
   onPointerLeave?: PointerEventHandler<HTMLDivElement>
   onPointerDown?: PointerEventHandler<HTMLDivElement>
+  onPointerMove?: PointerEventHandler<HTMLDivElement>
+  onPointerUp?: PointerEventHandler<HTMLDivElement>
+  onPointerCancel?: PointerEventHandler<HTMLDivElement>
+  onLostPointerCapture?: PointerEventHandler<HTMLDivElement>
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>
 }
 
@@ -86,6 +90,10 @@ export function AvatarArea({
   onPointerEnter,
   onPointerLeave,
   onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+  onLostPointerCapture,
   onKeyDown
 }: AvatarAreaProps) {
   return (
@@ -111,6 +119,10 @@ export function AvatarArea({
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
         onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
         onKeyDown={onKeyDown}
       />
     </div>

@@ -2,7 +2,7 @@ import { ipcMain } from 'electron'
 import { registerProcessConsumer, startProcessWatch } from '../processWatch'
 import type { IpcContext } from './lifecycle'
 
-/* faixa aceita pelo renderer: 4 s (Big Picture/Biblioteca) a 2 min (bandeja) */
+/* faixa aceita pelo renderer: 4 s (Biblioteca) a 2 min (bandeja) */
 const MIN_INTERVAL_MS = 4000
 const MAX_INTERVAL_MS = 120000
 const MAX_ID_LENGTH = 64

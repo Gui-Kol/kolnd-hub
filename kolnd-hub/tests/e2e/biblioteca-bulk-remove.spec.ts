@@ -9,7 +9,7 @@ import type { E2eContext } from './global-setup'
  * Biblioteca — remoção de jogos em lote.
  *
  * Electron REAL de `out/` com userData ISOLADO PRÓPRIO (`mkdtemp`), mesmo
- * padrão do big-picture-games.spec.ts: flag de first-run, 3 jogos semeados com
+ * padrão dos demais specs: flag de first-run, 3 jogos semeados com
  * executáveis reais e distintos do Windows e `ELECTRON_RENDERER_URL` removido
  * do env (o E2E tem que rodar o build de produção).
  *

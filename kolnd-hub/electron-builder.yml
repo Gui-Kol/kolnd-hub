@@ -1,12 +1,5 @@
 appId: com.kolnd.hub
 productName: Kolnd Hub
-# Deep link `kolnd-hub://big-picture`: o NSIS registra o esquema no Windows para
-# o Kloud Games (apps.json) abrir o Hub direto no Big Picture. Sem isso o
-# AssocQueryString do Sunshine não encontra o protocolo.
-protocols:
-  - name: Kolnd Hub
-    schemes:
-      - kolnd-hub
 directories:
   buildResources: resources
   output: dist

@@ -13,7 +13,6 @@ interface LayoutProps {
   toolCount: number
   pcName?: string | null
   onExit?: () => void
-  onEnterBigPicture?: () => void
   /** Abre a busca global existente (o App é dono do estado `searchOpen`). */
   onOpenSearch: () => void
   /** Faixa de atualização (App decide quando existe e quando foi adiada). */
@@ -38,7 +37,6 @@ export function Layout({
   toolCount,
   pcName,
   onExit,
-  onEnterBigPicture,
   onOpenSearch,
   updateBanner,
   fullBleed = false
@@ -103,7 +101,7 @@ export function Layout({
         </div>
       </div>
 
-      {/* ── Topbar (56 px): navegação horizontal, status, busca, BP e mega ── */}
+      {/* ── Topbar (56 px): navegação horizontal, status, busca e mega ── */}
       <Topbar
         currentPage={currentPage}
         onNavigate={onNavigate}
@@ -112,7 +110,6 @@ export function Layout({
         pcName={pcName}
         onOpenSearch={onOpenSearch}
         onExit={onExit}
-        onEnterBigPicture={onEnterBigPicture}
       />
 
       {/* Faixa de atualização: fica fora do <main> rolável, logo abaixo da topbar. */}

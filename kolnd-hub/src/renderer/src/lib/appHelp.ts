@@ -17,7 +17,7 @@ export function appHelpTips(app: AppConfig): string[] {
 
   if (app.id === 'absolem') {
     tips.push(
-      'Fale ou escreva para o Absolem; a chave do Gemini é configurada dentro do próprio app.'
+      'A chave do Gemini é gratuita e gerada no Google AI Studio — use o atalho Obter API Key do card e siga o passo a passo da seção Chave do Gemini.'
     )
     tips.push('Peça para ele olhar a tela quando precisar de ajuda com o que está vendo.')
   }

@@ -18,11 +18,26 @@ export const OVERLAY_HEIGHT_MIN = 260
 export const OVERLAY_HEIGHT_MAX = 560
 export const OVERLAY_HEIGHT_DEFAULT = 360
 
+/**
+ * Tamanho do Absolem como fator sobre o frame padrão (320x360).
+ *
+ * A aba Aparência oferece um controle único de tamanho; os campos de largura e
+ * altura continuam existindo para ajuste fino. O fator nunca passa dos limites
+ * de largura/altura, então 0,75 = 240x270 e 1,5 = 480x540.
+ */
+export const OVERLAY_SIZE_MIN = OVERLAY_WIDTH_MIN / OVERLAY_WIDTH_DEFAULT
+export const OVERLAY_SIZE_MAX = OVERLAY_WIDTH_MAX / OVERLAY_WIDTH_DEFAULT
+export const OVERLAY_SIZE_DEFAULT = 1
+
 /** Margem em DIPs entre o canto escolhido e a área de trabalho. */
 export const OVERLAY_MARGIN = 16
 
-/** Limite de sanidade dos offsets persistidos (a geometria clampa na tela). */
-export const OVERLAY_MAX_OFFSET = 10000
+/**
+ * Limite de sanidade dos offsets persistidos (a geometria clampa na tela).
+ * Alto o bastante para arranjos largos de monitores: o arrasto usa a área de
+ * trabalho real como limite, não este teto.
+ */
+export const OVERLAY_MAX_OFFSET = 100000
 
 export const OVERLAY_DEFAULT_POSITION: OverlayPosition = 'bottom-left'
 export const OVERLAY_DEFAULT_SHORTCUT = 'Control+Alt+A'
@@ -77,6 +92,33 @@ export function normalizeOverlayHeight(input: unknown): number {
 /** Offset em DIPs; valores absurdos são limitados ao teto de sanidade. */
 export function normalizeOverlayOffset(input: unknown): number {
   return clampNumber(input, -OVERLAY_MAX_OFFSET, OVERLAY_MAX_OFFSET, 0)
+}
+
+/** Fator de tamanho do frame, sempre dentro de 0,75–1,5. */
+export function normalizeOverlaySize(input: unknown): number {
+  return clampNumber(input, OVERLAY_SIZE_MIN, OVERLAY_SIZE_MAX, OVERLAY_SIZE_DEFAULT)
+}
+
+/**
+ * Largura e altura derivadas de um fator de tamanho. O frame mantém a
+ * proporção padrão (8:9), que é o ponto de partida da aba Aparência.
+ */
+export function overlayFrameForSize(input: unknown): { width: number; height: number } {
+  const scale = normalizeOverlaySize(input)
+  return {
+    width: normalizeOverlayWidth(Math.round(OVERLAY_WIDTH_DEFAULT * scale)),
+    height: normalizeOverlayHeight(Math.round(OVERLAY_HEIGHT_DEFAULT * scale))
+  }
+}
+
+/** Fator de tamanho refletido pela largura atual (para o controle deslizante). */
+export function overlaySizeForFrame(input: unknown): number {
+  const width = normalizeOverlayWidth(
+    typeof input === 'object' && input !== null && 'width' in input
+      ? (input as { width?: unknown }).width
+      : input
+  )
+  return normalizeOverlaySize(width / OVERLAY_WIDTH_DEFAULT)
 }
 
 type ModifierName = 'Control' | 'Alt' | 'Shift' | 'Super'
