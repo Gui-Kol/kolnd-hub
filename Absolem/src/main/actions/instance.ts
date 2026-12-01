@@ -57,6 +57,7 @@ import {
   type ShortcutResolution
 } from './appCatalog'
 import { batchShortcutPaths, buildShortcutResolveScript, encodePowerShell } from './shortcutResolve'
+import { buildStartAppsScript, parseStartAppsOutput, storeSignaturePaths } from './storeApps'
 import { resolveOpenFolderTarget, searchAppNames } from './appTools'
 import { createWindowTools } from './windowTools'
 import {
@@ -315,6 +316,23 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
     cachePath: join(userData, 'app-catalog.json'),
     startMenuDirs: startMenuDirs(),
     knownApps: knownWindowsApps(),
+    // Apps da Store (MSIX/UWP) que não têm `.lnk` no Menu Iniciar (ex.: WhatsApp).
+    // Script fixo via `-EncodedCommand`: nada de texto do modelo em comando.
+    listStoreApps: async () => {
+      const result = await runCommand(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          encodePowerShell(buildStartAppsScript())
+        ],
+        30_000
+      )
+      if (result.code !== 0) return []
+      return parseStartAppsOutput(result.stdout)
+    },
+    signaturePaths: storeSignaturePaths(process.env.LOCALAPPDATA),
     fs: { readdir, stat, readFile, writeFile, mkdir },
     resolveShortcuts: async (paths) => {
       // `-EncodedCommand` (base64 UTF-16LE) com os caminhos embutidos no script:

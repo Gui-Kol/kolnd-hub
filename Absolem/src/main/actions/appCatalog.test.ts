@@ -126,7 +126,7 @@ describe('catálogo de programas', () => {
     expect(resolveAgain).toHaveBeenCalledTimes(1)
   })
 
-  it('cache da versão 1 é descartado e regravado como versão 2', async () => {
+  it('cache da versão 1 é descartado e regravado como versão 3', async () => {
     const options = baseOptions()
     const fs = options.fs as CatalogFs & { files: Map<string, string> }
     // Cache vazio gravado pelo bug do `-Command` (v1).
@@ -143,7 +143,29 @@ describe('catálogo de programas', () => {
     expect(resolveShortcuts).toHaveBeenCalledTimes(1)
     expect(apps.map((app) => app.name)).toEqual(['Bloco de Notas', 'Calculadora', 'Paint'])
     const written = JSON.parse(fs.files.get(options.cachePath) ?? '{}') as { version: number }
-    expect(written.version).toBe(2)
+    expect(written.version).toBe(3)
+  })
+
+  it('cache da versão 2 (sem apps da Store) é descartado e regravado como 3', async () => {
+    const options = baseOptions()
+    const fs = options.fs as CatalogFs & { files: Map<string, string> }
+    fs.files.set(
+      options.cachePath,
+      JSON.stringify({
+        version: 2,
+        signature: 'C:\\MenuA:1000|C:\\MenuB:2000',
+        apps: [{ name: 'Paint', kind: 'shortcut', target: 'C:\\Windows\\mspaint.exe' }]
+      })
+    )
+    const resolveShortcuts = vi.fn(options.resolveShortcuts)
+
+    const catalog = createAppCatalog({ ...options, resolveShortcuts })
+    const { cached } = await catalog.load()
+
+    expect(cached).toBe(false)
+    expect(resolveShortcuts).toHaveBeenCalledTimes(1)
+    const written = JSON.parse(fs.files.get(options.cachePath) ?? '{}') as { version: number }
+    expect(written.version).toBe(3)
   })
 
   it('mescla apps conhecidos sem duplicar nome e mantém known na frente do varrido', async () => {
@@ -377,6 +399,136 @@ describe('catálogo de programas', () => {
       message: 'Abri o aplicativo Calculadora UWP.'
     })
     expect(findRunning).not.toHaveBeenCalled()
+  })
+
+  it('app da Store aparece em listNames e open usa explorer com shell:AppsFolder', async () => {
+    const spawn = vi.fn(() => ({ pid: 888, unref: () => undefined }))
+    const findRunning = vi.fn(async () => false)
+    const catalog = createAppCatalog(
+      baseOptions({
+        listStoreApps: async () => [
+          {
+            name: 'WhatsApp',
+            kind: 'aumid',
+            aumid: '5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App'
+          }
+        ],
+        spawn,
+        findRunning
+      })
+    )
+
+    expect(await catalog.listNames()).toContain('WhatsApp')
+
+    const result = await catalog.open('WhatsApp')
+
+    expect(result).toMatchObject({
+      ok: true,
+      verified: false,
+      pid: 888,
+      app: {
+        name: 'WhatsApp',
+        kind: 'aumid',
+        aumid: '5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App'
+      }
+    })
+    expect(spawn).toHaveBeenCalledWith(
+      'explorer.exe',
+      ['shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App'],
+      { detached: true, stdio: 'ignore', shell: false }
+    )
+    expect(findRunning).not.toHaveBeenCalled()
+  })
+
+  it('atalho e app conhecido ganham do app da Store com o mesmo nome', async () => {
+    const catalog = createAppCatalog(
+      baseOptions({
+        listStoreApps: async () => [
+          { name: 'Paint', kind: 'aumid', aumid: 'Microsoft.Paint_8wekyb3d8bbwe!App' },
+          { name: 'Bloco de Notas', kind: 'aumid', aumid: 'Microsoft.Notepad_8wekyb3d8bbwe!App' },
+          {
+            name: 'Calculadora UWP',
+            kind: 'aumid',
+            aumid: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'
+          }
+        ],
+        knownApps: [
+          { name: 'Bloco de Notas', kind: 'known', target: 'C:\\Windows\\System32\\notepad.exe' }
+        ]
+      })
+    )
+
+    const { apps } = await catalog.load()
+    const byName = new Map(apps.map((app) => [app.name, app]))
+
+    // `.lnk` de Paint vence a entrada da Store.
+    expect(byName.get('Paint')).toMatchObject({ kind: 'shortcut' })
+    // Conhecido vence tanto o `.lnk` quanto a Store.
+    expect(byName.get('Bloco de Notas')).toMatchObject({
+      kind: 'known',
+      target: 'C:\\Windows\\System32\\notepad.exe'
+    })
+    // Sem conflito, a Store entra.
+    expect(byName.get('Calculadora UWP')).toMatchObject({
+      kind: 'aumid',
+      aumid: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'
+    })
+  })
+
+  it('cache gravado com versão 3 inclui o app da Store', async () => {
+    const options = baseOptions({
+      listStoreApps: async () => [
+        { name: 'WhatsApp', kind: 'aumid', aumid: '5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App' }
+      ]
+    })
+    const catalog = createAppCatalog(options)
+    await catalog.load()
+
+    const fs = options.fs as CatalogFs & { files: Map<string, string> }
+    const written = JSON.parse(fs.files.get(options.cachePath) ?? '{}') as {
+      version: number
+      apps: Array<Record<string, unknown>>
+    }
+    expect(written.version).toBe(3)
+    expect(written.apps).toContainEqual({
+      name: 'WhatsApp',
+      kind: 'aumid',
+      aumid: '5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App'
+    })
+  })
+
+  it('listStoreApps rejeitando não quebra o catálogo de atalhos', async () => {
+    const catalog = createAppCatalog(
+      baseOptions({
+        listStoreApps: async () => {
+          throw new Error('Get-StartApps falhou')
+        }
+      })
+    )
+
+    expect(await catalog.listNames()).toEqual(['Bloco de Notas', 'Calculadora', 'Paint'])
+    await expect(catalog.open('Paint')).resolves.toMatchObject({ ok: true })
+  })
+
+  it('assinatura muda quando o mtime de um caminho de signaturePaths muda', async () => {
+    const options = baseOptions({ signaturePaths: ['C:\\Packages'] })
+    const firstFs = options.fs
+    await createAppCatalog(options).load()
+
+    const resolveAgain = vi.fn(options.resolveShortcuts)
+    const changed = createAppCatalog({
+      ...options,
+      fs: {
+        ...firstFs,
+        stat: async (path) => ({
+          mtimeMs: path === 'C:\\Packages' ? 4000 : path === 'C:\\MenuA' ? 1000 : 2000
+        })
+      },
+      resolveShortcuts: resolveAgain
+    })
+    await changed.load()
+
+    expect(resolveAgain).toHaveBeenCalledTimes(1)
   })
 
   it('só o basename .exe seguro do alvo vai para o filtro do tasklist', () => {
