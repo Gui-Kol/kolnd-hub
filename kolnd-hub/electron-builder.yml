@@ -22,9 +22,11 @@ extraResources:
     filter:
       - '**/*'
   # O ícone da bandeja (lido via nativeImage.createFromPath em src/main/index.ts)
-  # fica na raiz de resources/ em produção.
+  # fica na raiz de resources/ em produção. O @2x atende telas HiDPI.
   - from: resources/tray-icon.png
     to: tray-icon.png
+  - from: resources/tray-icon@2x.png
+    to: tray-icon@2x.png
   # Sensores avançados (PawnIO): instalador assinado + módulos IntelMSR e
   # AMDFamily17. Os binários NÃO são versionados: `scripts/fetch-pawnio.ps1`
   # baixa e valida SHA-256/tamanho/Authenticode antes do empacotamento. Sem
