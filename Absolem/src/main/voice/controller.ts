@@ -1,182 +1,102 @@
-import type { AvatarState } from '../../shared/avatar'
 import type { VoiceConfig } from '../../shared/config'
-import type {
-  VoiceAudioPush,
-  VoiceSetDeviceRequest,
-  VoiceState,
-  VoiceStateChange,
-  VoiceStatus,
-  VoiceTranscriptPush
-} from '../../shared/voice'
+import type { VoiceSetDeviceRequest, VoiceState, VoiceStatus } from '../../shared/voice'
 import { VOICE_REASONS } from '../../shared/voice'
-import { randomBytes } from 'crypto'
 import type { GeminiFunctionCall, GeminiFunctionResponse } from '../gemini/transport'
 import type { ToolCallResult } from '../gemini/tools/router'
-import { LatencyTracker, type LatencySummary } from '../latency'
+import type { LatencySummary } from '../latency'
 import { MICROPHONE_DENIED_MESSAGE } from './consent'
 import { VoiceStateMachine } from './machine'
+import {
+  AUDIO_SPEECH_RMS,
+  emptyBuffer,
+  normalizeDeviceId,
+  pcmRms,
+  toolResultMessage
+} from './controllerSupport'
+import { ToolReplyGuard } from './toolReplyGuard'
+import { MemorySessionTracker } from './memorySession'
+import { SessionTimers } from './sessionTimers'
+import { VoiceMetrics } from './voiceMetrics'
+import type {
+  VoiceControllerDeps,
+  VoiceSessionHandlers,
+  VoiceSessionLike,
+  VoiceSessionTranscript
+} from './controllerTypes'
 
 /**
  * Controlador da voz (main). Dono do estado, do consentimento, dos timers e da
  * sessão Live. O IPC é uma casca fina sobre esta classe; os testes montam o
  * controlador com sessão, relógio e callbacks falsos (nenhuma rede, nenhum
  * microfone).
+ *
+ * Este arquivo orquestra; os contratos ficam em `controllerTypes`, o vigia de
+ * confirmação em `toolReplyGuard`, os timers em `sessionTimers`, as métricas em
+ * `voiceMetrics` e a sessão de memória em `memorySession`.
  */
 
-export interface VoiceSessionTranscript {
-  role: 'user' | 'model'
-  text: string
-  final: boolean
-}
+export type {
+  VoiceControllerDeps,
+  VoiceHistoryLike,
+  VoiceHistoryTurn,
+  VoiceLoggerLike,
+  VoiceSessionHandlers,
+  VoiceSessionLike,
+  VoiceSessionTranscript
+} from './controllerTypes'
 
-export interface VoiceSessionHandlers {
-  onAudio: (data: Uint8Array, sampleRate: number) => void
-  onTranscript: (event: VoiceSessionTranscript) => void
-  onToolCall: (calls: GeminiFunctionCall[]) => void
-  onError: (error: { kind: string; message: string }) => void
-  onClose: (reason: string) => void
-  onInterrupted: () => void
-  onTurnComplete: () => void
-}
-
-export interface VoiceSessionLike {
-  connect: () => Promise<void>
-  sendAudio: (pcm: Uint8Array) => void
-  sendText: (text: string) => void
-  sendToolResponse?: (responses: GeminiFunctionResponse[]) => void
-  interrupt: () => void
-  close: (reason: string) => void
-  appendHistory: (role: 'user' | 'model', text: string) => void
-}
-
-export interface VoiceHistoryLike {
-  append: (role: 'user' | 'model', text: string, interrupted?: boolean) => void
-  /** Memória de longo prazo (task 09): sessão/turnos no SQLite. */
-  beginSession?: (sessionId: string, at: number) => void
-  endSession?: (sessionId: string, at: number) => void
-  appendTurn?: (turn: VoiceHistoryTurn) => void
-}
-
-export interface VoiceHistoryTurn {
-  sessionId: string
-  role: 'user' | 'model'
-  content: string
-  at: number
-  interrupted: boolean
-}
-
-export interface VoiceLoggerLike {
-  debug: (scope: string, message: unknown, ...args: unknown[]) => void
-  info: (scope: string, message: unknown, ...args: unknown[]) => void
-  warn: (scope: string, message: unknown, ...args: unknown[]) => void
-}
-
-export interface VoiceControllerDeps {
-  getConfig: () => VoiceConfig
-  updateConfig: (patch: Partial<VoiceConfig>) => { success: boolean; error?: string }
-  hasConsent: () => boolean
-  persistConsent: (granted: boolean) => { ok: boolean; error?: string }
-  /** Mostra o diálogo da primeira ativação e persiste a decisão. */
-  requestConsent: () => Promise<boolean>
-  hasApiKey: () => boolean
-  checkBudget: () => void
-  createSession: (handlers: VoiceSessionHandlers) => VoiceSessionLike
-  setAvatarState: (state: AvatarState) => void
-  pushState: (change: VoiceStateChange) => void
-  pushAudio: (push: VoiceAudioPush) => void
-  pushTranscript: (push: VoiceTranscriptPush) => void
-  /** Roteador composto da task 08 (permissão → confirmação → execução). */
-  routeToolCall?: (call: GeminiFunctionCall) => Promise<ToolCallResult>
-  isOverlayVisible: () => boolean
-  showOverlay: () => void
-  notify: (message: string) => void
-  /** Cancela a saudação em andamento (qualquer início de voz a interrompe). */
-  cancelGreeting?: () => void
-  /** Memória (task 09) desligada por padrão: transcrição não vai ao disco. */
-  memoryEnabled: () => boolean
-  history: VoiceHistoryLike
-  logger?: VoiceLoggerLike
-  now?: () => number
-}
-
-const MAX_DEVICE_ID_LENGTH = 200
-const AUDIO_SPEECH_RMS = 0.02
-/** Espera máxima pela fala de confirmação depois de uma ferramenta. */
-export const TOOL_REPLY_GUARD_MS = 6_000
-export const TOOL_REPLY_NUDGE =
-  'Responda ao usuário em uma frase curta o resultado da ação que você acabou de executar, sucesso ou falha.'
-
-interface TranscriptBuffer {
-  text: string
-  final: boolean
-  closed: boolean
-  persisted: boolean
-}
-
-function emptyBuffer(): TranscriptBuffer {
-  return { text: '', final: false, closed: false, persisted: false }
-}
+export { TOOL_REPLY_GUARD_MS, TOOL_REPLY_NUDGE } from './toolReplyGuard'
 
 /**
- * Frase pronta devolvida por ferramentas de ação (`result.message`). Só entra
- * no histórico sintético depois de uma execução ok e fica limitada a 200 chars.
+ * Aviso único quando o Live esgota as reconexões. A sessão de voz é encerrada
+ * em `error`, mas o chat por texto segue disponível no mesmo histórico.
  */
-function toolResultMessage(result: ToolCallResult): string | undefined {
-  if (!result.ok) return undefined
-  const value = result.result
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const message = (value as Record<string, unknown>).message
-  if (typeof message !== 'string') return undefined
-  const trimmed = message.trim()
-  return trimmed ? trimmed.slice(0, 200) : undefined
-}
-
-function normalizeDeviceId(value: unknown): string | null | undefined {
-  if (value === null) return null
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  if (!trimmed) return null
-  if (trimmed.length > MAX_DEVICE_ID_LENGTH) return undefined
-  return trimmed
-}
-
-function pcmRms(pcm: Uint8Array): number {
-  const samples = Math.floor(pcm.byteLength / 2)
-  if (samples === 0) return 0
-  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
-  let sum = 0
-  for (let index = 0; index < samples; index += 1) {
-    const value = view.getInt16(index * 2, true) / 0x8000
-    sum += value * value
-  }
-  return Math.sqrt(sum / samples)
-}
+export const VOICE_TEXT_FALLBACK_MESSAGE =
+  'Voz indisponível no momento. Continuando por texto; toque no avatar para tentar de novo.'
 
 export class VoiceController {
   private readonly deps: VoiceControllerDeps
   private readonly machine: VoiceStateMachine
+  private readonly metrics = new VoiceMetrics()
+  private readonly toolReply: ToolReplyGuard
+  private readonly timers: SessionTimers
+  private readonly memorySession: MemorySessionTracker
   private session: VoiceSessionLike | null = null
   private epoch = 0
   private consentAsked = false
-  private silenceTimer: ReturnType<typeof setTimeout> | null = null
-  private maxTimer: ReturnType<typeof setTimeout> | null = null
-  /** Vigia de confirmação após `sendToolResponse` (um nudge por rodada). */
-  private toolReplyTimer: ReturnType<typeof setTimeout> | null = null
-  private toolReplyPending = false
-  private toolReplyNudged = false
   private transcripts = { user: emptyBuffer(), model: emptyBuffer() }
-  private memorySessionId: string | null = null
-  /** Latências agregadas por sessão (somente números, sem conteúdo). */
-  private readonly metrics = new LatencyTracker()
-  private sessionStartAt: number | null = null
-  private firstAudioAt: number | null = null
-  private turnAudioAt: number | null = null
-  private audioChunks = 0
-  private audioBytes = 0
-  private bargeIns = 0
+  /**
+   * Fallback textual já avisado nesta tentativa de voz. Um episódio de queda
+   * avisa uma única vez; um novo `start()` rearma para a próxima tentativa.
+   */
+  private textFallbackAnnounced = false
 
   constructor(deps: VoiceControllerDeps) {
     this.deps = deps
+    this.toolReply = new ToolReplyGuard({
+      getSession: () => this.session,
+      onNudged: () => this.deps.logger?.debug('voice', 'nudge de confirmação enviado')
+    })
+    this.timers = new SessionTimers({
+      getSilenceSeconds: () => this.deps.getConfig().silenceTimeoutSeconds,
+      getMaxMinutes: () => this.deps.getConfig().maxSessionMinutes,
+      onSilenceTimeout: (seconds) => {
+        if (this.machine.getState() === 'off' || this.machine.getState() === 'error') return
+        this.stop(VOICE_REASONS.timeoutSilence)
+        this.deps.notify(`Sessão de voz encerrada após ${seconds} s sem fala.`)
+      },
+      onMaxTimeout: (minutes) => {
+        if (this.machine.getState() === 'off' || this.machine.getState() === 'error') return
+        this.stop(VOICE_REASONS.timeoutMaxDuration)
+        this.deps.notify(`Sessão de voz encerrada após ${minutes} min (limite de custo).`)
+      }
+    })
+    this.memorySession = new MemorySessionTracker({
+      memoryEnabled: () => this.deps.memoryEnabled(),
+      history: this.deps.history,
+      now: () => this.now(),
+      onError: (message, err) => this.deps.logger?.warn('voice', message, err)
+    })
     this.machine = new VoiceStateMachine({
       onState: (change) => {
         deps.logger?.info('voice', 'estado alterado', {
@@ -212,6 +132,9 @@ export class VoiceController {
 
   start(source: 'ipc' | 'shortcut' = 'ipc'): VoiceStatus {
     const startedAt = this.monotonicNow()
+    // Cada tentativa de reativar a voz é um novo episódio: se o Live falhar de
+    // novo, o aviso de fallback textual volta a ser emitido uma vez.
+    this.textFallbackAnnounced = false
     this.deps.logger?.info('voice', 'início solicitado', {
       source,
       state: this.machine.getState(),
@@ -251,13 +174,7 @@ export class VoiceController {
       // `error -> connecting` é válido; o motivo antigo é descartado.
     }
     this.machine.transition('connecting', source)
-    this.sessionStartAt = startedAt
-    this.firstAudioAt = null
-    this.turnAudioAt = null
-    this.audioChunks = 0
-    this.audioBytes = 0
-    this.bargeIns = 0
-    this.metrics.record('start', this.monotonicNow() - startedAt)
+    this.metrics.beginSession(startedAt, this.monotonicNow())
     const epoch = ++this.epoch
     void this.beginStart(epoch).catch((err: unknown) => {
       if (epoch !== this.epoch) return
@@ -275,7 +192,7 @@ export class VoiceController {
     })
     this.epoch += 1
     this.clearTimers()
-    this.finishMemorySession()
+    this.memorySession.finish()
     const session = this.session
     this.session = null
     this.transcripts = { user: emptyBuffer(), model: emptyBuffer() }
@@ -289,7 +206,7 @@ export class VoiceController {
     if (this.machine.getState() !== 'off') {
       this.machine.transition('off', reason)
     }
-    this.metrics.record('stop', this.monotonicNow() - startedAt)
+    this.metrics.recordStop(startedAt, this.monotonicNow())
     this.logLatencySummary('stop')
     return this.status()
   }
@@ -396,9 +313,8 @@ export class VoiceController {
       })
       return
     }
-    if (pcmRms(data) >= AUDIO_SPEECH_RMS) this.armSilenceTimer()
-    this.audioChunks += 1
-    this.audioBytes += data.byteLength
+    if (pcmRms(data) >= AUDIO_SPEECH_RMS) this.timers.armSilence()
+    this.metrics.noteChunk(data.byteLength)
     this.deps.logger?.debug('voice', 'chunk de microfone aceito', {
       bytes: data.byteLength,
       sampleRate: 16_000,
@@ -414,17 +330,16 @@ export class VoiceController {
     // nem timer de silêncio a rearmar: o comando tardio é descartado.
     if (!this.session || state === 'off' || state === 'error' || state === 'connecting') return
     const startedAt = this.monotonicNow()
-    this.bargeIns += 1
     this.deps.logger?.debug('voice', 'barge-in recebido do renderer')
     // O pre-roll de 300 ms não precisa ser reenviado: os chunks anteriores já
     // foram transmitidos ao Live em tempo real; aqui só interrompemos a
     // geração e voltamos a ouvir.
     this.session.interrupt()
-    this.armSilenceTimer()
+    this.timers.armSilence()
     if (state === 'speaking' || state === 'thinking') {
       this.machine.transition('listening', VOICE_REASONS.bargeIn)
     }
-    this.metrics.record('barge-in', this.monotonicNow() - startedAt)
+    this.metrics.recordBargeIn(startedAt, this.monotonicNow())
   }
 
   handleSilence(): void {
@@ -473,17 +388,17 @@ export class VoiceController {
         return
       }
       this.transcripts = { user: emptyBuffer(), model: emptyBuffer() }
-      this.beginMemorySession()
+      this.memorySession.begin()
       this.machine.transition('listening', 'connected')
-      if (this.sessionStartAt !== null) {
-        this.metrics.record('connect', this.monotonicNow() - this.sessionStartAt)
-      }
-      this.armSilenceTimer()
-      this.armSessionTimer()
+      this.metrics.recordConnect(this.monotonicNow())
+      this.timers.armSilence()
+      this.timers.armMax()
     } catch (err) {
       if (epoch !== this.epoch) return
       const message = err instanceof Error ? err.message : 'Falha ao conectar a voz.'
-      this.fail(message)
+      // Falha de conexão que não passou por `onError` (ex.: sessão injetada):
+      // mesmo desfecho, com o aviso de fallback textual.
+      this.fail(message, { textFallback: true })
     }
   }
 
@@ -492,13 +407,7 @@ export class VoiceController {
       onAudio: (data, sampleRate) => {
         if (epoch !== this.epoch) return
         const now = this.monotonicNow()
-        if (this.firstAudioAt === null) {
-          this.firstAudioAt = now
-          if (this.sessionStartAt !== null) {
-            this.metrics.record('first-audio', now - this.sessionStartAt)
-          }
-        }
-        if (this.turnAudioAt === null) this.turnAudioAt = now
+        this.metrics.noteAudio(now)
         this.deps.logger?.debug('voice', 'áudio recebido do Live', {
           bytes: data.byteLength,
           sampleRate
@@ -512,7 +421,7 @@ export class VoiceController {
           this.machine.transition('speaking', 'audio')
         }
         this.deps.pushAudio({ data, sampleRate })
-        this.armSilenceTimer()
+        this.timers.armSilence()
       },
       onTranscript: (event) => {
         if (epoch !== this.epoch) return
@@ -538,14 +447,16 @@ export class VoiceController {
           kind: error.kind,
           messageType: typeof error.message
         })
-        this.fail(error.message)
+        // Erro terminal do Live (reconexões esgotadas ou falha sem retry):
+        // encerra a voz em `error` e degrada para texto uma única vez.
+        this.fail(error.message, { textFallback: true })
       },
       onClose: (reason) => {
         if (epoch !== this.epoch) return
         this.deps.logger?.info('voice', 'sessão de voz fechada', { reason })
         this.session = null
         this.clearTimers()
-        this.finishMemorySession()
+        this.memorySession.finish()
         this.logLatencySummary('close')
         if (this.machine.getState() !== 'off' && this.machine.getState() !== 'error') {
           this.machine.transition('off', reason)
@@ -557,15 +468,11 @@ export class VoiceController {
       },
       onTurnComplete: () => {
         if (epoch !== this.epoch) return
-        const now = this.monotonicNow()
-        if (this.turnAudioAt !== null) {
-          this.metrics.record('turn', now - this.turnAudioAt)
-          this.turnAudioAt = null
-        }
+        this.metrics.noteTurnComplete(this.monotonicNow())
         this.deps.logger?.debug('voice', 'turno Live concluído')
         // Turno fechado sem fala depois de uma ferramenta: pede a confirmação
         // uma única vez, em vez de deixar o usuário no silêncio.
-        if (this.toolReplyPending) this.sendToolReplyNudge()
+        if (this.toolReply.isPending()) this.toolReply.sendNudge()
         this.transcripts = { user: emptyBuffer(), model: emptyBuffer() }
         const state = this.machine.getState()
         if (state === 'speaking' || state === 'thinking') {
@@ -632,7 +539,7 @@ export class VoiceController {
     }
     // A confirmação falada é obrigatória: se o modelo não falar e o turno
     // terminar (ou 6 s passarem), um único nudge pede a frase de resultado.
-    this.armToolReplyGuard()
+    this.toolReply.arm()
   }
 
   private handleTranscript(event: VoiceSessionTranscript): void {
@@ -657,7 +564,7 @@ export class VoiceController {
 
   private handleInterrupted(): void {
     const model = this.transcripts.model
-    this.turnAudioAt = null
+    this.metrics.clearTurnAudio()
     if (model.text) {
       this.deps.pushTranscript({
         role: 'model',
@@ -683,9 +590,9 @@ export class VoiceController {
     this.session?.appendHistory(role, text)
     if (!this.deps.memoryEnabled()) return
     try {
-      if (this.memorySessionId && this.deps.history.appendTurn) {
+      if (this.memorySession.id && this.deps.history.appendTurn) {
         this.deps.history.appendTurn({
-          sessionId: this.memorySessionId,
+          sessionId: this.memorySession.id,
           role,
           content: text,
           at: this.now(),
@@ -711,83 +618,20 @@ export class VoiceController {
     return this.now()
   }
 
-  private beginMemorySession(): void {
-    this.memorySessionId = null
-    if (!this.deps.memoryEnabled() || !this.deps.history.beginSession) return
-    const sessionId = `${this.now().toString(36)}-${randomBytes(4).toString('hex')}`
-    try {
-      this.deps.history.beginSession(sessionId, this.now())
-      this.memorySessionId = sessionId
-    } catch (err) {
-      this.deps.logger?.warn('voice', 'falha ao abrir a sessão de memória', err)
-    }
-  }
-
-  private finishMemorySession(): void {
-    const sessionId = this.memorySessionId
-    this.memorySessionId = null
-    if (!sessionId || !this.deps.history.endSession) return
-    try {
-      this.deps.history.endSession(sessionId, this.now())
-    } catch (err) {
-      this.deps.logger?.warn('voice', 'falha ao encerrar a sessão de memória', err)
-    }
-  }
-
   /** Novo `onToolCall`: cancela o vigia anterior sem marcar como respondido. */
   private cancelToolReplyGuard(): void {
-    if (this.toolReplyTimer) {
-      clearTimeout(this.toolReplyTimer)
-      this.toolReplyTimer = null
-    }
-    this.toolReplyPending = false
-    this.toolReplyNudged = false
-  }
-
-  /** Arma o vigia de confirmação de UMA rodada de ferramenta. */
-  private armToolReplyGuard(): void {
-    if (this.toolReplyTimer) clearTimeout(this.toolReplyTimer)
-    this.toolReplyPending = true
-    this.toolReplyNudged = false
-    this.toolReplyTimer = setTimeout(() => {
-      this.toolReplyTimer = null
-      this.sendToolReplyNudge()
-    }, TOOL_REPLY_GUARD_MS)
+    this.toolReply.cancel()
   }
 
   /** O modelo falou (áudio ou transcrição): a confirmação chegou. */
   private noteModelSpeech(): void {
-    if (!this.toolReplyPending) return
-    this.toolReplyPending = false
-    if (this.toolReplyTimer) {
-      clearTimeout(this.toolReplyTimer)
-      this.toolReplyTimer = null
-    }
+    this.toolReply.noteModelSpeech()
   }
 
-  /** No máximo um nudge por rodada; nunca depois de fechar/parar. */
-  private sendToolReplyNudge(): void {
-    if (!this.toolReplyPending || this.toolReplyNudged) return
-    const session = this.session
-    if (!session) return
-    this.toolReplyNudged = true
-    this.toolReplyPending = false
-    if (this.toolReplyTimer) {
-      clearTimeout(this.toolReplyTimer)
-      this.toolReplyTimer = null
-    }
-    try {
-      session.sendText(TOOL_REPLY_NUDGE)
-    } catch {
-      // Sessão fechando: não há o que pedir.
-    }
-    this.deps.logger?.debug('voice', 'nudge de confirmação enviado')
-  }
-
-  private fail(message: string): void {
+  private fail(message: string, options: { textFallback?: boolean } = {}): void {
     this.epoch += 1
     this.clearTimers()
-    this.finishMemorySession()
+    this.memorySession.finish()
     const session = this.session
     this.session = null
     this.transcripts = { user: emptyBuffer(), model: emptyBuffer() }
@@ -807,7 +651,30 @@ export class VoiceController {
       messageType: typeof message,
       messageChars: message.length
     })
+    // Voz degradada: o chat por texto independe desta sessão (usa o mesmo
+    // histórico/memória via `chat:send`), então só falta avisar o usuário —
+    // uma vez por episódio, sem repetir em erros encadeados do mesmo desfecho.
+    if (options.textFallback) this.announceTextFallback()
     this.logLatencySummary('error')
+  }
+
+  /** Avisa uma única vez que a voz caiu e a conversa segue por texto. */
+  private announceTextFallback(): void {
+    if (this.textFallbackAnnounced) return
+    this.textFallbackAnnounced = true
+    this.deps.logger?.warn('voice', 'fallback textual ativado', {
+      state: this.machine.getState()
+    })
+    try {
+      if (this.deps.notifyTextFallback) {
+        this.deps.notifyTextFallback(VOICE_TEXT_FALLBACK_MESSAGE)
+      } else {
+        this.deps.notify(VOICE_TEXT_FALLBACK_MESSAGE)
+      }
+    } catch (err) {
+      // O aviso é acessório: falha ao notificar não pode derrubar o main.
+      this.deps.logger?.warn('voice', 'falha ao avisar o fallback textual', err)
+    }
   }
 
   /** Resumo numérico das fases (teste/diagnóstico); nunca inclui conteúdo. */
@@ -816,53 +683,13 @@ export class VoiceController {
   }
 
   private logLatencySummary(reason: string): void {
-    const phases = this.metrics.summary()
-    if (Object.keys(phases).length === 0) return
-    this.deps.logger?.info('voice', 'latências agregadas da voz', {
-      reason,
-      phases,
-      audio: {
-        chunks: this.audioChunks,
-        bytes: this.audioBytes,
-        sampleRate: 16_000
-      },
-      bargeIns: this.bargeIns
-    })
-  }
-
-  private armSilenceTimer(): void {
-    if (this.silenceTimer) clearTimeout(this.silenceTimer)
-    const seconds = Math.max(1, this.deps.getConfig().silenceTimeoutSeconds)
-    this.silenceTimer = setTimeout(() => {
-      this.silenceTimer = null
-      if (this.machine.getState() === 'off' || this.machine.getState() === 'error') return
-      this.stop(VOICE_REASONS.timeoutSilence)
-      this.deps.notify(`Sessão de voz encerrada após ${seconds} s sem fala.`)
-    }, seconds * 1000)
-  }
-
-  private armSessionTimer(): void {
-    if (this.maxTimer) clearTimeout(this.maxTimer)
-    const minutes = Math.max(1, this.deps.getConfig().maxSessionMinutes)
-    this.maxTimer = setTimeout(
-      () => {
-        this.maxTimer = null
-        if (this.machine.getState() === 'off' || this.machine.getState() === 'error') return
-        this.stop(VOICE_REASONS.timeoutMaxDuration)
-        this.deps.notify(`Sessão de voz encerrada após ${minutes} min (limite de custo).`)
-      },
-      minutes * 60 * 1000
-    )
+    const payload = this.metrics.describe(reason)
+    if (!payload) return
+    this.deps.logger?.info('voice', 'latências agregadas da voz', payload)
   }
 
   private clearTimers(): void {
-    if (this.silenceTimer) clearTimeout(this.silenceTimer)
-    if (this.maxTimer) clearTimeout(this.maxTimer)
-    if (this.toolReplyTimer) clearTimeout(this.toolReplyTimer)
-    this.silenceTimer = null
-    this.maxTimer = null
-    this.toolReplyTimer = null
-    this.toolReplyPending = false
-    this.toolReplyNudged = false
+    this.timers.clear()
+    this.toolReply.clear()
   }
 }
