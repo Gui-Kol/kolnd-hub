@@ -25,7 +25,8 @@ const CATEGORY_LABELS: Record<PermissionCategory, string> = {
   'files.write': 'Gravar arquivos',
   'system.power': 'Desligar ou reiniciar o PC',
   'uia.control': 'Controlar janelas e interface',
-  'web.search': 'Pesquisar e abrir páginas na web'
+  'web.search': 'Pesquisar e abrir páginas na web',
+  'memory.delete': 'Apagar memórias'
 }
 
 const CATEGORY_RISKS: Record<PermissionCategory, string> = {
@@ -35,7 +36,8 @@ const CATEGORY_RISKS: Record<PermissionCategory, string> = {
   'files.write': 'Pode criar, alterar ou apagar arquivos.',
   'system.power': 'Pode desligar, reiniciar ou bloquear o computador.',
   'uia.control': 'Pode clicar, digitar e manipular outras janelas em seu nome.',
-  'web.search': 'Pode pesquisar e abrir links http/https com fontes.'
+  'web.search': 'Pode pesquisar e abrir links http/https com fontes.',
+  'memory.delete': 'Pode apagar memórias permanentes registradas sobre você.'
 }
 
 const DECISION_LABELS: Record<PermissionDecision, string> = {
@@ -44,7 +46,7 @@ const DECISION_LABELS: Record<PermissionDecision, string> = {
   deny: 'Negar'
 }
 
-const HIGH_RISK: readonly PermissionCategory[] = ['system.power', 'uia.control']
+const HIGH_RISK: readonly PermissionCategory[] = ['system.power', 'uia.control', 'memory.delete']
 
 export interface PermissionsTabApi {
   getPermissions: () => Promise<PermissionsGetResult>
@@ -75,7 +77,8 @@ function defaultPermissions(): PermissionsState {
       'files.write': 'allow',
       'system.power': 'allow',
       'uia.control': 'allow',
-      'web.search': 'allow'
+      'web.search': 'allow',
+      'memory.delete': 'ask'
     }
   }
 }

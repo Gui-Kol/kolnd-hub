@@ -76,7 +76,8 @@ const defaultConfig: AbsolemConfig = {
       'files.write': 'ask',
       'system.power': 'deny',
       'uia.control': 'deny',
-      'web.search': 'allow'
+      'web.search': 'allow',
+      'memory.delete': 'ask'
     }
   },
   ui: { language: 'pt-BR', reducedMotion: false, startMinimized: false },

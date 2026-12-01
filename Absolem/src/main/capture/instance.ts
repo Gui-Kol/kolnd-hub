@@ -17,7 +17,7 @@ import type { ToolCallResult } from '../gemini/tools/router'
 import type { LiveSession } from '../gemini/live'
 import { LiveSession as LiveSessionImpl } from '../gemini/live'
 import { createLiveTransport, getLiveApiKey } from '../gemini/liveTransportFactory'
-import { buildSystemPrompt } from '../gemini/prompts'
+import { buildSessionSystemInstruction } from '../gemini/session'
 import { getUsageMeter } from '../gemini/instance'
 import { createDefaultToolRegistry } from '../gemini/tools/internal'
 import { createDialogConfirmation } from '../gemini/tools/confirmation'
@@ -50,7 +50,6 @@ import { getApiKey } from '../secrets'
 import { getSearchRuntime } from '../search/instance'
 import { getActionsRuntime } from '../actions/instance'
 import { deduplicateTools } from '../gemini/tools/compose'
-import { WEB_SYSTEM_RULES } from '../search/injection'
 import { LIVE_VOICE_NAME } from '../../shared/voice'
 
 /**
@@ -439,23 +438,19 @@ export function createCaptureRuntime(ctx: IpcContext): CaptureRuntime {
       model: getStoreSnapshot().gemini.liveModel,
       voiceName: LIVE_VOICE_NAME,
       temperature: getStoreSnapshot().gemini.temperature,
-      systemInstruction: [
-        buildSystemPrompt({
-          defaultLanguage: getStoreSnapshot().ui.language,
-          ...(tools.length > 0
-            ? {
-                tools: tools.map((tool) => ({
-                  name: tool.name,
-                  category: tool.category
-                }))
-              }
-            : {})
-        }),
-        SCREEN_SYSTEM_RULES,
-        tools.some((tool) => tool.category === 'web.search') ? WEB_SYSTEM_RULES : ''
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
+      systemInstruction: buildSessionSystemInstruction({
+        defaultLanguage: getStoreSnapshot().ui.language,
+        ...(tools.length > 0
+          ? {
+              tools: tools.map((tool) => ({
+                name: tool.name,
+                category: tool.category
+              }))
+            }
+          : {}),
+        extraBeforeWeb: SCREEN_SYSTEM_RULES,
+        webEnabled: tools.some((tool) => tool.category === 'web.search')
+      }),
       tools: tools.map((tool) => ({
         name: tool.name,
         description: tool.description,

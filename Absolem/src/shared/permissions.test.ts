@@ -34,6 +34,7 @@ describe('permissões por categoria', () => {
     expect(permissions.categories['system.power']).toBe('allow')
     expect(permissions.categories['uia.control']).toBe('allow')
     expect(permissions.categories['web.search']).toBe('allow')
+    expect(permissions.categories['memory.delete']).toBe('ask')
   })
 
   it('valor inválido cai no default', () => {
@@ -79,6 +80,7 @@ describe('permissões por categoria', () => {
     expect(effectivePermission(paused, 'screen')).toBe('deny')
     expect(effectivePermission(state(), 'screen')).toBe('ask')
     expect(effectivePermission(state(), 'internal')).toBe('allow')
+    expect(effectivePermission(state(), 'memory.delete')).toBe('ask')
     expect(effectivePermission(paused, 'internal')).toBe('deny')
   })
 

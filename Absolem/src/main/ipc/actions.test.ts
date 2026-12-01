@@ -39,7 +39,8 @@ const DEFAULT_PERMISSIONS: PermissionsState = {
     'files.write': 'ask',
     'system.power': 'deny',
     'uia.control': 'deny',
-    'web.search': 'allow'
+    'web.search': 'allow',
+    'memory.delete': 'ask'
   }
 }
 

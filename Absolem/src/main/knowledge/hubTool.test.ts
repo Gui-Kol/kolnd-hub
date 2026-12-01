@@ -9,6 +9,7 @@ import {
   createHubKnowledgeTool,
   type HubHelpResult
 } from './hubTool'
+import { HUB_KNOWLEDGE_LAST_UPDATED, HUB_KNOWLEDGE_VERSION } from './hubKnowledge'
 
 function callHubHelp(
   entry: ReturnType<typeof createHubKnowledgeTool>,
@@ -18,7 +19,7 @@ function callHubHelp(
 }
 
 describe('ferramenta hub_help', () => {
-  it('declara a definição da task: internal, não sensível, timeout de 5 s e topic 1–120', () => {
+  it('declara a definição da task: internal, não sensível, timeout de 5 s, topic 1–120 e list opcional', () => {
     const entry = createHubKnowledgeTool({ env: {} })
 
     expect(entry.definition.name).toBe(HUB_HELP_TOOL_NAME)
@@ -26,9 +27,10 @@ describe('ferramenta hub_help', () => {
     expect(entry.definition.sensitive).toBe(false)
     expect(entry.definition.timeoutMs).toBe(5_000)
     expect(entry.definition.parameters).toMatchObject({
-      required: ['topic'],
+      required: [],
       properties: {
-        topic: { type: 'string', minLength: 1, maxLength: 120 }
+        topic: { type: 'string', minLength: 1, maxLength: 120 },
+        list: { type: 'boolean' }
       }
     })
   })
@@ -70,8 +72,63 @@ describe('ferramenta hub_help', () => {
 
     expect(result.sections).toEqual([])
     expect(result.overview.length).toBeGreaterThan(0)
-    expect(result.topics).toHaveLength(12)
+    expect(result.topics).toHaveLength(19)
     expect(result.topics?.map((topic) => topic.id)).toContain('desinstalacao')
+    expect(result.knowledgeVersion).toBe(HUB_KNOWLEDGE_VERSION)
+    expect(result.lastUpdated).toBe(HUB_KNOWLEDGE_LAST_UPDATED)
+  })
+
+  it('devolve metadados da base junto com as seções', () => {
+    const result = callHubHelp(createHubKnowledgeTool({ env: {} }), { topic: 'onde fica o HUD' })
+
+    expect(result.sections.length).toBeGreaterThan(0)
+    expect(result.topics).toBeUndefined()
+    expect(result.knowledgeVersion).toBe(HUB_KNOWLEDGE_VERSION)
+    expect(result.lastUpdated).toBe('2026-11-30')
+  })
+
+  it('com list:true devolve todos os tópicos, sem seções, e os metadados', () => {
+    const result = callHubHelp(createHubKnowledgeTool({ env: { ABSOLEM_HUB_VERSION: '1.2.3' } }), {
+      list: true
+    })
+
+    expect(result.sections).toEqual([])
+    expect(result.topics).toHaveLength(19)
+    expect(result.topics?.map((topic) => topic.id)).toEqual([
+      'visao-geral',
+      'ferramentas',
+      'biblioteca',
+      'meu-pc',
+      'hud',
+      'acesso-remoto',
+      'primeira-execucao',
+      'configuracoes',
+      'desinstalacao',
+      'privacidade-seguranca',
+      'problemas-comuns',
+      'limites',
+      'chat',
+      'notificacoes-titulos',
+      'registro-diagnostico',
+      'backup-restauracao',
+      'temas',
+      'atalhos-requisitos',
+      'instalacao-atualizacao'
+    ])
+    expect(result.hubVersion).toBe('1.2.3')
+    expect(result.knowledgeVersion).toBe(HUB_KNOWLEDGE_VERSION)
+    expect(result.lastUpdated).toBe(HUB_KNOWLEDGE_LAST_UPDATED)
+    expect(result.overview.length).toBeGreaterThan(0)
+  })
+
+  it('list:false mantém o comportamento de busca por tema', () => {
+    const result = callHubHelp(createHubKnowledgeTool({ env: {} }), {
+      topic: 'biblioteca',
+      list: false
+    })
+
+    expect(result.sections[0]?.id).toBe('biblioteca')
+    expect(result.topics).toBeUndefined()
   })
 
   it('aceita topic com espaços nas pontas e recusa vazio', () => {
@@ -79,7 +136,7 @@ describe('ferramenta hub_help', () => {
     expect(callHubHelp(entry, { topic: '  biblioteca  ' }).sections[0]?.id).toBe('biblioteca')
     const empty = callHubHelp(entry, { topic: '   ' })
     expect(empty.sections).toEqual([])
-    expect(empty.topics).toHaveLength(12)
+    expect(empty.topics).toHaveLength(19)
   })
 
   it('registra no registry via registerActionTools', () => {
@@ -93,7 +150,9 @@ describe('ferramenta hub_help', () => {
     expect(registry.getTool('hub_help')?.name).toBe('hub_help')
     expect(handlers.get('hub_help')).toBe(entry.handler)
     expect(registry.validateArguments('hub_help', { topic: 'HUD' }).ok).toBe(true)
-    expect(registry.validateArguments('hub_help', {}).ok).toBe(false)
+    expect(registry.validateArguments('hub_help', { list: true }).ok).toBe(true)
+    expect(registry.validateArguments('hub_help', { topic: 'x'.repeat(121) }).ok).toBe(false)
+    expect(registry.validateArguments('hub_help', { list: 'sim' }).ok).toBe(false)
   })
 
   it('recusa registro duplicado de hub_help', () => {

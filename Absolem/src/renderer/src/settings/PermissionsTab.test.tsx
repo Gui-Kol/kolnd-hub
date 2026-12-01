@@ -19,7 +19,8 @@ function permissions(): PermissionsState {
       'files.write': 'ask',
       'system.power': 'deny',
       'uia.control': 'deny',
-      'web.search': 'allow'
+      'web.search': 'allow',
+      'memory.delete': 'ask'
     }
   }
 }
@@ -136,6 +137,21 @@ describe('aba Permissões', () => {
     })
     await settle()
     expect(setPermission).toHaveBeenCalledWith('system.power', 'allow')
+  })
+
+  it('mostra a categoria de apagar memórias', async () => {
+    const { api } = makeApi()
+    await act(async () => {
+      root.render(<PermissionsTab api={api} />)
+    })
+    await settle()
+
+    const item = container.querySelector('[data-permission-category="memory.delete"]')
+    if (!item) throw new Error('categoria memory.delete ausente')
+    expect(item.textContent).toContain('Apagar memórias')
+    expect(item.textContent).toContain('Pode apagar memórias')
+    const select = container.querySelector<HTMLSelectElement>('#permission-memory-delete')
+    expect(select?.value).toBe('ask')
   })
 
   it('pausa reflete no store', async () => {

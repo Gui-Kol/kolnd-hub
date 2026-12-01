@@ -432,7 +432,8 @@ const schema: Store.Schema<AbsolemConfig> = {
           'files.write': { type: 'string' },
           'system.power': { type: 'string' },
           'uia.control': { type: 'string' },
-          'web.search': { type: 'string' }
+          'web.search': { type: 'string' },
+          'memory.delete': { type: 'string' }
         },
         additionalProperties: false
       },
@@ -885,6 +886,22 @@ export function getStoreSnapshot(): AbsolemConfig {
 /** Lê uma chave já normalizada. */
 export function getStoreValue(key: StoreKey): AbsolemConfig[StoreKey] {
   return getStoreSnapshot()[key]
+}
+
+/**
+ * Persiste a lista de rotinas. `routines` é uma coleção própria e não passa
+ * pelo IPC genérico do store (`STORE_KEYS`), então tem um setter dedicado que
+ * normaliza ids/horários e descarta entradas inválidas antes de gravar.
+ */
+export function setRoutines(next: Routine[]): { success: boolean; error?: string } {
+  try {
+    store.set('routines', normalizeRoutinesConfig(next))
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar as rotinas:', message)
+    return { success: false, error: message }
+  }
 }
 
 /** Normaliza e persiste uma chave. Valor inválido nunca derruba o app. */

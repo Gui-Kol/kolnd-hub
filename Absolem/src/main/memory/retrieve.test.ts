@@ -91,6 +91,62 @@ describe('recuperação de memórias', () => {
     }
   })
 
+  it('pinned e perfil entram antes de fato mais relevante na busca', () => {
+    const { repo, cleanup } = setup()
+    try {
+      const now = Date.now()
+      repo.insert({
+        kind: 'fact',
+        content: 'Café é ótimo pela manhã',
+        updatedAt: now
+      })
+      repo.insert({
+        kind: 'profile',
+        content: 'Perfil: designer em Curitiba',
+        updatedAt: now - DAY
+      })
+      repo.insert({
+        kind: 'fact',
+        content: 'Fato fixado sobre outro assunto',
+        updatedAt: now - 30 * DAY,
+        pinned: true
+      })
+
+      const result = recall(repo, 'café', { touch: false, now })
+
+      expect(contents(result.memories).slice(0, 2)).toEqual([
+        'Fato fixado sobre outro assunto',
+        'Perfil: designer em Curitiba'
+      ])
+      expect(result.memories[0]?.pinned).toBe(true)
+      expect(result.memories[1]?.kind).toBe('profile')
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('orçamento padrão cabe 12 memórias curtas e corta a 13ª', () => {
+    const { repo, cleanup } = setup()
+    try {
+      const now = Date.now()
+      for (let index = 0; index < 13; index += 1) {
+        repo.insert({
+          kind: 'profile',
+          content: `Perfil ${index}`,
+          updatedAt: now - index * DAY
+        })
+      }
+
+      const result = recall(repo, '', { touch: false, now })
+
+      expect(result.memories).toHaveLength(12)
+      expect(result.text.length).toBeLessThanOrEqual(2000)
+      expect(result.memories.every((memory) => result.text.includes(memory.content))).toBe(true)
+    } finally {
+      cleanup()
+    }
+  })
+
   it('formato não excede o orçamento', () => {
     const { repo, cleanup } = setup()
     try {

@@ -27,7 +27,8 @@ function permissionsAllAllowed(): PermissionsState {
       'files.write': 'allow',
       'system.power': 'allow',
       'uia.control': 'allow',
-      'web.search': 'allow'
+      'web.search': 'allow',
+      'memory.delete': 'ask'
     }
   }
 }

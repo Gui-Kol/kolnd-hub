@@ -16,7 +16,8 @@ export const PERMISSION_CATEGORIES = [
   'files.write',
   'system.power',
   'uia.control',
-  'web.search'
+  'web.search',
+  'memory.delete'
 ] as const
 
 export type PermissionCategory = (typeof PERMISSION_CATEGORIES)[number]
@@ -43,7 +44,8 @@ export const DEFAULT_PERMISSION_CATEGORIES: Readonly<PermissionCategories> = Obj
   'files.write': 'allow',
   'system.power': 'allow',
   'uia.control': 'allow',
-  'web.search': 'allow'
+  'web.search': 'allow',
+  'memory.delete': 'ask'
 })
 
 /** Atalho global de pausa das ações (task 08); exposto na aba Permissões. */

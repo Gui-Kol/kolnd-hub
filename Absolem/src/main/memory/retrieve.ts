@@ -12,7 +12,8 @@ import type { MemoryRepository } from './repository'
  *
  * `bm25` (FTS5) vira relevância normalizada; soma-se decaimento exponencial de
  * 30 dias, frequência de uso e prioridade de `pinned`/`profile`. Nunca devolve
- * mais de 8 memórias nem passa do orçamento de caracteres do prompt.
+ * mais de 12 memórias nem passa do orçamento de caracteres do prompt; pinned e
+ * perfil entram primeiro mesmo quando a consulta casa melhor com outro fato.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000

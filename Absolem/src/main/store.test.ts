@@ -359,7 +359,8 @@ describe('store persistente', () => {
         'files.write': 'allow',
         'system.power': 'allow',
         'uia.control': 'allow',
-        'web.search': 'allow'
+        'web.search': 'allow',
+        'memory.delete': 'ask'
       }
     })
     expect(migrated).not.toHaveProperty('computerControl')
@@ -647,7 +648,8 @@ describe('store persistente', () => {
           'files.write': 'allow',
           'system.power': 'allow',
           'uia.control': 'allow',
-          'web.search': 'allow'
+          'web.search': 'allow',
+          'memory.delete': 'ask'
         }
       })
 
@@ -668,6 +670,51 @@ describe('store persistente', () => {
         paused: true,
         categories: { 'apps.launch': 'deny' }
       })
+    })
+  })
+
+  describe('setRoutines', () => {
+    it('normaliza e persiste a lista, descartando entradas inválidas', () => {
+      const result = storeMod.setRoutines([
+        {
+          id: 'r1',
+          name: '  Tomar água  ',
+          when: { type: 'daily', time: '08:30' },
+          action: { tool: 'get_current_time' },
+          enabled: true
+        },
+        {
+          id: 'inválido!',
+          name: 'Some',
+          when: { type: 'daily', time: '09:00' },
+          action: { tool: 'get_current_time' },
+          enabled: true
+        }
+      ])
+
+      expect(result).toEqual({ success: true })
+      expect(storeMod.getStoreSnapshot().routines).toEqual([
+        {
+          id: 'r1',
+          name: 'Tomar água',
+          when: { type: 'daily', time: '08:30' },
+          action: { tool: 'get_current_time' },
+          enabled: true
+        }
+      ])
+    })
+
+    it('limita a lista a 20 rotinas', () => {
+      const routines = Array.from({ length: 25 }, (_, index) => ({
+        id: `r${index}`,
+        name: `Rotina ${index}`,
+        when: { type: 'daily' as const, time: '10:00' },
+        action: { tool: 'get_current_time' },
+        enabled: true
+      }))
+
+      expect(storeMod.setRoutines(routines)).toEqual({ success: true })
+      expect(storeMod.getStoreSnapshot().routines).toHaveLength(20)
     })
   })
 

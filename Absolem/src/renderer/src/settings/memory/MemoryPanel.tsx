@@ -570,9 +570,10 @@ export function MemoryPanel({ api }: MemoryPanelProps) {
         {loading ? <p className="text-xs text-ink-tertiary">Carregando...</p> : null}
         {!loading && memories.length === 0 ? (
           <p className="rounded border border-surface-2 px-3 py-2 text-xs text-ink-secondary">
-            Nenhuma memória encontrada. A memória guarda o que você conta nas conversas (fatos,
-            preferências, perfil e lembretes temporários). Desligue a extração automática acima para
-            parar de registrar sem apagar o que existe.
+            Nenhuma memória encontrada. O Absolem aprende com a conversa: dá para pedir &quot;lembre
+            disso&quot; ou &quot;esqueça isso&quot;. A memória guarda fatos, preferências, perfil e
+            lembretes temporários; desligue a extração automática acima para parar de registrar sem
+            apagar o que existe.
           </p>
         ) : null}
 

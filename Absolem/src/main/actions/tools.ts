@@ -1,11 +1,19 @@
 import type { ToolEntry, ToolHandler } from '../gemini/tools/internal'
 import type { ToolRegistry } from '../gemini/tools/registry'
 import type { AppCatalog } from './appCatalog'
+import type { OpenFolderTarget } from './appTools'
 import type { CloseProcessResult, ProcessInfo } from './processes'
 import type { ReadFileInput, ReadFileResult } from './readFile'
+import type { ListDirectoryResult, WriteFileResult } from './fileTools'
 import type { SearchInput, SearchResult } from './search'
 import type { ApplyFileOpsResult, FileOpInput, FilePlan } from './fileOps'
 import type { SystemActions, SystemActionResult } from './system'
+import type { FocusWindowResult, WindowInfo } from './windowTools'
+import type { ClipboardReadResult } from './clipboardTools'
+import type { HubConfigSummary, HubLogResult, HubStatus } from './hubDiagnostics'
+import type { NetworkDiagnosis } from './networkDiagnostics'
+import type { SystemInfo } from './systemInfo'
+import { MEDIA_ACTIONS, isMediaAction, type MediaAction } from './mediaTools'
 import {
   UIA_ROLES,
   type UiAutomation,
@@ -33,9 +41,26 @@ export interface ProcessActions {
 
 export interface ActionToolsEnv {
   catalog: AppCatalog
+  /** Busca fuzzy no catálogo, sem acento/caixa (até 20 nomes). */
+  searchApps: (query: string) => Promise<string[]>
+  /** Abre o Explorer numa pasta ou revela um arquivo sob as raízes. */
+  openFolder: (path: string) => Promise<OpenFolderTarget>
   processes: ProcessActions
+  /** Versão do Hub, marcador da primeira execução e processos vivos. */
+  hubStatus: () => Promise<HubStatus>
+  /** Últimas linhas do log do Hub, já redigidas. */
+  readHubLogs: (input: { lines?: number }) => Promise<HubLogResult>
+  /** Resumo whitelisted do config.json do Hub, sem comandos nem caminhos. */
+  readHubConfig: () => Promise<HubConfigSummary>
+  /** SO, CPU, memória, discos e GPU (best-effort). */
+  getSystemInfo: () => Promise<SystemInfo>
+  /** TCP nas portas do Moonlight e ping com alvo validado. */
+  diagnoseNetwork: (input: { target: string; ports?: number[] }) => Promise<NetworkDiagnosis>
   search: (input: SearchInput) => Promise<SearchResult>
   readFile: (input: ReadFileInput) => Promise<ReadFileResult>
+  /** Cria um arquivo de texto novo; nunca sobrescreve. */
+  writeFile: (input: { path: string; content: string }) => Promise<WriteFileResult>
+  listDirectory: (input: { path: string }) => Promise<ListDirectoryResult>
   planFileOps: (input: { ops: FileOpInput[] }) => Promise<FilePlan>
   applyFileOps: (plan: FilePlan) => Promise<ApplyFileOpsResult>
   undoFileOp: (id: string) => Promise<{ ok: true; id: string; undone: number }>
@@ -45,6 +70,12 @@ export interface ActionToolsEnv {
   openYoutube: (query: string) => Promise<{ url: string; title: string; videoId: string }>
   system: SystemActions
   uia: UiAutomation
+  listWindows: () => Promise<WindowInfo[]>
+  /** Foca por PID (preferido) ou por título exato/único. */
+  focusWindow: (input: { pid?: number; title?: string }) => Promise<FocusWindowResult>
+  readClipboard: () => Promise<ClipboardReadResult>
+  writeClipboard: (text: string) => Promise<{ chars: number }>
+  mediaControl: (action: MediaAction) => Promise<{ action: MediaAction }>
   limiter: ActionLimiter
 }
 
@@ -155,6 +186,74 @@ export function createActionToolEntries(env: ActionToolsEnv): ToolEntry[] {
     },
     {
       definition: {
+        name: 'search_apps',
+        description:
+          'Busca aplicativos no catálogo por parte do nome, sem diferenciar acento ou ' +
+          'maiúsculas, e devolve até 20 nomes. Use antes de open_app quando não souber o nome exato.',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: {
+              type: 'string',
+              description: 'Parte do nome do aplicativo.',
+              minLength: 1,
+              maxLength: 100
+            }
+          },
+          required: ['query'],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'internal',
+        timeoutMs: 15_000
+      },
+      handler: async (args) => {
+        const query = typeof args.query === 'string' ? args.query.trim() : ''
+        if (!query || query.length > 100) {
+          throw new Error('A busca precisa ter de 1 a 100 caracteres.')
+        }
+        return { apps: await env.searchApps(query) }
+      }
+    },
+    {
+      definition: {
+        name: 'open_folder',
+        description:
+          'Abre o Explorer numa pasta permitida ou revela um arquivo no Explorer, ' +
+          'quando o caminho existe e está dentro das pastas permitidas.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: {
+              type: 'string',
+              description: 'Caminho absoluto da pasta ou do arquivo.',
+              maxLength: 1024
+            }
+          },
+          required: ['path'],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'apps.launch',
+        timeoutMs: 10_000
+      },
+      handler: async (args) => {
+        try {
+          const result = await env.openFolder(String(args.path ?? ''))
+          return {
+            ...result,
+            message:
+              result.kind === 'file'
+                ? `Revelei o arquivo ${result.path} no Explorer.`
+                : `Abri a pasta ${result.path} no Explorer.`
+          }
+        } catch (err) {
+          throw friendlyError('abrir a pasta', err)
+        }
+      }
+    },
+    {
+      definition: {
         name: 'open_url',
         description:
           'Abre um site ou uma URL direta http/https no navegador padrão do usuário. ' +
@@ -249,6 +348,156 @@ export function createActionToolEntries(env: ActionToolsEnv): ToolEntry[] {
     },
     {
       definition: {
+        name: 'hub_status',
+        description:
+          'Mostra a versão do Kolnd Hub, o caminho de dados (%APPDATA%\\kolnd-hub), se a ' +
+          'primeira execução já foi concluída e se Absolem e Kloud Games estão rodando. ' +
+          'Somente leitura, sem abrir nada.',
+        parameters: {
+          type: 'object',
+          properties: {},
+          required: [],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'internal',
+        timeoutMs: 10_000
+      },
+      handler: async () => env.hubStatus()
+    },
+    {
+      definition: {
+        name: 'read_hub_logs',
+        description:
+          'Lê as últimas linhas do log do Kolnd Hub (%APPDATA%\\kolnd-hub\\logs\\kolnd-hub.log). ' +
+          'Devolve 50 linhas por padrão (máximo 200), com chaves, tokens e caminhos pessoais ' +
+          'redigidos. Somente leitura.',
+        parameters: {
+          type: 'object',
+          properties: {
+            lines: {
+              type: 'integer',
+              description: 'Quantidade de linhas do fim do log (1 a 200; padrão 50).',
+              minimum: 1,
+              maximum: 200
+            }
+          },
+          required: [],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'files.read',
+        timeoutMs: 10_000
+      },
+      handler: async (args) => {
+        const lines = args.lines === undefined ? undefined : Number(args.lines)
+        if (lines !== undefined && (!Number.isInteger(lines) || lines < 1 || lines > 200)) {
+          throw new Error('A quantidade de linhas precisa ser um inteiro de 1 a 200.')
+        }
+        try {
+          return await env.readHubLogs(lines === undefined ? {} : { lines })
+        } catch (err) {
+          throw friendlyError('ler os logs do Hub', err)
+        }
+      }
+    },
+    {
+      definition: {
+        name: 'read_hub_config',
+        description:
+          'Resume o config.json do Kolnd Hub somente com campos seguros conhecidos: versão do ' +
+          'schema, apps (id e nome), contagens, seções por título e preferências booleanas. ' +
+          'Nunca devolve comandos, caminhos, tokens ou o JSON cru.',
+        parameters: {
+          type: 'object',
+          properties: {},
+          required: [],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'files.read',
+        timeoutMs: 10_000
+      },
+      handler: async () => {
+        try {
+          return await env.readHubConfig()
+        } catch (err) {
+          throw friendlyError('ler a configuração do Hub', err)
+        }
+      }
+    },
+    {
+      definition: {
+        name: 'get_system_info',
+        description:
+          'Retrata o computador para diagnóstico: SO (plataforma, versão, arquitetura, ' +
+          'hostname), CPUs e modelo, memória total/livre, tempo ligado, discos e GPU ' +
+          '(best-effort). Somente leitura.',
+        parameters: {
+          type: 'object',
+          properties: {},
+          required: [],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'internal',
+        timeoutMs: 15_000
+      },
+      handler: async () => env.getSystemInfo()
+    },
+    {
+      definition: {
+        name: 'network_diagnose',
+        description:
+          'Testa a conectividade com um IP ou hostname: passa o ping e tenta TCP nas portas ' +
+          'do Moonlight (47984, 47989 e 48010, ou só as informadas). Use para diagnosticar ' +
+          'acesso remoto. Nunca aceita argumentos extras no alvo.',
+        parameters: {
+          type: 'object',
+          properties: {
+            target: {
+              type: 'string',
+              description: 'IPv4 ou hostname, por exemplo 192.168.1.10 ou meu-pc.local.',
+              minLength: 1,
+              maxLength: 253
+            },
+            ports: {
+              type: 'array',
+              description: 'Portas opcionais, no máximo as três do Moonlight.',
+              maxItems: 3,
+              // Gemini Live exige enum de strings; o handler converte com Number(port).
+              items: { type: 'string', enum: ['47984', '47989', '48010'] }
+            }
+          },
+          required: ['target'],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'internal',
+        timeoutMs: 15_000
+      },
+      handler: async (args) => {
+        const target = typeof args.target === 'string' ? args.target.trim() : ''
+        if (!target) throw new Error('Informe um IP ou hostname para diagnosticar.')
+        let ports: number[] | undefined
+        if (args.ports !== undefined) {
+          if (!Array.isArray(args.ports)) {
+            throw new Error('As portas precisam ser uma lista com 47984, 47989 e/ou 48010.')
+          }
+          ports = args.ports.map((port) => Number(port))
+        }
+        try {
+          return await env.diagnoseNetwork({
+            target,
+            ...(ports !== undefined ? { ports } : {})
+          })
+        } catch (err) {
+          throw friendlyError('diagnosticar a rede', err)
+        }
+      }
+    },
+    {
+      definition: {
         name: 'close_process',
         description: 'Pede ao programa para fechar; quando solicitado, pode forçar o encerramento.',
         parameters: {
@@ -340,6 +589,77 @@ export function createActionToolEntries(env: ActionToolsEnv): ToolEntry[] {
           path: String(args.path ?? ''),
           ...(typeof args.maxBytes === 'number' ? { maxBytes: args.maxBytes } : {})
         })
+    },
+    {
+      definition: {
+        name: 'write_file',
+        description:
+          'Cria um arquivo de texto novo (UTF-8, até 1 MB) dentro das pastas permitidas. ' +
+          'Não sobrescreve: se o arquivo já existir, recusa.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: {
+              type: 'string',
+              description: 'Caminho absoluto do arquivo novo.',
+              maxLength: 1024
+            },
+            content: {
+              type: 'string',
+              description: 'Conteúdo do arquivo em texto.',
+              maxLength: 1_048_576
+            }
+          },
+          required: ['path', 'content'],
+          additionalProperties: false
+        },
+        sensitive: true,
+        category: 'files.write',
+        timeoutMs: 15_000
+      },
+      handler: async (args) => {
+        if (typeof args.content !== 'string') {
+          throw new Error('Não consegui criar o arquivo: o conteúdo precisa ser texto.')
+        }
+        try {
+          const result = await env.writeFile({
+            path: String(args.path ?? ''),
+            content: args.content
+          })
+          return { ...result, message: `Criei o arquivo ${result.path}.` }
+        } catch (err) {
+          throw friendlyError('criar o arquivo', err)
+        }
+      }
+    },
+    {
+      definition: {
+        name: 'list_directory',
+        description:
+          'Lista o nome e o tipo das até 200 entradas de uma pasta permitida, sem recursão.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: {
+              type: 'string',
+              description: 'Caminho absoluto da pasta.',
+              maxLength: 1024
+            }
+          },
+          required: ['path'],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'files.read',
+        timeoutMs: 10_000
+      },
+      handler: async (args) => {
+        try {
+          return await env.listDirectory({ path: String(args.path ?? '') })
+        } catch (err) {
+          throw friendlyError('listar a pasta', err)
+        }
+      }
     },
     {
       definition: {
@@ -589,6 +909,164 @@ export function createActionToolEntries(env: ActionToolsEnv): ToolEntry[] {
         })
         if (!result.ok) throw new Error(result.error)
         return result
+      }
+    },
+    {
+      definition: {
+        name: 'list_windows',
+        description:
+          'Lista até 100 janelas de topo abertas, com PID e título, para escolher o foco.',
+        parameters: {
+          type: 'object',
+          properties: {},
+          required: [],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'internal',
+        timeoutMs: 15_000
+      },
+      handler: async () => ({ windows: await env.listWindows() })
+    },
+    {
+      definition: {
+        name: 'focus_window',
+        description:
+          'Traz uma janela para frente pelo PID (preferido) ou pelo título exato quando ' +
+          'existe apenas uma janela com esse título.',
+        parameters: {
+          type: 'object',
+          properties: {
+            pid: {
+              type: 'integer',
+              description: 'PID da janela, como aparece em list_windows.',
+              minimum: 1,
+              maximum: 2_147_483_647
+            },
+            title: {
+              type: 'string',
+              description: 'Título exato e único da janela (fallback sem PID).',
+              maxLength: 200
+            }
+          },
+          required: [],
+          additionalProperties: false
+        },
+        sensitive: true,
+        category: 'uia.control',
+        timeoutMs: 15_000
+      },
+      handler: async (args) => {
+        const pid = typeof args.pid === 'number' ? args.pid : undefined
+        const title = typeof args.title === 'string' ? args.title : undefined
+        if (pid === undefined && title === undefined) {
+          throw new Error('Informe o PID ou o título da janela.')
+        }
+        if (!env.limiter.checkUia()) throw new Error('Aguarde 2 s entre ações de UIAutomation.')
+        let result: FocusWindowResult
+        try {
+          result = await env.focusWindow({
+            ...(pid !== undefined ? { pid } : {}),
+            ...(title !== undefined ? { title } : {})
+          })
+        } catch (err) {
+          throw friendlyError('focar a janela', err)
+        }
+        if (!result.ok) throw new Error(result.error)
+        return { ok: true, pid: result.pid, message: 'Trouxe a janela para frente.' }
+      }
+    },
+    {
+      definition: {
+        name: 'clipboard_read',
+        description: 'Lê o texto da área de transferência (até 100.000 caracteres).',
+        parameters: {
+          type: 'object',
+          properties: {},
+          required: [],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'internal',
+        timeoutMs: 5_000
+      },
+      handler: async () => {
+        try {
+          return await env.readClipboard()
+        } catch (err) {
+          throw friendlyError('ler a área de transferência', err)
+        }
+      }
+    },
+    {
+      definition: {
+        name: 'clipboard_write',
+        description: 'Copia um texto para a área de transferência (até 100.000 caracteres).',
+        parameters: {
+          type: 'object',
+          properties: {
+            text: {
+              type: 'string',
+              description: 'Texto a copiar.',
+              maxLength: 100_000
+            }
+          },
+          required: ['text'],
+          additionalProperties: false
+        },
+        sensitive: true,
+        category: 'internal',
+        timeoutMs: 5_000
+      },
+      handler: async (args) => {
+        if (typeof args.text !== 'string') {
+          throw new Error('O texto da área de transferência precisa ser string.')
+        }
+        try {
+          const result = await env.writeClipboard(args.text)
+          return {
+            ...result,
+            message: 'Copiei o texto para a área de transferência.'
+          }
+        } catch (err) {
+          throw friendlyError('copiar para a área de transferência', err)
+        }
+      }
+    },
+    {
+      definition: {
+        name: 'media_control',
+        description: 'Controla o player atual: play_pause, next, previous ou stop.',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              description: 'Ação de mídia.',
+              enum: [...MEDIA_ACTIONS]
+            }
+          },
+          required: ['action'],
+          additionalProperties: false
+        },
+        sensitive: false,
+        category: 'internal',
+        timeoutMs: 10_000
+      },
+      handler: async (args) => {
+        const action = args.action
+        if (!isMediaAction(action)) {
+          throw new Error('Ação de mídia inválida (play_pause, next, previous ou stop).')
+        }
+        try {
+          const result = await env.mediaControl(action)
+          return {
+            ...result,
+            message: `Enviei o comando de mídia ${action}.`
+          }
+        } catch (err) {
+          throw friendlyError('controlar a mídia', err)
+        }
       }
     }
   ]

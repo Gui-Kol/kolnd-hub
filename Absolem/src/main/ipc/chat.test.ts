@@ -4,6 +4,21 @@ import { IPC } from '../../shared/ipc'
 const state = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   sent: [] as Array<{ channel: string; payload: unknown }>,
+  store: new Map<string, unknown>(),
+  storeFails: false,
+  memory: {
+    block: '',
+    queries: [] as string[],
+    started: [] as Array<{ id: string; at: number }>,
+    turns: [] as Array<{
+      sessionId: string
+      role: 'user' | 'model'
+      content: string
+      at: number
+      interrupted?: boolean
+    }>,
+    ended: [] as Array<{ id: string; at: number }>
+  },
   live: {
     instances: [] as Array<unknown>,
     autoComplete: true,
@@ -36,7 +51,34 @@ vi.mock('../store', () => ({
   getStoreSnapshot: () => ({
     gemini: { liveModel: 'gemini-3.8-live', temperature: 0.7 },
     ui: { language: 'pt-BR' },
-    web: { enabled: true }
+    web: { enabled: true },
+    memory: { enabled: true, autoExtract: false, note: '' }
+  }),
+  getPersistentStore: () => ({
+    get: <T>(key: string, defaultValue: T): T =>
+      state.store.has(key) ? (state.store.get(key) as T) : defaultValue,
+    set: (key: string, value: unknown): void => {
+      if (state.storeFails) throw new Error('falha fake de escrita no store')
+      state.store.set(key, value)
+    }
+  })
+}))
+
+vi.mock('../memory/instance', () => ({
+  getMemoryBlock: (query: string): string => {
+    state.memory.queries.push(query)
+    return state.memory.block
+  },
+  getMemoryRuntime: () => ({
+    beginSession: (id: string, at: number): void => {
+      state.memory.started.push({ id, at })
+    },
+    recordTurn: (turn: (typeof state.memory.turns)[number]): void => {
+      state.memory.turns.push(turn)
+    },
+    endSession: (id: string, at: number): void => {
+      state.memory.ended.push({ id, at })
+    }
   })
 }))
 
@@ -55,7 +97,9 @@ vi.mock('../gemini/live', () => ({
     }
     readonly closeReasons: string[] = []
     lastText = ''
+    systemInstruction: string | undefined
     constructor(options: {
+      systemInstruction?: string
       handlers: {
         onTranscript?: (event: { role: 'model'; text: string; final: boolean }) => void
         onToolCall?: (calls: Array<{ name: string; args?: unknown }>) => void
@@ -64,6 +108,7 @@ vi.mock('../gemini/live', () => ({
       }
     }) {
       this.handlers = options.handlers
+      this.systemInstruction = options.systemInstruction
       state.live.instances.push(this)
     }
     connect = vi.fn(async () => {
@@ -73,6 +118,9 @@ vi.mock('../gemini/live', () => ({
       this.lastText = text
       if (state.live.autoComplete) this.complete(`eco: ${text}`)
     })
+    emitTranscript = (text: string, final = false): void => {
+      this.handlers.onTranscript?.({ role: 'model', text, final })
+    }
     complete = (text: string): void => {
       this.handlers.onTranscript?.({ role: 'model', text, final: true })
       this.handlers.onTurnComplete?.()
@@ -91,6 +139,8 @@ vi.mock('../gemini/live', () => ({
 }))
 
 const { registerChatIpc } = await import('./chat')
+const { createChatHistory } = await import('../gemini/history')
+const { listHistory } = await import('./history')
 
 interface FakeWindow {
   isDestroyed: () => boolean
@@ -118,6 +168,18 @@ function setup() {
   return { overlay, main }
 }
 
+function persistedHistory() {
+  return createChatHistory({
+    store: {
+      get: <T>(key: string, defaultValue: T): T =>
+        state.store.has(key) ? (state.store.get(key) as T) : defaultValue,
+      set: (key: string, value: unknown): void => {
+        state.store.set(key, value)
+      }
+    }
+  })
+}
+
 function handler(channel: string): (event: unknown, payload: unknown) => unknown {
   const found = state.handlers.get(channel)
   if (!found) throw new Error(`handler ausente: ${channel}`)
@@ -126,9 +188,11 @@ function handler(channel: string): (event: unknown, payload: unknown) => unknown
 
 interface FakeLive {
   lastText: string
+  systemInstruction: string | undefined
   closeReasons: string[]
   close: { mock: { calls: unknown[] } }
   complete: (text: string) => void
+  emitTranscript: (text: string, final?: boolean) => void
   emitToolCall: (calls: Array<{ name: string; args?: unknown }>) => void
   emitError: (kind: string, message?: string) => void
   sendToolResponse: { mock: { calls: unknown[][] } }
@@ -148,12 +212,140 @@ async function flushAsync(): Promise<void> {
 
 beforeEach(() => {
   state.sent.length = 0
+  state.store.clear()
+  state.storeFails = false
+  state.memory.block = ''
+  state.memory.queries.length = 0
+  state.memory.started.length = 0
+  state.memory.turns.length = 0
+  state.memory.ended.length = 0
   state.live.instances.length = 0
   state.live.autoComplete = true
   state.live.failConnect = false
 })
 
 describe('chat por IPC', () => {
+  it('injeta o bloco de memória no systemInstruction do chat', async () => {
+    setup()
+    state.live.autoComplete = false
+    state.memory.block = 'Memória: o usuário se chama Ana.'
+
+    handler(IPC.chatSend)({}, { requestId: 'mem1', text: 'qual é o meu nome?' })
+    await flushAsync()
+
+    expect(state.memory.queries).toEqual(['qual é o meu nome?'])
+    expect(live(0).systemInstruction).toContain('Memória: o usuário se chama Ana.')
+  })
+
+  it('persiste usuário e resposta em chat.turns e o painel lê', async () => {
+    setup()
+
+    handler(IPC.chatSend)({}, { requestId: 'h1', text: 'lembre disso' })
+    await flushAsync()
+
+    const history = persistedHistory()
+    expect(history.getTurns()).toMatchObject([
+      { role: 'user', text: 'lembre disso' },
+      { role: 'model', text: 'eco: lembre disso' }
+    ])
+
+    const listed = listHistory(
+      {
+        getTurns: history.getTurns,
+        memoryEnabled: () => true
+      },
+      undefined
+    )
+    expect(listed).toMatchObject({
+      ok: true,
+      enabled: true,
+      turns: [
+        { role: 'user', text: 'lembre disso', interrupted: false },
+        { role: 'model', text: 'eco: lembre disso', interrupted: false }
+      ]
+    })
+  })
+
+  it('falha ao gravar histórico não impede chatDone, fechamento nem memória', async () => {
+    setup()
+    state.storeFails = true
+
+    expect(() => handler(IPC.chatSend)({}, { requestId: 'f1', text: 'oi' })).not.toThrow()
+    await flushAsync()
+
+    expect(state.sent.map((entry) => entry.channel)).toContain(IPC.chatDone)
+    expect(live(0).closeReasons).toContain('turn-complete')
+    // A falha do histórico não impede a memória (blocos independentes).
+    expect(state.memory.turns).toHaveLength(2)
+    expect(state.memory.ended).toHaveLength(1)
+  })
+
+  it('cancelamento grava o parcial como interrompido e não grava resposta vazia', async () => {
+    setup()
+    state.live.autoComplete = false
+
+    handler(IPC.chatSend)({}, { requestId: 'h2', text: 'pergunta' })
+    await flushAsync()
+    live(0).emitTranscript('resposta pela metade')
+    handler(IPC.chatCancel)({}, { requestId: 'h2' })
+
+    expect(persistedHistory().getTurns()).toMatchObject([
+      { role: 'user', text: 'pergunta' },
+      { role: 'model', text: 'resposta pela metade', interrupted: true }
+    ])
+
+    handler(IPC.chatSend)({}, { requestId: 'h3', text: 'outra pergunta' })
+    await flushAsync()
+    handler(IPC.chatCancel)({}, { requestId: 'h3' })
+
+    expect(
+      persistedHistory()
+        .getTurns()
+        .map((turn) => turn.role)
+    ).toEqual(['user', 'model', 'user'])
+  })
+
+  it('abre, grava e encerra a sessão de memória uma vez por turno', async () => {
+    setup()
+
+    handler(IPC.chatSend)({}, { requestId: 'm1', text: 'oi memória' })
+    await flushAsync()
+
+    expect(state.memory.started).toHaveLength(1)
+    expect(state.memory.started[0]?.id).toBe('chat:m1')
+    expect(state.memory.turns).toMatchObject([
+      { sessionId: 'chat:m1', role: 'user', content: 'oi memória', interrupted: false },
+      { sessionId: 'chat:m1', role: 'model', content: 'eco: oi memória', interrupted: false }
+    ])
+    expect(state.memory.ended).toHaveLength(1)
+    expect(state.memory.ended[0]?.id).toBe('chat:m1')
+
+    // Caminhos tardios depois do fim não duplicam modelo nem encerramento.
+    live(0).complete('eco: oi memória')
+    live(0).emitError('network')
+    handler(IPC.chatCancel)({}, { requestId: 'm1' })
+
+    expect(state.memory.turns).toHaveLength(2)
+    expect(state.memory.ended).toHaveLength(1)
+  })
+
+  it('erro encerra a sessão de memória uma única vez mesmo sem resposta', async () => {
+    setup()
+    state.live.autoComplete = false
+
+    handler(IPC.chatSend)({}, { requestId: 'm2', text: 'vai falhar' })
+    await flushAsync()
+    live(0).emitError('network', 'caiu')
+    live(0).emitError('network', 'caiu de novo')
+    handler(IPC.chatCancel)({}, { requestId: 'm2' })
+
+    expect(state.memory.started).toHaveLength(1)
+    expect(state.memory.turns).toMatchObject([
+      { sessionId: 'chat:m2', role: 'user', content: 'vai falhar', interrupted: false }
+    ])
+    expect(state.memory.ended).toHaveLength(1)
+  })
+
   it('chat:send responde antes da geração e empurra delta/done', async () => {
     setup()
 

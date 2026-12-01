@@ -120,7 +120,8 @@ function makeApi(configured = true): AbsolemApi {
             'files.write': 'ask' as const,
             'system.power': 'deny' as const,
             'uia.control': 'deny' as const,
-            'web.search': 'allow' as const
+            'web.search': 'allow' as const,
+            'memory.delete': 'ask' as const
           }
         }
       })),

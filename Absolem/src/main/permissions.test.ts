@@ -106,7 +106,8 @@ describe('permissões de microfone', () => {
         'files.write': 'deny',
         'system.power': 'deny',
         'uia.control': 'deny',
-        'web.search': 'allow'
+        'web.search': 'allow',
+        'memory.delete': 'ask'
       }
     }
     const store = {

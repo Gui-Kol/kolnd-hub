@@ -8,12 +8,13 @@ import { getUsageMeter } from '../gemini/instance'
 import { LiveSession } from '../gemini/live'
 import { createLiveTransport, getLiveApiKey } from '../gemini/liveTransportFactory'
 import { getApiKey } from '../secrets'
-import { getStoreSnapshot } from '../store'
-import { buildSystemPrompt } from '../gemini/prompts'
-import { WEB_SYSTEM_RULES } from '../search/injection'
+import { getPersistentStore, getStoreSnapshot } from '../store'
+import { buildSessionSystemInstruction } from '../gemini/session'
+import { createChatHistory } from '../gemini/history'
 import { getActionsRuntime } from '../actions/instance'
 import { getSearchRuntime } from '../search/instance'
 import { getCaptureRuntime } from '../capture/instance'
+import { getMemoryBlock, getMemoryRuntime } from '../memory/instance'
 import { LIVE_VOICE_NAME } from '../../shared/voice'
 import { buildSourcesBlock } from '../search/answer'
 import type { GeminiFunctionCall, GeminiFunctionResponse } from '../gemini/transport'
@@ -22,6 +23,7 @@ import { recordDiagnosticError } from './diagnostics'
 import type { IpcContext } from './lifecycle'
 import { checkPayloadLimits, isTrustedSender } from '../security/ipcGuard'
 import { registerShutdownHook } from '../shutdown'
+import { logger } from '../logger'
 
 /**
  * Streaming de texto por IPC.
@@ -37,6 +39,15 @@ const MAX_TEXT_CHARS = 32_000
 
 function failure(error: string): IpcError {
   return { ok: false, error }
+}
+
+/** Persistência é acessória: falha no store/memória nunca derruba o turno. */
+function bestEffort(message: string, run: () => void): void {
+  try {
+    run()
+  } catch (error) {
+    logger.warn('chat', message, error)
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -64,6 +75,9 @@ interface ChatTurn {
   session: LiveSession
   /** Cancelado/encerrado: nenhum push novo pode sair deste turno. */
   settled: boolean
+  /** Histórico/memória já fechados: no máximo uma vez por turno. */
+  finalized: boolean
+  finalize: (reason: string) => void
 }
 
 const chatSessions = new Map<string, ChatTurn>()
@@ -90,6 +104,9 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
     })
   })
 
+  // Mesmo histórico da voz (`chat.turns`, lido pelo painel de histórico).
+  const chatHistory = createChatHistory({ store: getPersistentStore() })
+
   const settle = (turn: ChatTurn): void => {
     if (chatSessions.get(turn.requestId) === turn) chatSessions.delete(turn.requestId)
     if (activeRequestId === turn.requestId) activeRequestId = null
@@ -100,6 +117,7 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
     if (turn.settled) return
     turn.settled = true
     settle(turn)
+    turn.finalize(reason)
     // Cancelar/substituir o turno interrompe fetch de página em voo; sem isso
     // a rede continuaria consumindo depois que ninguém mais usa o resultado.
     getSearchRuntime()?.endTurn(turn.requestId)
@@ -164,16 +182,73 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
     let session: LiveSession | null = null
     let lastModelTranscript = ''
     let liveSources: Array<{ title: string; url: string }> = []
+    const persistHistory = snapshot.memory.enabled
+    // Sessão de memória própria do texto (a voz usa outro id), uma por turno.
+    const memory = getMemoryRuntime()
+    const memorySessionId = `chat:${request.requestId}`
     const turn: ChatTurn = {
       requestId: request.requestId,
       session: null as unknown as LiveSession,
-      settled: false
+      settled: false,
+      finalized: false,
+      finalize: () => undefined
+    }
+    // Fecha histórico/memória no máximo uma vez, qualquer que seja o caminho
+    // (fim normal, erro, cancelamento, substituição ou shutdown).
+    turn.finalize = (reason: string): void => {
+      if (turn.finalized) return
+      turn.finalized = true
+      const response = lastModelTranscript.trim().length > 0 ? lastModelTranscript : ''
+      const interrupted = reason !== 'turn-complete'
+      if (persistHistory && response) {
+        bestEffort('falha ao gravar resposta no histórico', () => {
+          chatHistory.append('model', response, Date.now(), interrupted)
+        })
+      }
+      if (memory) {
+        if (response) {
+          bestEffort('falha ao gravar resposta na memória', () => {
+            memory.recordTurn({
+              sessionId: memorySessionId,
+              role: 'model',
+              content: response,
+              at: Date.now(),
+              interrupted
+            })
+          })
+        }
+        // O encerramento roda mesmo se o turno do modelo falhar.
+        bestEffort('falha ao encerrar sessão de memória', () => {
+          memory.endSession(memorySessionId, Date.now())
+        })
+      }
+    }
+    if (persistHistory) {
+      bestEffort('falha ao gravar pergunta no histórico', () => {
+        chatHistory.append('user', request.text)
+      })
+    }
+    if (memory) {
+      const at = Date.now()
+      bestEffort('falha ao abrir sessão de memória', () => {
+        memory.beginSession(memorySessionId, at)
+      })
+      bestEffort('falha ao gravar pergunta na memória', () => {
+        memory.recordTurn({
+          sessionId: memorySessionId,
+          role: 'user',
+          content: request.text,
+          at,
+          interrupted: false
+        })
+      })
     }
     const isActive = (): boolean => !turn.settled
     const sendError = (error: { kind: ChatErrorPush['kind']; message: string }): void => {
       if (!isActive()) return
       turn.settled = true
       settle(turn)
+      turn.finalize('error')
       recordDiagnosticError(error)
       broadcast(IPC.chatError, { requestId: request.requestId, ...error } satisfies ChatErrorPush)
       capture?.setLiveSession(null)
@@ -193,17 +268,14 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
       model: snapshot.gemini.liveModel,
       voiceName: LIVE_VOICE_NAME,
       temperature: snapshot.gemini.temperature,
-      systemInstruction: [
-        buildSystemPrompt({
-          defaultLanguage: snapshot.ui.language,
-          ...(tools.length > 0
-            ? { tools: tools.map((tool) => ({ name: tool.name, category: tool.category })) }
-            : {})
-        }),
-        tools.some((tool) => tool.category === 'web.search') ? WEB_SYSTEM_RULES : ''
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
+      systemInstruction: buildSessionSystemInstruction({
+        defaultLanguage: snapshot.ui.language,
+        ...(tools.length > 0
+          ? { tools: tools.map((tool) => ({ name: tool.name, category: tool.category })) }
+          : {}),
+        webEnabled: tools.some((tool) => tool.category === 'web.search'),
+        memoryText: getMemoryBlock(request.text)
+      }),
       tools: tools.map((tool) => ({
         name: tool.name,
         description: tool.description,
@@ -256,6 +328,7 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
         },
         onTurnComplete: () => {
           if (!isActive()) return
+          turn.finalize('turn-complete')
           if (liveSources.length > 0) {
             broadcast(IPC.chatDelta, {
               requestId: request.requestId,
