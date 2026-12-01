@@ -8,7 +8,12 @@ import type {
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
-import type { UpdateCheckResult, UpdateInstallResult, UpdateProgress } from '../shared/updates'
+import type {
+  UpdateCheckResult,
+  UpdateInstallResult,
+  UpdateProgress,
+  WhatsNewResult
+} from '../shared/updates'
 import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
@@ -70,6 +75,7 @@ declare global {
 
       // ── Atualizações do app (GitHub Releases) ────────
       checkForUpdates: () => Promise<UpdateCheckResult>
+      whatsNew: () => Promise<WhatsNewResult>
       installUpdate: (releaseId: number) => Promise<UpdateInstallResult>
       cancelUpdate: () => Promise<{ ok: boolean; cancelled: boolean }>
       onUpdateProgress: (callback: (progress: UpdateProgress) => void) => () => void

@@ -8,6 +8,12 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Novidades da versão após atualizar o Hub**: quando o app abre com uma versão mais nova do que a última exibida, o Hub consulta as releases do GitHub e mostra um modal central com a descrição da versão instalada (títulos, itens e parágrafos, sem HTML). A consulta acontece uma única vez por versão e a versão exibida fica em `whatsNewSeenVersion` no electron-store; numa instalação nova o valor é registrado em silêncio, e falha de rede não consome o aviso (tenta de novo na próxima abertura). O modal traz os botões **Ver no GitHub** e **Entendi**; `KOLND_HUB_FORCE_WHATS_NEW=1` força a exibição para teste manual
+
+- **Botão Novidades na barra de título**: ao lado dos controles da janela, o botão **Novidades** (com o rótulo acessível "Ver as novidades da última versão") abre o mesmo modal com a descrição da release estável mais recente, consultada na hora. Sem rede ou sem release publicada, um toast avisa e a página atual continua intacta; abrir pelo botão não marca a versão instalada como vista
+
 ### Alterado
 
 - **Novo ícone do Absolem**: `resources/icon-source.png` e `resources/tray-source.png` passaram a usar a nova arte 500×500 com fundo transparente, e `icon.ico`, `icon.png`, `tray-icon.png` e `tray-icon@2x.png` foram regerados por `node scripts/generate-icons.cjs`. O card do Absolem no Hub passa a mostrar o novo ícone depois do próximo build do programa, porque o ícone é extraído do `.exe`

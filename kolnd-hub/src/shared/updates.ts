@@ -121,9 +121,55 @@ export function isReleaseNewerThanInstalled(releaseTag: string, installedVersion
   return compareVersions(release, installed) > 0
 }
 
+/**
+ * Diz se a versão instalada é mais nova que a última versão cujas notas foram
+ * exibidas (`lastSeenVersion`). É a regra do modal "Novidades": uma versão
+ * igual não repete o modal e uma versão mais antiga (downgrade) também não.
+ * Qualquer lado fora do SemVer devolve `false` — na dúvida, não anuncia.
+ */
+export function isNewerThanLastSeen(installedVersion: string, lastSeenVersion: string): boolean {
+  const installed = parseVersionTag(installedVersion)
+  const seen = parseVersionTag(lastSeenVersion)
+  if (!installed || !seen) return false
+  return compareVersions(installed, seen) > 0
+}
+
+/**
+ * Encontra, na listagem de releases, a que corresponde à versão instalada.
+ *
+ * A comparação é SemVer (não string): `v1.3` e `1.3.0` são a mesma versão, e a
+ * tag `vX.Y` existe no histórico do repositório. Entradas inválidas são
+ * ignoradas sem derrubar a lista.
+ */
+export function findReleaseForVersion(
+  rawReleases: unknown,
+  installedVersion: string
+): ReleaseInfo | null {
+  if (!Array.isArray(rawReleases)) return null
+  const installed = parseVersionTag(installedVersion)
+  if (!installed) return null
+
+  for (const raw of rawReleases) {
+    const release = parseRelease(raw)
+    if (!release) continue
+    const tag = parseVersionTag(release.tag)
+    if (tag && compareVersions(tag, installed) === 0) return release
+  }
+  return null
+}
+
 /** URL da release específica (usada pelo main para reconsultar por ID). */
 export function updateReleaseApiUrl(releaseId: number): string {
   return `${UPDATE_RELEASES_API_URL}/${releaseId}`
+}
+
+/**
+ * URL da listagem de releases (mais recente primeiro). O main usa uma página
+ * curta para achar a release da versão instalada quando o Hub acabou de ser
+ * atualizado — a tag pode ser `v1.3.2` ou a forma antiga de duas partes (`v1.3`).
+ */
+export function updateReleasesPageApiUrl(perPage = 30): string {
+  return `${UPDATE_RELEASES_API_URL}?per_page=${perPage}`
 }
 
 export interface ReleaseAsset {
@@ -171,6 +217,15 @@ export interface UpdateProgress {
   bytesTotal: number
   /** 0–100 (arredondado); 100 só quando o download terminou e o hash conferiu. */
   percent: number
+}
+
+/**
+ * Resultado do modal "Novidades" exibido depois de o Hub ser atualizado.
+ * `release` traz as notas da versão INSTALADA (não da última release do
+ * GitHub, que pode ser mais nova ainda).
+ */
+export interface WhatsNewResult {
+  release: ReleaseInfo | null
 }
 
 export interface UpdateInstallResult {

@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     updateAvailable: false,
     canAutoInstall: false
   })),
+  whatsNew: vi.fn(async () => ({ release: null })),
   kloudGamesStatus: vi.fn(async () => ({
     installed: true,
     exePath: null,
@@ -94,6 +95,7 @@ beforeEach(() => {
     onStatusChanged: mocks.onStatusChanged,
     logPageView: mocks.logPageView,
     checkForUpdates: mocks.checkForUpdates,
+    whatsNew: mocks.whatsNew,
     kloudGamesStatus: mocks.kloudGamesStatus,
     getAllStatus: mocks.getAllStatus,
     systemPcName: mocks.systemPcName,

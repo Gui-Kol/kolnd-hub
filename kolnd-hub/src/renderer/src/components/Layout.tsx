@@ -1,5 +1,5 @@
 import { ReactNode } from 'react'
-import { Minus, Monitor, Square, X, Zap } from 'lucide-react'
+import { Minus, Monitor, Sparkles, Square, X, Zap } from 'lucide-react'
 import { Topbar } from './Topbar'
 import { IconButton } from './ui'
 import { Page } from '../types'
@@ -15,6 +15,8 @@ interface LayoutProps {
   onExit?: () => void
   /** Abre a busca global existente (o App é dono do estado `searchOpen`). */
   onOpenSearch: () => void
+  /** Abre o modal de novidades da última release (botão na barra de título). */
+  onOpenLatestRelease?: () => void
   /** Faixa de atualização (App decide quando existe e quando foi adiada). */
   updateBanner?: ReactNode
   /**
@@ -38,6 +40,7 @@ export function Layout({
   pcName,
   onExit,
   onOpenSearch,
+  onOpenLatestRelease,
   updateBanner,
   fullBleed = false
 }: LayoutProps): JSX.Element {
@@ -74,6 +77,22 @@ export function Layout({
 
         {/* Window controls */}
         <div className="title-bar-no-drag flex shrink-0 items-center gap-1">
+          {onOpenLatestRelease && (
+            <>
+              <button
+                type="button"
+                onClick={onOpenLatestRelease}
+                aria-label="Ver as novidades da última versão"
+                title="Ver as novidades da última versão"
+                className="flex h-7 items-center gap-1.5 rounded-sm px-2 text-[11px] font-medium text-ink-secondary transition-colors duration-1 hover:bg-surface-2 hover:text-ink-primary"
+              >
+                <Sparkles size={11} aria-hidden="true" />
+                <span className="hidden min-[760px]:inline">Novidades</span>
+              </button>
+              <span className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+            </>
+          )}
+
           <IconButton
             variant="ghost"
             size="sm"
