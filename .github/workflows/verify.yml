@@ -1,0 +1,73 @@
+name: Absolem Verify
+
+# Gate de qualidade do app Electron em Absolem/: typecheck, lint, formatação,
+# testes unitários e cobertura. E2E fica no workflow separado (e2e.yml).
+on:
+  push:
+    branches: [Dev, main]
+  pull_request:
+    branches: [Dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um run por ref: push novo cancela o anterior ainda em andamento.
+concurrency:
+  group: absolem-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (windows-latest, Node 22)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Absolem
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Absolem/package-lock.json
+
+      # Electron (~120 MB) e os prebuilds do electron-builder são baixados pelo
+      # postinstall; cachear evita repetir o download a cada run.
+      - name: Cache Electron downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: ${{ runner.os }}-electron-${{ hashFiles('Absolem/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+
+      # Roda o postinstall do projeto (scripts/postinstall-sqlite.cjs +
+      # electron-builder install-app-deps). O runner tem MSVC e Python, então o
+      # fallback de compilação do better-sqlite3 também é possível.
+      - name: Install dependencies
+        run: npm ci
+
+      # verify = typecheck + lint + format:check + test (unitários).
+      - name: Verify (typecheck, lint, format, unit tests)
+        run: npm run verify
+
+      # Gate de cobertura (thresholds em vitest.config.ts: 70/60/60/70).
+      - name: Coverage
+        run: npm run test:coverage
+
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: absolem-coverage
+          path: Absolem/coverage/
+          retention-days: 7
+          if-no-files-found: ignore
