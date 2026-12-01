@@ -95,7 +95,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
     (element) => element.textContent?.trim() === label
   )
   if (!found) throw new Error(`botão ausente: ${label}`)
-  return found as HTMLButtonElement
+  return found
 }
 
 function setValue(element: HTMLInputElement | HTMLTextAreaElement, value: string): void {

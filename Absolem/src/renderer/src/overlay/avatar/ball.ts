@@ -1,7 +1,7 @@
 import type { AvatarState, AvatarTheme } from '../../../../shared/avatar'
 import { clampAvatarLevel, normalizeAvatarState } from '../../../../shared/avatar'
 import type { ThemeConfig } from '../../../../shared/theme'
-import type { AvatarLook } from './looks'
+import { evaluateFrameGate } from './frameGate'
 import { clampBallScale, toBallTheme } from './themeAdapter'
 
 /**
@@ -39,7 +39,7 @@ export interface AvatarSceneOptions {
   outfit?: string
   seed?: number
   /** Compatibilidade: `holo`/`storybook` viram só dados; sem efeito visual. */
-  look?: AvatarLook | string
+  look?: string
   /** Visibilidade do overlay (push `overlay:status-changed`). */
   visible?: boolean
   reducedMotion?: boolean
@@ -67,7 +67,7 @@ export interface AvatarHandle {
   /** Task 19: ajuste de contorno; no-op seguro na bola. */
   setOutlineStrength: (strength: number) => void
   /** Task 19: troca de acabamento; no-op seguro na bola. */
-  setLook: (look: AvatarLook | string) => void
+  setLook: (look: string) => void
   setVisible: (visible: boolean) => void
   setReducedMotion: (reduced: boolean) => void
   resize: () => void
@@ -302,7 +302,7 @@ export function createAvatarBall(
 ): AvatarHandle {
   let context: CanvasRenderingContext2D | null
   try {
-    context = canvas.getContext('2d') as CanvasRenderingContext2D | null
+    context = canvas.getContext('2d')
   } catch {
     context = null
   }
@@ -335,6 +335,10 @@ export function createAvatarBall(
   let disposed = false
   let rafId: number | null = null
   let lastTimestamp: number | null = null
+  /** Último quadro efetivamente desenhado (métricas de fps real). */
+  let lastPaintMs: number | null = null
+  /** Marco do gate de taxa; `null` força o próximo quadro. */
+  let gateMarkMs: number | null = null
   let elapsedSeconds = 0
   let drawCalls = 0
   const frameTimes: number[] = []
@@ -459,7 +463,7 @@ export function createAvatarBall(
    * Frames estáticos: `reducedMotion` zera o tempo e `error` não pulsa. Repintar
    * o mesmo quadro a cada vsync não altera um pixel, então o loop é encerrado
    * depois de um quadro e reaberto só quando estado/nível/tema/tamanho mudam.
-   * A animação normal continua no rAF, quadro a quadro.
+   * A animação normal continua no rAF, com o gate de taxa de `frameGate.ts`.
    */
   function isStaticFrame(): boolean {
     return reducedMotion || state === 'error'
@@ -469,6 +473,8 @@ export function createAvatarBall(
     if (rafId !== null) scheduler.cancel(rafId)
     rafId = null
     lastTimestamp = null
+    lastPaintMs = null
+    gateMarkMs = null
     resetMetrics()
   }
 
@@ -477,20 +483,38 @@ export function createAvatarBall(
       stopLoop()
       return
     }
-    const isStatic = isStaticFrame()
+
     const deltaMs = lastTimestamp === null ? 0 : Math.max(0, timestamp - lastTimestamp)
     lastTimestamp = timestamp
-    if (!isStatic && deltaMs > 0) {
-      elapsedSeconds += deltaMs / 1000
-      frameTimes.push(deltaMs)
-      if (frameTimes.length > METRIC_WINDOW) frameTimes.shift()
-    }
-    paint(elapsedSeconds)
-    if (isStatic) {
-      // Um único quadro: não há próxima animação para agendar.
+
+    if (isStaticFrame()) {
+      // Um único quadro: sem gate e sem simulação; não há próxima animação.
+      paint(elapsedSeconds)
       rafId = null
       return
     }
+
+    // O gate só evita o desenho: a simulação avança com o dt real acumulado,
+    // então descartar quadros não muda a velocidade percebida do pulso.
+    if (deltaMs > 0) elapsedSeconds += deltaMs / 1000
+
+    const gate = evaluateFrameGate(state, gateMarkMs, timestamp)
+    gateMarkMs = gate.lastDrawMs
+    if (!gate.draw) {
+      // Cedo demais para o estado atual: mantém o rAF e só descarta o desenho.
+      rafId = scheduler.raf(tick)
+      return
+    }
+
+    if (lastPaintMs !== null) {
+      const paintDelta = Math.max(0, timestamp - lastPaintMs)
+      if (paintDelta > 0) {
+        frameTimes.push(paintDelta)
+        if (frameTimes.length > METRIC_WINDOW) frameTimes.shift()
+      }
+    }
+    lastPaintMs = timestamp
+    paint(elapsedSeconds)
     rafId = scheduler.raf(tick)
   }
 
@@ -502,6 +526,8 @@ export function createAvatarBall(
     if (rafId !== null) return
     // Sempre começa com um quadro; `tick` só reagenda se o quadro for animado.
     lastTimestamp = null
+    lastPaintMs = null
+    gateMarkMs = null
     rafId = scheduler.raf(tick)
   }
 
@@ -524,7 +550,12 @@ export function createAvatarBall(
   return {
     canvas,
     setState(next: AvatarState): void {
-      state = normalizeAvatarState(next)
+      const normalized = normalizeAvatarState(next)
+      if (normalized !== state) {
+        // Troca de cor é visível: não deixa o gate segurar o próximo quadro.
+        gateMarkMs = null
+      }
+      state = normalized
       syncRunning()
     },
     setLevel(next: number): void {
@@ -543,7 +574,7 @@ export function createAvatarBall(
     setOutlineStrength(_strength: number): void {
       // Compatibilidade: sem contorno na bola.
     },
-    setLook(_look: AvatarLook | string): void {
+    setLook(_look: string): void {
       // Compatibilidade: holo/storybook não têm efeito visual na bola.
     },
     setVisible(visible: boolean): void {

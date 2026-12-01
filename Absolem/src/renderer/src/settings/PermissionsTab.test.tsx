@@ -72,7 +72,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
     (element) => element.textContent?.trim() === label
   )
   if (!found) throw new Error(`botão ausente: ${label}`)
-  return found as HTMLButtonElement
+  return found
 }
 
 async function settle(): Promise<void> {
@@ -188,11 +188,9 @@ describe('aba Permissões', () => {
     })
     await settle()
 
-    expect(setPrivacy).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        screen: expect.objectContaining({ blocklist: ['banco-x'] })
-      })
-    )
+    const lastPrivacy = setPrivacy.mock.calls.at(-1)?.[0] as
+      { screen?: { blocklist?: string[] } } | undefined
+    expect(lastPrivacy?.screen?.blocklist).toEqual(['banco-x'])
     expect(container.querySelectorAll('[data-blocklist-entry]')).toHaveLength(1)
 
     const remove = container.querySelector<HTMLButtonElement>(
@@ -204,10 +202,8 @@ describe('aba Permissões', () => {
     })
     await settle()
 
-    expect(setPrivacy).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        screen: expect.objectContaining({ blocklist: [] })
-      })
-    )
+    const lastPrivacyAfterRemove = setPrivacy.mock.calls.at(-1)?.[0] as
+      { screen?: { blocklist?: string[] } } | undefined
+    expect(lastPrivacyAfterRemove?.screen?.blocklist).toEqual([])
   })
 })

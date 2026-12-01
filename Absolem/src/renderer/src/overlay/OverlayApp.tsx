@@ -14,7 +14,7 @@ import {
 import { createPlayback, type Playback, type PlaybackAudioContextLike } from '../audio/playback'
 import { createVad, type Vad } from '../audio/vad'
 import { pcm16BytesToFloat, pcm16Rms } from '../audio/pcm'
-import { createDeviceWatcher, type DeviceWatcher, type MediaDevicesLike } from '../audio/devices'
+import { createDeviceWatcher, type DeviceWatcher } from '../audio/devices'
 import { createDomGrabFactories, grabFrame } from '../capture/grab'
 import type { CaptureIndicatorPush, CaptureRequestPush } from '../../../shared/screen'
 import type { SearchIndicatorPush } from '../../../shared/search'
@@ -28,6 +28,11 @@ import { AvatarArea } from './AvatarArea'
 import { FallbackAvatar } from './avatar/FallbackAvatar'
 import { ConversationLayer } from './conversation/ConversationLayer'
 import { createPausableLoop, isPageHidden } from './visibility'
+import { ErrorBoundary } from '../components/ErrorBoundary'
+
+function setInteractive(interactive: boolean): void {
+  void window.absolem.overlaySetInteractive(interactive)
+}
 
 /**
  * Casca do overlay do avatar (task 02).
@@ -37,12 +42,19 @@ import { createPausableLoop, isPageHidden } from './visibility'
  * essa área e o motor (Three.js) vive em um chunk carregado dinamicamente
  * apenas aqui. Ao entrar na área, o renderer pede ao main para parar de ignorar
  * o mouse (`overlay:set-interactive`), e ao sair pede de volta.
+ *
+ * A barreira fica por fora do conteúdo: um erro de render vira um cartão com
+ * "Recarregar" em vez de deixar a janela transparente sem nada.
  */
-function setInteractive(interactive: boolean): void {
-  void window.absolem.overlaySetInteractive(interactive)
+export function OverlayApp() {
+  return (
+    <ErrorBoundary area="o overlay">
+      <OverlayContent />
+    </ErrorBoundary>
+  )
 }
 
-export function OverlayApp() {
+function OverlayContent() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [debugLine, setDebugLine] = useState<string | null>(null)
   // Tamanho do frame vem do main (task 22, T1); o CSS do avatar consome as vars.
@@ -247,8 +259,7 @@ export function OverlayApp() {
               return new AudioContext() as unknown as AudioContextLike
             }
           },
-          getUserMedia: (constraints) =>
-            navigator.mediaDevices.getUserMedia(constraints as unknown as MediaStreamConstraints),
+          getUserMedia: (constraints) => navigator.mediaDevices.getUserMedia(constraints),
           createWorkletNode: (context) =>
             new AudioWorkletNode(
               context as unknown as BaseAudioContext,
@@ -395,7 +406,7 @@ export function OverlayApp() {
         // e a preferência volta ao default. Nunca troca no meio de uma fala.
         if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
           deviceWatcher = createDeviceWatcher({
-            mediaDevices: navigator.mediaDevices as unknown as MediaDevicesLike,
+            mediaDevices: navigator.mediaDevices,
             getSelection: () => ({ inputDeviceId, outputDeviceId }),
             onSelectionLost: (kind) => {
               if (kind === 'input') {

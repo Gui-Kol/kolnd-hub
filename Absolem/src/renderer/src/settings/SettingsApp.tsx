@@ -15,6 +15,7 @@ import {
   type ThemeConfig,
   type ThemePresetId
 } from '../../../shared/theme'
+import { ErrorBoundary } from '../components/ErrorBoundary'
 import { AboutTab } from './AboutTab'
 import { AppearanceTab } from './AppearanceTab'
 import { AvatarPreview } from './AvatarPreview'
@@ -67,8 +68,19 @@ const PERSIST_INTERVAL_MS = 300
  * `ui.lastSettingsTab`; sem chave do Gemini, o primeiro uso abre em "Chave e
  * custo". Fechar a janela apenas a oculta (regra da task 01), então o estado
  * local continua o mesmo ao reabrir.
+ *
+ * A barreira fica por fora do conteúdo: qualquer erro das abas (ou dos hooks
+ * desta tela) vira um cartão com "Recarregar" em vez de uma janela vazia.
  */
 export function SettingsApp() {
+  return (
+    <ErrorBoundary area="a janela de Configurações">
+      <SettingsAppContent />
+    </ErrorBoundary>
+  )
+}
+
+function SettingsAppContent() {
   const [section, setSection] = useState<SettingsTab>(
     () => readTabFromHash(window.location.hash) ?? 'appearance'
   )

@@ -74,8 +74,10 @@ describe('fallback estático do avatar', () => {
   })
 
   it('reduced motion não adiciona animação', () => {
+    // jsdom não implementa matchMedia; guardamos o valor (possivelmente undefined).
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- referência só para restaurar o valor original
     const originalMatchMedia = window.matchMedia
-    window.matchMedia = ((query: string) => ({
+    window.matchMedia = (query: string) => ({
       matches: query.includes('prefers-reduced-motion'),
       media: query,
       onchange: null,
@@ -84,7 +86,7 @@ describe('fallback estático do avatar', () => {
       addListener: () => undefined,
       removeListener: () => undefined,
       dispatchEvent: () => false
-    })) as unknown as typeof window.matchMedia
+    })
 
     try {
       act(() => {
