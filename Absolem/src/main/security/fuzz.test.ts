@@ -250,7 +250,7 @@ describe('varredura de payloads malformados', () => {
         const ok = (settled as { ok?: unknown }).ok
         expect(typeof ok, `${channel} sem ok booleano`).toBe('boolean')
         if (ok === false) {
-          const message = String((settled as { error?: unknown }).error ?? '')
+          const message = String((settled as { error?: string }).error ?? '')
           expect(message).not.toContain(SECRET)
           expect(message).not.toContain('\n')
         }
@@ -351,7 +351,7 @@ function withText(text: string) {
       stat: async () => ({ size: Buffer.byteLength(text, 'utf8') }),
       readFile: async () => text,
       writeFile: async () => undefined
-    } as never,
+    },
     dialog: {
       showSaveDialog: async () => ({ canceled: true }),
       showOpenDialog: async () => ({ canceled: false, filePaths: ['C:\\fuzz.json'] }),

@@ -1,7 +1,7 @@
-import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type { HistoryListRequest, HistoryListResult, HistoryTurn, IpcError } from '../../shared/ipc'
 import type { ChatTurn } from '../../shared/config'
+import { handle } from './register'
 
 /**
  * Histórico recente da conversa (task 11, T2).
@@ -72,5 +72,5 @@ export function listHistory(source: HistorySource, payload: unknown): HistoryLis
 }
 
 export function registerHistoryIpc(source: HistorySource): void {
-  ipcMain.handle(IPC.historyList, (_event, payload: unknown) => listHistory(source, payload))
+  handle(IPC.historyList, (_event, payload: unknown) => listHistory(source, payload))
 }

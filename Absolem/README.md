@@ -18,10 +18,13 @@ sem analytics, sem auto-update.
 - **Conta Gemini** (conta Google) com **chave de API** do **Google AI Studio**. O app nao
   funciona de conversa sem chave; **nada e enviado ao Gemini antes de haver chave**.
 - **Microfone** para conversa por voz. Concedido com consentimento; pode ser negado.
-- (Build local apenas) **Node.js >= 22** e **npm >= 10** e **Windows x64**. Visual Studio/
-  MSVC **nao** e necessario para instalar; o modulo nativo `better-sqlite3` e baixado como
-  **prebuild** para a ABI do Electron 28 (`postinstall-sqlite.cjs` + `electron-builder
-install-app-deps`, `npmRebuild: true`). Nenhuma dependencia nova.
+- (**Build local apenas**) **Node.js >= 22 + npm 11** (recomendado; `engines` em `package.json`
+  exige `npm >= 10`) e **Windows x64**. Isso vale para compilar, testar e empacotar — **nao** e o
+  runtime do app: o Absolem roda no **Node embutido do Electron 28** (Node 18.x), nao no Node
+  do sistema. Visual Studio/MSVC **nao** e necessario para instalar; o modulo nativo
+  `better-sqlite3` e baixado como **prebuild** para a ABI do Electron 28
+  (`postinstall-sqlite.cjs` + `electron-builder install-app-deps`, `npmRebuild: true`).
+  Nenhuma dependencia nova.
 
 ## Instalacao (via Kolnd Hub)
 
@@ -127,8 +130,8 @@ O Absolem nao tem entrada propria em "Aplicativos". Feche o Absolem antes (pela 
 ## Empacotamento (dist/, resources/)
 
 - **`resources/`** - recursos de build (`buildResources`): `icon-source.png` (arte-mestra
-  do app) e `tray-source.png` (arte-mestra da bandeja), ambas PNG 256x256, obra do
-  usuario; `icon.ico` (256,128,64,48,32,16), `icon.png` 256, `tray-icon.png` 32,
+  do app) e `tray-source.png` (arte-mestra da bandeja), ambas PNG RGBA 500x500 com a
+  mesma arte, obra do usuario; `icon.ico` (256,128,64,48,32,16), `icon.png` 256, `tray-icon.png` 32,
   `tray-icon@2x.png` 64, `CREDITS.md`. Os quatro icones sao **gerados a partir das
   artes-mestras** por `node scripts/generate-icons.cjs` (Node builtins, sem asset de
   terceiros): `icon.ico`/`icon.png` de `icon-source.png`; `tray-icon*.png` de
@@ -150,8 +153,11 @@ requireAdministrator`.
 
 ## Comandos (desenvolvimento e build)
 
-Requisitos do build: **Node.js >= 22**, **Windows x64**, `npm >= 10`; `npm ci`. O build usado
-pela Hub e `electron-vite build` + `electron-builder --dir` (`win-unpacked`). Nada de nova dep.
+Requisitos do build: **Node.js >= 22**, **Windows x64**, **npm 11** (recomendado; `engines` exige
+`npm >= 10`); `npm ci`.
+O runtime entregue e o Node embutido do **Electron 28** (Node 18.x) — o Node 22 e exigido so
+para as ferramentas de build/teste. O build usado pela Hub e `electron-vite build` +
+`electron-builder --dir` (`win-unpacked`). Nada de nova dep.
 
 ```powershell
 cd Absolem
@@ -162,9 +168,10 @@ npm run typecheck    # tsc -p tsconfig.node.json && tsc -p tsconfig.web.json
 npm run lint         # ESLint flat config
 npm run format:check # Prettier
 npm test             # Vitest
+npm run test:coverage # Vitest + cobertura V8 em coverage/
 npm run verify       # typecheck + lint + format:check + test
 npm run verify:build # verify + build
-npm run test:e2e     # build + Playwright (duas vezes no release)
+npm run test:e2e     # build + Playwright no Electron real (duas vezes no release)
 npm run test:bundle  # smoke do package:dir (asar, native, preload, appId)
 
 # Empacotamento (sem instalador: apenas win-unpacked para o bundle da Hub)
@@ -176,14 +183,24 @@ npx electron-builder install-app-deps   # rebuild nativo better-sqlite3 (Electro
 node scripts/generate-icons.cjs
 ```
 
+**CI:** `.github/workflows/verify.yml` roda `npm run verify` + `npm run test:coverage` em
+push/PR para `Dev`/`main`; `.github/workflows/e2e.yml` roda `npm run test:e2e` no agendamento
+noturno (06:00 UTC) e por `workflow_dispatch`.
+
 Gate nativo: `better_sqlite3.node` em `dist/win-unpacked/resources/app.asar.unpacked/...` fora
-do `app.asar`; se `better-sqlite3` nao carregar no app empacotado, pare. Smoke opcional:
-`ABSOLEM_MEMORY_SMOKE=1` no `dist/win-unpacked/Absolem.exe`.
+do `app.asar`; se `better-sqlite3` nao carregar no app empacotado, pare.
+
+**Smoke e somente de desenvolvimento.** `ABSOLEM_SMOKE=1` e `ABSOLEM_MEMORY_SMOKE=1` so valem
+em `npm run dev` (build de dev): `src/main/dev/smoke.ts` e importado por `src/main/index.ts`
+apenas sob `import.meta.env.DEV` (linha 154). No app empacotado (`dist/win-unpacked`) essas
+variaveis **nao** ativam o harness.
 
 ## Docs
 
 - `docs/` de capacidades (memoria, permissoes, voz, pesquisa, tela, ameacas, desempenho...),
   `docs/test-matrix.md` e `resources/CREDITS.md`.
+- `docs/perf-budget.md` traz a medição histórica (2026-11-26) e a seção 8 com o estado atual
+  (avatar Canvas2D, teto de fps, bundles lazy, logger assíncrono).
 - Distribuicao, release e atualizacao do Absolem sao as do **Kolnd Hub** (nao ha docs de
   release proprios do Absolem).
 

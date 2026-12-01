@@ -163,6 +163,12 @@ export interface HubStoreSchema {
    * Conteúdo sempre revalidado por `normalizePowerPrefs`.
    */
   power: PowerPrefs
+  /**
+   * Última versão cujas notas de release já foram mostradas no modal
+   * "Novidades". `null` = nunca registrada (primeira execução ou instalação
+   * anterior à existência da chave).
+   */
+  whatsNewSeenVersion: string | null
 }
 
 // ── Legado: controle (gamepad) / Big Picture ─────────────
@@ -929,6 +935,12 @@ const schema: Store.Schema<HubStoreSchema> = {
       shutdownAt: { type: ['number', 'null'] }
     },
     additionalProperties: false
+  },
+  // Modal "Novidades" depois de uma atualização. O valor é revalidado por
+  // getWhatsNewSeenVersion()/setWhatsNewSeenVersion() e pela migração 1.15.0.
+  whatsNewSeenVersion: {
+    type: ['string', 'null'],
+    default: null
   }
 }
 
@@ -969,6 +981,7 @@ function createStore(): Store<HubStoreSchema> | null {
       // 1.12.0 garante a chave `ramAuto` (otimização automática de RAM desligada).
       // 1.13.0 garante a chave `sections` (tabelas personalizadas da página Ferramentas).
       // 1.14.0 remove as chaves `gamepad`/`bigPicture` (modo Big Picture removido).
+      // 1.15.0 garante a chave `whatsNewSeenVersion` (modal de novidades após atualizar).
       // `notifyOnCrash` (07-7.2) entra só pelo default do schema — sem migração.
       migrations: {
         '1.0.0': (): void => {
@@ -1093,6 +1106,19 @@ function createStore(): Store<HubStoreSchema> | null {
             s.delete('bigPicture' as never)
           } catch {
             // Arquivo inconsistente — as chaves ficam inativas no máximo.
+          }
+        },
+        '1.15.0': (s): void => {
+          try {
+            // Modal de novidades: valor inválido/ausente volta a null (nunca
+            // bloqueia a próxima atualização com uma comparação quebrada).
+            const value = s.get('whatsNewSeenVersion', null)
+            s.set(
+              'whatsNewSeenVersion',
+              typeof value === 'string' && value.trim() ? value.trim().slice(0, 64) : null
+            )
+          } catch {
+            // Arquivo inconsistente — o schema cuida do default na leitura/escrita.
           }
         }
       }
@@ -1358,6 +1384,38 @@ export function setNotifyOnCrash(value: unknown): { success: boolean; error?: st
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar notifyOnCrash:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Versão cujas notas de release já foram exibidas no modal "Novidades".
+ * `null` quando nunca registrada (primeira execução/instalação antiga) ou
+ * quando o store está indisponível.
+ */
+export function getWhatsNewSeenVersion(): string | null {
+  if (!store) return null
+  try {
+    const value = store.get('whatsNewSeenVersion', null)
+    return typeof value === 'string' && value.trim() ? value.trim().slice(0, 64) : null
+  } catch (err) {
+    logger.error('store', 'Falha ao ler whatsNewSeenVersion:', err)
+    return null
+  }
+}
+
+/** Registra a versão cujas notas de release já foram exibidas. */
+export function setWhatsNewSeenVersion(value: unknown): { success: boolean; error?: string } {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 64) {
+    return { success: false, error: 'Versão inválida para as novidades.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('whatsNewSeenVersion', value.trim())
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar whatsNewSeenVersion:', message)
     return { success: false, error: message }
   }
 }

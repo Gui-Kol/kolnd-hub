@@ -4,7 +4,8 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   checkForUpdate: vi.fn(),
   installUpdate: vi.fn(),
-  cancelUpdate: vi.fn()
+  cancelUpdate: vi.fn(),
+  takeWhatsNew: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -19,6 +20,7 @@ vi.mock('../appUpdates', () => ({
   installUpdate: mocks.installUpdate,
   cancelUpdate: mocks.cancelUpdate
 }))
+vi.mock('../whatsNew', () => ({ takeWhatsNew: mocks.takeWhatsNew }))
 
 import { registerUpdatesIpc } from './updates'
 import type { IpcContext } from './lifecycle'
@@ -58,5 +60,11 @@ describe('updates IPC', () => {
   it('updates:cancel delega o cancelamento', () => {
     mocks.cancelUpdate.mockReturnValue({ success: true })
     expect(call('updates:cancel')).toEqual({ success: true })
+  })
+
+  it('updates:whats-new delega as novidades da versão instalada', async () => {
+    mocks.takeWhatsNew.mockResolvedValue({ release: null })
+    await expect(call('updates:whats-new')).resolves.toEqual({ release: null })
+    expect(mocks.takeWhatsNew).toHaveBeenCalledTimes(1)
   })
 })

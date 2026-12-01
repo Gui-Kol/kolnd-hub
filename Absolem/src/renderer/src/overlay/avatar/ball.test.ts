@@ -37,11 +37,13 @@ interface FakeContext {
   lineWidth: number
 }
 
-function createCanvas(width = 480, height = 360): HTMLCanvasElement {
+function createCanvas(width = 480, height = 360, audit?: { paints: number }): HTMLCanvasElement {
   const gradient = { addColorStop: () => undefined }
   const context: FakeContext = {
     setTransform: () => undefined,
-    clearRect: () => undefined,
+    clearRect: () => {
+      if (audit) audit.paints += 1
+    },
     createRadialGradient: () => gradient,
     beginPath: () => undefined,
     arc: () => undefined,
@@ -101,6 +103,44 @@ function installBrowser(
   }
 }
 
+/** Scheduler de rAF falso: guarda callbacks pendentes e roda um por vez. */
+function installScheduler(audit?: { added: number; removed: number }) {
+  let nextId = 1
+  const pending = new Map<number, FrameRequestCallback>()
+  const restore = installBrowser(
+    (callback) => {
+      const id = nextId
+      nextId += 1
+      pending.set(id, callback)
+      return id
+    },
+    (id) => {
+      pending.delete(id)
+    },
+    audit
+  )
+  const runNext = (timestamp: number): void => {
+    const first = pending.entries().next()
+    if (first.done) return
+    pending.delete(first.value[0])
+    first.value[1](timestamp)
+  }
+  return { pending, runNext, restore }
+}
+
+/** Roda o rAF falso de `startMs` a `endMs` com o passo do monitor simulado. */
+function pumpFrames(
+  scheduler: ReturnType<typeof installScheduler>,
+  startMs: number,
+  endMs: number,
+  stepMs: number
+): void {
+  for (let time = startMs; time < endMs - 1e-9; time += stepMs) {
+    if (scheduler.pending.size === 0) return
+    scheduler.runNext(time)
+  }
+}
+
 describe('cores fixas por estado', () => {
   it('cada estado tem a cor aprovada', () => {
     expect(Object.keys(BALL_COLORS).sort()).toEqual(
@@ -141,8 +181,8 @@ describe('ballVisualFrame', () => {
           maxScale = Math.max(maxScale, frame.diameterScale)
         }
       }
-      expect(maxScale - 1).toBeLessThanOrEqual(amplitudes[state] + 1e-9)
-      expect(1 - minScale).toBeLessThanOrEqual(amplitudes[state] + 1e-9)
+      expect(maxScale - 1).toBeLessThanOrEqual((amplitudes[state] ?? 0) + 1e-9)
+      expect(1 - minScale).toBeLessThanOrEqual((amplitudes[state] ?? 0) + 1e-9)
     }
   })
 
@@ -154,7 +194,9 @@ describe('ballVisualFrame', () => {
           level: 0,
           reducedMotion: false
         })
-        expect(Math.abs(frame.diameterScale - 1)).toBeLessThanOrEqual(amplitudes[state] + 1e-9)
+        expect(Math.abs(frame.diameterScale - 1)).toBeLessThanOrEqual(
+          (amplitudes[state] ?? 0) + 1e-9
+        )
       }
     }
   })
@@ -241,13 +283,18 @@ describe('ciclo de vida da bola', () => {
       const handle = createAvatarBall(createCanvas(), { visible: true })
       expect(handle.isRunning()).toBe(true)
 
+      // Par em 30 fps: o segundo quadro em 16 ms é descartado pelo gate e só
+      // 34 ms depois do primeiro entra nas métricas.
       queued.shift()?.(100)
       queued.shift()?.(116)
+      expect(handle.getMetrics()).toEqual(ZERO_METRICS)
+
+      queued.shift()?.(134)
 
       const metrics = handle.getMetrics()
       expect(metrics.drawCalls).toBe(1)
-      expect(metrics.frameMs).toBeCloseTo(16)
-      expect(metrics.fps).toBeCloseTo(62.5)
+      expect(metrics.frameMs).toBeCloseTo(34)
+      expect(metrics.fps).toBeCloseTo(29.4)
       expect(metrics.triangles).toBe(0)
       expect(metrics.degradation).toBe(0)
 
@@ -263,31 +310,66 @@ describe('ciclo de vida da bola', () => {
   })
 })
 
-describe('pausa de quadros estáticos', () => {
-  function installScheduler(audit?: { added: number; removed: number }) {
-    let nextId = 1
-    const pending = new Map<number, FrameRequestCallback>()
-    const restore = installBrowser(
-      (callback) => {
-        const id = nextId
-        nextId += 1
-        pending.set(id, callback)
-        return id
-      },
-      (id) => {
-        pending.delete(id)
-      },
-      audit
-    )
-    const runNext = (timestamp: number): void => {
-      const first = pending.entries().next()
-      if (first.done) return
-      pending.delete(first.value[0])
-      first.value[1](timestamp)
-    }
-    return { pending, runNext, restore }
-  }
+describe('limite de taxa de quadros', () => {
+  it('idle desenha ~30 quadros por segundo em monitor de 165 Hz', () => {
+    const scheduler = installScheduler()
+    const audit = { paints: 0 }
+    try {
+      const handle = createAvatarBall(createCanvas(480, 360, audit), { visible: true })
+      const baseline = audit.paints
 
+      pumpFrames(scheduler, 0, 1000, 1000 / 165)
+
+      expect(audit.paints - baseline).toBe(30)
+      expect(handle.getMetrics().fps).toBeGreaterThan(28)
+      expect(handle.getMetrics().fps).toBeLessThan(32)
+    } finally {
+      scheduler.restore()
+    }
+  })
+
+  it('listening/speaking/thinking desenham ~60 quadros por segundo', () => {
+    for (const state of ['listening', 'speaking', 'thinking'] as const) {
+      const scheduler = installScheduler()
+      const audit = { paints: 0 }
+      try {
+        createAvatarBall(createCanvas(480, 360, audit), { visible: true, state })
+        const baseline = audit.paints
+        pumpFrames(scheduler, 0, 1000, 1000 / 165)
+        expect(audit.paints - baseline).toBe(60)
+      } finally {
+        scheduler.restore()
+      }
+    }
+  })
+
+  it('trocar de estado reativa o gate e desenha sem esperar a pausa do idle', () => {
+    const scheduler = installScheduler()
+    const audit = { paints: 0 }
+    try {
+      const handle = createAvatarBall(createCanvas(480, 360, audit), { visible: true })
+      const baseline = audit.paints
+
+      // 500 ms de idle: ~15 quadros desenhados.
+      pumpFrames(scheduler, 0, 500, 1000 / 165)
+      const idlePaints = audit.paints - baseline
+      expect(idlePaints).toBeGreaterThanOrEqual(14)
+      expect(idlePaints).toBeLessThanOrEqual(16)
+
+      handle.setState('speaking')
+      // O próximo vsync já pinta (marco do gate zerado na troca).
+      const beforeSwitch = audit.paints
+      pumpFrames(scheduler, 505, 1000, 1000 / 165)
+      expect(audit.paints - beforeSwitch).toBe(30)
+      expect(handle.getState()).toBe('speaking')
+      expect(handle.isRunning()).toBe(true)
+    } finally {
+      scheduler.restore()
+    }
+  })
+})
+
+describe('pausa de quadros estáticos', () => {
   it('reduced motion desenha um quadro e não mantém o rAF', () => {
     const scheduler = installScheduler()
     try {

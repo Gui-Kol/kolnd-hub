@@ -1,4 +1,4 @@
-import { dialog, ipcMain } from 'electron'
+import { dialog } from 'electron'
 import { readFile, stat, writeFile } from 'fs/promises'
 import { IPC } from '../../shared/ipc'
 import type {
@@ -14,6 +14,7 @@ import { setStoreValue } from '../store'
 import { createThemeIO } from '../theme-io'
 import type { ThemeIODialog, ThemeIOFs } from '../theme-io'
 import type { IpcContext } from './lifecycle'
+import { handle } from './register'
 
 /**
  * Canais de tema.
@@ -118,15 +119,15 @@ function createDialogAdapter(ctx: IpcContext): ThemeIODialog {
 }
 
 export function registerThemeIpc(ctx: IpcContext): void {
-  ipcMain.handle(IPC.themeGet, (): ThemeGetResult => {
+  handle(IPC.themeGet, (): ThemeGetResult => {
     return { ok: true, theme: currentTheme(ctx) }
   })
 
-  ipcMain.handle(IPC.themeSet, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.themeSet, (_event, payload: unknown): SimpleResult => {
     return setThemeFromRequest(ctx, payload)
   })
 
-  ipcMain.handle(IPC.themeExport, async (_event, payload: unknown): Promise<ThemeExportResult> => {
+  handle(IPC.themeExport, async (_event, payload: unknown): Promise<ThemeExportResult> => {
     if (payload !== undefined && payload !== null) {
       return failure(`Payload inválido para ${IPC.themeExport}: ${describe(payload)}`)
     }
@@ -138,7 +139,7 @@ export function registerThemeIpc(ctx: IpcContext): void {
     return io.exportTheme()
   })
 
-  ipcMain.handle(IPC.themeImport, async (_event, payload: unknown): Promise<ThemeImportResult> => {
+  handle(IPC.themeImport, async (_event, payload: unknown): Promise<ThemeImportResult> => {
     if (payload !== undefined && payload !== null) {
       return failure(`Payload inválido para ${IPC.themeImport}: ${describe(payload)}`)
     }

@@ -3,6 +3,7 @@ import {
   OVERLAY_DEFAULT_POSITION,
   OVERLAY_HEIGHT_DEFAULT,
   OVERLAY_MARGIN,
+  OVERLAY_OFFSCREEN_RATIO,
   OVERLAY_WIDTH_DEFAULT,
   isOverlayPosition
 } from '../../shared/overlay'
@@ -41,7 +42,8 @@ function clamp(value: number, min: number, max: number): number {
  * Regras (task 02/T1):
  * - margem padrão de 16 DIPs em relação ao canto escolhido;
  * - tamanho nunca maior que a workArea (largura e altura são limitadas);
- * - offsets opcionais somados ao canto, sem nunca sair da tela;
+ * - offsets opcionais somados ao canto; a bola pode ficar até metade para fora
+ *   da área de trabalho, mas nunca desaparecer por completo;
  * - posição desconhecida cai em `bottom-left`.
  *
  * A função é pura de propósito: o main pode chamá-la a cada mudança de
@@ -50,7 +52,7 @@ function clamp(value: number, min: number, max: number): number {
 export function computeOverlayBounds(
   workArea: OverlayBounds,
   size: OverlaySize,
-  position: OverlayPosition | string,
+  position: string,
   margin: number = OVERLAY_MARGIN,
   offset: OverlayOffset = { offsetX: 0, offsetY: 0 }
 ): OverlayBounds {
@@ -62,20 +64,29 @@ export function computeOverlayBounds(
   const safeMargin = Math.max(0, finiteOr(margin, OVERLAY_MARGIN))
   const offsetX = finiteOr(offset.offsetX, 0)
   const offsetY = finiteOr(offset.offsetY, 0)
+  // Um frame que ocupa toda a área não pode ganhar margem: ela empurraria a
+  // janela para fora mesmo com offset zero. A margem só vale para o espaço que
+  // sobra depois do tamanho.
+  const marginX = Math.min(safeMargin, Math.max(0, areaWidth - width))
+  const marginY = Math.min(safeMargin, Math.max(0, areaHeight - height))
 
-  const left = workArea.x + safeMargin + offsetX
-  const right = workArea.x + areaWidth - width - safeMargin + offsetX
-  const top = workArea.y + safeMargin + offsetY
-  const bottom = workArea.y + areaHeight - height - safeMargin + offsetY
+  const left = workArea.x + marginX + offsetX
+  const right = workArea.x + areaWidth - width - marginX + offsetX
+  const top = workArea.y + marginY + offsetY
+  const bottom = workArea.y + areaHeight - height - marginY + offsetY
 
   const chosen: OverlayPosition = isOverlayPosition(position) ? position : OVERLAY_DEFAULT_POSITION
 
   const x = chosen === 'bottom-right' || chosen === 'top-right' ? right : left
   const y = chosen === 'bottom-left' || chosen === 'bottom-right' ? bottom : top
 
+  // Pelo menos metade do frame continua dentro da workArea; o restante pode
+  // ficar para fora, inclusive na borda entre dois monitores.
+  const halfWidth = width * OVERLAY_OFFSCREEN_RATIO
+  const halfHeight = height * OVERLAY_OFFSCREEN_RATIO
   return {
-    x: clamp(x, workArea.x, workArea.x + areaWidth - width),
-    y: clamp(y, workArea.y, workArea.y + areaHeight - height),
+    x: clamp(x, workArea.x - halfWidth, workArea.x + areaWidth - width + halfWidth),
+    y: clamp(y, workArea.y - halfHeight, workArea.y + areaHeight - height + halfHeight),
     width,
     height
   }

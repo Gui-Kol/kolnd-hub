@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_INSTALLER_BYTES,
   compareVersions,
+  findReleaseForVersion,
   isAllowedReleaseDownloadUrl,
   isAllowedReleasePageUrl,
   isInstallerSignatureAcceptable,
+  isNewerThanLastSeen,
   isReleaseInstallable,
   isReleaseNewerThanInstalled,
   parseAuthenticodeJson,
@@ -13,6 +15,7 @@ import {
   pickInstallerAsset,
   releaseInstallBlocker,
   updateReleaseApiUrl,
+  updateReleasesPageApiUrl,
   type ParsedVersion,
   type ReleaseInfo
 } from './updates'
@@ -250,6 +253,46 @@ describe('updateReleaseApiUrl', () => {
     expect(updateReleaseApiUrl(42)).toBe(
       'https://api.github.com/repos/Gui-Kol/kolnd-hub/releases/42'
     )
+  })
+
+  it('monta a listagem usada para achar a versão instalada', () => {
+    expect(updateReleasesPageApiUrl()).toBe(
+      'https://api.github.com/repos/Gui-Kol/kolnd-hub/releases?per_page=30'
+    )
+    expect(updateReleasesPageApiUrl(10)).toContain('per_page=10')
+  })
+})
+
+describe('isNewerThanLastSeen', () => {
+  it('anuncia apenas quando a versão instalada é estritamente mais nova', () => {
+    expect(isNewerThanLastSeen('1.3.2', '1.3.1')).toBe(true)
+    expect(isNewerThanLastSeen('v1.4.0', '1.3.9')).toBe(true)
+    expect(isNewerThanLastSeen('1.3.2', 'v1.3.2')).toBe(false)
+    expect(isNewerThanLastSeen('1.3.0', 'v1.3')).toBe(false)
+    expect(isNewerThanLastSeen('1.3.1', '1.4.0')).toBe(false)
+  })
+
+  it('devolve false quando algum lado não é SemVer', () => {
+    expect(isNewerThanLastSeen('dev', '1.3.0')).toBe(false)
+    expect(isNewerThanLastSeen('1.3.0', 'desconhecida')).toBe(false)
+  })
+})
+
+describe('findReleaseForVersion', () => {
+  it('encontra pela versão SemVer, inclusive com tag de duas partes', () => {
+    const list = [
+      release({ id: 3, tag_name: 'v1.4.0' }),
+      release({ id: 2, tag_name: 'v1.3' }),
+      release({ id: 1, tag_name: 'v1.2.9' })
+    ]
+    expect(findReleaseForVersion(list, '1.3.0')).toMatchObject({ id: 2, tag: 'v1.3' })
+  })
+
+  it('ignora entradas inválidas e devolve null sem correspondência', () => {
+    const list = [null, { id: 0 }, release({ tag_name: 'v1.2.0' })]
+    expect(findReleaseForVersion(list, '1.3.0')).toBeNull()
+    expect(findReleaseForVersion(null, '1.3.0')).toBeNull()
+    expect(findReleaseForVersion([release({ tag_name: 'v1.3.0' })], 'dev')).toBeNull()
   })
 })
 

@@ -4,7 +4,7 @@ import { MEMORY_PROMPT_BUDGET, type MemoryRecord } from '../../shared/memory'
  * Bloco de memória do prompt de sistema.
  *
  * Formato curto, sem despejar o banco: cabeçalho fixo, uma linha por memória
- * com o marcador `[memória]` e as tags. O orçamento padrão é de 1.200
+ * com o marcador `[memória]` e as tags. O orçamento padrão é de 2.000
  * caracteres; memória que não cabe fica de fora (nada é truncado no meio de
  * uma frase).
  */

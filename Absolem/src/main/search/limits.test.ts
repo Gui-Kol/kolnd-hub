@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { extractReadable } from './extract'
 import type { FetchedPage } from './fetchPage'
 import { SearchQuotaError, createSearchTurnLimits } from './limits'
 import { createFetchUrlHandler, createWebToolEntries, type SearchAuditEvent } from './tools'
@@ -81,6 +82,7 @@ describe('limites, custo e indicador', () => {
     limits.beginTurn('req-indicator', 1_000)
     const handler = createFetchUrlHandler({
       isEnabled: () => true,
+      extract: extractReadable,
       fetchPage: async () => page,
       limits,
       onActivity: (active, kind) => activity.push({ active, kind }),

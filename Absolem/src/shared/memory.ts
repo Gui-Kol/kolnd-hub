@@ -32,8 +32,8 @@ export const MEMORY_DEFAULT_CONFIDENCE = 0.8
 /** Memórias temporárias expiram em 7 dias por padrão. */
 export const MEMORY_TEMPORARY_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /** Orçamento do bloco de memória no prompt de sistema. */
-export const MEMORY_PROMPT_BUDGET = 1200
-export const MEMORY_PROMPT_MAX_ITEMS = 8
+export const MEMORY_PROMPT_BUDGET = 2000
+export const MEMORY_PROMPT_MAX_ITEMS = 12
 /** Meia-vida do decaimento de recência. */
 export const MEMORY_RECENCY_HALF_LIFE_DAYS = 30
 /** Abaixo disto a memória vai para o arquivo (nunca é apagada). */

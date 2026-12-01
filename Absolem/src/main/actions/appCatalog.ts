@@ -1,9 +1,15 @@
 /**
  * Catálogo de programas instalados e abertura (task 08, T2).
  *
- * - varre os dois menus Iniciar por `.lnk`, resolve os destinos em LOTE via
- *   PowerShell (`WScript.Shell.CreateShortcut`) e cacheia o resultado em
- *   `userData/app-catalog.json` com a assinatura de `mtime` dos diretórios;
+ * - tres fontes de apps, nesta precedencia de nome normalizado:
+ *   1. conhecidos (`knownApps`): nomes fixos que entram mesmo sem atalho;
+ *   2. atalhos: os dois menus Iniciar por `.lnk`, resolvidos em LOTE via
+ *      PowerShell (`WScript.Shell.CreateShortcut`);
+ *   3. Store: apps MSIX/UWP de `Get-StartApps` (`listStoreApps`), que nao
+ *      criam `.lnk` (ex.: WhatsApp), com AUMID de pacote;
+ * - o resultado varrido (atalhos + Store) e cacheado em
+ *   `userData/app-catalog.json` com a assinatura de `mtime` dos diretorios do
+ *   Menu Iniciar e de `signaturePaths` (ex.: `%LOCALAPPDATA%\Packages`);
  * - aceita AUMID de app UWP, aberto por `explorer.exe shell:AppsFolder\<AUMID>`;
  * - abre com `spawn(exe, [], { detached, stdio:'ignore', shell:false })` e
  *   confirma em até 10 s que o processo com o nome da imagem do alvo existe
@@ -60,6 +66,16 @@ export interface AppCatalogOptions {
    * Iniciar (ex.: Bloco de Notas) e abrem por `spawn` sem verificação de PID.
    */
   knownApps?: CatalogApp[]
+  /**
+   * Apps da Microsoft Store (MSIX/UWP), obtidos de `Get-StartApps`. Entram
+   * depois dos atalhos e nunca sobrescrevem um nome já presente.
+   */
+  listStoreApps?: () => Promise<CatalogApp[]>
+  /**
+   * Caminhos extras cujo `mtime` invalida o cache (ex.: `%LOCALAPPDATA%\Packages`).
+   * Entram na assinatura junto com `startMenuDirs`.
+   */
+  signaturePaths?: string[]
   spawn: (
     file: string,
     args: string[],
@@ -99,7 +115,7 @@ export interface AppCatalog {
   registerAumid: (name: string, aumid: string) => Promise<{ ok: boolean; error?: string }>
 }
 
-const CACHE_VERSION = 2
+const CACHE_VERSION = 3
 const MAX_SCAN_DEPTH = 6
 const MAX_NAME_LENGTH = 100
 const MAX_AUMID_LENGTH = 200
@@ -171,7 +187,7 @@ export function createAppCatalog(options: AppCatalogOptions): AppCatalog {
 
   async function dirSignature(): Promise<string> {
     const parts: string[] = []
-    for (const dir of options.startMenuDirs) {
+    for (const dir of [...options.startMenuDirs, ...(options.signaturePaths ?? [])]) {
       try {
         const stat = await options.fs.stat(dir)
         parts.push(`${dir}:${Math.floor(stat.mtimeMs)}`)
@@ -235,24 +251,41 @@ export function createAppCatalog(options: AppCatalogOptions): AppCatalog {
     for (const dir of options.startMenuDirs) {
       await scanShortcuts(dir, 0, lnkPaths)
     }
-    if (lnkPaths.length === 0) return []
-    let resolved: ShortcutResolution[]
-    try {
-      resolved = await options.resolveShortcuts(lnkPaths)
-    } catch {
-      return []
-    }
     const byName = new Map<string, CatalogApp>()
-    for (const item of resolved) {
-      if (typeof item?.path !== 'string' || typeof item?.target !== 'string') continue
-      const target = item.target.trim()
-      if (!target || !/^[A-Za-z]:[\\/]/.test(target)) continue
-      const base = item.path.replace(/\\/g, '/').split('/').pop() ?? ''
-      const name = base.replace(/\.lnk$/i, '').trim()
-      if (!name) continue
-      const key = name.toLowerCase()
-      if (!byName.has(key)) {
-        byName.set(key, { name: name.slice(0, MAX_NAME_LENGTH), kind: 'shortcut', target })
+    if (lnkPaths.length > 0) {
+      let resolved: ShortcutResolution[]
+      try {
+        resolved = await options.resolveShortcuts(lnkPaths)
+      } catch {
+        resolved = []
+      }
+      for (const item of resolved) {
+        if (typeof item?.path !== 'string' || typeof item?.target !== 'string') continue
+        const target = item.target.trim()
+        if (!target || !/^[A-Za-z]:[\\/]/.test(target)) continue
+        const base = item.path.replace(/\\/g, '/').split('/').pop() ?? ''
+        const name = base.replace(/\.lnk$/i, '').trim()
+        if (!name) continue
+        const key = name.toLowerCase()
+        if (!byName.has(key)) {
+          byName.set(key, { name: name.slice(0, MAX_NAME_LENGTH), kind: 'shortcut', target })
+        }
+      }
+    }
+    // Store entra depois dos atalhos: um `.lnk` de mesmo nome tem precedencia.
+    if (options.listStoreApps) {
+      let storeApps: CatalogApp[]
+      try {
+        storeApps = await options.listStoreApps()
+      } catch {
+        storeApps = []
+      }
+      for (const candidate of storeApps) {
+        if (!isCatalogApp(candidate) || candidate.kind !== 'aumid') continue
+        const name = candidate.name.trim().slice(0, MAX_NAME_LENGTH)
+        const key = name.toLowerCase()
+        if (!key || byName.has(key)) continue
+        byName.set(key, { name, kind: 'aumid', aumid: candidate.aumid })
       }
     }
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
@@ -306,7 +339,7 @@ export function createAppCatalog(options: AppCatalogOptions): AppCatalog {
     const scanned = await scan()
     const apps = mergeApps(scanned)
     memory = { signature, apps }
-    // O cache guarda só o que veio do disco; conhecidos são mesclados na leitura.
+    // O cache guarda o varrido (atalhos + Store); conhecidos são mesclados na leitura.
     await writeCache(signature, scanned)
     return { apps: [...apps], cached: false }
   }

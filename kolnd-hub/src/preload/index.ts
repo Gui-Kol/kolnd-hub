@@ -10,7 +10,12 @@ import type {
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
-import type { UpdateCheckResult, UpdateInstallResult, UpdateProgress } from '../shared/updates'
+import type {
+  UpdateCheckResult,
+  UpdateInstallResult,
+  UpdateProgress,
+  WhatsNewResult
+} from '../shared/updates'
 import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
@@ -100,6 +105,8 @@ const api = {
   // ── Atualizações do app (GitHub Releases) ────────
   // O renderer só recebe o que o main validou e devolve o ID da release.
   checkForUpdates: (): Promise<UpdateCheckResult> => ipcRenderer.invoke('updates:check'),
+
+  whatsNew: (): Promise<WhatsNewResult> => ipcRenderer.invoke('updates:whats-new'),
 
   installUpdate: (releaseId: number): Promise<UpdateInstallResult> =>
     ipcRenderer.invoke('updates:install', releaseId),

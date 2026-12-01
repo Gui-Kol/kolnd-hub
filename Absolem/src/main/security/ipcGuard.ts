@@ -32,8 +32,14 @@ export interface SenderFrameLike {
   url?: string
 }
 
+/** Subconjunto de `WebContents` usado pelo main (ex.: janela de região). */
+export interface SenderContentsLike {
+  id?: number
+}
+
 export interface IpcEventLike {
   senderFrame?: SenderFrameLike | null
+  sender?: SenderContentsLike
 }
 
 /**
@@ -53,12 +59,17 @@ export function isTrustedAppUrl(url: unknown, devRendererUrl?: string | null): b
 }
 
 /**
- * `true` quando o evento não traz frame (chamada interna/teste) ou quando o
- * frame é da origem do app. Um frame presente com URL estranha é recusado.
+ * Decisão fail-closed para o caminho real de IPC.
+ *
+ * `true` somente quando o evento traz um `senderFrame` com a origem do app
+ * (dev server do electron-vite ou `renderer/index.html` empacotado). Evento
+ * sem frame (`undefined`, `{}` ou `null`) é recusado: o renderer sempre manda
+ * frame e uma chamada interna legítima precisa se identificar explicitamente,
+ * nunca por omissão. Chamadas internas do main não passam por `ipcMain`, então
+ * não existe atalho para elas aqui.
  */
 export function isTrustedSender(event: IpcEventLike | null | undefined): boolean {
-  if (!event || event.senderFrame === undefined) return true
-  if (event.senderFrame === null) return false
+  if (!event || !event.senderFrame) return false
   return isTrustedAppUrl(event.senderFrame.url, process.env['ELECTRON_RENDERER_URL'])
 }
 
@@ -83,8 +94,8 @@ function textByteLength(value: unknown, seen: WeakSet<object>, depth: number): n
     return total
   }
   if (value && typeof value === 'object') {
-    if (seen.has(value as object)) return 0
-    seen.add(value as object)
+    if (seen.has(value)) return 0
+    seen.add(value)
     let total = 0
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       total += Buffer.byteLength(key, 'utf8') + textByteLength(item, seen, depth + 1)
@@ -114,8 +125,8 @@ export function checkPayloadLimits(
       return value.some((item) => failBinary(item, depth + 1))
     }
     if (value && typeof value === 'object') {
-      if (seen.has(value as object)) return false
-      seen.add(value as object)
+      if (seen.has(value)) return false
+      seen.add(value)
       return Object.values(value as Record<string, unknown>).some((item) =>
         failBinary(item, depth + 1)
       )
@@ -151,8 +162,9 @@ function readErrorMessage(error: unknown): string {
     if (error instanceof Error) return error.message
     if (typeof error === 'string') return error
     if (error && typeof error === 'object' && 'message' in error) {
-      const value = (error as { message: unknown }).message
+      const value = error.message
       if (typeof value === 'string') return value
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- getter/toString hostil precisa continuar virando texto (ou ''), nunca exceção
       return value === undefined || value === null ? '' : String(value)
     }
   } catch {

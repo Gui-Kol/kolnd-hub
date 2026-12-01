@@ -4,10 +4,16 @@
  * ambas PNG RGBA 8-bit. Node builtins apenas.
  *
  * Saida em resources/:
- *   - icon.ico           (app; entradas PNG 256,128,64,48,32,16)
- *   - icon.png           (app; 256x256, tamanho nativo da arte)
- *   - tray-icon.png      (bandeja; 32x32)
- *   - tray-icon@2x.png   (bandeja; 64x64)
+ *   - icon.ico           (app; entradas PNG 256,128,64,48,32,24,16)
+ *   - icon.png           (app; 256x256, arte completa recortada no bbox)
+ *   - tray-icon.png      (bandeja; 32x32, recorte pequeno da cabeca)
+ *   - tray-icon@2x.png   (bandeja; 64x64, recorte pequeno da cabeca)
+ *
+ * Tamanhos pequenos (16/24/32 do ICO e a bandeja) usam um recorte so da cabeca
+ * da lagarta (antenas, olhos e sorriso) preenchendo 96% do quadrado: em
+ * 16-32 px a arte completa com narguile e base de madeira fica ilegivel. De
+ * 48 px para cima o ICO usa a arte completa recortada no bbox alpha (sem
+ * margem).
  *
  * Reamostragem por area (box/area average) com alpha premultiplicado,
  * aplicada de forma separavel nos eixos X e Y.
@@ -252,6 +258,77 @@ function resample(source, dstWidth, dstHeight) {
 }
 
 // ---------------------------------------------------------------------------
+// Recorte e composicao das variantes pequenas.
+// ---------------------------------------------------------------------------
+
+// Recorte da cabeca da lagarta em tray-source.png: remove narguile e base de
+// madeira, que viram ruido no tamanho real da bandeja. Fracoes do quadrado,
+// viram 50,0,300,290 em 500x500.
+const SMALL_CROP = { x: 0.1, y: 0.0, w: 0.6, h: 0.58 }
+
+// Retangulo dos pixels visiveis. Tira a margem transparente da arte completa
+// antes de reduzir, para o desenho ocupar mais pixels no icone final.
+function alphaBBox(source) {
+  const { width, height, data } = source
+  const threshold = 8
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (data[(y * width + x) * 4 + 3] > threshold) {
+        if (x < minX) minX = x
+        if (y < minY) minY = y
+        if (x > maxX) maxX = x
+        if (y > maxY) maxY = y
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    throw new Error('[generate-icons] arte sem pixels visiveis para recortar')
+  }
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }
+}
+
+function cropSource(source, rect) {
+  const { width, data } = source
+  const out = Buffer.alloc(rect.w * rect.h * 4)
+  for (let y = 0; y < rect.h; y += 1) {
+    const start = ((rect.y + y) * width + rect.x) * 4
+    data.copy(out, y * rect.w * 4, start, start + rect.w * 4)
+  }
+  return { width: rect.w, height: rect.h, data: out }
+}
+
+function cropByFraction(source, fraction) {
+  return cropSource(source, {
+    x: Math.round(source.width * fraction.x),
+    y: Math.round(source.height * fraction.y),
+    w: Math.round(source.width * fraction.w),
+    h: Math.round(source.height * fraction.h)
+  })
+}
+
+// Escala a arte preservando a proporcao ate o maior lado ocupar `fill` do
+// quadrado e centraliza sobre fundo transparente. O preenchimento alto e o que
+// mantem o rosto legivel nos tamanhos pequenos.
+function fitSquare(source, size, fill = 0.96) {
+  const target = Math.max(1, Math.round(size * fill))
+  const scale = target / Math.max(source.width, source.height)
+  const dstWidth = Math.max(1, Math.round(source.width * scale))
+  const dstHeight = Math.max(1, Math.round(source.height * scale))
+  const scaled = resample(source, dstWidth, dstHeight)
+  const out = Buffer.alloc(size * size * 4)
+  const offsetX = Math.floor((size - dstWidth) / 2)
+  const offsetY = Math.floor((size - dstHeight) / 2)
+  for (let y = 0; y < dstHeight; y += 1) {
+    scaled.copy(out, ((offsetY + y) * size + offsetX) * 4, y * dstWidth * 4, (y + 1) * dstWidth * 4)
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
 // PNG minimo (RGBA 8 bits, filtro 0). CRC32 + chunks com Node zlib.
 // ---------------------------------------------------------------------------
 
@@ -368,23 +445,34 @@ function main() {
     '[generate-icons] fonte bandeja: ' + traySource.width + 'x' + traySource.height + '\n'
   )
 
-  const icoSizes = [256, 128, 64, 48, 32, 16]
+  // Arte completa sem margem transparente: usada de 48 px para cima, onde o
+  // detalhe da lagarta e do narguile ainda e visivel.
+  const fullArt = cropSource(appSource, alphaBBox(appSource))
+  // Recorte pequeno da cabeca: 16/24/32 do ICO e a bandeja, onde a arte
+  // completa vira um blob.
+  const smallArt = cropByFraction(traySource, SMALL_CROP)
+
+  const icoSizes = [256, 128, 64, 48, 32, 24, 16]
   const ico = buildIco(
     icoSizes.map((size) => ({
       size,
-      png: encodePng(size, size, resample(appSource, size, size))
+      png: encodePng(size, size, fitSquare(size <= 32 ? smallArt : fullArt, size))
     }))
   )
   writeFileSync(join(OUT_DIR, 'icon.ico'), ico)
 
-  writeFileSync(join(OUT_DIR, 'icon.png'), encodePng(256, 256, resample(appSource, 256, 256)))
-  writeFileSync(join(OUT_DIR, 'tray-icon.png'), encodePng(32, 32, resample(traySource, 32, 32)))
-  writeFileSync(join(OUT_DIR, 'tray-icon@2x.png'), encodePng(64, 64, resample(traySource, 64, 64)))
+  writeFileSync(join(OUT_DIR, 'icon.png'), encodePng(256, 256, fitSquare(fullArt, 256)))
+  writeFileSync(join(OUT_DIR, 'tray-icon.png'), encodePng(32, 32, fitSquare(smallArt, 32)))
+  writeFileSync(join(OUT_DIR, 'tray-icon@2x.png'), encodePng(64, 64, fitSquare(smallArt, 64)))
 
-  process.stdout.write('[generate-icons] icon.ico entradas: ' + icoSizes.join(',') + '\n')
-  process.stdout.write('[generate-icons] icon.png 256x256\n')
-  process.stdout.write('[generate-icons] tray-icon.png 32x32\n')
-  process.stdout.write('[generate-icons] tray-icon@2x.png 64x64\n')
+  process.stdout.write(
+    '[generate-icons] icon.ico entradas: ' +
+      icoSizes.join(',') +
+      ' (16/24/32 recorte pequeno, 48+ arte completa)\n'
+  )
+  process.stdout.write('[generate-icons] icon.png 256x256 (arte completa recortada no bbox)\n')
+  process.stdout.write('[generate-icons] tray-icon.png 32x32 (recorte pequeno, 96%)\n')
+  process.stdout.write('[generate-icons] tray-icon@2x.png 64x64 (recorte pequeno, 96%)\n')
   process.stdout.write('[generate-icons] saida: ' + OUT_DIR + '\n')
 }
 

@@ -17,12 +17,12 @@ export interface VoiceShortcutApi {
   unregister: (accelerator: string) => void
 }
 
-let api: VoiceShortcutApi = globalShortcut as unknown as VoiceShortcutApi
+let api: VoiceShortcutApi = globalShortcut
 let registered: string | null = null
 let quitHookInstalled = false
 
 export function setVoiceShortcutApiForTests(next: VoiceShortcutApi | null): void {
-  api = next ?? (globalShortcut as unknown as VoiceShortcutApi)
+  api = next ?? globalShortcut
 }
 
 function installQuitHook(): void {
@@ -77,5 +77,5 @@ export function unregisterVoiceShortcut(): void {
 export function resetVoiceShortcutForTests(): void {
   registered = null
   quitHookInstalled = false
-  api = globalShortcut as unknown as VoiceShortcutApi
+  api = globalShortcut
 }

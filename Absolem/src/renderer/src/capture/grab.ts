@@ -290,15 +290,13 @@ export function createDomGrabFactories(): GrabFactories {
       const video = document.createElement('video')
       video.muted = true
       video.playsInline = true
-      return video as unknown as VideoElementLike
+      return video
     },
     createCanvas: () => {
       const canvas = document.createElement('canvas')
       return canvas as unknown as CanvasElementLike
     },
     getUserMedia: (constraints) =>
-      navigator.mediaDevices.getUserMedia(
-        constraints as unknown as MediaStreamConstraints
-      ) as unknown as Promise<GrabMediaStreamLike>
+      navigator.mediaDevices.getUserMedia(constraints as unknown as MediaStreamConstraints)
   }
 }

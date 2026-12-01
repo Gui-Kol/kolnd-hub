@@ -199,7 +199,7 @@ export function consolidate(
       checkCancel()
       let keeper = active[index]
       if (!keeper || removed.has(keeper.id)) continue
-      let keeperProfile = profiles[index]
+      let keeperProfile: CompareProfile | undefined = profiles[index]
       if (!keeperProfile) continue
       for (let next = index + 1; next < active.length; next += 1) {
         if (next % 256 === 0) checkCancel()
@@ -210,7 +210,8 @@ export function consolidate(
         if (!otherProfile || !isDuplicateProfile(keeperProfile, otherProfile)) continue
         const chosen = pickKeeper(keeper, other)
         const discarded = chosen.id === keeper.id ? other : keeper
-        const chosenProfile = chosen.id === keeper.id ? keeperProfile : otherProfile
+        // Ambos foram checados acima; a anotação também quebra o ciclo de inferência.
+        const chosenProfile: CompareProfile = chosen.id === keeper.id ? keeperProfile : otherProfile
         const merged = mergeRecords(chosen, discarded)
         writeMerged(db, merged)
         db.prepare('DELETE FROM memories WHERE id = ?').run(discarded.id)

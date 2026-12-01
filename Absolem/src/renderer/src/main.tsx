@@ -1,11 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { App } from './App'
-import { RegionSelectApp } from './capture/RegionSelectApp'
 import { isRegionHash } from './capture/regionRoute'
-import { OverlayApp } from './overlay/OverlayApp'
 import { isOverlayHash } from './overlay/overlayFlags'
-import { SettingsApp } from './settings/SettingsApp'
 import { isSettingsHash } from './settings/settingsFlags'
 import './index.css'
 
@@ -20,11 +16,34 @@ const isRegionRoute = isRegionHash(window.location.hash)
 if (isOverlayRoute) document.documentElement.classList.add('overlay-route')
 if (isRegionRoute) document.documentElement.classList.add('region-route')
 
+// Cada raiz vira um chunk próprio e só é baixada/avaliada na rota ativa. A
+// janela do overlay fica residente e não paga mais o parse da Configuração
+// inteira (MemoryPanel, PermissionsTab, ...).
+const App = React.lazy(() => import('./App').then((mod) => ({ default: mod.App })))
+const OverlayApp = React.lazy(() =>
+  import('./overlay/OverlayApp').then((mod) => ({ default: mod.OverlayApp }))
+)
+const SettingsApp = React.lazy(() =>
+  import('./settings/SettingsApp').then((mod) => ({ default: mod.SettingsApp }))
+)
+const RegionSelectApp = React.lazy(() =>
+  import('./capture/RegionSelectApp').then((mod) => ({ default: mod.RegionSelectApp }))
+)
+
+// Mesmo critério e precedência do roteamento anterior: overlay > settings >
+// region > fundação.
 let route = <App />
 if (isOverlayRoute) route = <OverlayApp />
 else if (isSettingsRoute) route = <SettingsApp />
 else if (isRegionRoute) route = <RegionSelectApp />
 
+// Fallback vazio: o `body` (index.css) já pinta o fundo padrão e as classes de
+// rota deixam overlay/region transparentes, então não há flash branco antes do
+// chunk da rota resolver.
+const routeFallback = <div />
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>{route}</React.StrictMode>
+  <React.StrictMode>
+    <React.Suspense fallback={routeFallback}>{route}</React.Suspense>
+  </React.StrictMode>
 )

@@ -21,7 +21,7 @@ import {
  */
 
 const IPC_DIR = join(process.cwd(), 'src', 'main', 'ipc')
-const LITERAL_CHANNEL = /ipcMain\.(?:handle|on)\(\s*(['"])([^'"]+)\1/g
+const RAW_IPC_CALL = /\bipcMain\.(?:handle|on)\s*\(/
 
 describe('hardening do IPC', () => {
   it('canal fora da allowlist não existe', () => {
@@ -34,20 +34,14 @@ describe('hardening do IPC', () => {
     const channels = Object.values(IPC)
     expect(new Set(channels).size).toBe(channels.length)
 
-    const literals: Array<{ file: string; channel: string }> = []
+    // Anti-regressão: nenhum módulo de IPC pode chamar `ipcMain.handle`/`on`
+    // direto. O único ponto autorizado é `ipc/register.ts`, que aplica o guard.
+    // Um canal novo registrado fora do wrapper faz este teste falhar.
     for (const entry of readdirSync(IPC_DIR)) {
       if (!entry.endsWith('.ts') || entry.endsWith('.test.ts')) continue
+      if (entry === 'register.ts') continue
       const text = readFileSync(join(IPC_DIR, entry), 'utf8')
-      for (const match of text.matchAll(LITERAL_CHANNEL)) {
-        const channel = match[2]
-        if (channel) literals.push({ file: entry, channel })
-      }
-    }
-    for (const item of literals) {
-      expect(
-        isAllowedIpcChannel(item.channel),
-        `${item.file} registra canal fora da allowlist: ${item.channel}`
-      ).toBe(true)
+      expect(text, `${entry} deve registrar canais via handle()/on()`).not.toMatch(RAW_IPC_CALL)
     }
   })
 
@@ -65,11 +59,15 @@ describe('hardening do IPC', () => {
     expect(checkPayloadLimits({ requestId: 'r1', text: 'oi' })).toEqual({ ok: true })
   })
 
-  it('remetente estranho é recusado', () => {
-    expect(isTrustedSender({})).toBe(true)
-    expect(isTrustedSender(null)).toBe(true)
+  it('remetente ausente/estranho é recusado (fail-closed no IPC real)', () => {
+    // Sem frame não há como provar a origem: no caminho real de IPC a chamada
+    // é recusada, inclusive `{}` e evento ausente (antes eram fail-open).
+    expect(isTrustedSender({})).toBe(false)
+    expect(isTrustedSender(undefined)).toBe(false)
+    expect(isTrustedSender(null)).toBe(false)
     expect(isTrustedSender({ senderFrame: null })).toBe(false)
     expect(isTrustedSender({ senderFrame: { url: 'https://evil.example/' } })).toBe(false)
+    expect(isTrustedSender({ senderFrame: { url: 'about:blank' } })).toBe(false)
     expect(
       isTrustedSender({
         senderFrame: { url: 'file:///C:/Absolem/out/renderer/index.html#overlay' }

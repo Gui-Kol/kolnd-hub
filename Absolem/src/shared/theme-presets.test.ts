@@ -17,7 +17,7 @@ describe('THEME_PRESETS', () => {
   })
 
   it('absolem1951 é o padrão', () => {
-    expect(THEME_PRESETS[0].id).toBe('absolem1951')
+    expect(THEME_PRESETS[0]?.id).toBe('absolem1951')
     expect(DEFAULT_THEME_PRESET_ID).toBe('absolem1951')
     expect(defaultTheme()).toEqual(applyThemePreset('absolem1951'))
     expect(defaultTheme().presetId).toBe('absolem1951')

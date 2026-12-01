@@ -2,8 +2,8 @@ import { GeminiClient, GROUNDED_SEARCH_SYSTEM } from './client'
 import { GeminiError, classifyError } from './errors'
 import type { ChatHistory } from './history'
 import { buildContextWindow } from './history'
-import { buildSystemPrompt, PROMPT_VERSION } from './prompts'
-import { WEB_SYSTEM_RULES } from '../search/injection'
+import { PROMPT_VERSION } from './prompts'
+import { buildSessionSystemInstruction } from './session'
 import type {
   GeminiFunctionCall,
   GeminiFunctionResponse,
@@ -528,19 +528,19 @@ export class GeminiEngine {
     }))
     const append = options.systemInstructionAppend?.trim()
     const hasWebTools = promptTools.some((tool) => tool.category === 'web.search')
-    const basePrompt = buildSystemPrompt({
-      defaultLanguage: this.defaultLanguage,
-      ...(promptTools.length > 0 ? { tools: promptTools } : {})
-    })
     let memoryText = ''
     try {
       memoryText = this.memoryBlock?.(trimmed)?.trim() ?? ''
     } catch (err) {
       this.logger?.warn('gemini', 'falha ao montar o bloco de memória', err)
     }
-    const systemInstruction = [basePrompt, hasWebTools ? WEB_SYSTEM_RULES : '', memoryText, append]
-      .filter((part): part is string => Boolean(part))
-      .join('\n\n')
+    const systemInstruction = buildSessionSystemInstruction({
+      defaultLanguage: this.defaultLanguage,
+      ...(promptTools.length > 0 ? { tools: promptTools } : {}),
+      webEnabled: hasWebTools,
+      memoryText,
+      append
+    })
     const baseContents = buildContextWindow(this.history.getTurns(), trimmed)
     const images = Array.isArray(options.images) ? options.images : []
     const contents =

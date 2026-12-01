@@ -233,6 +233,40 @@ describe('checkForUpdate / fetchLatestRelease', () => {
   })
 })
 
+describe('fetchReleaseForVersion', () => {
+  it('encontra na listagem a release da versão instalada (tag de duas partes)', async () => {
+    const other = JSON.parse(
+      releasePayload(Buffer.from('a'), { release: { id: 1, tag_name: 'v9.9.9' } })
+    )
+    const installed = JSON.parse(
+      releasePayload(Buffer.from('b'), { release: { id: 2, tag_name: 'v1.3' } })
+    )
+    setupHttp([{ body: JSON.stringify([other, installed]) }])
+
+    await expect(mod.fetchReleaseForVersion('1.3.0')).resolves.toMatchObject({
+      id: 2,
+      tag: 'v1.3'
+    })
+    expect(httpsMock.get.mock.calls[0][0]).toContain('/releases?per_page=30')
+  })
+
+  it('404 e versão ausente devolvem null', async () => {
+    setupHttp([{ status: 404 }])
+    await expect(mod.fetchReleaseForVersion('1.3.0')).resolves.toBeNull()
+
+    setupHttp([{ body: '[]' }])
+    await expect(mod.fetchReleaseForVersion('1.3.0')).resolves.toBeNull()
+  })
+
+  it('HTTP inesperado e JSON inválido viram erro (o chamador decide)', async () => {
+    setupHttp([{ status: 500, body: 'erro' }])
+    await expect(mod.fetchReleaseForVersion('1.3.0')).rejects.toThrow('HTTP 500')
+
+    setupHttp([{ body: '{quebrado' }])
+    await expect(mod.fetchReleaseForVersion('1.3.0')).rejects.toThrow('formato inesperado')
+  })
+})
+
 describe('cancelUpdate', () => {
   it('sem instalação em andamento não cancela nada', () => {
     expect(mod.cancelUpdate()).toEqual({ ok: false, cancelled: false })

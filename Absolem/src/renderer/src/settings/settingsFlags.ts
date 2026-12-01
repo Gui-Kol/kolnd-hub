@@ -9,6 +9,7 @@ function hashBody(hash: string): string {
 }
 
 export function isSettingsHash(hash: string): boolean {
-  const body = hashBody(hash).split('?')[0]
+  // `split` sempre devolve ao menos um item; o default só satisfaz o TS.
+  const body = hashBody(hash).split('?')[0] ?? ''
   return body === 'settings' || body.startsWith('settings/')
 }

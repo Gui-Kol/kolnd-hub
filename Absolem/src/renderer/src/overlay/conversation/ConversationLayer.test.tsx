@@ -3,7 +3,6 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatDeltaPush, ChatDonePush, ChatErrorPush } from '../../../../shared/gemini'
-import type { VoiceState } from '../../../../shared/voice'
 import { ConversationLayer, type ConversationApi } from './ConversationLayer'
 
 const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -66,7 +65,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
     (element) => element.textContent?.trim() === label
   )
   if (!found) throw new Error(`botão ausente: ${label}`)
-  return found as HTMLButtonElement
+  return found
 }
 
 let container: HTMLDivElement
@@ -87,20 +86,18 @@ afterEach(() => {
 })
 
 describe('camada conversacional do overlay', () => {
-  it('mostra status de cada estado', async () => {
+  it('não exibe estado da voz nem opção de escrever', async () => {
     const fake = makeApi()
-    const states: Array<[VoiceState, string]> = [
-      ['off', 'Voz desligada'],
-      ['listening', 'Ouvindo'],
-      ['thinking', 'Pensando'],
-      ['speaking', 'Falando'],
-      ['error', 'Erro na voz']
-    ]
-    for (const [state, label] of states) {
+    for (const state of ['off', 'listening', 'thinking', 'speaking', 'error'] as const) {
       await act(async () => {
         root.render(<ConversationLayer voiceState={state} api={fake.api} />)
       })
-      expect(container.querySelector('[role="status"]')?.textContent).toBe(label)
+      expect(container.querySelector('[role="status"]')).toBeNull()
+      expect(container.textContent).not.toMatch(
+        /Voz desligada|Ouvindo|Pensando|Falando|Erro na voz/
+      )
+      expect(container.querySelector('input')).toBeNull()
+      expect(container.textContent).not.toContain('Escrever')
     }
   })
 

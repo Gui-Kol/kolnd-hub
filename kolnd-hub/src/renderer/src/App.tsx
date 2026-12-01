@@ -52,6 +52,9 @@ const GlobalSearch = lazy(() =>
 const UpdateBanner = lazy(() =>
   import('./components/UpdateBanner').then((m) => ({ default: m.UpdateBanner }))
 )
+const WhatsNewModal = lazy(() =>
+  import('./components/WhatsNewModal').then((m) => ({ default: m.WhatsNewModal }))
+)
 
 // Uma consulta por processo (StrictMode no dev monta o init duas vezes): o main
 // paga WMI/PowerShell caro para o nome do PC e para a lista de inicialização.
@@ -78,6 +81,7 @@ function isFirstRunFromQuery(): boolean {
  * executa o efeito duas vezes; um GET só evita gastar rate limit do GitHub).
  */
 let pendingUpdateCheck: Promise<UpdateCheckResult> | null = null
+let pendingWhatsNew: Promise<{ release: ReleaseInfo | null }> | null = null
 
 /** Apps padrão cujo ícone é extraído do próprio .exe (não o emoji do config). */
 const DEFAULT_ICON_APP_IDS = new Set(['absolem', 'kloud-games'])
@@ -95,6 +99,18 @@ function checkForUpdatesOnce(): Promise<UpdateCheckResult> {
       canAutoInstall: false
     }))
   return pendingUpdateCheck
+}
+
+/**
+ * Uma consulta por processo: o main decide se há novidades (versão instalada
+ * mais nova que a última exibida) e devolve as notas. A promise é compartilhada
+ * para o StrictMode do dev não pedir duas vezes nem duplicar o registro.
+ */
+function checkWhatsNewOnce(): Promise<{ release: ReleaseInfo | null }> {
+  pendingWhatsNew ??= Promise.resolve()
+    .then(() => window.api.whatsNew())
+    .catch((): { release: ReleaseInfo | null } => ({ release: null }))
+  return pendingWhatsNew
 }
 
 function App(): JSX.Element {
@@ -134,6 +150,13 @@ function App(): JSX.Element {
     canAutoInstall: boolean
   } | null>(null)
   const [updateDismissed, setUpdateDismissed] = useState(false)
+  // "Novidades" da versão recém-instalada ou da última release (botão da barra
+  // superior). Só a versão instalada é registrada no main; abrir manualmente não
+  // marca nada como visto. Aparece uma vez, no centro da janela.
+  const [whatsNewView, setWhatsNewView] = useState<{
+    release: ReleaseInfo
+    source: 'installed' | 'latest'
+  } | null>(null)
   // Busca global (atalho "/"): overlay discreto com apps + jogos.
   const [searchOpen, setSearchOpen] = useState<boolean>(false)
   // Chat (Go Live): monta na primeira visita e nunca desmonta — trocar de aba
@@ -270,6 +293,25 @@ function App(): JSX.Element {
       })
       .catch(() => {
         // Verificação é opcional: nunca bloqueia nem vira toast.
+      })
+    return (): void => {
+      mounted = false
+    }
+  }, [])
+
+  // "Novidades" depois de uma atualização: o main compara a versão instalada
+  // com a última que já foi exibida e devolve as notas uma única vez. Sem rede
+  // ou sem release correspondente, não atrapalha a abertura do Hub.
+  useEffect(() => {
+    let mounted = true
+    checkWhatsNewOnce()
+      .then((result) => {
+        if (mounted && result.release) {
+          setWhatsNewView({ release: result.release, source: 'installed' })
+        }
+      })
+      .catch(() => {
+        // Informativo e opcional: nunca vira toast nem bloqueia a UI.
       })
     return (): void => {
       mounted = false
@@ -711,6 +753,36 @@ function App(): JSX.Element {
     setNotice({ id: Date.now(), text: msg, kind })
   }, [])
 
+  // Botão "Novidades" da barra superior: consulta a release estável mais
+  // recente na hora (não usa o resultado cacheado do boot) e abre o mesmo
+  // modal. Sem release/rede, avisa por toast sem tirar o usuário da página.
+  const handleOpenLatestRelease = useCallback((): void => {
+    void (async () => {
+      try {
+        const result = await window.api.checkForUpdates()
+        if (result.release) {
+          setWhatsNewView({ release: result.release, source: 'latest' })
+          return
+        }
+        setNotice({
+          id: Date.now(),
+          text: result.ok
+            ? 'Ainda não há uma release publicada para mostrar.'
+            : (result.error ?? 'Não foi possível carregar a descrição da última release.'),
+          kind: 'error'
+        })
+      } catch (err) {
+        setNotice({
+          id: Date.now(),
+          text: `Não foi possível carregar a descrição da última release: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          kind: 'error'
+        })
+      }
+    })()
+  }, [])
+
   // Solicita ao processo principal que encerre tudo (processos, servidores,
   // segundo plano) e feche o Hub completamente.
   const handleExit = useCallback(async (): Promise<void> => {
@@ -779,6 +851,7 @@ function App(): JSX.Element {
             pcName={pcName}
             onExit={() => setExitModalOpen(true)}
             onOpenSearch={() => setSearchOpen(true)}
+            onOpenLatestRelease={handleOpenLatestRelease}
             updateBanner={
               updateInfo && !updateDismissed ? (
                 <Suspense fallback={null}>
@@ -880,6 +953,17 @@ function App(): JSX.Element {
                 onClose={() => setSearchOpen(false)}
                 onLaunchApp={handleSearchLaunchApp}
                 onLaunchGame={handleSearchLaunchGame}
+              />
+            </Suspense>
+          )}
+
+          {/* ── Novidades da versão (após atualizar o Hub ou pelo botão) ── */}
+          {whatsNewView && (
+            <Suspense fallback={null}>
+              <WhatsNewModal
+                release={whatsNewView.release}
+                source={whatsNewView.source}
+                onClose={() => setWhatsNewView(null)}
               />
             </Suspense>
           )}

@@ -1,0 +1,75 @@
+name: Absolem E2E
+
+# E2E do app buildado (Playwright + Electron). Separado do gate rápido: é mais
+# lento e roda no agendamento noturno ou sob demanda.
+on:
+  workflow_dispatch:
+  schedule:
+    # 06:00 UTC (03:00 em Brasília).
+    - cron: '0 6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: absolem-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: E2E (windows-latest, Node 22)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: Absolem
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Absolem/package-lock.json
+
+      - name: Cache Electron downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: ${{ runner.os }}-electron-e2e-${{ hashFiles('Absolem/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-e2e-
+            ${{ runner.os }}-electron-
+
+      # Postinstall instala o better-sqlite3 na ABI do Electron 28; o e2e
+      # precisa desse binário real (diferente dos unitários).
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (electron-vite)
+        run: npm run build
+
+      # test:e2e já roda `npm run build` antes do playwright; o build acima
+      # falha mais cedo e com log isolado caso o bundler quebre.
+      - name: E2E tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: absolem-e2e-artifacts
+          # test-results/ = e2e-report.json + traces (reporter do config).
+          # tests/e2e/test-results/ = outputDir padrão do Playwright (traces).
+          # playwright-report/ só existe se o reporter html for habilitado.
+          path: |
+            Absolem/test-results/
+            Absolem/tests/e2e/test-results/
+            Absolem/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore

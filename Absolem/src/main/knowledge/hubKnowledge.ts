@@ -8,7 +8,8 @@
  * `hub_help`; o bloco compacto do prompt vem de `buildHubOverview()`.
  */
 
-export const HUB_KNOWLEDGE_VERSION = '1.1.0'
+export const HUB_KNOWLEDGE_VERSION = '1.2.0'
+export const HUB_KNOWLEDGE_LAST_UPDATED = '2026-11-30'
 
 export interface HubKnowledgeSection {
   readonly id: string
@@ -41,7 +42,7 @@ export interface HubKnowledgeSearchOptions {
   readonly limit?: number
 }
 
-/** Ordem fixa das 12 seções. */
+/** Ordem fixa das 19 seções. */
 export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
   {
     id: 'visao-geral',
@@ -272,20 +273,25 @@ export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
       'problema',
       'erro',
       'não abre',
+      'nao abre',
       'não aparece',
       'hud ausente',
       'uac',
       'moonlight',
       'portas',
       'logs',
-      'solução'
+      'solução',
+      'diretório não encontrado',
+      'diretorio nao encontrado',
+      'comando não encontrado',
+      'não foi possível iniciar'
     ]
   },
   {
     id: 'limites',
     title: 'Limites',
     body:
-      'Limites: o Absolem explica o Hub, mas não abre telas nem altera configurações por conta própria; ações assim ' +
+      'Limitações do Absolem: ele explica o Hub, mas não abre telas nem altera configurações por conta própria; ações assim ' +
       'exigem pedido e confirmação. Ele não garante que o streaming do Kloud Games funcione (depende de rede, ' +
       'ZeroTier, Moonlight e GPU), não instala programas sozinho e não substitui os botões do app. O conteúdo desta ' +
       'base vem da documentação do repositório; se um recurso não estiver documentado aqui, diga que não está ' +
@@ -298,6 +304,220 @@ export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
       'inventar',
       'documentado',
       'segurança'
+    ]
+  },
+  {
+    id: 'chat',
+    title: 'Chat (Go Live)',
+    body:
+      'Chat (Go Live): a página Chat carrega golive.nemtudo.me/groups num webview de sessão própria ' +
+      '(persist:golive), com Voltar/Recarregar/Início e estados de carregamento/erro. Microfone, câmera, ' +
+      'compartilhamento de tela (tela primária) e tela cheia só valem para a origem do site; o login pelo Discord ' +
+      'roda dentro do Chat. A sessão e a posição do site sobrevivem à troca de aba; sair da página encerra a sala. ' +
+      'Links externos e target=_blank abrem no navegador padrão; downloads são cancelados e o site não acessa ' +
+      'window.api. Site de terceiros: pode mudar ou exigir anti-bot.',
+    keywords: [
+      'chat',
+      'go live',
+      'golive',
+      'discord',
+      'webview',
+      'ao vivo',
+      'transmissão',
+      'transmissao',
+      'live',
+      'sala',
+      'câmera',
+      'camera',
+      'compartilhar tela',
+      'stream',
+      'chat não carrega',
+      'login do discord'
+    ]
+  },
+  {
+    id: 'notificacoes-titulos',
+    title: 'Notificações e Gerenciador de títulos',
+    body:
+      'Notificações e Gerenciador de títulos: em Configurações, "Notificar quando um programa parar ' +
+      'inesperadamente" usa a notificação do Windows; o clique traz o Hub de volta. No Gerenciador de títulos, ' +
+      'cada app tem Comando, Diretório de trabalho (aceita %VAR%, caminho absoluto ou relativo), "Executar via ' +
+      'shell (cmd.exe)", "Reiniciar automaticamente se cair" (máx. 3 tentativas a cada 10 min) e "Gravar logs em ' +
+      'arquivo para este app" (%APPDATA%\\kolnd-hub\\logs\\<appId>.log, rotação em 1 MB e 2 arquivos). "Abrir ' +
+      'pasta de logs" fica no detalhe do app.',
+    keywords: [
+      'notificação',
+      'notificacao',
+      'notificações',
+      'notification',
+      'aviso',
+      'programa parou',
+      'parou inesperadamente',
+      'gerenciador de títulos',
+      'gerenciador de titulos',
+      'título',
+      'titulo',
+      'reiniciar se cair',
+      'auto restart',
+      'logs do app',
+      'gravar logs',
+      'pasta de logs',
+      'shell',
+      'diretório de trabalho',
+      'diretorio de trabalho'
+    ]
+  },
+  {
+    id: 'registro-diagnostico',
+    title: 'Registro de uso e Diagnóstico',
+    body:
+      'Registro de uso e Diagnóstico: o registro é local e opcional, um JSONL por dia em ' +
+      '%APPDATA%\\kolnd-hub\\logs\\usage-AAAA-MM-DD.jsonl, com sessões, páginas, programas/jogos abertos, ' +
+      'exportar/importar config e duração. Retenção de 7, 30 (padrão) ou 90 dias, limite de 2 MB; ver, filtrar, ' +
+      'exportar JSON/CSV e limpar em Configurações > Registro de uso. Nunca grava comandos, caminhos, IPs, URL, ' +
+      'token ou título de janela. O Diagnóstico copia para a área de transferência um relatório sanitizado ' +
+      '(versões, contagens e últimas linhas de log), sem comandos, caminhos ou nomes de jogos.',
+    keywords: [
+      'registro de uso',
+      'usage',
+      'histórico',
+      'historico',
+      'eventos',
+      'diagnóstico',
+      'diagnostico',
+      'diagnostic',
+      'copiar diagnóstico',
+      'copiar diagnostico',
+      'suporte',
+      'jsonl',
+      'csv',
+      'retenção',
+      'retencao',
+      'limpar histórico',
+      'sem resumo disponível',
+      'não foi possível salvar'
+    ]
+  },
+  {
+    id: 'backup-restauracao',
+    title: 'Backup e restauração',
+    body:
+      'Backup e restauração: em Configurações, "Exportar configuração" gera um JSON com apps, biblioteca, ' +
+      'importâncias e preferências; "Importar configuração" mostra a prévia (apps/jogos e seções recusadas), ' +
+      'substitui a configuração atual após confirmação e faz um backup automático antes, indicando o caminho. O ' +
+      'arquivo contém comandos e caminhos: não compartilhe. Na desinstalação, "Fazer backup dos meus dados" copia ' +
+      '%APPDATA%\\kolnd-hub para Documentos\\KolndHub-Backup-AAAAMMDD-HHmmss, sem sobrescrever backups antigos, e ' +
+      'não inclui %APPDATA%\\absolem. Os dados são preservados por padrão.',
+    keywords: [
+      'backup',
+      'restauração',
+      'restauracao',
+      'restaurar',
+      'exportar configuração',
+      'exportar configuracao',
+      'importar configuração',
+      'importar configuracao',
+      'json',
+      'migrar pc',
+      'copiar dados',
+      'backup automático',
+      'seções recusadas',
+      'secoes recusadas',
+      'backup dos dados',
+      'kolndhub-backup'
+    ]
+  },
+  {
+    id: 'temas',
+    title: 'Temas',
+    body:
+      'Temas: o Kolnd Hub não tem seletor de tema documentado; a personalização visual documentada é a do ' +
+      'Absolem, na aba Aparência (presets, estilo, roupa, acessórios, partículas, posição e tamanho do overlay). ' +
+      'Lá, "Exportar tema…" gera o JSON do tema vigente e a importação valida o arquivo. A v1 do Absolem não tem ' +
+      'temas claros. Se a pergunta for sobre mudar as cores do Hub, responda que isso não está documentado.',
+    keywords: [
+      'tema',
+      'temas',
+      'aparência',
+      'aparencia',
+      'theme',
+      'cores',
+      'personalizar',
+      'claro',
+      'escuro',
+      'dark',
+      'light',
+      'estilo',
+      'preset',
+      'avatar'
+    ]
+  },
+  {
+    id: 'atalhos-requisitos',
+    title: 'Atalhos e requisitos',
+    body:
+      'Atalhos e requisitos: Shift+Insert liga/desliga o HUD do Hub (trocável na aba Monitor); no Absolem, ' +
+      'Control+Alt+A mostra/oculta o overlay, Control+Alt+Space inicia a voz e Control+Alt+P pausa/retoma ações. O ' +
+      'clique esquerdo na bandeja do Absolem alterna o overlay; o menu dela tem Abrir Overlay, Configurações e ' +
+      'Sair. Na bandeja do Hub, o menu tem Abrir Kolnd Hub e Sair. Requisitos: Windows 10/11 x64, internet para ' +
+      'atualizações e recursos opcionais (Gemini, winget, ZeroTier); não há build ARM64, Linux ou macOS. O Kloud ' +
+      'Games pede UAC a cada abertura e o Hub pode pedir UAC na primeira execução.',
+    keywords: [
+      'atalho',
+      'atalhos',
+      'teclado',
+      'shortcut',
+      'shift+insert',
+      'hud',
+      'control+alt+a',
+      'control+alt+space',
+      'control+alt+p',
+      'requisitos',
+      'requirements',
+      'windows 10',
+      'windows 11',
+      '64 bits',
+      'arm64',
+      'linux',
+      'macos',
+      'internet',
+      'atalho em uso',
+      'bandeja'
+    ]
+  },
+  {
+    id: 'instalacao-atualizacao',
+    title: 'Instalação e atualização',
+    body:
+      'Instalação e atualização: o instalador NSIS "Kolnd Hub Setup <versão>.exe" é por usuário e não exige ' +
+      'administrador; a primeira execução pode pedir UAC para Python (winget) e Kloud Games (MSI embutido). O ' +
+      'Absolem vai embutido, sem instalador próprio. A cada abertura o Hub consulta a release estável do GitHub, ' +
+      'compara por SemVer e mostra "Nova atualização disponível" (pode adiar até a próxima sessão); o download tem ' +
+      'progresso/cancelamento e o instalador só roda com SHA-256 publicado e conferido. Atualizar preserva ' +
+      '%APPDATA%\\kolnd-hub. Sem assinatura de código, o SmartScreen pode alertar.',
+    keywords: [
+      'instalar',
+      'instalação',
+      'instalacao',
+      'instalador',
+      'setup',
+      'atualizar',
+      'atualização',
+      'atualizacao',
+      'update',
+      'upgrade',
+      'versão',
+      'versao',
+      'nsis',
+      'sha256',
+      'smartscreen',
+      'falso positivo',
+      'nova atualização disponível',
+      'nova atualizacao disponivel',
+      'release',
+      'github',
+      'falha na atualização',
+      'hash inválido'
     ]
   }
 ]

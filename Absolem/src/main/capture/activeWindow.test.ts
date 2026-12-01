@@ -2,8 +2,13 @@ import { createHash } from 'crypto'
 import { describe, expect, it, vi } from 'vitest'
 import type { CaptureSource } from '../../shared/screen'
 import type { ForegroundWindow } from '../overlay/foreground'
-import { computeCropRect, selectDisplayForBounds, type CaptureDisplay } from './activeWindow'
-import type { CaptureControllerDeps, CapturedImage } from './controller'
+import {
+  computeCropRect,
+  selectDisplayForBounds,
+  type CaptureDisplay,
+  type PixelRect
+} from './activeWindow'
+import type { CaptureAuditEvent, CaptureControllerDeps, CapturedImage } from './controller'
 import { createCaptureController } from './controller'
 
 const DISPLAY_15: CaptureDisplay = {
@@ -47,7 +52,7 @@ function deps(overrides: Partial<CaptureControllerDeps> = {}): CaptureController
 
 describe('janela ativa', () => {
   it('recorta com scaleFactor 1.5', async () => {
-    const crop = vi.fn((_image: CapturedImage, rect) => image(rect.width, rect.height))
+    const crop = vi.fn((_image: CapturedImage, rect: PixelRect) => image(rect.width, rect.height))
     const controller = createCaptureController(deps({ crop }))
 
     const result = await controller.capture({ kind: 'active-window' })
@@ -77,7 +82,7 @@ describe('janela ativa', () => {
   })
 
   it('título entra na auditoria como hash', async () => {
-    const audit = vi.fn()
+    const audit = vi.fn<(event: CaptureAuditEvent) => void>()
     const title = 'Relatório confidencial'
     const controller = createCaptureController(
       deps({
@@ -90,7 +95,7 @@ describe('janela ativa', () => {
 
     expect(result.ok).toBe(true)
     const event = audit.mock.calls[0]?.[0]
-    expect(event.titleHash).toBe(createHash('sha256').update(title).digest('hex'))
+    expect(event?.titleHash).toBe(createHash('sha256').update(title).digest('hex'))
     expect(JSON.stringify(event)).not.toContain(title)
     expect(event).not.toHaveProperty('data')
     expect(event).not.toHaveProperty('title')
@@ -118,7 +123,7 @@ describe('janela ativa', () => {
     })
     expect(computeCropRect(bounds, display)).toEqual(bounds)
 
-    const crop = vi.fn((_image: CapturedImage, rect) => image(rect.width, rect.height))
+    const crop = vi.fn((_image: CapturedImage, rect: PixelRect) => image(rect.width, rect.height))
     const controller = createCaptureController(
       deps({
         getDisplays: () => [display],

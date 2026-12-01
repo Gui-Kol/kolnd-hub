@@ -104,6 +104,13 @@ function setup(overrides: { overlayVisible?: boolean; hasKey?: boolean } = {}) {
   }
 }
 
+/** Primeiro item do array; falha alto se o setup não o criou. */
+function first<T>(items: readonly T[], what: string): T {
+  const value = items[0]
+  if (value === undefined) throw new Error(`${what} não foi criado`)
+  return value
+}
+
 async function flushAsync(): Promise<void> {
   await Promise.resolve()
   await Promise.resolve()
@@ -123,7 +130,7 @@ describe('toggle da voz', () => {
     await flushAsync()
 
     expect(sessions).toHaveLength(1)
-    expect(sessions[0].connect).toHaveBeenCalledTimes(1)
+    expect(first(sessions, 'sessão de voz').connect).toHaveBeenCalledTimes(1)
     expect(controller.getState()).toBe('listening')
     expect(statePushes.map((push) => push.state)).toEqual(['connecting', 'listening'])
     expect(avatarStates).toEqual(['thinking', 'listening'])
@@ -138,7 +145,7 @@ describe('toggle da voz', () => {
     await flushAsync()
 
     expect(result.state).toBe('off')
-    expect(sessions[0].closes).toEqual(['user'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['user'])
     expect(statePushes.map((push) => push.state)).toEqual(['connecting', 'listening', 'off'])
     expect(controller.status().sessionActive).toBe(false)
   })
@@ -179,7 +186,7 @@ describe('toggle da voz', () => {
     const { controller, sessions } = setup()
     controller.toggle()
     await flushAsync()
-    const session = sessions[0]
+    const session = first(sessions, 'sessão de voz')
 
     session.handlers.onAudio(new Uint8Array([1, 2]), 24_000)
     expect(controller.getState()).toBe('speaking')
@@ -200,7 +207,7 @@ describe('toggle da voz', () => {
     const result = controller.setDevice({ inputDeviceId: 'headset-usb' })
 
     expect(result.ok).toBe(true)
-    expect(sessions[0].closes).toEqual(['device-changed'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['device-changed'])
     expect(controller.getState()).toBe('off')
     expect(getConfig().inputDeviceId).toBe('headset-usb')
   })
@@ -224,7 +231,7 @@ describe('toggle da voz', () => {
     const result = controller.setDevice({ inputDeviceId: 'x'.repeat(201) })
 
     expect(result.ok).toBe(false)
-    expect(sessions[0].closes).toEqual([])
+    expect(first(sessions, 'sessão de voz').closes).toEqual([])
     expect(controller.getState()).toBe('listening')
   })
 
@@ -236,7 +243,7 @@ describe('toggle da voz', () => {
     controller.stop('user')
     controller.stop('user')
 
-    expect(sessions[0].closes).toEqual(['user'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['user'])
     expect(controller.getState()).toBe('off')
     expect(controller.status().sessionActive).toBe(false)
   })

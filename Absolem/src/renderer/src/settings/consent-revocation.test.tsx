@@ -27,7 +27,8 @@ function permissionsAllAllowed(): PermissionsState {
       'files.write': 'allow',
       'system.power': 'allow',
       'uia.control': 'allow',
-      'web.search': 'allow'
+      'web.search': 'allow',
+      'memory.delete': 'ask'
     }
   }
 }
@@ -49,7 +50,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
     (element) => element.textContent?.trim() === label
   )
   if (!found) throw new Error(`botão ausente: ${label}`)
-  return found as HTMLButtonElement
+  return found
 }
 
 async function settle(): Promise<void> {

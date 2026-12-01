@@ -11,6 +11,7 @@ import type { IpcContext } from './ipc/lifecycle'
 import {
   MAX_INSTALLER_BYTES,
   UPDATE_LATEST_RELEASE_API_URL,
+  findReleaseForVersion,
   isAllowedReleaseDownloadUrl,
   isInstallerSignatureAcceptable,
   isReleaseInstallable,
@@ -19,6 +20,7 @@ import {
   parseRelease,
   parseVersionTag,
   updateReleaseApiUrl,
+  updateReleasesPageApiUrl,
   type AuthenticodeReport,
   type ReleaseInfo,
   type UpdateCheckResult,
@@ -139,6 +141,34 @@ async function fetchRelease(url: string): Promise<ReleaseInfo | null> {
 /** Última release estável publicada; null quando o repositório não tem nenhuma. */
 export function fetchLatestRelease(): Promise<ReleaseInfo | null> {
   return fetchRelease(UPDATE_LATEST_RELEASE_API_URL)
+}
+
+/**
+ * Release cuja tag corresponde à versão instalada, lida da listagem do GitHub.
+ *
+ * Usada pelo modal "Novidades" logo depois de uma atualização: o endpoint
+ * `releases/latest` devolveria a release mais nova (que pode ser mais nova que
+ * a instalada), e `/releases/tags/<tag>` exigiria adivinhar se a tag publicada
+ * tem uma ou duas partes (`v1.3` × `v1.3.0`). A listagem resolve os dois casos
+ * pela comparação SemVer de `findReleaseForVersion`.
+ */
+export async function fetchReleaseForVersion(
+  installedVersion: string
+): Promise<ReleaseInfo | null> {
+  const response = await requestJson(updateReleasesPageApiUrl())
+  if (response.status === 404) return null
+  if (response.status !== 200) {
+    throw new Error(`GitHub respondeu HTTP ${response.status}.`)
+  }
+
+  let raw: unknown
+  try {
+    raw = JSON.parse(response.body)
+  } catch {
+    throw new Error('Resposta do GitHub em formato inesperado.')
+  }
+
+  return findReleaseForVersion(raw, installedVersion)
 }
 
 /**

@@ -70,6 +70,13 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+/** Primeiro item do array; falha alto se o setup não o criou. */
+function first<T>(items: readonly T[], what: string): T {
+  const value = items[0]
+  if (value === undefined) throw new Error(`${what} não foi criado`)
+  return value
+}
+
 async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
 }
@@ -84,15 +91,17 @@ describe('saudação falada do overlay', () => {
 
     await advance(1)
     expect(sessions).toHaveLength(1)
-    expect(sessions[0].connect).toHaveBeenCalledTimes(1)
-    expect(sessions[0].sent).toEqual(['Diga apenas: "Bom dia". Não acrescente nada.'])
+    expect(first(sessions, 'sessão de saudação').connect).toHaveBeenCalledTimes(1)
+    expect(first(sessions, 'sessão de saudação').sent).toEqual([
+      'Diga apenas: "Bom dia". Não acrescente nada.'
+    ])
 
     const data = new Uint8Array([1, 2])
-    sessions[0].handlers.onAudio(data, 24_000)
+    first(sessions, 'sessão de saudação').handlers.onAudio(data, 24_000)
     expect(pushed).toEqual([{ data, sampleRate: 24_000 }])
 
     await advance(GREETING_TIMEOUT_MS)
-    expect(sessions[0].closes).toEqual(['greeting-timeout'])
+    expect(first(sessions, 'sessão de saudação').closes).toEqual(['greeting-timeout'])
   })
 
   it('usa boa tarde e boa noite conforme a hora local', async () => {
@@ -104,7 +113,8 @@ describe('saudação falada do overlay', () => {
       const { controller, sessions } = setup({ hour })
       controller.speak()
       await advance(GREETING_DELAY_MS)
-      expect(sessions[0].sent[0]).toBe(`Diga apenas: "${text}". Não acrescente nada.`)
+      const [spoken] = first(sessions, 'sessão de saudação').sent
+      expect(spoken).toBe(`Diga apenas: "${text}". Não acrescente nada.`)
       controller.cancel()
     }
   })
@@ -127,7 +137,7 @@ describe('saudação falada do overlay', () => {
     controller.cancel()
     controller.cancel()
 
-    expect(sessions[0].closes).toEqual(['greeting-cancelled'])
+    expect(first(sessions, 'sessão de saudação').closes).toEqual(['greeting-cancelled'])
   })
 
   it('sem chave ou sem budget não cria sessão', async () => {
@@ -148,8 +158,8 @@ describe('saudação falada do overlay', () => {
 
     await expect(advance(GREETING_DELAY_MS)).resolves.toBeUndefined()
 
-    expect(sessions[0].connect).toHaveBeenCalledTimes(1)
-    expect(sessions[0].closes).toContain('greeting-error')
+    expect(first(sessions, 'sessão de saudação').connect).toHaveBeenCalledTimes(1)
+    expect(first(sessions, 'sessão de saudação').closes).toContain('greeting-error')
     expect(logger.warn).toHaveBeenCalled()
   })
 
@@ -158,17 +168,17 @@ describe('saudação falada do overlay', () => {
     controller.speak()
     await advance(GREETING_DELAY_MS)
 
-    sessions[0].handlers.onTurnComplete()
+    first(sessions, 'sessão de saudação').handlers.onTurnComplete()
     await advance(GREETING_TURN_GRACE_MS)
 
-    expect(sessions[0].closes).toEqual(['greeting-timeout'])
+    expect(first(sessions, 'sessão de saudação').closes).toEqual(['greeting-timeout'])
   })
 
   it('não fala quando desabilitado pelo ambiente do harness', async () => {
-    expect(shouldSkipGreeting({ ABSOLEM_SMOKE: '1' } as NodeJS.ProcessEnv)).toBe(true)
-    expect(shouldSkipGreeting({ ABSOLEM_VISUAL_DIR: 'tmp' } as NodeJS.ProcessEnv)).toBe(true)
-    expect(shouldSkipGreeting({ ABSOLEM_MEMORY_SMOKE: '1' } as NodeJS.ProcessEnv)).toBe(true)
-    expect(shouldSkipGreeting({} as NodeJS.ProcessEnv)).toBe(false)
+    expect(shouldSkipGreeting({ ABSOLEM_SMOKE: '1' })).toBe(true)
+    expect(shouldSkipGreeting({ ABSOLEM_VISUAL_DIR: 'tmp' })).toBe(true)
+    expect(shouldSkipGreeting({ ABSOLEM_MEMORY_SMOKE: '1' })).toBe(true)
+    expect(shouldSkipGreeting({})).toBe(false)
 
     const sessions: FakeSession[] = []
     const controller = createGreetingController({

@@ -3,6 +3,7 @@ import type { OverlayLayout } from '../../shared/config'
 import { IPC } from '../../shared/ipc'
 import { DEFAULT_OVERLAY_LAYOUT, OVERLAY_MARGIN, OVERLAY_WIDTH_MAX } from '../../shared/overlay'
 import { computeOverlayBounds } from '../overlay/geometry'
+import { trustedEvent } from './testing'
 
 type Handler = (event: unknown, payload: unknown) => unknown
 
@@ -117,7 +118,7 @@ function handlerFor(channel: string): Handler {
 }
 
 function applyLayout(payload: unknown): unknown {
-  return handlerFor(IPC.overlaySetLayout)(undefined, payload)
+  return handlerFor(IPC.overlaySetLayout)(trustedEvent(), payload)
 }
 
 beforeEach(async () => {
@@ -145,12 +146,9 @@ describe('IPC overlay:set-layout', () => {
       offsetX: 8,
       offsetY: -8
     })
-    expect(state.sent).toContainEqual({
-      channel: IPC.overlayStatusChanged,
-      payload: expect.objectContaining({
-        layout: expect.objectContaining({ position: 'top-right' })
-      })
-    })
+    const sent = state.sent.at(-1)
+    expect(sent?.channel).toBe(IPC.overlayStatusChanged)
+    expect(sent?.payload).toMatchObject({ layout: { position: 'top-right' } })
   })
 
   it('restaurar padrão volta para bottom-left com margem 16', () => {
@@ -197,7 +195,7 @@ describe('IPC overlay:set-layout', () => {
 
 describe('IPC overlay:drag', () => {
   function drag(channel: string, point: unknown): unknown {
-    return handlerFor(channel)(undefined, point)
+    return handlerFor(channel)(trustedEvent(), point)
   }
 
   it('arrasta e persiste a posição final dentro da tela', () => {
@@ -212,22 +210,19 @@ describe('IPC overlay:drag', () => {
     expect(result).toMatchObject({ ok: true })
     expect(state.config.overlay.offsetX).toBe(300)
     expect(state.config.overlay.offsetY).toBe(-300)
-    expect(state.sent).toContainEqual({
-      channel: IPC.overlayStatusChanged,
-      payload: expect.objectContaining({
-        layout: expect.objectContaining({ offsetX: 300, offsetY: -300 })
-      })
-    })
+    const sent = state.sent.at(-1)
+    expect(sent?.channel).toBe(IPC.overlayStatusChanged)
+    expect(sent?.payload).toMatchObject({ layout: { offsetX: 300, offsetY: -300 } })
   })
 
-  it('não deixa a janela sair da área de trabalho', () => {
+  it('deixa no máximo metade da janela fora da área de trabalho', () => {
     drag(IPC.overlayDragStart, { x: 100, y: 800 })
     drag(IPC.overlayDragMove, { x: 9999, y: -9999 })
 
-    expect(state.bounds).toEqual({ x: 1600, y: 0, width: 320, height: 360 })
+    expect(state.bounds).toEqual({ x: 1760, y: -180, width: 320, height: 360 })
 
     drag(IPC.overlayDragMove, { x: -9999, y: 9999 })
-    expect(state.bounds).toEqual({ x: 0, y: 720, width: 320, height: 360 })
+    expect(state.bounds).toEqual({ x: -160, y: 900, width: 320, height: 360 })
   })
 
   it('move/end sem start não mexem na janela', () => {
@@ -247,14 +242,14 @@ describe('IPC overlay:drag', () => {
 
     state.cursor = { x: 700, y: 500 }
     drag(IPC.overlayDragMove, { x: 0, y: 0 })
-    expect(state.bounds).toEqual({ x: 116, y: 720, width: 320, height: 360 })
+    expect(state.bounds).toEqual({ x: 116, y: 804, width: 320, height: 360 })
 
     // Encerrar solta o loop de acompanhamento e persiste onde o cursor estava.
     const result = drag(IPC.overlayDragEnd, { x: 0, y: 0 })
     expect(result).toMatchObject({ ok: true })
-    expect(state.bounds).toEqual({ x: 116, y: 720, width: 320, height: 360 })
+    expect(state.bounds).toEqual({ x: 116, y: 804, width: 320, height: 360 })
     expect(state.config.overlay.offsetX).toBe(100)
-    expect(state.config.overlay.offsetY).toBe(16)
+    expect(state.config.overlay.offsetY).toBe(100)
   })
 
   it('payload inválido é recusado no start/end', () => {

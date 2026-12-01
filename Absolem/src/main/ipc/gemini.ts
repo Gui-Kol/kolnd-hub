@@ -1,4 +1,3 @@
-import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type {
   GeminiStatusResult,
@@ -8,6 +7,7 @@ import type {
 } from '../../shared/ipc'
 import type { GeminiEngine } from '../gemini/engine'
 import { recordDiagnosticError } from './diagnostics'
+import { handle } from './register'
 
 /**
  * Canais de estado/chave do motor Gemini.
@@ -31,7 +31,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function registerGeminiIpc(engine: GeminiEngine): void {
-  ipcMain.handle(IPC.geminiStatus, (_event, payload: unknown): GeminiStatusResult => {
+  handle(IPC.geminiStatus, (_event, payload: unknown): GeminiStatusResult => {
     if (!isVoidPayload(payload)) {
       return failure(`Payload inválido para ${IPC.geminiStatus}.`)
     }
@@ -43,7 +43,7 @@ export function registerGeminiIpc(engine: GeminiEngine): void {
     }
   })
 
-  ipcMain.handle(IPC.geminiSetKey, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.geminiSetKey, (_event, payload: unknown): SimpleResult => {
     if (!isRecord(payload) || typeof payload.key !== 'string') {
       return failure(`Payload inválido para ${IPC.geminiSetKey}.`)
     }
@@ -56,7 +56,7 @@ export function registerGeminiIpc(engine: GeminiEngine): void {
     }
   })
 
-  ipcMain.handle(IPC.geminiClearKey, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.geminiClearKey, (_event, payload: unknown): SimpleResult => {
     if (!isVoidPayload(payload)) {
       return failure(`Payload inválido para ${IPC.geminiClearKey}.`)
     }
@@ -69,20 +69,17 @@ export function registerGeminiIpc(engine: GeminiEngine): void {
     }
   })
 
-  ipcMain.handle(
-    IPC.geminiTestKey,
-    async (_event, payload: unknown): Promise<GeminiTestKeyResult> => {
-      if (!isVoidPayload(payload)) {
-        return failure(`Payload inválido para ${IPC.geminiTestKey}.`)
-      }
-      try {
-        const result = await engine.testKey()
-        if (!result.ok && result.error) recordDiagnosticError(result.error)
-        return { ok: true, result }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        return failure(`Falha ao testar a chave: ${message}`)
-      }
+  handle(IPC.geminiTestKey, async (_event, payload: unknown): Promise<GeminiTestKeyResult> => {
+    if (!isVoidPayload(payload)) {
+      return failure(`Payload inválido para ${IPC.geminiTestKey}.`)
     }
-  )
+    try {
+      const result = await engine.testKey()
+      if (!result.ok && result.error) recordDiagnosticError(result.error)
+      return { ok: true, result }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return failure(`Falha ao testar a chave: ${message}`)
+    }
+  })
 }

@@ -1,6 +1,6 @@
 import { dialog, session } from 'electron'
 import type { BrowserWindow } from 'electron'
-import { buildSystemPrompt } from '../gemini/prompts'
+import { buildSessionSystemInstruction } from '../gemini/session'
 import { createChatHistory } from '../gemini/history'
 import { createLiveTransport, getLiveApiKey } from '../gemini/liveTransportFactory'
 import { LiveSession } from '../gemini/live'
@@ -18,8 +18,9 @@ import { showOverlay as showOverlayWindow } from '../overlay/controller'
 import { getActionsRuntime } from '../actions/instance'
 import { getSearchRuntime } from '../search/instance'
 import { getCaptureRuntime } from '../capture/instance'
+import { SCREEN_SYSTEM_RULES } from '../capture/ask'
 import { deduplicateTools } from '../gemini/tools/compose'
-import { WEB_SYSTEM_RULES } from '../search/injection'
+import type { ChatErrorPush } from '../../shared/gemini'
 import { IPC } from '../../shared/ipc'
 import type { VoiceAudioPush, VoiceStateChange, VoiceTranscriptPush } from '../../shared/voice'
 import { VOICE_DEFAULT_SHORTCUT, LIVE_VOICE_NAME } from '../../shared/voice'
@@ -46,6 +47,9 @@ const consentStore = {
   write: (next: ReturnType<typeof getStoreSnapshot>['permissions']) =>
     setStoreValue('permissions', next)
 }
+
+/** `requestId` sintético do aviso de degradação (não é um turno de chat). */
+const VOICE_FALLBACK_REQUEST_ID = 'voice:text-fallback'
 
 function broadcast(ctx: IpcContext, channel: string, payload: unknown): void {
   const targets = [ctx.getOverlayWindow(), ctx.getMainWindow()]
@@ -110,6 +114,25 @@ export interface VoiceRuntime {
   controller: VoiceController
 }
 
+/**
+ * Instrução da sessão de voz: prompt base + regras de tela (quando a captura
+ * expõe `look_at_screen`) + web + memória. Pura, para testar sem Electron.
+ */
+export function buildVoiceSystemInstruction(input: {
+  defaultLanguage?: string
+  tools: Array<{ name: string; category?: string }>
+  memoryText: string
+}): string {
+  const screenEnabled = input.tools.some((tool) => tool.category === 'screen')
+  return buildSessionSystemInstruction({
+    defaultLanguage: input.defaultLanguage,
+    ...(input.tools.length > 0 ? { tools: input.tools } : {}),
+    webEnabled: input.tools.some((tool) => tool.category === 'web.search'),
+    memoryText: input.memoryText,
+    extraBeforeWeb: screenEnabled ? SCREEN_SYSTEM_RULES : undefined
+  })
+}
+
 let runtime: VoiceRuntime | null = null
 
 export function createVoiceRuntime(ctx: IpcContext): VoiceRuntime {
@@ -170,23 +193,16 @@ export function createVoiceRuntime(ctx: IpcContext): VoiceRuntime {
       ])
       // Sessão de voz é o "turno" para os contadores de pesquisa.
       search?.beginTurn(`voice:${Date.now()}`)
-      const basePrompt = buildSystemPrompt({
-        defaultLanguage: snapshot.ui.language,
-        ...(tools.length > 0
-          ? {
-              tools: tools.map((tool) => ({
-                name: tool.name,
-                category: tool.category
-              }))
-            }
-          : {})
-      })
       // Memória recuperada no início da sessão (pinned/perfil). Pausada = ''.
       const memoryBlock = getMemoryBlock('')
-      const hasWebTools = tools.some((tool) => tool.category === 'web.search')
-      const systemInstruction = [basePrompt, hasWebTools ? WEB_SYSTEM_RULES : '', memoryBlock]
-        .filter((part) => part.length > 0)
-        .join('\n\n')
+      const systemInstruction = buildVoiceSystemInstruction({
+        defaultLanguage: snapshot.ui.language,
+        tools: tools.map((tool) => ({
+          name: tool.name,
+          category: tool.category
+        })),
+        memoryText: memoryBlock
+      })
       const live = new LiveSession({
         transport: createLiveTransport(),
         keys: { getApiKey: () => getLiveApiKey(getApiKey) },
@@ -233,6 +249,19 @@ export function createVoiceRuntime(ctx: IpcContext): VoiceRuntime {
       showOverlayWindow()
     },
     notify: (message) => logger.info('voice', 'notificação de voz', { chars: message.length }),
+    // O `notify` acima só registra no log; o aviso de degradação precisa
+    // chegar ao usuário. O `ConversationLayer` já escuta `chat:error`, então
+    // reaproveitamos o canal (mensagem fixa e sanitizada, sem stack).
+    notifyTextFallback: (message) => {
+      logger.warn('voice', 'voz degradada; conversa continua por texto', {
+        chars: message.length
+      })
+      broadcast(ctx, IPC.chatError, {
+        requestId: VOICE_FALLBACK_REQUEST_ID,
+        kind: 'network',
+        message
+      } satisfies ChatErrorPush)
+    },
     cancelGreeting: () => greeting.cancel(),
     memoryEnabled: () => getStoreSnapshot().memory.enabled,
     history: {

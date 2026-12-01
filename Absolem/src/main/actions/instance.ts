@@ -1,4 +1,4 @@
-import { app, dialog, shell } from 'electron'
+import { app, clipboard, dialog, shell } from 'electron'
 import { execFile, spawn } from 'child_process'
 import { randomUUID } from 'crypto'
 import {
@@ -12,9 +12,12 @@ import {
   realpath,
   rename,
   stat,
+  statfs,
   unlink,
   writeFile
 } from 'fs/promises'
+import { connect } from 'net'
+import * as os from 'os'
 import { join } from 'path'
 import type { ActionToolsEnv } from './tools'
 import type { AuditContext, AuditEvent, ToolCallResult } from '../gemini/tools/router'
@@ -26,11 +29,12 @@ import {
 } from '../gemini/tools/confirmation'
 import { createInternalTools, type ToolHandler } from '../gemini/tools/internal'
 import { createHubKnowledgeTool } from '../knowledge/hubTool'
+import { createAbsolemKnowledgeTool } from '../knowledge/absolemKnowledge'
 import type { GeminiFunctionCall } from '../gemini/transport'
 import type { IpcContext } from '../ipc/lifecycle'
-import { logger } from '../logger'
+import { logger, redactForLevel } from '../logger'
 import { registerShutdownHook } from '../shutdown'
-import { getStoreSnapshot, setStoreValue } from '../store'
+import { getStoreSnapshot, setRoutines, setStoreValue } from '../store'
 import { parseAllowedExternalUrl } from '../../shared/search'
 import {
   createActionAuditWriter,
@@ -53,13 +57,33 @@ import {
   type ShortcutResolution
 } from './appCatalog'
 import { batchShortcutPaths, buildShortcutResolveScript, encodePowerShell } from './shortcutResolve'
+import { buildStartAppsScript, parseStartAppsOutput, storeSignaturePaths } from './storeApps'
+import { resolveOpenFolderTarget, searchAppNames } from './appTools'
+import { createWindowTools } from './windowTools'
+import {
+  readClipboard as readClipboardText,
+  writeClipboard as writeClipboardText
+} from './clipboardTools'
+import { createMediaControl } from './mediaTools'
 import { closeProcess, listProcesses, parseTasklistCsv } from './processes'
 import { searchFiles, defaultSearchRoots } from './search'
 import { readTextFile } from './readFile'
+import { listDirectory as listDirectoryEntries, writeTextFile } from './fileTools'
 import { applyFileOps, planFileOps, undoFileOp } from './fileOps'
 import { createSystemActions } from './system'
 import { createUiAutomation } from './uia'
+import {
+  getHubStatus,
+  hubPaths as resolveHubPaths,
+  readHubConfigSummary,
+  readHubLogTail
+} from './hubDiagnostics'
+import { getSystemInfo } from './systemInfo'
+import { diagnoseNetwork } from './networkDiagnostics'
+import { resolveHubVersion } from '../../shared/version'
 import { createActionToolEntries, registerActionTools } from './tools'
+import { createRoutineTools } from './routineTools'
+import { createMemoryTools } from './memoryTools'
 import { registerPauseShortcut, unregisterPauseShortcut } from './shortcut'
 import { resolveYoutubeVideo, youtubeSearchQueryFromUrl } from '../youtube/search'
 
@@ -124,6 +148,75 @@ async function readPrefix(path: string, maxBytes: number): Promise<Buffer> {
   } finally {
     await handle.close()
   }
+}
+
+/** Lê no máximo `maxBytes` do fim do arquivo (tail real, sem carregar tudo). */
+async function readSuffix(path: string, maxBytes: number): Promise<Buffer> {
+  const handle = await open(path, 'r')
+  try {
+    const info = await handle.stat()
+    const length = Math.min(Math.max(0, info.size), maxBytes)
+    const position = Math.max(0, info.size - length)
+    const buffer = Buffer.alloc(length)
+    const { bytesRead } = await handle.read(buffer, 0, length, position)
+    return buffer.subarray(0, bytesRead)
+  } finally {
+    await handle.close()
+  }
+}
+
+/** GPU best-effort: script fixo, sem texto do modelo; erro vira lista vazia. */
+async function listVideoControllers(): Promise<string[]> {
+  const result = await runCommand(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name'
+    ],
+    10_000
+  )
+  if (result.code !== 0) return []
+  return result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 5)
+}
+
+/** TCP connect com timeout curto; qualquer erro é "porta fechada". */
+function tcpConnect(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host, port })
+    let settled = false
+    const finish = (ok: boolean): void => {
+      if (settled) return
+      settled = true
+      socket.removeAllListeners()
+      socket.destroy()
+      resolve(ok)
+    }
+    socket.setTimeout(timeoutMs)
+    socket.once('connect', () => finish(true))
+    socket.once('timeout', () => finish(false))
+    socket.once('error', () => finish(false))
+  })
+}
+
+/** `ping.exe` com o alvo já validado como argumento separado. */
+async function pingHost(host: string, timeoutMs: number): Promise<boolean> {
+  const result = await runCommand(
+    'ping.exe',
+    ['-n', '1', '-w', String(timeoutMs), host],
+    timeoutMs + 2_000
+  )
+  return result.code === 0 && !result.timedOut
+}
+
+function systemDiskRoots(): string[] {
+  const drive = (process.env.SystemDrive ?? '').trim()
+  return /^[A-Za-z]:$/.test(drive) ? [`${drive}\\`] : ['C:\\']
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -209,6 +302,7 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
   const auditDir = join(userData, 'audit')
   const auditWriter = createActionAuditWriter({ dir: auditDir })
   const limiter = createActionLimiter({ now: () => Date.now() })
+  const hub = resolveHubPaths(app.getPath('appData'))
 
   const permissionStore: PermissionStoreLike = {
     read: () => getStoreSnapshot().permissions,
@@ -222,6 +316,23 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
     cachePath: join(userData, 'app-catalog.json'),
     startMenuDirs: startMenuDirs(),
     knownApps: knownWindowsApps(),
+    // Apps da Store (MSIX/UWP) que não têm `.lnk` no Menu Iniciar (ex.: WhatsApp).
+    // Script fixo via `-EncodedCommand`: nada de texto do modelo em comando.
+    listStoreApps: async () => {
+      const result = await runCommand(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          encodePowerShell(buildStartAppsScript())
+        ],
+        30_000
+      )
+      if (result.code !== 0) return []
+      return parseStartAppsOutput(result.stdout)
+    },
+    signaturePaths: storeSignaturePaths(process.env.LOCALAPPDATA),
     fs: { readdir, stat, readFile, writeFile, mkdir },
     resolveShortcuts: async (paths) => {
       // `-EncodedCommand` (base64 UTF-16LE) com os caminhos embutidos no script:
@@ -295,6 +406,9 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
     getPermission: () => getPermission('uia.control')
   })
 
+  const windowTools = createWindowTools({ run: runCommand })
+  const mediaControl = createMediaControl({ run: runCommand })
+
   /**
    * Confirmação sempre visível (task 29): o overlay é sempre-no-topo e não
    * focável, então nunca serve de pai. Usa a janela principal quando ela está
@@ -357,7 +471,63 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
 
   const env: ActionToolsEnv = {
     catalog,
+    searchApps: async (query) => searchAppNames(await catalog.listNames(), query),
+    openFolder: async (path) => {
+      const target = await resolveOpenFolderTarget({ fs: { realpath, lstat }, roots }, { path })
+      if (target.kind === 'file') {
+        shell.showItemInFolder(target.path)
+      } else {
+        const error = await shell.openPath(target.path)
+        if (error) throw new Error(error)
+      }
+      return target
+    },
     processes,
+    hubStatus: () =>
+      getHubStatus({
+        hubVersion: resolveHubVersion(process.env, app.getVersion()),
+        paths: hub,
+        fs: { exists },
+        listProcesses: processes.list
+      }),
+    readHubLogs: (input) =>
+      readHubLogTail(
+        {
+          fs: { exists, stat, readTail: readSuffix },
+          redact: (line) => redactForLevel('info', line)
+        },
+        hub,
+        input
+      ),
+    readHubConfig: () =>
+      readHubConfigSummary({ fs: { exists, readText: (path) => readFile(path, 'utf8') } }, hub),
+    getSystemInfo: () =>
+      getSystemInfo({
+        platform: process.platform,
+        release: os.release(),
+        arch: process.arch,
+        hostname: os.hostname(),
+        cpus: () => os.cpus(),
+        totalmem: () => os.totalmem(),
+        freemem: () => os.freemem(),
+        uptime: () => os.uptime(),
+        ...(typeof statfs === 'function'
+          ? {
+              statfs: async (path: string) => {
+                const stats = await statfs(path)
+                return {
+                  bsize: Number(stats.bsize),
+                  blocks: Number(stats.blocks),
+                  bfree: Number(stats.bfree),
+                  bavail: Number(stats.bavail)
+                }
+              }
+            }
+          : {}),
+        diskRoots: systemDiskRoots(),
+        listGpus: listVideoControllers
+      }),
+    diagnoseNetwork: (input) => diagnoseNetwork({ connect: tcpConnect, ping: pingHost }, input),
     search: (input) => searchFiles({ fs: { readdir }, allowedRoots: roots }, input),
     readFile: (input) =>
       readTextFile(
@@ -367,6 +537,10 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
         },
         input
       ),
+    writeFile: (input) =>
+      writeTextFile({ fs: { realpath, lstat, writeFile, readdir }, roots }, input),
+    listDirectory: (input) =>
+      listDirectoryEntries({ fs: { realpath, lstat, writeFile, readdir }, roots }, input),
     planFileOps: (input) =>
       planFileOps(
         {
@@ -447,22 +621,36 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
     openYoutube: openYoutubeQuery,
     system,
     uia,
+    listWindows: () => windowTools.list(),
+    focusWindow: (input) => windowTools.focus(input),
+    readClipboard: () => Promise.resolve(readClipboardText(clipboard)),
+    writeClipboard: (text) => Promise.resolve(writeClipboardText(clipboard, text)),
+    mediaControl: (action) => mediaControl(action),
     limiter
   }
 
   const registry = createToolRegistry()
   const handlers = new Map<string, ToolHandler>()
-  // Ferramentas internas da task 05 (hora atual) e da task 35 (base do Kolnd
-  // Hub): leitura sem efeito, útil para provar o loop modelo → ferramenta →
-  // modelo sem tocar no computador.
+  // Ferramentas internas da task 05 (hora atual), da task 35 (base do Kolnd
+  // Hub) e da task 03 (autoconhecimento do Absolem): leitura sem efeito, útil
+  // para provar o loop modelo → ferramenta → modelo sem tocar no computador.
   for (const entry of [
     ...createInternalTools({ now: () => new Date() }),
-    createHubKnowledgeTool({ env: process.env })
+    createHubKnowledgeTool({ env: process.env }),
+    createAbsolemKnowledgeTool()
   ]) {
     const registered = registry.registerTool(entry.definition)
     if (registered.ok) handlers.set(entry.definition.name, entry.handler)
   }
-  const registration = registerActionTools(registry, handlers, createActionToolEntries(env))
+  const registration = registerActionTools(registry, handlers, [
+    ...createActionToolEntries(env),
+    ...createRoutineTools({
+      registry,
+      getRoutines: () => getStoreSnapshot().routines,
+      setRoutines
+    }),
+    ...createMemoryTools()
+  ])
   for (const error of registration.errors) logger.error('actions', `registro recusado: ${error}`)
 
   const loggerAudit = createLoggerAudit(logger)

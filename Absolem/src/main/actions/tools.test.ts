@@ -5,6 +5,8 @@ import { createActionLimiter } from '../audit/actions'
 import { parseAllowedExternalUrl } from '../../shared/search'
 import { youtubeSearchQueryFromUrl } from '../youtube/search'
 import { createActionToolEntries, registerActionTools, type ActionToolsEnv } from './tools'
+import { createHubKnowledgeTool } from '../knowledge/hubTool'
+import { createAbsolemKnowledgeTool } from '../knowledge/absolemKnowledge'
 
 /**
  * Integração das definições ao registro da task 05 (T10): schema válido,
@@ -23,6 +25,8 @@ function env(overrides: Partial<ActionToolsEnv> = {}): ActionToolsEnv {
       })),
       registerAumid: async () => ({ ok: true })
     },
+    searchApps: async () => [],
+    openFolder: async (path) => ({ path, kind: 'directory' }),
     processes: {
       list: async () => [],
       close: vi.fn(async () => ({
@@ -32,8 +36,50 @@ function env(overrides: Partial<ActionToolsEnv> = {}): ActionToolsEnv {
         error: 'x'
       }))
     },
+    hubStatus: async () => ({
+      version: '1.3.1',
+      dataPath: '%APPDATA%\\kolnd-hub',
+      firstRunComplete: true,
+      running: { absolem: false, kloudGames: false },
+      processCounts: { absolem: 0, kloudGames: 0 }
+    }),
+    readHubLogs: async () => ({
+      path: '%APPDATA%\\kolnd-hub\\logs\\kolnd-hub.log',
+      lines: [],
+      count: 0,
+      truncated: false,
+      maxLines: 50,
+      maxBytes: 64 * 1024
+    }),
+    readHubConfig: async () => ({
+      path: '%APPDATA%\\kolnd-hub\\config.json',
+      appCount: 0,
+      apps: [],
+      gameCount: 0,
+      collectionCount: 0,
+      benchmarkCount: 0,
+      sections: [],
+      preferences: {}
+    }),
+    getSystemInfo: async () => ({
+      os: { platform: 'win32', release: '10.0.26100', arch: 'x64', hostname: 'PC' },
+      cpu: { model: 'CPU', cores: 8, speedMHz: 3_600 },
+      memory: { totalBytes: 16, freeBytes: 8, usedBytes: 8 },
+      uptimeSeconds: 100,
+      disks: [],
+      gpu: []
+    }),
+    diagnoseNetwork: async ({ target, ports }) => ({
+      target,
+      tcp: (ports ?? [47984, 47989, 48010]).map((port) => ({ port, open: false })),
+      openPorts: [],
+      ping: { responded: false },
+      summary: `Alvo ${target}.`
+    }),
     search: async () => ({ results: [], truncated: false, timedOut: false, scannedDirectories: 0 }),
     readFile: async () => ({ path: '', text: '', truncated: false, bytes: 0, lines: 0 }),
+    writeFile: async () => ({ path: '', bytes: 0 }),
+    listDirectory: async () => ({ path: '', entries: [], truncated: false }),
     planFileOps: async () => ({ ops: [], totalBytes: 0, summary: '' }),
     applyFileOps: async () => ({ ok: true as const, id: 'x', ops: [], totalBytes: 0 }),
     undoFileOp: async () => ({ ok: true as const, id: 'x', undone: 0 }),
@@ -64,12 +110,101 @@ function env(overrides: Partial<ActionToolsEnv> = {}): ActionToolsEnv {
         error: 'não chamado'
       }))
     },
+    listWindows: async () => [],
+    focusWindow: async () => ({ ok: true as const, pid: 1 }),
+    readClipboard: async () => ({ text: '', chars: 0, truncated: false }),
+    writeClipboard: async (text) => ({ chars: text.length }),
+    mediaControl: async (action) => ({ action }),
     limiter: createActionLimiter(),
     ...overrides
   }
 }
 
+type SchemaVisitor = (key: string, value: unknown, path: string) => void
+
+/** Percorre o schema inteiro (propriedades, itens, etc.) e entrega cada chave. */
+function walkSchema(schema: unknown, visit: SchemaVisitor, path = 'parameters'): void {
+  if (!schema || typeof schema !== 'object') return
+  if (Array.isArray(schema)) {
+    schema.forEach((item, index) => walkSchema(item, visit, `${path}[${index}]`))
+    return
+  }
+  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
+    visit(key, value, `${path}.${key}`)
+    if (key === 'enum') continue
+    walkSchema(value, visit, `${path}.${key}`)
+  }
+}
+
 describe('ferramentas de ações', () => {
+  it('nenhum schema usa enum com valor não string (Gemini Live exige strings)', () => {
+    const entries = [
+      ...createActionToolEntries(env()),
+      createHubKnowledgeTool({ env: {} }),
+      createAbsolemKnowledgeTool()
+    ]
+    const offenders: string[] = []
+
+    for (const entry of entries) {
+      walkSchema(entry.definition.parameters, (key, value, path) => {
+        if (key !== 'enum' || !Array.isArray(value)) return
+        const invalid = value.filter((item) => typeof item !== 'string')
+        if (invalid.length > 0) {
+          offenders.push(`${entry.definition.name}: ${path} = ${JSON.stringify(invalid)}`)
+        }
+      })
+    }
+
+    expect(offenders).toEqual([])
+  })
+
+  it('nenhum schema de ferramenta declara default', () => {
+    const entries = [
+      ...createActionToolEntries(env()),
+      createHubKnowledgeTool({ env: {} }),
+      createAbsolemKnowledgeTool()
+    ]
+    const offenders: string[] = []
+
+    for (const entry of entries) {
+      walkSchema(entry.definition.parameters, (key, _value, path) => {
+        if (key === 'default') offenders.push(`${entry.definition.name}: ${path}`)
+      })
+    }
+
+    expect(offenders).toEqual([])
+  })
+
+  it('network_diagnose declara ports como enum de strings e converte para número', async () => {
+    const diagnoseNetwork = vi.fn(
+      async ({ target, ports }: { target: string; ports?: number[] }) => ({
+        target,
+        tcp: (ports ?? []).map((port) => ({ port, open: false })),
+        openPorts: [],
+        ping: { responded: false },
+        summary: `Alvo ${target}.`
+      })
+    )
+    const entries = createActionToolEntries(env({ diagnoseNetwork }))
+    const entry = entries.find((item) => item.definition.name === 'network_diagnose')
+    if (!entry) throw new Error('network_diagnose ausente')
+
+    expect(entry.definition.parameters).toMatchObject({
+      properties: {
+        ports: {
+          type: 'array',
+          items: { type: 'string', enum: ['47984', '47989', '48010'] }
+        }
+      }
+    })
+
+    await entry.handler({ target: 'meu-pc.local', ports: ['47984', '48010'] })
+    expect(diagnoseNetwork).toHaveBeenLastCalledWith({
+      target: 'meu-pc.local',
+      ports: [47984, 48010]
+    })
+  })
+
   it('registra todas as definições com categoria e sensibilidade corretas', () => {
     const registry = createToolRegistry()
     const handlers = new Map<string, ToolHandler>()
@@ -80,15 +215,29 @@ describe('ferramentas de ações', () => {
     expect(registry.listTools().map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         'open_app',
+        'search_apps',
+        'open_folder',
         'close_process',
         'search_files',
         'read_file',
+        'write_file',
+        'list_directory',
         'apply_file_ops',
         'undo_file_op',
         'shutdown_computer',
         'get_ui_tree',
         'invoke_element',
-        'open_youtube'
+        'list_windows',
+        'focus_window',
+        'clipboard_read',
+        'clipboard_write',
+        'media_control',
+        'open_youtube',
+        'hub_status',
+        'read_hub_logs',
+        'read_hub_config',
+        'get_system_info',
+        'network_diagnose'
       ])
     )
     expect(registry.getTool('open_app')).toMatchObject({
@@ -110,6 +259,14 @@ describe('ferramentas de ações', () => {
       category: 'files.read',
       sensitive: false
     })
+    expect(registry.getTool('write_file')).toMatchObject({
+      category: 'files.write',
+      sensitive: true
+    })
+    expect(registry.getTool('list_directory')).toMatchObject({
+      category: 'files.read',
+      sensitive: false
+    })
     expect(registry.getTool('open_url')).toMatchObject({
       category: 'web.search',
       sensitive: false
@@ -118,6 +275,54 @@ describe('ferramentas de ações', () => {
       category: 'web.search',
       sensitive: false,
       timeoutMs: 20_000
+    })
+    expect(registry.getTool('search_apps')).toMatchObject({
+      category: 'internal',
+      sensitive: false
+    })
+    expect(registry.getTool('open_folder')).toMatchObject({
+      category: 'apps.launch',
+      sensitive: false
+    })
+    expect(registry.getTool('list_windows')).toMatchObject({
+      category: 'internal',
+      sensitive: false
+    })
+    expect(registry.getTool('focus_window')).toMatchObject({
+      category: 'uia.control',
+      sensitive: true
+    })
+    expect(registry.getTool('clipboard_read')).toMatchObject({
+      category: 'internal',
+      sensitive: false
+    })
+    expect(registry.getTool('clipboard_write')).toMatchObject({
+      category: 'internal',
+      sensitive: true
+    })
+    expect(registry.getTool('media_control')).toMatchObject({
+      category: 'internal',
+      sensitive: false
+    })
+    expect(registry.getTool('hub_status')).toMatchObject({
+      category: 'internal',
+      sensitive: false
+    })
+    expect(registry.getTool('read_hub_logs')).toMatchObject({
+      category: 'files.read',
+      sensitive: false
+    })
+    expect(registry.getTool('read_hub_config')).toMatchObject({
+      category: 'files.read',
+      sensitive: false
+    })
+    expect(registry.getTool('get_system_info')).toMatchObject({
+      category: 'internal',
+      sensitive: false
+    })
+    expect(registry.getTool('network_diagnose')).toMatchObject({
+      category: 'internal',
+      sensitive: false
     })
   })
 
@@ -270,6 +475,56 @@ describe('ferramentas de ações', () => {
     expect(open).toHaveBeenCalledWith('Insomnia')
   })
 
+  it('search_apps apara a consulta e recusa vazia', async () => {
+    const searchApps = vi.fn(async () => ['Bloco de Notas'])
+    const entries = createActionToolEntries(env({ searchApps }))
+    const entry = entries.find((item) => item.definition.name === 'search_apps')
+    if (!entry) throw new Error('search_apps ausente')
+
+    await expect(entry.handler({ query: '  bloco  ' })).resolves.toEqual({
+      apps: ['Bloco de Notas']
+    })
+    expect(searchApps).toHaveBeenCalledWith('bloco')
+
+    await expect(entry.handler({ query: '   ' })).rejects.toThrow(/1 a 100/)
+    expect(searchApps).toHaveBeenCalledTimes(1)
+  })
+
+  it('open_folder devolve a frase conforme o tipo e envolve erro', async () => {
+    const openFolder = vi.fn(async (path: string) => ({
+      path,
+      kind: path.endsWith('.txt') ? ('file' as const) : ('directory' as const)
+    }))
+    const entries = createActionToolEntries(env({ openFolder }))
+    const entry = entries.find((item) => item.definition.name === 'open_folder')
+    if (!entry) throw new Error('open_folder ausente')
+
+    await expect(entry.handler({ path: 'C:\\Docs\\relatorio.txt' })).resolves.toEqual({
+      path: 'C:\\Docs\\relatorio.txt',
+      kind: 'file',
+      message: 'Revelei o arquivo C:\\Docs\\relatorio.txt no Explorer.'
+    })
+    await expect(entry.handler({ path: 'C:\\Docs' })).resolves.toEqual({
+      path: 'C:\\Docs',
+      kind: 'directory',
+      message: 'Abri a pasta C:\\Docs no Explorer.'
+    })
+
+    const failing = createActionToolEntries(
+      env({
+        openFolder: async () => {
+          throw new Error('Fora das raízes permitidas')
+        }
+      })
+    )
+    const failingEntry = failing.find((item) => item.definition.name === 'open_folder')
+    if (!failingEntry) throw new Error('open_folder ausente')
+
+    await expect(failingEntry.handler({ path: 'C:\\Windows' })).rejects.toThrow(
+      /^Não consegui abrir a pasta: Fora das raízes permitidas/
+    )
+  })
+
   it('close_process devolve a frase com o nome do processo fechado', async () => {
     const processes = {
       list: vi.fn(async () => [
@@ -311,6 +566,56 @@ describe('ferramentas de ações', () => {
     )
   })
 
+  it('write_file devolve a frase amigável e envolve erro do módulo', async () => {
+    const writeFile = vi.fn(async () => ({
+      path: 'C:\\Users\\Ana\\Documents\\nota.txt',
+      bytes: 2
+    }))
+    const entries = createActionToolEntries(env({ writeFile }))
+    const entry = entries.find((item) => item.definition.name === 'write_file')
+    if (!entry) throw new Error('write_file ausente')
+
+    await expect(
+      entry.handler({ path: 'C:\\Users\\Ana\\Documents\\nota.txt', content: 'oi' })
+    ).resolves.toEqual({
+      path: 'C:\\Users\\Ana\\Documents\\nota.txt',
+      bytes: 2,
+      message: 'Criei o arquivo C:\\Users\\Ana\\Documents\\nota.txt.'
+    })
+    expect(writeFile).toHaveBeenCalledWith({
+      path: 'C:\\Users\\Ana\\Documents\\nota.txt',
+      content: 'oi'
+    })
+
+    const failing = createActionToolEntries(
+      env({
+        writeFile: async () => {
+          throw new Error('O arquivo já existe')
+        }
+      })
+    )
+    const failingEntry = failing.find((item) => item.definition.name === 'write_file')
+    if (!failingEntry) throw new Error('write_file ausente')
+
+    await expect(failingEntry.handler({ path: 'C:\\x.txt', content: 'oi' })).rejects.toThrow(
+      /^Não consegui criar o arquivo: O arquivo já existe/
+    )
+  })
+
+  it('list_directory repassa o caminho e envolve erro amigável', async () => {
+    const listDirectory = vi.fn(async () => ({ path: 'C:\\Docs', entries: [], truncated: false }))
+    const entries = createActionToolEntries(env({ listDirectory }))
+    const entry = entries.find((item) => item.definition.name === 'list_directory')
+    if (!entry) throw new Error('list_directory ausente')
+
+    await expect(entry.handler({ path: 'C:\\Docs' })).resolves.toEqual({
+      path: 'C:\\Docs',
+      entries: [],
+      truncated: false
+    })
+    expect(listDirectory).toHaveBeenCalledWith({ path: 'C:\\Docs' })
+  })
+
   it('invoke_element recusa papel inválido antes de chamar a UIA', async () => {
     const fake = env()
     const entries = createActionToolEntries(fake)
@@ -319,5 +624,248 @@ describe('ferramentas de ações', () => {
 
     await expect(invoke.handler({ name: 'Salvar', role: 'coordenada' })).rejects.toThrow(/role/)
     expect(fake.uia.invokeElement).not.toHaveBeenCalled()
+  })
+
+  it('hub_status repassa o diagnóstico do Hub sem efeito colateral', async () => {
+    const hubStatus = vi.fn(async () => ({
+      version: '1.3.1',
+      dataPath: '%APPDATA%\\kolnd-hub',
+      firstRunComplete: true,
+      running: { absolem: true, kloudGames: false },
+      processCounts: { absolem: 1, kloudGames: 0 }
+    }))
+    const entries = createActionToolEntries(env({ hubStatus }))
+    const entry = entries.find((item) => item.definition.name === 'hub_status')
+    if (!entry) throw new Error('hub_status ausente')
+
+    await expect(entry.handler({})).resolves.toEqual({
+      version: '1.3.1',
+      dataPath: '%APPDATA%\\kolnd-hub',
+      firstRunComplete: true,
+      running: { absolem: true, kloudGames: false },
+      processCounts: { absolem: 1, kloudGames: 0 }
+    })
+    expect(hubStatus).toHaveBeenCalledTimes(1)
+  })
+
+  it('read_hub_logs usa 50 linhas por padrão e valida o limite antes do env', async () => {
+    const readHubLogs = vi.fn(async () => ({
+      path: '%APPDATA%\\kolnd-hub\\logs\\kolnd-hub.log',
+      lines: ['linha'],
+      count: 1,
+      truncated: false,
+      maxLines: 50,
+      maxBytes: 64 * 1024
+    }))
+    const entries = createActionToolEntries(env({ readHubLogs }))
+    const entry = entries.find((item) => item.definition.name === 'read_hub_logs')
+    if (!entry) throw new Error('read_hub_logs ausente')
+
+    await expect(entry.handler({})).resolves.toMatchObject({ lines: ['linha'], maxLines: 50 })
+    expect(readHubLogs).toHaveBeenLastCalledWith({})
+
+    await entry.handler({ lines: 200 })
+    expect(readHubLogs).toHaveBeenLastCalledWith({ lines: 200 })
+
+    await expect(entry.handler({ lines: 0 })).rejects.toThrow(/1 a 200/)
+    await expect(entry.handler({ lines: 201 })).rejects.toThrow(/1 a 200/)
+    await expect(entry.handler({ lines: 2.5 })).rejects.toThrow(/1 a 200/)
+    expect(readHubLogs).toHaveBeenCalledTimes(2)
+  })
+
+  it('read_hub_logs envolve erro do módulo em linguagem amigável', async () => {
+    const entries = createActionToolEntries(
+      env({
+        readHubLogs: async () => {
+          throw new Error('O log do Hub ainda não existe.')
+        }
+      })
+    )
+    const entry = entries.find((item) => item.definition.name === 'read_hub_logs')
+    if (!entry) throw new Error('read_hub_logs ausente')
+
+    await expect(entry.handler({})).rejects.toThrow(
+      /^Não consegui ler os logs do Hub: O log do Hub ainda não existe/
+    )
+  })
+
+  it('read_hub_config devolve o resumo e envolve erro do módulo', async () => {
+    const summary = {
+      path: '%APPDATA%\\kolnd-hub\\config.json',
+      appCount: 1,
+      apps: [{ id: 'kloud', name: 'Kloud Games' }],
+      gameCount: 2,
+      collectionCount: 0,
+      benchmarkCount: 0,
+      sections: [{ title: 'Favoritos' }],
+      preferences: { notifyOnCrash: true }
+    }
+    const readHubConfig = vi.fn(async () => summary)
+    const entries = createActionToolEntries(env({ readHubConfig }))
+    const entry = entries.find((item) => item.definition.name === 'read_hub_config')
+    if (!entry) throw new Error('read_hub_config ausente')
+
+    await expect(entry.handler({})).resolves.toEqual(summary)
+
+    const failing = createActionToolEntries(
+      env({
+        readHubConfig: async () => {
+          throw new Error('O config.json do Hub não é um JSON válido.')
+        }
+      })
+    )
+    const failingEntry = failing.find((item) => item.definition.name === 'read_hub_config')
+    if (!failingEntry) throw new Error('read_hub_config ausente')
+    await expect(failingEntry.handler({})).rejects.toThrow(
+      /^Não consegui ler a configuração do Hub: O config.json do Hub não é um JSON válido/
+    )
+  })
+
+  it('get_system_info devolve o retrato do env', async () => {
+    const getSystemInfo = vi.fn(async () => ({
+      os: { platform: 'win32', release: '10.0.26100', arch: 'x64', hostname: 'PC-KOLND' },
+      cpu: { model: 'AMD Ryzen 7', cores: 16, speedMHz: 3_600 },
+      memory: { totalBytes: 32, freeBytes: 12, usedBytes: 20 },
+      uptimeSeconds: 3_600,
+      disks: [{ mount: 'C:\\', totalBytes: 100, freeBytes: 40 }],
+      gpu: ['NVIDIA GeForce RTX 4060']
+    }))
+    const entries = createActionToolEntries(env({ getSystemInfo }))
+    const entry = entries.find((item) => item.definition.name === 'get_system_info')
+    if (!entry) throw new Error('get_system_info ausente')
+
+    await expect(entry.handler({})).resolves.toMatchObject({
+      os: { hostname: 'PC-KOLND' },
+      gpu: ['NVIDIA GeForce RTX 4060']
+    })
+    expect(getSystemInfo).toHaveBeenCalledTimes(1)
+  })
+
+  it('network_diagnose valida o alvo antes do env e repassa portas permitidas', async () => {
+    const diagnoseNetwork = vi.fn(
+      async ({ target, ports }: { target: string; ports?: number[] }) => ({
+        target,
+        tcp: (ports ?? [47984, 47989, 48010]).map((port) => ({ port, open: port === 47984 })),
+        openPorts: [47984],
+        ping: { responded: true },
+        summary: `Alvo ${target}.`
+      })
+    )
+    const entries = createActionToolEntries(env({ diagnoseNetwork }))
+    const entry = entries.find((item) => item.definition.name === 'network_diagnose')
+    if (!entry) throw new Error('network_diagnose ausente')
+
+    await expect(entry.handler({ target: ' 192.168.1.10 ' })).resolves.toMatchObject({
+      target: '192.168.1.10',
+      openPorts: [47984]
+    })
+    expect(diagnoseNetwork).toHaveBeenLastCalledWith({ target: '192.168.1.10' })
+
+    await entry.handler({ target: 'meu-pc.local', ports: [47984] })
+    expect(diagnoseNetwork).toHaveBeenLastCalledWith({ target: 'meu-pc.local', ports: [47984] })
+
+    await expect(entry.handler({ target: '   ' })).rejects.toThrow(/Informe um IP ou hostname/)
+    await expect(entry.handler({ target: 'host', ports: '47984' })).rejects.toThrow(/lista/)
+    expect(diagnoseNetwork).toHaveBeenCalledTimes(2)
+  })
+
+  it('network_diagnose envolve erro do módulo em linguagem amigável', async () => {
+    const entries = createActionToolEntries(
+      env({
+        diagnoseNetwork: async () => {
+          throw new Error('Alvo inválido: use um IPv4 ou hostname.')
+        }
+      })
+    )
+    const entry = entries.find((item) => item.definition.name === 'network_diagnose')
+    if (!entry) throw new Error('network_diagnose ausente')
+
+    await expect(entry.handler({ target: 'host -t' })).rejects.toThrow(
+      /^Não consegui diagnosticar a rede: Alvo inválido/
+    )
+  })
+
+  it('list_windows devolve a lista do env', async () => {
+    const listWindows = vi.fn(async () => [{ pid: 7, title: 'Editor' }])
+    const entries = createActionToolEntries(env({ listWindows }))
+    const entry = entries.find((item) => item.definition.name === 'list_windows')
+    if (!entry) throw new Error('list_windows ausente')
+
+    await expect(entry.handler({})).resolves.toEqual({
+      windows: [{ pid: 7, title: 'Editor' }]
+    })
+    expect(listWindows).toHaveBeenCalledTimes(1)
+  })
+
+  it('focus_window exige PID ou título e repassa ao env', async () => {
+    const focusWindow = vi.fn(async () => ({ ok: true as const, pid: 7 }))
+    const entries = createActionToolEntries(env({ focusWindow }))
+    const entry = entries.find((item) => item.definition.name === 'focus_window')
+    if (!entry) throw new Error('focus_window ausente')
+
+    await expect(entry.handler({})).rejects.toThrow(/PID ou o título/)
+    expect(focusWindow).not.toHaveBeenCalled()
+
+    await expect(entry.handler({ pid: 7 })).resolves.toEqual({
+      ok: true,
+      pid: 7,
+      message: 'Trouxe a janela para frente.'
+    })
+    expect(focusWindow).toHaveBeenCalledWith({ pid: 7 })
+  })
+
+  it('focus_window em falha do módulo devolve erro amigável', async () => {
+    const entries = createActionToolEntries(
+      env({
+        focusWindow: async () => ({
+          ok: false as const,
+          reason: 'notfound' as const,
+          error: 'Não encontrei uma janela com esse PID/título.'
+        })
+      })
+    )
+    const entry = entries.find((item) => item.definition.name === 'focus_window')
+    if (!entry) throw new Error('focus_window ausente')
+
+    await expect(entry.handler({ title: 'X' })).rejects.toThrow(/Não encontrei uma janela/)
+  })
+
+  it('clipboard_read e clipboard_write propagam limites e frase', async () => {
+    const readClipboard = vi.fn(async () => ({ text: 'oi', chars: 2, truncated: false }))
+    const writeClipboard = vi.fn(async (text: string) => ({ chars: text.length }))
+    const entries = createActionToolEntries(env({ readClipboard, writeClipboard }))
+
+    const readEntry = entries.find((item) => item.definition.name === 'clipboard_read')
+    if (!readEntry) throw new Error('clipboard_read ausente')
+    await expect(readEntry.handler({})).resolves.toEqual({
+      text: 'oi',
+      chars: 2,
+      truncated: false
+    })
+
+    const writeEntry = entries.find((item) => item.definition.name === 'clipboard_write')
+    if (!writeEntry) throw new Error('clipboard_write ausente')
+    await expect(writeEntry.handler({ text: 'copiar' })).resolves.toEqual({
+      chars: 6,
+      message: 'Copiei o texto para a área de transferência.'
+    })
+    await expect(writeEntry.handler({ text: 123 })).rejects.toThrow(/precisa ser string/)
+    expect(writeClipboard).toHaveBeenCalledTimes(1)
+  })
+
+  it('media_control valida o enum antes de chamar o env', async () => {
+    const mediaControl = vi.fn(async () => ({ action: 'next' as const }))
+    const entries = createActionToolEntries(env({ mediaControl }))
+    const entry = entries.find((item) => item.definition.name === 'media_control')
+    if (!entry) throw new Error('media_control ausente')
+
+    await expect(entry.handler({ action: 'next' })).resolves.toEqual({
+      action: 'next',
+      message: 'Enviei o comando de mídia next.'
+    })
+    expect(mediaControl).toHaveBeenCalledWith('next')
+
+    await expect(entry.handler({ action: 'mute' })).rejects.toThrow(/inválida/)
+    expect(mediaControl).toHaveBeenCalledTimes(1)
   })
 })

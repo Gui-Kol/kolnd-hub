@@ -23,7 +23,7 @@ import { resolveHubVersion } from '../../shared/version'
 
 export type { IpcContext } from './lifecycle'
 
-/** Um `ipcMain.handle` por canal: re-registrar acumularia handlers no Electron. */
+/** Um handler por canal (via `ipc/register.ts`): re-registrar acumularia no Electron. */
 let registered = false
 
 /**
@@ -60,9 +60,9 @@ export function registerIpc(ctx: IpcContext): void {
     getOverlayFps: async () => {
       const overlay = ctx.getOverlayWindow()
       if (!overlay || overlay.isDestroyed()) return null
-      const metrics = await overlay.webContents.executeJavaScript(
+      const metrics = (await overlay.webContents.executeJavaScript(
         'window.__absolemAvatarMetrics ? window.__absolemAvatarMetrics() : null'
-      )
+      )) as { fps?: number } | null
       const fps =
         metrics && typeof metrics === 'object' && typeof metrics.fps === 'number'
           ? metrics.fps

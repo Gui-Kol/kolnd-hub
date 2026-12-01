@@ -31,6 +31,13 @@ function voiceConfig(overrides: Partial<VoiceConfig> = {}): VoiceConfig {
   }
 }
 
+/** Primeiro item do array; falha alto se o setup não o criou. */
+function first<T>(items: readonly T[], what: string): T {
+  const value = items[0]
+  if (value === undefined) throw new Error(`${what} não foi criado`)
+  return value
+}
+
 async function flushAsync(): Promise<void> {
   await Promise.resolve()
   await Promise.resolve()
@@ -83,7 +90,7 @@ describe('timeouts da voz', () => {
 
     vi.advanceTimersByTime(1)
     expect(controller.getState()).toBe('off')
-    expect(sessions[0].closes).toEqual(['timeout-silence'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['timeout-silence'])
     expect(notify).toHaveBeenCalledWith('Sessão de voz encerrada após 20 s sem fala.')
   })
 
@@ -99,7 +106,7 @@ describe('timeouts da voz', () => {
 
     vi.advanceTimersByTime(1)
     expect(controller.getState()).toBe('off')
-    expect(sessions[0].closes).toEqual(['timeout-max-duration'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['timeout-max-duration'])
     expect(notify).toHaveBeenCalledWith('Sessão de voz encerrada após 15 min (limite de custo).')
   })
 
@@ -109,7 +116,7 @@ describe('timeouts da voz', () => {
     controller.notifyOverlayHidden()
 
     expect(controller.getState()).toBe('off')
-    expect(sessions[0].closes).toEqual(['hide'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['hide'])
     expect(controller.status().sessionActive).toBe(false)
   })
 
@@ -122,9 +129,9 @@ describe('timeouts da voz', () => {
     expect(vi.getTimerCount()).toBe(0)
     controller.stop('teste')
 
-    expect(sessions[0].closes).toEqual(['teste'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['teste'])
     vi.advanceTimersByTime(20 * 60 * 1000)
-    expect(sessions[0].closes).toEqual(['teste'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['teste'])
     expect(controller.getState()).toBe('off')
   })
 
@@ -136,7 +143,7 @@ describe('timeouts da voz', () => {
     controller.shutdown()
 
     expect(sessions).toHaveLength(1)
-    expect(sessions[0].closes).toEqual(['teste'])
+    expect(first(sessions, 'sessão de voz').closes).toEqual(['teste'])
     expect(vi.getTimerCount()).toBe(0)
   })
 })

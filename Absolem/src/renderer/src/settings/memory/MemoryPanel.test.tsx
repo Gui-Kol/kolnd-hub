@@ -95,7 +95,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
     (element) => element.textContent?.trim() === label
   )
   if (!found) throw new Error(`botão ausente: ${label}`)
-  return found as HTMLButtonElement
+  return found
 }
 
 function setValue(element: HTMLInputElement | HTMLTextAreaElement, value: string): void {
@@ -127,6 +127,20 @@ afterEach(() => {
 })
 
 describe('tela de memória', () => {
+  it('estado vazio explica que o Absolem aprende com a conversa', async () => {
+    const { api } = makeApi([])
+
+    await act(async () => {
+      root.render(<MemoryPanel api={api} />)
+    })
+    await settle()
+
+    expect(container.querySelectorAll('[data-memory-item]')).toHaveLength(0)
+    expect(container.textContent).toContain('O Absolem aprende com a conversa')
+    expect(container.textContent).toContain('lembre disso')
+    expect(container.textContent).toContain('esqueça isso')
+  })
+
   it('lista renderiza 3 itens', async () => {
     const { api } = makeApi([
       memory('1', 'Gosta de café'),

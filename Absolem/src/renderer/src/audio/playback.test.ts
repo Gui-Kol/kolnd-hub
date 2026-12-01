@@ -10,6 +10,13 @@ import {
   type PlaybackAudioContextLike
 } from './playback'
 
+/** Item no índice; falha alto se ele não existir (invariante do teste). */
+function requireAt<T>(items: readonly T[], index: number, what: string): T {
+  const value = items[index]
+  if (value === undefined) throw new Error(`${what} não foi criado`)
+  return value
+}
+
 interface FakeSource extends AudioBufferSourceLike {
   startedAt: number | null
   stoppedAt: number | null
@@ -90,8 +97,8 @@ describe('reprodução sem estalo', () => {
     playback.enqueue(pcm(2400), 24_000)
 
     expect(fake.sources).toHaveLength(2)
-    const first = fake.sources[0]
-    const second = fake.sources[1]
+    const first = requireAt(fake.sources, 0, 'primeira fonte')
+    const second = requireAt(fake.sources, 1, 'segunda fonte')
     expect(first.startedAt).toBeCloseTo(PLAYBACK_HEADROOM_MS / 1000, 6)
     expect(second.startedAt).toBeCloseTo(0.06 + 0.1, 6)
     expect(second.startedAt!).toBeGreaterThanOrEqual(first.startedAt! + 0.1 - 1e-9)
@@ -108,8 +115,11 @@ describe('reprodução sem estalo', () => {
 
     playback.flush()
 
-    expect(fake.sources[0].stoppedAt).toBeCloseTo(0.07 + PLAYBACK_FADE_MS / 1000, 6)
-    expect(fake.sources[1].stoppedAt).toBeCloseTo(0.07, 6)
+    expect(requireAt(fake.sources, 0, 'primeira fonte').stoppedAt).toBeCloseTo(
+      0.07 + PLAYBACK_FADE_MS / 1000,
+      6
+    )
+    expect(requireAt(fake.sources, 1, 'segunda fonte').stoppedAt).toBeCloseTo(0.07, 6)
     expect(playback.pending()).toBe(0)
     expect(playback.getLastLevel()).toBe(0)
   })

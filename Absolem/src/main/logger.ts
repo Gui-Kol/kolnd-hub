@@ -1,5 +1,7 @@
 import { app } from 'electron'
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'fs'
+import { createWriteStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'fs'
+import type { WriteStream } from 'fs'
+import { stat } from 'fs/promises'
 import { basename, dirname, extname, join } from 'path'
 
 /** Níveis de log do processo main. */
@@ -9,6 +11,11 @@ const LEVEL_VALUE: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, e
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 // absolem.1.log e absolem.2.log: total de 3 arquivos, cerca de 15 MB.
 const DEFAULT_KEEP = 2
+// Confere a rotação a cada N escritas (sem `statSync` por linha).
+const ROTATE_CHECK_EVERY = 200
+// Depois de uma falha de disco, só tenta reabrir após N escritas: evita
+// tempestade de syscalls/erros se o disco continuar indisponível.
+const OPEN_RETRY_WRITES = 200
 const REDACTED = '[redigido]'
 
 // Segredos nunca vão para o arquivo, inclusive quando debug está habilitado.
@@ -119,6 +126,22 @@ function minLevel(): LogLevel {
 let testLogPath: string | null = null
 export function setLogPathForTests(path: string | null): void {
   testLogPath = path
+  // O contador/stream pertence ao caminho anterior; zera para o próximo teste.
+  currentBytes = 0
+  checksSinceCheck = 0
+  totalWrites = 0
+  retryWritesAt = 0
+  reportedDiskError = false
+}
+
+/** Hook exclusivo para testes: reduz o limite de rotação (null = padrão). */
+let testMaxBytes: number | null = null
+export function setLogMaxBytesForTests(maxBytes: number | null): void {
+  testMaxBytes = maxBytes
+}
+
+function limitBytes(): number {
+  return testMaxBytes ?? DEFAULT_MAX_BYTES
 }
 
 /** Resolve `userData/logs/absolem.log` de forma preguiçosa (seguro antes do app pronto). */
@@ -129,6 +152,231 @@ function resolveLogPath(): string | null {
   } catch {
     return null
   }
+}
+
+// --- Escrita assíncrona -----------------------------------------------------
+// A main thread só formata e enfileira. Um único pump escreve no stream e
+// respeita o backpressure (`drain`), sem `appendFileSync`/`statSync` por linha:
+// voz e streaming podem logar em volume sem travar o event loop.
+
+const queue: string[] = []
+let pumping = false
+let idleWaiters: Array<() => void> = []
+
+let stream: WriteStream | null = null
+let streamPath: string | null = null
+let currentBytes = 0
+let checksSinceCheck = 0
+let totalWrites = 0
+let retryWritesAt = 0
+let reportedDiskError = false
+
+/** Erro de disco: reporta uma vez e degrada para console (nunca lança). */
+function reportDiskError(err: unknown): void {
+  if (reportedDiskError) return
+  reportedDiskError = true
+  try {
+    console.error('[logger] Falha ao gravar log em disco (degrade para console):', err)
+  } catch {
+    // nada mais a fazer
+  }
+}
+
+/** Stream inválido: descarta a referência e adia a reabertura. */
+function onStreamError(err: unknown): void {
+  const failed = stream
+  stream = null
+  reportDiskError(err)
+  retryWritesAt = totalWrites + OPEN_RETRY_WRITES
+  if (failed && !failed.destroyed) {
+    try {
+      failed.destroy()
+    } catch {
+      // nada mais a fazer
+    }
+  }
+}
+
+function notifyIdle(): void {
+  if (pumping || queue.length > 0) return
+  const waiters = idleWaiters
+  idleWaiters = []
+  for (const resolve of waiters) resolve()
+}
+
+/** Resolve quando não há pump ativo nem linhas pendentes na fila. */
+function waitIdle(): Promise<void> {
+  if (!pumping && queue.length === 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    idleWaiters.push(resolve)
+  })
+}
+
+/** Espera `drain` do backpressure (ou o fim do stream) antes de seguir. */
+function waitDrain(target: WriteStream): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      target.off('drain', done)
+      target.off('close', done)
+      target.off('error', done)
+      resolve()
+    }
+    target.once('drain', done)
+    target.once('close', done)
+    target.once('error', done)
+  })
+}
+
+/** Fecha o stream e espera o `close` do descritor (necessário no Windows). */
+function closeStream(): Promise<void> {
+  const current = stream
+  stream = null
+  if (!current || current.closed) return Promise.resolve()
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      current.off('close', done)
+      current.off('error', done)
+      resolve()
+    }
+    current.once('close', done)
+    current.once('error', done)
+    try {
+      current.end()
+    } catch {
+      done()
+    }
+  })
+}
+
+/**
+ * Abre (ou reaproveita) o stream em modo append. No primeiro uso confere o
+ * tamanho do arquivo existente uma única vez; depois o contador em memória
+ * substitui o `statSync` por linha.
+ */
+async function ensureStream(): Promise<WriteStream | null> {
+  const path = resolveLogPath()
+  if (!path) return null
+  if (stream && !stream.destroyed && !stream.writableEnded && path === streamPath) return stream
+  if (stream) await closeStream()
+
+  // Falha recente: segura novas tentativas até passar N escritas.
+  if (totalWrites < retryWritesAt) return null
+  if (path !== streamPath) {
+    streamPath = path
+    currentBytes = 0
+    checksSinceCheck = 0
+  }
+
+  let size = 0
+  try {
+    size = (await stat(path)).size
+  } catch {
+    // Arquivo ainda não existe: começa do zero.
+  }
+  if (size >= limitBytes()) {
+    // Boot com arquivo acima do limite: rotaciona antes de abrir.
+    rotateIfNeeded(path, limitBytes(), DEFAULT_KEEP)
+    size = 0
+    checksSinceCheck = 0
+  }
+  currentBytes = size
+
+  try {
+    mkdirSync(dirname(path), { recursive: true })
+    const created = createWriteStream(path, { flags: 'a', encoding: 'utf8' })
+    created.on('error', onStreamError)
+    stream = created
+    reportedDiskError = false
+    return created
+  } catch (err) {
+    reportDiskError(err)
+    retryWritesAt = totalWrites + OPEN_RETRY_WRITES
+    return null
+  }
+}
+
+/**
+ * Rotação por tamanho: confere a cada `ROTATE_CHECK_EVERY` escritas usando o
+ * tamanho contado em memória. Fecha o stream antes de renomear porque no
+ * Windows o rename falha com o arquivo aberto; o próximo write reabre.
+ */
+async function maybeRotate(): Promise<void> {
+  const path = streamPath
+  if (!path) return
+  checksSinceCheck += 1
+  if (checksSinceCheck < ROTATE_CHECK_EVERY) return
+  checksSinceCheck = 0
+  if (currentBytes < limitBytes()) return
+
+  await closeStream()
+  let size = 0
+  try {
+    size = (await stat(path)).size
+  } catch {
+    // Arquivo sumiu entre a checagem e o fechamento: nada a rotacionar.
+  }
+  if (size >= limitBytes()) {
+    rotateIfNeeded(path, limitBytes(), DEFAULT_KEEP)
+    currentBytes = 0
+  } else {
+    // Arquivo menor que o contador (truncado por fora): assume o tamanho real.
+    currentBytes = size
+  }
+}
+
+/** Pump único: consome a fila respeitando o backpressure do stream. */
+async function drainQueue(): Promise<void> {
+  while (queue.length > 0) {
+    const chunk = queue.shift() as string
+    try {
+      await maybeRotate()
+      const target = await ensureStream()
+      if (!target) {
+        // Sem disco utilizável: descarta o restante (o console já recebeu).
+        queue.length = 0
+        break
+      }
+      totalWrites += 1
+      currentBytes += Buffer.byteLength(chunk, 'utf8')
+      if (!target.write(chunk)) await waitDrain(target)
+    } catch (err) {
+      reportDiskError(err)
+      retryWritesAt = totalWrites + OPEN_RETRY_WRITES
+      queue.length = 0
+      break
+    }
+  }
+}
+
+function pump(): void {
+  if (pumping) return
+  pumping = true
+  void drainQueue().finally(() => {
+    pumping = false
+    notifyIdle()
+  })
+}
+
+function enqueue(line: string): void {
+  queue.push(line)
+  pump()
+}
+
+/**
+ * Drena a fila e fecha o stream (uso no shutdown). Escritas que chegarem
+ * depois reabrem o stream normalmente; o limite de tentativas evita espera
+ * infinita caso algo continue logando durante a saída.
+ */
+export async function flushLogger(): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await waitIdle()
+    await closeStream()
+    if (!pumping && queue.length === 0) return
+  }
+  await closeStream()
 }
 
 function write(level: LogLevel, scope: string, message: unknown, args: unknown[]): void {
@@ -143,20 +391,10 @@ function write(level: LogLevel, scope: string, message: unknown, args: unknown[]
     // console indisponível: segue para o arquivo
   }
 
-  const target = resolveLogPath()
-  if (!target) return
-  try {
-    mkdirSync(dirname(target), { recursive: true })
-    rotateIfNeeded(target)
-    appendFileSync(target, `${line}\n`, 'utf8')
-  } catch (err) {
-    // Falha de disco nunca derruba o app: degrada para console e segue.
-    try {
-      console.error('[logger] Falha ao gravar log em disco (degrade para console):', err)
-    } catch {
-      // nada mais a fazer
-    }
-  }
+  // Sem userData (antes do app pronto) só resta o console. O disco fica para
+  // o pump assíncrono: aqui apenas formata e enfileira.
+  if (!resolveLogPath()) return
+  enqueue(`${line}\n`)
 }
 
 /** Logger do main. Escrita em disco best-effort, nunca lança. */

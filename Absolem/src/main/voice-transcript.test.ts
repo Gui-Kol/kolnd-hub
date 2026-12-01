@@ -35,6 +35,13 @@ function voiceConfig(): VoiceConfig {
   }
 }
 
+/** Primeiro item do array; falha alto se o setup não o criou. */
+function first<T>(items: readonly T[], what: string): T {
+  const value = items[0]
+  if (value === undefined) throw new Error(`${what} não foi criado`)
+  return value
+}
+
 async function flushAsync(): Promise<void> {
   await Promise.resolve()
   await Promise.resolve()
@@ -81,7 +88,15 @@ async function setup(memoryEnabled = false) {
   })
   controller.start()
   await flushAsync()
-  return { controller, session: sessions[0], transcripts, appended, turns, started, ended }
+  return {
+    controller,
+    session: first(sessions, 'sessão de voz'),
+    transcripts,
+    appended,
+    turns,
+    started,
+    ended
+  }
 }
 
 describe('transcrição da voz', () => {

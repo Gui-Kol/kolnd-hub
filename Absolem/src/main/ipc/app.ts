@@ -1,4 +1,4 @@
-import { app, ipcMain, shell } from 'electron'
+import { app, shell } from 'electron'
 import { join } from 'path'
 import { isSettingsTab } from '../../shared/config'
 import { IPC, APP_FOLDER_TARGETS } from '../../shared/ipc'
@@ -8,13 +8,13 @@ import type {
   AppInfoResult,
   AutostartGetResult,
   IpcError,
-  SettingsSection,
   SimpleResult
 } from '../../shared/ipc'
 import { getAutostart, setAutostart } from '../autostart'
 import { showMainWindow } from '../lifecycle'
 import { shutdownApp } from './lifecycle'
 import type { IpcContext } from './lifecycle'
+import { handle } from './register'
 
 /** Payload de canal sem argumentos: só `undefined`/`null` são aceitos. */
 function isVoidPayload(value: unknown): boolean {
@@ -40,7 +40,7 @@ function describe(value: unknown): string {
 export function registerAppIpc(ctx: IpcContext): void {
   let relaunchRequested = false
 
-  ipcMain.handle(IPC.appGetInfo, (_event, payload: unknown): AppInfoResult => {
+  handle(IPC.appGetInfo, (_event, payload: unknown): AppInfoResult => {
     if (!isVoidPayload(payload)) {
       return failure(`Payload inválido para ${IPC.appGetInfo}: ${describe(payload)}`)
     }
@@ -63,7 +63,7 @@ export function registerAppIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC.appQuit, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.appQuit, (_event, payload: unknown): SimpleResult => {
     if (!isVoidPayload(payload)) {
       return failure(`Payload inválido para ${IPC.appQuit}: ${describe(payload)}`)
     }
@@ -76,7 +76,7 @@ export function registerAppIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC.appRelaunch, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.appRelaunch, (_event, payload: unknown): SimpleResult => {
     if (!isVoidPayload(payload)) {
       return failure(`Payload inválido para ${IPC.appRelaunch}: ${describe(payload)}`)
     }
@@ -94,14 +94,14 @@ export function registerAppIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC.appGetAutostart, (_event, payload: unknown): AutostartGetResult => {
+  handle(IPC.appGetAutostart, (_event, payload: unknown): AutostartGetResult => {
     if (!isVoidPayload(payload)) {
       return failure(`Payload inválido para ${IPC.appGetAutostart}: ${describe(payload)}`)
     }
     return { ok: true, state: getAutostart() }
   })
 
-  ipcMain.handle(IPC.appSetAutostart, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.appSetAutostart, (_event, payload: unknown): SimpleResult => {
     const enabled =
       payload && typeof payload === 'object'
         ? (payload as Record<string, unknown>)['enabled']
@@ -112,7 +112,7 @@ export function registerAppIpc(ctx: IpcContext): void {
       : failure(result.error ?? 'Falha ao atualizar a inicialização com o Windows.')
   })
 
-  ipcMain.handle(IPC.settingsOpen, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.settingsOpen, (_event, payload: unknown): SimpleResult => {
     const section =
       payload && typeof payload === 'object'
         ? (payload as Record<string, unknown>)['section']
@@ -121,7 +121,7 @@ export function registerAppIpc(ctx: IpcContext): void {
       return failure('Aba de configuração desconhecida.')
     }
     try {
-      showMainWindow(section as SettingsSection | undefined)
+      showMainWindow(section)
       return { ok: true }
     } catch (err) {
       return failure(
@@ -130,7 +130,7 @@ export function registerAppIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC.appOpenFolder, async (_event, payload: unknown): Promise<SimpleResult> => {
+  handle(IPC.appOpenFolder, async (_event, payload: unknown): Promise<SimpleResult> => {
     const target =
       payload && typeof payload === 'object'
         ? (payload as Record<string, unknown>)['target']

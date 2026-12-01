@@ -209,7 +209,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        reject(err)
+        reject(err as Error)
       }
     )
   })

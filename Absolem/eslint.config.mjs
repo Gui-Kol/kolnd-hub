@@ -17,7 +17,35 @@ export default [
     ]
   },
   js.configs.recommended,
-  ...tseslint.configs.recommended,
+  // Regras com type-checking. O `projectService` resolve o tsconfig correto por
+  // arquivo (tsconfig.node.json para main/preload/shared/tests,
+  // tsconfig.web.json para o renderer), inclusive os arquivos que aparecem nos
+  // dois projetos (src/shared, áudio do renderer).
+  ...tseslint.configs.recommendedTypeChecked,
+  {
+    languageOptions: {
+      parserOptions: {
+        projectService: {
+          // `vitest.config.ts` fica fora dos dois tsconfigs (é lido pelo
+          // Vitest, não pelo build do Electron).
+          allowDefaultProject: ['vitest.config.ts']
+        },
+        tsconfigRootDir: import.meta.dirname
+      }
+    }
+  },
+  {
+    // Testes criam mocks `async` que emulam APIs assíncronas (fs, IPC) sem
+    // precisar de `await`: remover o `async` mudaria o contrato dos dublês.
+    files: ['**/*.test.{ts,tsx}', 'src/**/testing/**/*.ts', 'tests/**/*.ts'],
+    rules: { '@typescript-eslint/require-await': 'off' }
+  },
+  {
+    // Arquivos JS/CJS/MJS (configs de build, worklet) não fazem parte de nenhum
+    // tsconfig: seguem com as regras sintáticas, sem type-checking.
+    files: ['**/*.js', '**/*.cjs', '**/*.mjs'],
+    ...tseslint.configs.disableTypeChecked
+  },
   {
     // Configs CommonJS de build (postcss/tailwind).
     files: ['*.config.js', 'postcss.config.js', 'tailwind.config.js'],

@@ -24,6 +24,13 @@ interface FakeWorklet extends AudioWorkletNodeLike {
   }
 }
 
+/** Primeiro item do array; falha alto se o setup não o criou. */
+function first<T>(items: readonly T[], what: string): T {
+  const value = items[0]
+  if (value === undefined) throw new Error(`${what} não foi criado`)
+  return value
+}
+
 function fakeStream(tracks: FakeTrack[]): MediaStreamLike {
   return { getTracks: () => tracks }
 }
@@ -99,7 +106,7 @@ describe('captura de microfone', () => {
     fake.capture.stop()
 
     expect(fake.capture.isActive()).toBe(false)
-    expect(fake.tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(first(fake.tracks, 'trilha de áudio').stop).toHaveBeenCalledTimes(1)
     expect(fake.worklet.disconnect).toHaveBeenCalledTimes(1)
     expect(fake.context.close).toHaveBeenCalledTimes(1)
     expect(fake.capture.getStats().stops).toBe(1)
@@ -128,7 +135,7 @@ describe('captura de microfone', () => {
     await starting
 
     expect(fake.capture.isActive()).toBe(false)
-    expect(tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(first(tracks, 'trilha de áudio').stop).toHaveBeenCalledTimes(1)
     expect(fake.worklet.connect).not.toHaveBeenCalled()
     expect(fake.capture.getStats()).toMatchObject({
       cancelledStarts: 1,
@@ -157,11 +164,11 @@ describe('captura de microfone', () => {
     const fake = setup()
     await fake.capture.start()
 
-    fake.tracks[0].onended?.(new Event('ended'))
+    first(fake.tracks, 'trilha de áudio').onended?.(new Event('ended'))
 
     expect(fake.capture.isActive()).toBe(false)
     expect(fake.ended).toHaveBeenCalledTimes(1)
-    expect(fake.tracks[0].stop).toHaveBeenCalledTimes(1)
+    expect(first(fake.tracks, 'trilha de áudio').stop).toHaveBeenCalledTimes(1)
     expect(fake.capture.getStats().trackEnded).toBe(1)
 
     fake.worklet.port.onmessage?.(message([9, 9]))
@@ -182,7 +189,7 @@ describe('captura de microfone', () => {
     expect(fake.context.close).toHaveBeenCalledTimes(1)
     expect(fake.errors).toHaveLength(1)
     expect(fake.capture.getStats()).toMatchObject({ errors: 1, starts: 1 })
-    expect(tracks[0].stop).not.toHaveBeenCalled()
+    expect(first(tracks, 'trilha de áudio').stop).not.toHaveBeenCalled()
   })
 
   it('start concorrente e idempotente', async () => {

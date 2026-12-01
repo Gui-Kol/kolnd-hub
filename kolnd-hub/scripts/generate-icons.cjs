@@ -1,14 +1,20 @@
 /*
- * Gera os icones do Kolnd Hub a partir da arte-mestra do autor:
- * resources/icon-source.png (PNG RGBA 8-bit, 256x256). Node builtins apenas.
+ * Gera os icones do Kolnd Hub a partir das artes-mestras do autor:
+ * resources/icon-source.png (app) e resources/tray-source.png (bandeja),
+ * ambos PNG RGBA 8-bit, 500x500. Node builtins apenas.
  *
  * Saida em resources/:
- *   - icon.ico        (app/instalador; entradas PNG 16,24,32,48,64,128,256)
- *   - icon.png        (app; 256x256, tamanho nativo da arte)
- *   - tray-icon.png   (bandeja; 32x32, mesma arte, sem recorte)
+ *   - icon.ico         (app/instalador; entradas PNG 16,24,32,48,64,128,256)
+ *   - icon.png         (app; 256x256, arte completa recortada no bbox)
+ *   - tray-icon.png    (bandeja; 32x32, recorte pequeno do K)
+ *   - tray-icon@2x.png (bandeja HiDPI; 64x64, recorte pequeno do K)
  *
- * A bandeja usa a mesma arte do app por decisao do usuario. O Hub nao usa
- * variante @2x: o consumidor (src/main/index.ts) le apenas tray-icon.png.
+ * Tamanhos pequenos (16/24 do ICO e a bandeja) usam um recorte proprio da arte
+ * simplificada (o K, sem o aro prateado) preenchendo 96% do quadrado: em
+ * 16-32 px a arte completa com engrenagens e margem transparente fica
+ * ilegivel. De 32 px para cima o ICO usa a arte completa recortada no bbox
+ * alpha (sem margem). O consumidor (src/main/index.ts) continua lendo apenas
+ * os arquivos da bandeja via nativeImage.createFromPath.
  *
  * Reamostragem por area (box/area average) com alpha premultiplicado,
  * aplicada de forma separavel nos eixos X e Y.
@@ -23,6 +29,7 @@ const { basename, join } = require('node:path')
 const ROOT = join(__dirname, '..')
 const OUT_DIR = join(ROOT, 'resources')
 const SOURCE = join(OUT_DIR, 'icon-source.png')
+const TRAY_SOURCE = join(OUT_DIR, 'tray-source.png')
 
 // Ordem das entradas do ICO: ascendente, igual ao artefato anterior do Hub.
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
@@ -255,6 +262,81 @@ function resample(source, dstWidth, dstHeight) {
 }
 
 // ---------------------------------------------------------------------------
+// Recorte e composicao das variantes pequenas.
+// ---------------------------------------------------------------------------
+
+// Recorte do K em tray-source.png: remove o aro prateado que some no tamanho
+// real da bandeja. Fracoes do quadrado, viram 55,55,390,390 em 500x500.
+const SMALL_CROP = { x: 0.11, y: 0.11, w: 0.78, h: 0.78 }
+
+// Retangulo dos pixels visiveis. Tira a margem transparente da arte completa
+// antes de reduzir, para o desenho ocupar mais pixels no icone final.
+function alphaBBox(source) {
+  const { width, height, data } = source
+  const threshold = 8
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (data[(y * width + x) * 4 + 3] > threshold) {
+        if (x < minX) minX = x
+        if (y < minY) minY = y
+        if (x > maxX) maxX = x
+        if (y > maxY) maxY = y
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    throw new Error('[generate-icons] arte sem pixels visiveis para recortar')
+  }
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }
+}
+
+function cropSource(source, rect) {
+  const { width, data } = source
+  const out = Buffer.alloc(rect.w * rect.h * 4)
+  for (let y = 0; y < rect.h; y += 1) {
+    const start = ((rect.y + y) * width + rect.x) * 4
+    data.copy(out, y * rect.w * 4, start, start + rect.w * 4)
+  }
+  return { width: rect.w, height: rect.h, data: out }
+}
+
+function cropByFraction(source, fraction) {
+  return cropSource(source, {
+    x: Math.round(source.width * fraction.x),
+    y: Math.round(source.height * fraction.y),
+    w: Math.round(source.width * fraction.w),
+    h: Math.round(source.height * fraction.h)
+  })
+}
+
+// Escala a arte preservando a proporcao ate o maior lado ocupar `fill` do
+// quadrado e centraliza sobre fundo transparente. O preenchimento alto e o que
+// mantem o desenho legivel nos tamanhos pequenos.
+function fitSquare(source, size, fill = 0.96) {
+  const target = Math.max(1, Math.round(size * fill))
+  const scale = target / Math.max(source.width, source.height)
+  const dstWidth = Math.max(1, Math.round(source.width * scale))
+  const dstHeight = Math.max(1, Math.round(source.height * scale))
+  const scaled = resample(source, dstWidth, dstHeight)
+  const out = Buffer.alloc(size * size * 4)
+  const offsetX = Math.floor((size - dstWidth) / 2)
+  const offsetY = Math.floor((size - dstHeight) / 2)
+  for (let y = 0; y < dstHeight; y += 1) {
+    scaled.copy(
+      out,
+      ((offsetY + y) * size + offsetX) * 4,
+      y * dstWidth * 4,
+      (y + 1) * dstWidth * 4
+    )
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
 // PNG minimo (RGBA 8 bits, filtro 0). CRC32 + chunks com Node zlib.
 // ---------------------------------------------------------------------------
 
@@ -361,24 +443,43 @@ function loadSource(file, label) {
 function main() {
   mkdirSync(OUT_DIR, { recursive: true })
 
-  const source = loadSource(SOURCE, 'app/bandeja')
+  const source = loadSource(SOURCE, 'app')
+  const traySource = loadSource(TRAY_SOURCE, 'bandeja')
 
-  process.stdout.write('[generate-icons] fonte: ' + source.width + 'x' + source.height + '\n')
+  process.stdout.write('[generate-icons] fonte app: ' + source.width + 'x' + source.height + '\n')
+  process.stdout.write(
+    '[generate-icons] fonte bandeja: ' + traySource.width + 'x' + traySource.height + '\n'
+  )
+
+  // Arte completa sem margem transparente: usada de 32 px para cima, onde o
+  // detalhe das engrenagens ainda e visivel.
+  const fullArt = cropSource(source, alphaBBox(source))
+  // Recorte pequeno do K: 16/24 do ICO e a bandeja, onde a arte completa vira
+  // borrao.
+  const smallArt = cropByFraction(traySource, SMALL_CROP)
 
   const ico = buildIco(
     ICO_SIZES.map((size) => ({
       size,
-      png: encodePng(size, size, resample(source, size, size))
+      png: encodePng(size, size, fitSquare(size <= 24 ? smallArt : fullArt, size))
     }))
   )
   writeFileSync(join(OUT_DIR, 'icon.ico'), ico)
 
-  writeFileSync(join(OUT_DIR, 'icon.png'), encodePng(256, 256, resample(source, 256, 256)))
-  writeFileSync(join(OUT_DIR, 'tray-icon.png'), encodePng(32, 32, resample(source, 32, 32)))
+  writeFileSync(join(OUT_DIR, 'icon.png'), encodePng(256, 256, fitSquare(fullArt, 256)))
 
-  process.stdout.write('[generate-icons] icon.ico entradas: ' + ICO_SIZES.join(',') + '\n')
-  process.stdout.write('[generate-icons] icon.png 256x256\n')
-  process.stdout.write('[generate-icons] tray-icon.png 32x32\n')
+  // A bandeja usa o recorte pequeno: e o tamanho real do tray (16-32 px).
+  writeFileSync(join(OUT_DIR, 'tray-icon.png'), encodePng(32, 32, fitSquare(smallArt, 32)))
+  writeFileSync(join(OUT_DIR, 'tray-icon@2x.png'), encodePng(64, 64, fitSquare(smallArt, 64)))
+
+  process.stdout.write(
+    '[generate-icons] icon.ico entradas: ' +
+      ICO_SIZES.join(',') +
+      ' (16/24 recorte pequeno, 32+ arte completa)\n'
+  )
+  process.stdout.write('[generate-icons] icon.png 256x256 (arte completa recortada no bbox)\n')
+  process.stdout.write('[generate-icons] tray-icon.png 32x32 (recorte pequeno, 96%)\n')
+  process.stdout.write('[generate-icons] tray-icon@2x.png 64x64 (recorte pequeno, 96%)\n')
   process.stdout.write('[generate-icons] saida: ' + OUT_DIR + '\n')
 }
 

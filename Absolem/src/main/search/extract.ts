@@ -12,6 +12,11 @@ import { parseHTML } from 'linkedom'
  * - normaliza espaços e corta em 8.000 caracteres com marcador explícito.
  *
  * Nada aqui toca rede, disco ou Electron; o teste usa fixtures locais.
+ *
+ * Em produção quem chama este módulo é `extractWorker.ts`, dentro de um
+ * `utilityProcess` (item 10): a main fala com ele por `extractClient.ts` e não
+ * executa o parser. A função síncrona abaixo continua exportada para o smoke de
+ * DEV (`src/main/index.ts`) e para testes que rodam sem Electron.
  */
 
 export const MAX_EXTRACT_CHARS = 8_000

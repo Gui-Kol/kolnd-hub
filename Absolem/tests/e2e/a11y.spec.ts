@@ -86,13 +86,12 @@ test('axe sem violações críticas ou sérias em Configurações e overlay', as
     })
     const overlay = await overlayPromise
     await overlay.waitForLoadState('domcontentloaded')
-    await overlay.getByRole('button', { name: 'Escrever', exact: true }).click()
     await overlay.waitForTimeout(300)
     const overlayResults = await new AxeBuilder({ page: overlay })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .setLegacyMode(true)
       .analyze()
-    expect(summarize(overlayResults.violations), 'overlay expandido').toEqual([])
+    expect(summarize(overlayResults.violations), 'overlay').toEqual([])
   } finally {
     await electronApp.close()
     rmSync(userData, { recursive: true, force: true })

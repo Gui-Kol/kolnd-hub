@@ -492,7 +492,7 @@ export function AppearanceTab({
           </div>
           <p className="text-xs text-ink-tertiary">
             Ajusta largura e altura juntas. Você também pode segurar e arrastar o avatar diretamente
-            na tela; ele nunca sai da área visível.
+            na tela; ele pode ficar até metade para fora da área visível.
           </p>
         </div>
 
@@ -561,7 +561,7 @@ export function AppearanceTab({
               type="number"
               min={OVERLAY_WIDTH_MIN}
               max={OVERLAY_WIDTH_MAX}
-              step={8}
+              step={1}
               className="rounded border border-surface-2 bg-surface-1 px-3 py-2 text-sm text-ink-primary"
               value={layout.width}
               onChange={(event) => {
@@ -579,7 +579,7 @@ export function AppearanceTab({
               type="number"
               min={OVERLAY_HEIGHT_MIN}
               max={OVERLAY_HEIGHT_MAX}
-              step={8}
+              step={1}
               className="rounded border border-surface-2 bg-surface-1 px-3 py-2 text-sm text-ink-primary"
               value={layout.height}
               onChange={(event) => {

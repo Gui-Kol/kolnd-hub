@@ -138,6 +138,8 @@ async function loadRoute(window: Electron.BrowserWindow, hash: string): Promise<
  * transparente herda o desktop e os cartoes da task 11 cobrem o avatar.
  */
 async function prepareCaptureSurface(window: Electron.BrowserWindow): Promise<string> {
+  // O `executeJavaScript` do Electron devolve `Promise<any>`; o script injetado
+  // sempre resolve com a string do snapshot montado no renderer.
   return window.webContents.executeJavaScript(`(() => {
     if (!document.getElementById('absolem-visual-surface')) {
       const style = document.createElement('style')
@@ -156,7 +158,7 @@ async function prepareCaptureSurface(window: Electron.BrowserWindow): Promise<st
       html: read(document.documentElement),
       root: read(document.getElementById('root'))
     })
-  })()`)
+  })()`) as Promise<string>
 }
 
 /**

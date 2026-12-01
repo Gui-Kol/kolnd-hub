@@ -123,7 +123,8 @@ function makeApi(overrides: { lastSettingsTab?: string; configured?: boolean } =
             'files.write': 'ask' as const,
             'system.power': 'deny' as const,
             'uia.control': 'deny' as const,
-            'web.search': 'allow' as const
+            'web.search': 'allow' as const,
+            'memory.delete': 'ask' as const
           }
         }
       })),

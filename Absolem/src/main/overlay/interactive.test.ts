@@ -83,7 +83,7 @@ function makeWindow(options: Record<string, unknown>): FakeWindow {
 vi.mock('electron', () => ({
   BrowserWindow: class {
     constructor(options: Record<string, unknown>) {
-      return makeWindow(options) as unknown as object
+      return makeWindow(options)
     }
   },
   screen: {

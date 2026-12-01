@@ -13,7 +13,7 @@ import { logger } from '../logger'
 import { registerShutdownHook } from '../shutdown'
 import { getStoreSnapshot } from '../store'
 import { createSearchCache, normalizeCacheKey } from './cache'
-import { extractReadable } from './extract'
+import { createExtractWorkerPool } from './extractClient'
 import { fetchPage, type FetchedPage } from './fetchPage'
 import { createSearchTurnLimits } from './limits'
 import { registerWebTools, type SearchAuditEvent, type WebSearchResultLike } from './tools'
@@ -64,6 +64,9 @@ function broadcast(ctx: IpcContext, channel: string, payload: unknown): void {
 export function createSearchRuntime(ctx: IpcContext, deps: SearchRuntimeDeps): SearchRuntime {
   const cache = createSearchCache<FetchedPage>()
   const limits = createSearchTurnLimits({ checkBudget: deps.checkBudget })
+  // Parser em `utilityProcess` (pool de 1): a main só recebe o texto extraído.
+  // Nasce sob demanda e é morto no `shutdown` registrado abaixo.
+  const extractPool = createExtractWorkerPool()
   let turnAbort = new AbortController()
   let activeKind: SearchKind | null = null
 
@@ -126,7 +129,7 @@ export function createSearchRuntime(ctx: IpcContext, deps: SearchRuntimeDeps): S
       fetchUrl: {
         isEnabled: () => getStoreSnapshot().web.enabled,
         fetchPage: fetchCached,
-        extract: extractReadable,
+        extract: (html, url) => extractPool.extract(html, url),
         limits,
         onActivity: pushIndicator,
         audit
@@ -202,6 +205,9 @@ export function createSearchRuntime(ctx: IpcContext, deps: SearchRuntimeDeps): S
     cache.clear()
     limits.reset()
     activeKind = null
+    // Mata o utilityProcess do parser antes do app sair; sem isso um parser
+    // travado poderia segurar o encerramento.
+    extractPool.shutdown()
   }
   registerShutdownHook('search', shutdown)
 

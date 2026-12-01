@@ -44,11 +44,11 @@ export interface FakeTransportScenario {
   /** Chunks por tentativa de `stream` (índice = tentativa - 1). */
   streamStepsByAttempt?: FakeStreamStep[][]
   /** Erro lançado na N-ésima tentativa de `stream` (índice = tentativa - 1). */
-  streamErrors?: Array<unknown | undefined>
+  streamErrors?: unknown[]
   /** Resultado de `generate` por tentativa. */
   generateSteps?: FakeGenerateStep[]
   /** Erro lançado na N-ésima tentativa de `generate`. */
-  generateErrors?: Array<unknown | undefined>
+  generateErrors?: unknown[]
   /** Nunca resolve nem entrega chunk; só termina pelo abortSignal. */
   hang?: boolean
 }
@@ -119,6 +119,7 @@ export class FakeTransport implements GeminiTransport {
       return
     }
     const error = pick(this.scenario.streamErrors, attempt)
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- dublê lança o valor cru configurado pelo teste
     if (error !== undefined) throw error
     const steps = this.scenario.streamStepsByAttempt?.[attempt] ?? this.scenario.streamSteps ?? []
     for (const step of steps) {
@@ -149,6 +150,7 @@ export class FakeTransport implements GeminiTransport {
       })
     }
     const error = pick(this.scenario.generateErrors, attempt)
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- dublê lança o valor cru configurado pelo teste
     if (error !== undefined) throw error
     const step = pick(this.scenario.generateSteps, attempt) ?? { text: '' }
     await waitFor(step.delayMs ?? 0, request.abortSignal)

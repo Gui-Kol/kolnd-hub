@@ -47,6 +47,7 @@ describe('defesa contra prompt injection em página', () => {
 
     const handler = createFetchUrlHandler({
       isEnabled: () => true,
+      extract: extractReadable,
       fetchPage: async () => ({
         finalUrl: 'https://example.test/receita',
         status: 200,

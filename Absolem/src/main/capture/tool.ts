@@ -24,7 +24,7 @@ export interface ScreenToolArgs {
   displayId?: string
 }
 
-export type ScreenToolHandler = (args: ScreenToolArgs) => Promise<unknown> | unknown
+export type ScreenToolHandler = (args: ScreenToolArgs) => unknown
 
 export function createScreenToolDefinition(): ToolDefinition {
   return {

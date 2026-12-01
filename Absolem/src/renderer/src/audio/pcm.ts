@@ -16,13 +16,16 @@ export const FRAME_BYTES = FRAME_SAMPLES * 2
 /** Média dos canais; canal único é copiado. */
 export function downmixToMono(channels: ArrayLike<Float32Array>): Float32Array {
   if (channels.length === 0) return new Float32Array(0)
-  if (channels.length === 1) return new Float32Array(channels[0])
-  const length = channels[0].length
+  const first = channels[0]
+  // `length === 1` garante o canal 0; o guarda só satisfaz o TS.
+  if (!first) return new Float32Array(0)
+  if (channels.length === 1) return new Float32Array(first)
+  const length = first.length
   const mono = new Float32Array(length)
   for (let index = 0; index < length; index += 1) {
     let sum = 0
     for (let channel = 0; channel < channels.length; channel += 1) {
-      sum += channels[channel][index] ?? 0
+      sum += channels[channel]?.[index] ?? 0
     }
     mono[index] = sum / channels.length
   }
@@ -48,7 +51,7 @@ export function resample48to16(
     const start = Math.floor(index * ratio)
     const end = Math.min(input.length, Math.max(start + 1, Math.floor((index + 1) * ratio)))
     let sum = 0
-    for (let cursor = start; cursor < end; cursor += 1) sum += input[cursor]
+    for (let cursor = start; cursor < end; cursor += 1) sum += input[cursor] ?? 0
     output[index] = sum / (end - start)
   }
   return output

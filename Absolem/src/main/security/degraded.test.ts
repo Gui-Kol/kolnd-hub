@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GEMINI_ERROR_KINDS, type GeminiErrorKind } from '../../shared/gemini'
+import { GEMINI_ERROR_KINDS } from '../../shared/gemini'
 import {
   DEGRADED_SCENARIOS,
   degradedForGeminiError,
@@ -58,7 +58,7 @@ describe('modos degradados', () => {
 
   it('toda classe de erro do Gemini tem destino ou é cancelamento', () => {
     for (const kind of GEMINI_ERROR_KINDS) {
-      const state = degradedForGeminiError(kind as GeminiErrorKind)
+      const state = degradedForGeminiError(kind)
       if (kind === 'cancelled') expect(state).toBeNull()
       else expect(state?.recovery.length).toBeGreaterThan(0)
     }

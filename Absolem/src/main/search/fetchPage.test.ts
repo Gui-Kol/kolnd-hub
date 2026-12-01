@@ -87,7 +87,7 @@ describe('fetchPage contra SSRF e limites', () => {
     await expect(
       fetchPage('http://127.0.0.1/', {
         validate: (url) => validateUrl(url),
-        fetchImpl: fetchImpl as unknown as FetchPageDeps['fetchImpl']
+        fetchImpl: fetchImpl
       })
     ).rejects.toMatchObject({ code: 'ssrf' })
     expect(fetchImpl).not.toHaveBeenCalled()
@@ -154,7 +154,7 @@ describe('fetchPage contra SSRF e limites', () => {
     await expect(
       fetchPage('https://example.test/lento', {
         validate: () => new Promise<UrlValidation>(() => undefined),
-        fetchImpl: fetchImpl as unknown as FetchPageDeps['fetchImpl'],
+        fetchImpl: fetchImpl,
         timeoutMs: 25
       })
     ).rejects.toMatchObject({ code: 'timeout' })
@@ -171,7 +171,7 @@ describe('fetchPage contra SSRF e limites', () => {
     await expect(
       fetchPage(`${base}/ok`, {
         validate: allowLocal,
-        fetchImpl: fetchImpl as unknown as FetchPageDeps['fetchImpl'],
+        fetchImpl: fetchImpl,
         signal: controller.signal
       })
     ).rejects.toMatchObject({ code: 'cancelled' })
