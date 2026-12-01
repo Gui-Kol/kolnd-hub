@@ -14,8 +14,18 @@ declare module 'node:sqlite' {
     all(...params: SQLInputValue[]): unknown[]
   }
 
+  export interface DatabaseSyncOptions {
+    open?: boolean
+    /** `true` abre o arquivo sem permissão de escrita (snapshots). */
+    readOnly?: boolean
+    enableForeignKeyConstraints?: boolean
+    enableDoubleQuotedStringLiterals?: boolean
+    allowExtension?: boolean
+    timeout?: number
+  }
+
   export class DatabaseSync {
-    constructor(path: string)
+    constructor(path: string, options?: DatabaseSyncOptions)
     exec(sql: string): void
     prepare(sql: string): StatementSync
     close(): void

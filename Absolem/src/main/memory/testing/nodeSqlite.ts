@@ -20,9 +20,8 @@ function toNumber(value: number | bigint): number {
   return typeof value === 'bigint' ? Number(value) : value
 }
 
-export const nodeSqliteOpener: DatabaseOpener = (path) => {
-  const raw = new sqliteModule.DatabaseSync(path)
-  const wrapped: SqlDatabase = {
+function wrap(raw: InstanceType<typeof sqliteModule.DatabaseSync>): SqlDatabase {
+  return {
     exec: (sql) => raw.exec(sql),
     prepare: (sql) => {
       const statement = raw.prepare(sql)
@@ -40,5 +39,13 @@ export const nodeSqliteOpener: DatabaseOpener = (path) => {
     },
     close: () => raw.close()
   }
-  return wrapped
+}
+
+export const nodeSqliteOpener: DatabaseOpener = (path) => {
+  return wrap(new sqliteModule.DatabaseSync(path))
+}
+
+/** Somente leitura: espelha o driver usado por `verifyBackup` em produção. */
+export const nodeSqliteReadonlyOpener: DatabaseOpener = (path) => {
+  return wrap(new sqliteModule.DatabaseSync(path, { readOnly: true }))
 }

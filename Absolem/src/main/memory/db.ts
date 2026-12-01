@@ -101,9 +101,17 @@ interface BetterSqliteDatabase {
   close: () => void
 }
 
+interface BetterSqliteOptions {
+  timeout?: number
+  /** Abre sem permissão de escrita (verificação de snapshots). */
+  readonly?: boolean
+  /** Falha em vez de criar um arquivo vazio quando o caminho não existe. */
+  fileMustExist?: boolean
+}
+
 type BetterSqliteConstructor = new (
   filename: string,
-  options?: { timeout?: number }
+  options?: BetterSqliteOptions
 ) => BetterSqliteDatabase
 
 /** Versão inicial: tabela de memórias (task 09/T1). */
@@ -256,6 +264,16 @@ function wrapBetterSqlite(raw: BetterSqliteDatabase): SqlDatabase {
 export const betterSqliteOpener: DatabaseOpener = (path) => {
   const Database = loadBetterSqlite()
   return wrapBetterSqlite(new Database(path, { timeout: 3000 }))
+}
+
+/**
+ * Driver de produção somente leitura, usado por `verifyBackup` para rodar
+ * `PRAGMA integrity_check` sem alterar o snapshot. O binário só é carregado
+ * quando a abertura acontece (testes injetam `node:sqlite`).
+ */
+export const betterSqliteReadonlyOpener: DatabaseOpener = (path) => {
+  const Database = loadBetterSqlite()
+  return wrapBetterSqlite(new Database(path, { readonly: true, fileMustExist: true }))
 }
 
 export function readSchemaVersion(db: SqlDatabase): number {

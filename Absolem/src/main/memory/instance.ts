@@ -3,6 +3,12 @@ import { readFile, stat, writeFile } from 'fs/promises'
 import { join } from 'path'
 import type { MemoryConfig } from '../../shared/config'
 import {
+  configSignature,
+  createConfigSnapshot,
+  createMemorySnapshot,
+  databaseSignature
+} from '../backup/snapshot'
+import {
   MEMORY_EXTRACTION_TURN_INTERVAL,
   MEMORY_PROMPT_BUDGET,
   emptyMemoryStats,
@@ -300,11 +306,20 @@ function createMemoryRuntime(ctx: IpcContext): MemoryRuntime {
   let shuttingDown = false
   let consolidationTimer: ReturnType<typeof setTimeout> | null = null
   let maintenanceTimer: ReturnType<typeof setInterval> | null = null
+  let backupTimer: ReturnType<typeof setInterval> | null = null
+  let firstBackupTimer: ReturnType<typeof setTimeout> | null = null
   let windowWaitDeadline = 0
   const CONSOLIDATION_START_DELAY_MS = 1500
   const WINDOW_READY_POLL_MS = 250
   const WINDOW_READY_MAX_WAIT_MS = 10_000
   const OPTIMIZE_INTERVAL_MS = 30 * 60 * 1000
+  const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000
+  const FIRST_BACKUP_DELAY_MS = 5 * 60 * 1000
+  const configPath = join(userData, 'config.json')
+  const backupOptions = { userDataDir: userData, logger }
+  // Baseline pós-abertura: só há snapshot quando algo mudar daqui em diante.
+  let lastMemorySignature = databaseSignature(database.path)
+  let lastConfigSignature = configSignature(configPath)
 
   function stopTimers(): void {
     if (consolidationTimer) {
@@ -314,6 +329,14 @@ function createMemoryRuntime(ctx: IpcContext): MemoryRuntime {
     if (maintenanceTimer) {
       clearInterval(maintenanceTimer)
       maintenanceTimer = null
+    }
+    if (backupTimer) {
+      clearInterval(backupTimer)
+      backupTimer = null
+    }
+    if (firstBackupTimer) {
+      clearTimeout(firstBackupTimer)
+      firstBackupTimer = null
     }
   }
 
@@ -381,6 +404,42 @@ function createMemoryRuntime(ctx: IpcContext): MemoryRuntime {
     consolidationTimer.unref?.()
   }
 
+  /**
+   * Snapshot automático: só quando mtime/tamanho do banco (ou do `-wal`) ou do
+   * `config.json` mudou desde a última tentativa bem-sucedida. Qualquer falha
+   * vira log `warn` e o app segue; nada aqui bloqueia o caminho quente.
+   */
+  function runBackupCheck(): void {
+    if (shuttingDown) return
+    try {
+      if (databaseSignature(database.path) !== lastMemorySignature) {
+        const result = createMemorySnapshot(database.handle, backupOptions)
+        if (result.ok) {
+          // Recalcula depois do VACUUM para não repetir no próximo ciclo.
+          lastMemorySignature = databaseSignature(database.path)
+        } else {
+          logger.warn('backup', 'snapshot automático da memória falhou', result.error)
+        }
+      }
+    } catch (error) {
+      // `VACUUM INTO` em disco cheio/arquivo travado nunca derruba o app.
+      logger.warn('backup', 'snapshot automático da memória falhou', error)
+    }
+
+    try {
+      if (configSignature(configPath) !== lastConfigSignature) {
+        const result = createConfigSnapshot({ ...backupOptions, configPath })
+        if (result.ok) {
+          lastConfigSignature = configSignature(configPath)
+        } else {
+          logger.warn('backup', 'snapshot automático da configuração falhou', result.error)
+        }
+      }
+    } catch (error) {
+      logger.warn('backup', 'snapshot automático da configuração falhou', error)
+    }
+  }
+
   function closeDatabase(): void {
     shuttingDown = true
     stopTimers()
@@ -399,6 +458,17 @@ function createMemoryRuntime(ctx: IpcContext): MemoryRuntime {
     optimizeMemoryDb(database.handle)
   }, OPTIMIZE_INTERVAL_MS)
   maintenanceTimer.unref?.()
+
+  // Primeira checagem depois do boot (não compete com o primeiro paint) e
+  // depois uma vez por dia. `unref` mantém o timer fora do ciclo de vida do
+  // processo: ele nunca impede o app de encerrar.
+  firstBackupTimer = setTimeout(() => {
+    firstBackupTimer = null
+    runBackupCheck()
+  }, FIRST_BACKUP_DELAY_MS)
+  firstBackupTimer.unref?.()
+  backupTimer = setInterval(runBackupCheck, BACKUP_INTERVAL_MS)
+  backupTimer.unref?.()
 
   registerShutdownHook('memory', closeDatabase)
 
