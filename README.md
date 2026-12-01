@@ -78,11 +78,11 @@ Este repositório é um **monorepo** e contém o Hub, os programas que ele geren
 
 ## Ecossistema
 
-| Componente      | O que é                                                                                                  | Stack                                                              | Distribuição                                              |
-| --------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
-| **Kolnd Hub**   | O aplicativo principal: dashboard, biblioteca, chat, Meu PC, configurações e bandeja.                    | Electron 28 + electron-vite + React 18 + TypeScript + Tailwind CSS | Instalador NSIS `per-user`                                |
-| **Absolem**     | Assistente de IA na área de trabalho, com avatar holográfico, voz em tempo real, memória local e Gemini. | Electron 28 + React 18 + TypeScript + Canvas2D + SQLite            | Embutido em `resources/programs/Absolem`                  |
-| **Kloud Games** | Servidor self-hosted de streaming de jogos para Moonlight (fork do Sunshine, da LizardByte).             | C++ / CMake / MSYS2 (UCRT64) / WiX                                 | MSI embutido, instalado em `C:\Program Files\KLOUD_GAMES` |
+| Componente      | O que é                                                                                                                                                 | Stack                                                              | Distribuição                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
+| **Kolnd Hub**   | O aplicativo principal: dashboard, biblioteca, chat, Meu PC, configurações e bandeja.                                                                   | Electron 28 + electron-vite + React 18 + TypeScript + Tailwind CSS | Instalador NSIS `per-user`                                |
+| **Absolem**     | Assistente de IA na área de trabalho: avatar holográfico, voz em tempo real, memória local, catálogo de apps (Menu Iniciar e Microsoft Store) e Gemini. | Electron 28 + React 18 + TypeScript + Canvas2D + SQLite            | Embutido em `resources/programs/Absolem`                  |
+| **Kloud Games** | Servidor self-hosted de streaming de jogos para Moonlight (fork do Sunshine, da LizardByte).                                                            | C++ / CMake / MSYS2 (UCRT64) / WiX                                 | MSI embutido, instalado em `C:\Program Files\KLOUD_GAMES` |
 
 ```mermaid
 flowchart LR
@@ -166,12 +166,15 @@ flowchart LR
 - O instalador só é executado quando a release publica o **digest SHA-256** do `.exe`; o hash é conferido novamente imediatamente antes de abrir.
 - A assinatura Authenticode é verificada (`NotSigned` é aceito porque o projeto ainda não assina código; assinaturas quebradas ou ilegíveis são recusadas).
 - Release sem `.exe` ou sem digest apenas oferece abrir a página da release.
+- Depois de atualizar para uma versão mais nova, o Hub mostra **uma vez** o modal **Novidades** com a descrição da versão instalada, lida das releases do GitHub (a versão vista fica em `whatsNewSeenVersion`). Numa instalação nova o aviso é registrado em silêncio e uma falha de rede não consome a exibição.
+- O botão **Novidades** na barra de título reabre as notas da release estável mais recente a qualquer momento, sem marcar a versão instalada como vista.
 - Atualizar por cima preserva `%APPDATA%\kolnd-hub` (config, biblioteca, logs, ícones e capas).
 
 ### Bandeja, janela e primeira execução
 
 - Fechar a janela (X, Alt+F4 ou close do sistema) **oculta para a bandeja**, sem diálogo e sem encerrar o app.
 - O menu da bandeja oferece **Abrir Kolnd Hub** e **Sair**; o encerramento real encerra todos os processos gerenciados.
+- **Ícones próprios nos tamanhos pequenos**: bandeja e barra de tarefas usam uma composição simplificada em 16, 24 e 32 px (o “K” do Hub e a cabeça do Absolem), enquanto a arte completa aparece a partir de 48 px — o detalhe não vira borrão no tamanho mínimo.
 - Instância única: uma segunda execução restaura e foca a janela existente.
 - Autostart opcional e configuração persistente.
 - Na **primeira execução**, o Hub mostra uma tela de progresso e executa:
@@ -247,7 +250,7 @@ A opção **“Apagar também meus dados e configurações”** é irreversível
 ### Configuração persistente
 
 - Electron-store em `%APPDATA%\kolnd-hub\config.json`, com **schema ajv** e **migrações versionadas**.
-- Migração mais recente: **`1.14.0`** (remove as chaves do antigo Modo Big Picture).
+- Migração mais recente: **`1.15.0`** (garante a chave `whatsNewSeenVersion`, que marca as novidades já exibidas); a `1.14.0` removeu as chaves do antigo Modo Big Picture.
 - Toda leitura passa por normalizadores; config corrompida não derruba o app.
 - Se o store falhar, o renderer cai para `localStorage` e o app continua funcionando.
 - Configurações antigas em `localStorage` são migradas automaticamente na primeira abertura.
