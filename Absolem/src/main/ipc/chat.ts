@@ -19,6 +19,7 @@ import { buildSourcesBlock } from '../search/answer'
 import type { GeminiFunctionCall, GeminiFunctionResponse } from '../gemini/transport'
 import type { ToolCallResult } from '../gemini/tools/router'
 import { recordDiagnosticError } from './diagnostics'
+import { DeltaCoalescer } from './deltaCoalescer'
 import type { IpcContext } from './lifecycle'
 import { handle } from './register'
 import { registerShutdownHook } from '../shutdown'
@@ -77,6 +78,8 @@ interface ChatTurn {
   /** Histórico/memória já fechados: no máximo uma vez por turno. */
   finalized: boolean
   finalize: (reason: string) => void
+  /** Buffer de streaming: agrega os pedaços em janelas de `chat:delta`. */
+  delta: DeltaCoalescer
 }
 
 const chatSessions = new Map<string, ChatTurn>()
@@ -116,6 +119,9 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
     if (turn.settled) return
     turn.settled = true
     settle(turn)
+    // Cancelamento/substituição descarta o texto pendente e o timer: o turno
+    // encerrado não deixa um `chat:delta` tardio para trás.
+    turn.delta.cancel()
     turn.finalize(reason)
     // Cancelar/substituir o turno interrompe fetch de página em voo; sem isso
     // a rede continuaria consumindo depois que ninguém mais usa o resultado.
@@ -187,8 +193,19 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
       session: null as unknown as LiveSession,
       settled: false,
       finalized: false,
-      finalize: () => undefined
+      finalize: () => undefined,
+      delta: null as unknown as DeltaCoalescer
     }
+    // Streaming agregado: um `chat:delta` a cada ~50 ms (ou 512 caracteres),
+    // com o texto sempre na ordem original dos pedaços.
+    turn.delta = new DeltaCoalescer({
+      emit: (text) => {
+        // O cancelamento já zera o buffer; o guarda cobre um flush que tenha
+        // entrado na fila no exato instante do encerramento.
+        if (turn.settled) return
+        broadcast(IPC.chatDelta, { requestId: request.requestId, text })
+      }
+    })
     // Fecha histórico/memória no máximo uma vez, qualquer que seja o caminho
     // (fim normal, erro, cancelamento, substituição ou shutdown).
     turn.finalize = (reason: string): void => {
@@ -242,6 +259,8 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
     const isActive = (): boolean => !turn.settled
     const sendError = (error: { kind: ChatErrorPush['kind']; message: string }): void => {
       if (!isActive()) return
+      // Erro é terminal: o texto já recebido sai antes do `chat:error`.
+      turn.delta.close()
       turn.settled = true
       settle(turn)
       turn.finalize('error')
@@ -287,7 +306,7 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
             ? event.text.slice(lastModelTranscript.length)
             : event.text
           lastModelTranscript = event.text
-          if (delta) broadcast(IPC.chatDelta, { requestId: request.requestId, text: delta })
+          if (delta) turn.delta.push(delta)
         },
         onToolCall: (calls) => {
           void (async () => {
@@ -326,11 +345,11 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
           if (!isActive()) return
           turn.finalize('turn-complete')
           if (liveSources.length > 0) {
-            broadcast(IPC.chatDelta, {
-              requestId: request.requestId,
-              text: `\n\n${buildSourcesBlock(liveSources)}`
-            })
+            turn.delta.push(`\n\n${buildSourcesBlock(liveSources)}`)
           }
+          // Ordem garantida: todo o texto pendente sai num `chat:delta`
+          // síncrono antes do `chat:done` terminal.
+          turn.delta.close()
           broadcast(IPC.chatDone, { requestId: request.requestId, usage: emptyUsage })
           turn.settled = true
           settle(turn)

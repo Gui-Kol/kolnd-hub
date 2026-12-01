@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '../../shared/ipc'
 import { trustedEvent } from './testing'
 
 const state = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
-  sent: [] as Array<{ channel: string; payload: unknown }>,
+  sent: [] as Array<{ channel: string; payload: unknown; target?: string }>,
   store: new Map<string, unknown>(),
   storeFails: false,
   memory: {
@@ -148,18 +148,18 @@ interface FakeWindow {
   webContents: { send: (channel: string, payload: unknown) => void }
 }
 
-function fakeWindow(): FakeWindow {
+function fakeWindow(target: string): FakeWindow {
   return {
     isDestroyed: () => false,
     webContents: {
-      send: (channel, payload) => state.sent.push({ channel, payload })
+      send: (channel, payload) => state.sent.push({ channel, payload, target })
     }
   }
 }
 
 function setup() {
-  const overlay = fakeWindow()
-  const main = fakeWindow()
+  const overlay = fakeWindow('overlay')
+  const main = fakeWindow('main')
   registerChatIpc({
     getMainWindow: () => main as never,
     getOverlayWindow: () => overlay as never,
@@ -167,6 +167,15 @@ function setup() {
     isQuitting: () => false
   })
   return { overlay, main }
+}
+
+/** Envios de um único alvo (overlay), sem a duplicata do broadcast. */
+function sentTo(target: string, channel: string) {
+  return state.sent.filter((entry) => entry.target === target && entry.channel === channel)
+}
+
+function deltaTexts(): string[] {
+  return sentTo('overlay', IPC.chatDelta).map((entry) => (entry.payload as { text: string }).text)
 }
 
 function persistedHistory() {
@@ -223,6 +232,10 @@ beforeEach(() => {
   state.live.instances.length = 0
   state.live.autoComplete = true
   state.live.failConnect = false
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('chat por IPC', () => {
@@ -513,5 +526,105 @@ describe('chat por IPC', () => {
       expect(entry.payload).toMatchObject({ requestId: 'r99' })
     }
     expect(live(99).closeReasons).toEqual(['turn-complete'])
+  })
+})
+
+describe('coalescência de chat:delta', () => {
+  async function startTurn(requestId: string): Promise<void> {
+    setup()
+    state.live.autoComplete = false
+    vi.useFakeTimers()
+    handler(IPC.chatSend)(trustedEvent(), { requestId, text: 'pergunta' })
+    await flushAsync()
+  }
+
+  it('N deltas dentro da janela viram um único evento, na ordem', async () => {
+    await startTurn('c1')
+
+    live(0).emitTranscript('ol')
+    live(0).emitTranscript('olá')
+    live(0).emitTranscript('olá, mundo')
+    expect(deltaTexts()).toEqual([])
+
+    vi.advanceTimersByTime(50)
+    expect(deltaTexts()).toEqual(['olá, mundo'])
+    // Um broadcast por janela (overlay + main), não um por pedaço.
+    expect(sentTo('overlay', IPC.chatDelta)).toHaveLength(1)
+    expect(sentTo('main', IPC.chatDelta)).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+
+    handler(IPC.chatCancel)(trustedEvent(), { requestId: 'c1' })
+  })
+
+  it('entrega todo o texto antes do chat:done terminal', async () => {
+    await startTurn('c2')
+
+    live(0).emitTranscript('parcial')
+    live(0).emitTranscript('parcial e final')
+    live(0).complete('parcial e final')
+
+    expect(deltaTexts()).toEqual(['parcial e final'])
+    expect(sentTo('overlay', IPC.chatDone)).toHaveLength(1)
+    expect(
+      state.sent.filter((entry) => entry.target === 'overlay').map((entry) => entry.channel)
+    ).toEqual([IPC.chatDelta, IPC.chatDone])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('faz flush imediato quando o buffer passa do teto de caracteres', async () => {
+    await startTurn('c3')
+
+    const text = 'a'.repeat(600)
+    live(0).emitTranscript(text.slice(0, 300))
+    expect(deltaTexts()).toEqual([])
+
+    // Mais 300 pedaços: 600 >= 512, sai na hora sem esperar os 50 ms.
+    live(0).emitTranscript(text)
+    expect(deltaTexts()).toEqual([text])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('erro de stream entrega o pendente antes do chat:error', async () => {
+    await startTurn('c4')
+
+    live(0).emitTranscript('parcial')
+    live(0).emitError('network', 'caiu')
+
+    expect(
+      state.sent.filter((entry) => entry.target === 'overlay').map((entry) => entry.channel)
+    ).toEqual([IPC.chatDelta, IPC.chatError])
+    expect(deltaTexts()).toEqual(['parcial'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cancelamento descarta o pendente e não deixa timer vivo', async () => {
+    await startTurn('c5')
+
+    live(0).emitTranscript('não deve sair')
+    expect(handler(IPC.chatCancel)(trustedEvent(), { requestId: 'c5' })).toEqual({ ok: true })
+    vi.advanceTimersByTime(500)
+
+    expect(deltaTexts()).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('preserva o texto total e reduz os eventos numa resposta de 200 chunks', async () => {
+    await startTurn('c6')
+
+    const chunks = Array.from({ length: 200 }, (_, index) => String.fromCharCode(97 + (index % 26)))
+    let cumulative = ''
+    for (const chunk of chunks) {
+      cumulative += chunk
+      live(0).emitTranscript(cumulative)
+      vi.advanceTimersByTime(5)
+    }
+    live(0).complete(cumulative)
+
+    const events = deltaTexts()
+    // Propriedade: o texto concatenado é idêntico ao dos deltas originais.
+    expect(events.join('')).toBe(chunks.join(''))
+    // Janela fixa: ~10 chunks por 50 ms -> 200 pedaços viram 20 eventos (90%).
+    expect(events).toHaveLength(20)
+    expect(events.length / chunks.length).toBeLessThanOrEqual(0.1)
   })
 })
