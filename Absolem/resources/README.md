@@ -7,15 +7,15 @@ explicitamente por `extraResources`.
 ## Conteudo
 
 - `icon-source.png` - arte-mestra do icone do app (obra do usuario): PNG RGBA
-  8-bit, 256x256, fundo creme opaco e cantos arredondados (lagarta e cogumelo,
-  sem texto).
+  8-bit, 500x500, fundo transparente (lagarta azul com narguile sobre base de
+  madeira, sem texto).
 - `tray-source.png` - arte-mestra da bandeja (obra do usuario): PNG RGBA 8-bit,
-  256x256, recorte proximo da lagarta, com fundo creme e sem cogumelo nem texto.
+  500x500, a mesma arte do app, sem recorte.
 - `icon.ico` - icone do app (`win.icon`; o Absolem nao tem instalador proprio — o
   binario e embarcado no Kolnd Hub). Entradas 256, 128, 64, 48, 32, 16, geradas
   a partir de `icon-source.png`.
-- `icon.png` - 256x256, tamanho nativo da arte (opcional, futuro Linux), gerado a
-  partir de `icon-source.png`.
+- `icon.png` - 256x256 (opcional, futuro Linux), gerado a partir de
+  `icon-source.png`.
 - `tray-icon.png` - icone da bandeja 32x32, gerado a partir de `tray-source.png`.
   Chega ao pacote como `<resources>/tray-icon.png` via `extraResources`; o main
   le com `nativeImage.createFromPath`.

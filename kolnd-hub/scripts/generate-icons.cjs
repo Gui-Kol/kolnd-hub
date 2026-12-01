@@ -1,17 +1,17 @@
 /*
- * Gera os icones do Kolnd Hub a partir da arte-mestra do autor:
- * resources/icon-source.png (PNG RGBA 8-bit, 500x500). Node builtins apenas.
+ * Gera os icones do Kolnd Hub a partir das artes-mestras do autor:
+ * resources/icon-source.png (app) e resources/tray-source.png (bandeja),
+ * ambos PNG RGBA 8-bit, 500x500. Node builtins apenas.
  *
  * Saida em resources/:
  *   - icon.ico        (app/instalador; entradas PNG 16,24,32,48,64,128,256)
  *   - icon.png        (app; 256x256, tamanho nativo da arte)
- *   - tray-icon.png   (bandeja; 32x32, mesma arte recortada nas margens
- *                     transparentes para o desenho preencher o quadro)
+ *   - tray-icon.png   (bandeja; 32x32, a partir de tray-source.png)
  *
- * A bandeja usa a mesma arte do app, mas com recorte de conteudo: em 32x32 (e
- * menos, no tray do Windows) o padding transparente deixava o desenho pequeno
- * demais para reconhecer. O Hub nao usa variante @2x: o consumidor
- * (src/main/index.ts) le apenas tray-icon.png.
+ * A bandeja usa uma arte propria simplificada (K em destaque sobre o mesmo
+ * badge navy/aro prateado): em 16-32 px o badge completo com engrenagens fica
+ * ilegivel. O Hub nao usa variante @2x: o consumidor (src/main/index.ts) le
+ * apenas tray-icon.png.
  *
  * Reamostragem por area (box/area average) com alpha premultiplicado,
  * aplicada de forma separavel nos eixos X e Y.
@@ -26,6 +26,7 @@ const { basename, join } = require('node:path')
 const ROOT = join(__dirname, '..')
 const OUT_DIR = join(ROOT, 'resources')
 const SOURCE = join(OUT_DIR, 'icon-source.png')
+const TRAY_SOURCE = join(OUT_DIR, 'tray-source.png')
 
 // Ordem das entradas do ICO: ascendente, igual ao artefato anterior do Hub.
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
@@ -258,51 +259,6 @@ function resample(source, dstWidth, dstHeight) {
 }
 
 // ---------------------------------------------------------------------------
-// Recorte quadrado nas margens transparentes (para a bandeja).
-// ---------------------------------------------------------------------------
-
-/**
- * Devolve um recorte quadrado centralizado no conteudo visivel (alpha > 8),
- * com uma pequena folga para nao cortar o antialias da borda. Assim o desenho
- * ocupa quase todo o canvas em vez de flutuar num PNG 500x500 com padding.
- */
-function cropToContent(source, marginRatio) {
-  const { width, height, data } = source
-  let minX = width
-  let minY = height
-  let maxX = -1
-  let maxY = -1
-
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      if (data[(y * width + x) * 4 + 3] > 8) {
-        if (x < minX) minX = x
-        if (x > maxX) maxX = x
-        if (y < minY) minY = y
-        if (y > maxY) maxY = y
-      }
-    }
-  }
-
-  if (maxX < 0) return source // arte totalmente transparente
-
-  const contentSize = Math.max(maxX - minX + 1, maxY - minY + 1)
-  const side = Math.min(width, height, Math.round(contentSize * (1 + marginRatio)))
-  const centerX = (minX + maxX + 1) / 2
-  const centerY = (minY + maxY + 1) / 2
-  const x0 = Math.max(0, Math.min(width - side, Math.round(centerX - side / 2)))
-  const y0 = Math.max(0, Math.min(height - side, Math.round(centerY - side / 2)))
-
-  const cropped = Buffer.alloc(side * side * 4)
-  for (let y = 0; y < side; y += 1) {
-    const start = ((y0 + y) * width + x0) * 4
-    data.copy(cropped, y * side * 4, start, start + side * 4)
-  }
-
-  return { width: side, height: side, data: cropped }
-}
-
-// ---------------------------------------------------------------------------
 // PNG minimo (RGBA 8 bits, filtro 0). CRC32 + chunks com Node zlib.
 // ---------------------------------------------------------------------------
 
@@ -409,9 +365,13 @@ function loadSource(file, label) {
 function main() {
   mkdirSync(OUT_DIR, { recursive: true })
 
-  const source = loadSource(SOURCE, 'app/bandeja')
+  const source = loadSource(SOURCE, 'app')
+  const traySource = loadSource(TRAY_SOURCE, 'bandeja')
 
-  process.stdout.write('[generate-icons] fonte: ' + source.width + 'x' + source.height + '\n')
+  process.stdout.write('[generate-icons] fonte app: ' + source.width + 'x' + source.height + '\n')
+  process.stdout.write(
+    '[generate-icons] fonte bandeja: ' + traySource.width + 'x' + traySource.height + '\n'
+  )
 
   const ico = buildIco(
     ICO_SIZES.map((size) => ({
@@ -423,9 +383,8 @@ function main() {
 
   writeFileSync(join(OUT_DIR, 'icon.png'), encodePng(256, 256, resample(source, 256, 256)))
 
-  // A bandeja usa a mesma arte, mas recortada nas margens transparentes para
-  // o desenho preencher o quadro de 32x32.
-  const traySource = cropToContent(source, 0.04)
+  // A bandeja tem arte propria, simplificada para continuar legivel no tamanho
+  // real do tray (16-32 px).
   writeFileSync(join(OUT_DIR, 'tray-icon.png'), encodePng(32, 32, resample(traySource, 32, 32)))
 
   process.stdout.write('[generate-icons] icon.ico entradas: ' + ICO_SIZES.join(',') + '\n')

@@ -8,6 +8,10 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+### Alterado
+
+- **Novo ícone do Absolem**: `resources/icon-source.png` e `resources/tray-source.png` passaram a usar a nova arte 500×500 com fundo transparente, e `icon.ico`, `icon.png`, `tray-icon.png` e `tray-icon@2x.png` foram regerados por `node scripts/generate-icons.cjs`. O card do Absolem no Hub passa a mostrar o novo ícone depois do próximo build do programa, porque o ícone é extraído do `.exe`
+
 ## [1.3.2] - 2026-11-30
 
 ### Alterado

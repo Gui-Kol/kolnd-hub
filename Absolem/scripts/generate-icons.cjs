@@ -5,7 +5,7 @@
  *
  * Saida em resources/:
  *   - icon.ico           (app; entradas PNG 256,128,64,48,32,16)
- *   - icon.png           (app; 256x256, tamanho nativo da arte)
+ *   - icon.png           (app; 256x256)
  *   - tray-icon.png      (bandeja; 32x32)
  *   - tray-icon@2x.png   (bandeja; 64x64)
  *
