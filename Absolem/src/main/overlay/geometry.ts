@@ -52,7 +52,7 @@ function clamp(value: number, min: number, max: number): number {
 export function computeOverlayBounds(
   workArea: OverlayBounds,
   size: OverlaySize,
-  position: OverlayPosition | string,
+  position: string,
   margin: number = OVERLAY_MARGIN,
   offset: OverlayOffset = { offsetX: 0, offsetY: 0 }
 ): OverlayBounds {

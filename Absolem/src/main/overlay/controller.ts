@@ -50,18 +50,32 @@ import { emitOverlayShown } from '../voice/overlayEvents'
  *   watcher já foi parado.
  */
 
-/** Intervalo mínimo de sondagem; não descer abaixo de 2 s (custo/ruído). */
-export const FULLSCREEN_POLL_MS = 2000
+/**
+ * Intervalo da sondagem de tela cheia.
+ *
+ * Cada leitura custa um processo PowerShell, então o padrão é folgado (5 s):
+ * o auto-hide tolera alguns segundos de atraso e o custo cai à metade em
+ * relação ao valor antigo de 2 s. A sonda só existe com `hideOnFullscreen`
+ * ligado e com o overlay na tela (ou auto-oculto aguardando o fim da tela
+ * cheia); com o overlay escondido pelo usuário o timer nem é criado.
+ */
+export const FULLSCREEN_POLL_MS = 5000
 
 let context: IpcContext | null = null
 // Task 29: sem auto-hide por padrão; o overlay fica sempre visível e por cima.
 let hideOnFullscreen = false
 let autoHidden = false
-let pollTimer: ReturnType<typeof setInterval> | null = null
+/** Intervalo efetivo; `initializeOverlay` pode sobrescrever (testes). */
+let fullscreenPollMs = FULLSCREEN_POLL_MS
+let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollBusy = false
 let stopDisplayWatch: (() => void) | null = null
 let initialized = false
 let inputModeTimer: ReturnType<typeof setTimeout> | null = null
+/** Janela que já recebeu o gancho de `show` (evita listener duplicado). */
+let bridgedWindow: BrowserWindow | null = null
+/** Encerramento em curso: nenhuma sonda nova pode ser agendada. */
+let shuttingDown = false
 
 /** Intervalo do loop que acompanha o cursor real durante o arrasto. */
 export const DRAG_FOLLOW_MS = 16
@@ -130,18 +144,66 @@ function broadcastStatus(): OverlayStatus {
   return status
 }
 
-function startFullscreenWatch(): void {
-  if (pollTimer || !hideOnFullscreen) return
-  if (!isOverlayVisible() && !autoHidden) return
-  pollTimer = setInterval(() => {
-    void pollForeground()
-  }, FULLSCREEN_POLL_MS)
+/**
+ * Vale sondar agora? Exige a opção ligada e o overlay na tela.
+ *
+ * `autoHidden` também mantém a sonda viva: com a janela escondida pelo
+ * auto-hide é justamente a sondagem que descobre o fim da tela cheia. Usuário
+ * escondeu de propósito = não há o que monitorar.
+ */
+function shouldWatchFullscreen(): boolean {
+  return !shuttingDown && hideOnFullscreen && (isOverlayVisible() || autoHidden)
 }
 
+/**
+ * Reagenda uma leitura. É `setTimeout` recursivo (não `setInterval`) para que
+ * nunca existam duas sondas ao mesmo tempo: a próxima só é agendada depois que
+ * a anterior termina.
+ */
+function scheduleFullscreenPoll(): void {
+  if (pollTimer || !shouldWatchFullscreen()) return
+  pollTimer = setTimeout(() => {
+    pollTimer = null
+    void pollForeground()
+  }, fullscreenPollMs)
+  // Não segura o processo vivo sozinho; o app já roda por outras janelas.
+  ;(pollTimer as unknown as { unref?: () => void }).unref?.()
+}
+
+/** Liga (ou mantém) a sonda de tela cheia, se houver o que monitorar. */
+function startFullscreenWatch(): void {
+  if (!shouldWatchFullscreen()) return
+  bridgeOverlayShowEvent()
+  scheduleFullscreenPoll()
+}
+
+/** Cancela a sonda pendente. Idempotente e seguro em qualquer estado. */
 function stopFullscreenWatch(): void {
   if (!pollTimer) return
-  clearInterval(pollTimer)
+  clearTimeout(pollTimer)
   pollTimer = null
+}
+
+/**
+ * Liga a sonda a qualquer exibição da janela, inclusive as que não passam por
+ * este controlador (voz e captura chamam `showOverlayWindow` diretamente).
+ */
+function bridgeOverlayShowEvent(): void {
+  const window = getOverlayWindow()
+  if (!window || window === bridgedWindow) return
+  if (typeof window.on !== 'function') return
+  bridgedWindow = window
+  window.on('show', () => {
+    startFullscreenWatch()
+  })
+  if (typeof window.once === 'function') {
+    window.once('closed', () => {
+      if (bridgedWindow === window) bridgedWindow = null
+      // Sem janela não há overlay para reexibir: o auto-hide perde o sentido.
+      autoHidden = false
+      stopFullscreenWatch()
+    })
+  }
 }
 
 /**
@@ -150,7 +212,7 @@ function stopFullscreenWatch(): void {
  */
 async function pollForeground(): Promise<void> {
   if (pollBusy) return
-  if (!hideOnFullscreen || (!isOverlayVisible() && !autoHidden)) {
+  if (!shouldWatchFullscreen()) {
     stopFullscreenWatch()
     return
   }
@@ -158,7 +220,9 @@ async function pollForeground(): Promise<void> {
   pollBusy = true
   try {
     const foreground = await getForegroundWindow()
-    if (!foreground) return
+    // Rechecagem depois do `await`: o usuário pode ter escondido o overlay (ou
+    // o app pode estar encerrando) enquanto o PowerShell ainda rodava.
+    if (!foreground || !shouldWatchFullscreen()) return
 
     const monitorBounds = screen.getDisplayMatching(foreground.bounds).bounds
     const fullscreen = shouldHideForFullscreen(foreground, monitorBounds, process.pid)
@@ -179,6 +243,8 @@ async function pollForeground(): Promise<void> {
     logger.warn('overlay', 'falha ao consultar a janela em primeiro plano', err)
   } finally {
     pollBusy = false
+    // Reagenda só no fim: uma leitura lenta nunca empilha processos.
+    scheduleFullscreenPoll()
   }
 }
 
@@ -510,7 +576,7 @@ function viewWindowFocus(window: BrowserWindow): void {
  */
 export function initializeOverlay(
   ctx: IpcContext,
-  options: { hideOnFullscreen?: boolean } = {}
+  options: { hideOnFullscreen?: boolean; fullscreenPollMs?: number } = {}
 ): void {
   if (initialized) return
   initialized = true
@@ -521,6 +587,8 @@ export function initializeOverlay(
   // ambiente de teste não interromper a captura. Em produção o option não é
   // passado e a preferência persistida continua mandando.
   hideOnFullscreen = options.hideOnFullscreen ?? config.hideOnFullscreen
+  fullscreenPollMs = options.fullscreenPollMs ?? FULLSCREEN_POLL_MS
+  shuttingDown = false
   setOverlayLayout(config)
 
   registerOverlayShortcut(config.shortcut, () => {
@@ -541,11 +609,17 @@ export function initializeOverlay(
 
 /** Encerramento: para timers, solta os monitores e destrói a janela. */
 export function shutdownOverlay(): void {
+  // Antes de qualquer limpeza: uma sonda em andamento não pode reagendar nem
+  // recriar a janela depois do encerramento.
+  shuttingDown = true
   stopFullscreenWatch()
   deactivateOverlayInputMode()
   cancelDragSession()
   stopDisplayWatch?.()
   stopDisplayWatch = null
+  bridgedWindow = null
+  fullscreenPollMs = FULLSCREEN_POLL_MS
+  autoHidden = false
   destroyOverlayWindow()
 }
 
@@ -560,6 +634,9 @@ export function resetOverlayControllerForTests(): void {
   hideOnFullscreen = false
   autoHidden = false
   pollBusy = false
+  bridgedWindow = null
+  fullscreenPollMs = FULLSCREEN_POLL_MS
+  shuttingDown = false
   cancelDragSession()
   initialized = false
 }

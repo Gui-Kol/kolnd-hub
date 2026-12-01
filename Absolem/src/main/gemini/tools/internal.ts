@@ -1,4 +1,5 @@
 import type { ToolDefinition } from '../../../shared/tools'
+import { argText } from './args'
 import { createToolRegistry, type ToolRegistry } from './registry'
 
 /**
@@ -15,10 +16,7 @@ export interface ToolHandlerContext {
   signal: AbortSignal
 }
 
-export type ToolHandler = (
-  args: Record<string, unknown>,
-  context?: ToolHandlerContext
-) => Promise<unknown> | unknown
+export type ToolHandler = (args: Record<string, unknown>, context?: ToolHandlerContext) => unknown
 
 export interface ToolEntry {
   definition: ToolDefinition
@@ -86,7 +84,7 @@ export function createInternalTools(options: InternalToolOptions = {}): ToolEntr
         category: 'internal',
         timeoutMs: 1_000
       },
-      handler: (args) => ({ echoed: String(args.text ?? '') })
+      handler: (args) => ({ echoed: argText(args.text) })
     })
   }
 

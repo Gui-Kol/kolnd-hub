@@ -114,7 +114,7 @@ function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<TimeoutRace<T>
         if (settled) return
         settled = true
         clearTimeout(timer)
-        reject(err)
+        reject(err as Error)
       }
     )
   })

@@ -55,7 +55,7 @@ function fakeService(initial: MemoryRecord[] = []): {
     memories: memories.slice(0, query.limit ?? memories.length),
     total: memories.length
   }))
-  const search = vi.fn((query: string, limit = 50) =>
+  const search = vi.fn((query: string, limit: number = 50) =>
     memories.filter((item) => item.content.includes(query)).slice(0, limit)
   )
   const service: MemoryService = {
@@ -67,18 +67,17 @@ function fakeService(initial: MemoryRecord[] = []): {
     update: () => null,
     remove,
     removeAll: () => ({ removed: 0, turns: 0, sessions: 0 }),
-    stats: () =>
-      ({
-        total: memories.length,
-        byKind: { fact: 0, preference: 0, profile: 0, temporary: 0 },
-        oldest: null,
-        newest: null,
-        pinned: 0,
-        approxBytes: 0,
-        lastExtractionAt: null,
-        lastConsolidationAt: null,
-        maintenance: []
-      }) as ReturnType<MemoryService['stats']>,
+    stats: () => ({
+      total: memories.length,
+      byKind: { fact: 0, preference: 0, profile: 0, temporary: 0 },
+      oldest: null,
+      newest: null,
+      pinned: 0,
+      approxBytes: 0,
+      lastExtractionAt: null,
+      lastConsolidationAt: null,
+      maintenance: []
+    }),
     exportFile: async () => ({ ok: true, canceled: true }),
     importFile: async () => ({ ok: true, canceled: true }),
     recordAudit: () => undefined

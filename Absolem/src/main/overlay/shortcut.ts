@@ -18,11 +18,11 @@ export interface ShortcutApi {
 let current = OVERLAY_DEFAULT_SHORTCUT
 let registered = false
 let quitHookInstalled = false
-let api: ShortcutApi = globalShortcut as unknown as ShortcutApi
+let api: ShortcutApi = globalShortcut
 
 /** Hook exclusivo de teste: troca a API global por um fake. */
 export function setShortcutApiForTests(next: ShortcutApi | null): void {
-  api = next ?? (globalShortcut as unknown as ShortcutApi)
+  api = next ?? globalShortcut
 }
 
 function safeRegister(accelerator: string, onTrigger: () => void): boolean {
@@ -114,5 +114,5 @@ export function resetShortcutForTests(): void {
   current = OVERLAY_DEFAULT_SHORTCUT
   registered = false
   quitHookInstalled = false
-  api = globalShortcut as unknown as ShortcutApi
+  api = globalShortcut
 }

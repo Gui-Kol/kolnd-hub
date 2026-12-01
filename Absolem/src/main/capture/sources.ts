@@ -42,7 +42,7 @@ export interface CaptureSourcesDeps {
 
 function defaultDeps(): CaptureSourcesDeps {
   return {
-    getSources: (options) => desktopCapturer.getSources(options) as Promise<DesktopSourceLike[]>
+    getSources: (options) => desktopCapturer.getSources(options)
   }
 }
 

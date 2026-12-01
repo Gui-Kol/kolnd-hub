@@ -121,14 +121,27 @@ export function resetForegroundScriptCacheForTests(): void {
   cachedScriptPath = null
 }
 
+/**
+ * Roda o helper uma vez, com timeout.
+ *
+ * `timeout` + `killSignal` garantem que um PowerShell travado seja morto em
+ * vez de ficar pendurado segurando a sonda. A saída é limitada pelo
+ * `maxBuffer`: uma leitura anômala nunca inunda a memória do main.
+ */
 function runPowerShell(scriptPath: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-      { timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 },
+      {
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        windowsHide: true,
+        maxBuffer: 64 * 1024
+      },
       (error, stdout) => {
         if (error) {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- propaga o ExecFileException original (Error do Node)
           reject(error)
           return
         }
@@ -183,15 +196,36 @@ export function parseForegroundOutput(raw: unknown): ForegroundWindow | null {
   }
 }
 
+/**
+ * Leitura em andamento.
+ *
+ * Um processo PowerShell por leitura é caro; se dois consumidores pedirem a
+ * janela ao mesmo tempo (auto-hide + captura, por exemplo), eles dividem ESTE
+ * processo em vez de abrir um cada. Sempre no máximo um processo por vez.
+ */
+let inFlightProbe: Promise<ForegroundWindow | null> | null = null
+
 /** Sonda real. Fora do Windows (ou em falha) devolve `null`, nunca lança. */
-export async function defaultForegroundProbe(): Promise<ForegroundWindow | null> {
-  if (process.platform !== 'win32') return null
-  try {
-    const output = await runPowerShell(ensureForegroundScript(), FOREGROUND_TIMEOUT_MS)
-    return parseForegroundOutput(output)
-  } catch {
-    return null
-  }
+export function defaultForegroundProbe(): Promise<ForegroundWindow | null> {
+  if (process.platform !== 'win32') return Promise.resolve(null)
+  if (inFlightProbe) return inFlightProbe
+
+  inFlightProbe = (async () => {
+    try {
+      const output = await runPowerShell(ensureForegroundScript(), FOREGROUND_TIMEOUT_MS)
+      return parseForegroundOutput(output)
+    } catch {
+      return null
+    } finally {
+      inFlightProbe = null
+    }
+  })()
+  return inFlightProbe
+}
+
+/** Hook exclusivo de teste: esquece a leitura em andamento. */
+export function resetForegroundProbeForTests(): void {
+  inFlightProbe = null
 }
 
 /** Ponto único de leitura da janela ativa, com sonda injetável para teste. */

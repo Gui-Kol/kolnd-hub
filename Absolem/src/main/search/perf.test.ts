@@ -83,6 +83,7 @@ describe.skipIf(!BENCH)('perfil local da pesquisa (fixtures e fetch falso)', () 
 
     const handler = createFetchUrlHandler({
       isEnabled: () => true,
+      extract: extractReadable,
       fetchPage: (url) => fetchPage(url, { validate, fetchImpl: fakeFetch })
     })
 

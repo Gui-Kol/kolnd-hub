@@ -73,37 +73,37 @@ describe('listeners do preload', () => {
     }> = [
       {
         channel: 'overlay:status-changed',
-        subscribe: (listener) => api().onOverlayStatusChanged(listener as never)
+        subscribe: (listener) => api().onOverlayStatusChanged(listener)
       },
-      { channel: 'avatar:apply', subscribe: (listener) => api().avatar.onApply(listener as never) },
+      { channel: 'avatar:apply', subscribe: (listener) => api().avatar.onApply(listener) },
       {
         channel: 'theme:changed',
-        subscribe: (listener) => api().onThemeChanged(listener as never)
+        subscribe: (listener) => api().onThemeChanged(listener)
       },
       {
         channel: 'gemini:usage-warning',
-        subscribe: (listener) => api().gemini.onUsageWarning(listener as never)
+        subscribe: (listener) => api().gemini.onUsageWarning(listener)
       },
-      { channel: 'chat:delta', subscribe: (listener) => api().chat.onDelta(listener as never) },
-      { channel: 'chat:done', subscribe: (listener) => api().chat.onDone(listener as never) },
-      { channel: 'chat:error', subscribe: (listener) => api().chat.onError(listener as never) },
+      { channel: 'chat:delta', subscribe: (listener) => api().chat.onDelta(listener) },
+      { channel: 'chat:done', subscribe: (listener) => api().chat.onDone(listener) },
+      { channel: 'chat:error', subscribe: (listener) => api().chat.onError(listener) },
       {
         channel: 'capture:request',
-        subscribe: (listener) => api().capture.onRequest(listener as never)
+        subscribe: (listener) => api().capture.onRequest(listener)
       },
       {
         channel: 'capture:indicator',
-        subscribe: (listener) => api().capture.onIndicator(listener as never)
+        subscribe: (listener) => api().capture.onIndicator(listener)
       },
       {
         channel: 'search:indicator',
-        subscribe: (listener) => api().search.onIndicator(listener as never)
+        subscribe: (listener) => api().search.onIndicator(listener)
       },
-      { channel: 'voice:state', subscribe: (listener) => api().voice.onState(listener as never) },
-      { channel: 'voice:audio', subscribe: (listener) => api().voice.onAudio(listener as never) },
+      { channel: 'voice:state', subscribe: (listener) => api().voice.onState(listener) },
+      { channel: 'voice:audio', subscribe: (listener) => api().voice.onAudio(listener) },
       {
         channel: 'voice:transcript',
-        subscribe: (listener) => api().voice.onTranscript(listener as never)
+        subscribe: (listener) => api().voice.onTranscript(listener)
       }
     ]
 

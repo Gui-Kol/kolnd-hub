@@ -46,10 +46,38 @@ export interface OpenMemoryDatabaseOptions {
   logger?: MemoryDbLogger
 }
 
+export interface StatementCacheStats {
+  /** Statements únicos guardados agora. */
+  size: number
+  /** `prepare` atendidos pelo cache. */
+  hits: number
+  /** Statements novos criados e guardados. */
+  misses: number
+  /** `prepare` que passaram direto (cache cheio ou conexão fechada). */
+  bypassed: number
+  /** `prepare` reais no driver, incluindo os que não entraram no cache. */
+  prepared: number
+}
+
+/** Conexão com cache de statements por SQL (uma instância por conexão). */
+export interface CachedSqlDatabase extends SqlDatabase {
+  isClosed: () => boolean
+  statementCache: {
+    stats: () => StatementCacheStats
+    /** Esvazia o cache sem fechar a conexão (invalidação explícita). */
+    clear: () => void
+  }
+}
+
+export interface StatementCacheOptions {
+  /** Teto do cache por conexão. */
+  maxStatements?: number
+}
+
 export interface MemoryDatabase {
   path: string
   version: number
-  handle: SqlDatabase
+  handle: CachedSqlDatabase
   close: () => void
 }
 
@@ -193,7 +221,7 @@ function loadBetterSqlite(): BetterSqliteConstructor {
   const loaded: unknown = require('better-sqlite3')
   if (typeof loaded === 'function') return loaded as BetterSqliteConstructor
   if (loaded && typeof loaded === 'object' && 'default' in loaded) {
-    const fallback = (loaded as { default: unknown }).default
+    const fallback = loaded.default
     if (typeof fallback === 'function') return fallback as BetterSqliteConstructor
   }
   throw new Error('better-sqlite3 não expõe um construtor.')
@@ -233,7 +261,7 @@ export const betterSqliteOpener: DatabaseOpener = (path) => {
 export function readSchemaVersion(db: SqlDatabase): number {
   const row = db.prepare('SELECT MAX(version) AS version FROM schema_version').get()
   if (!row || typeof row !== 'object' || !('version' in row)) return 0
-  const value = (row as { version: unknown }).version
+  const value = row.version
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
@@ -272,6 +300,62 @@ export function migrateMemoryDatabase(
   return readSchemaVersion(db)
 }
 
+/** Teto conservador: o SQL dinâmico do app é limitado a poucas combinações. */
+const STATEMENT_CACHE_LIMIT = 256
+
+/**
+ * Encapsula uma conexão com cache de prepared statements por SQL.
+ *
+ * - o cache é do `Map` desta conexão: fechar limpa tudo, reabrir cria outro;
+ * - statements dinâmicos (SQL montado por concatenação de valores) são aceitos,
+ *   mas ficam limitados por `maxStatements` para não crescer sem limite;
+ * - `isClosed()` permite que rotinas de manutenção ignorem conexão morta.
+ */
+export function createCachedSqlDatabase(
+  db: SqlDatabase,
+  options: StatementCacheOptions = {}
+): CachedSqlDatabase {
+  const statements = new Map<string, SqlStatement>()
+  const maxStatements = Math.max(1, Math.floor(options.maxStatements ?? STATEMENT_CACHE_LIMIT))
+  let hits = 0
+  let misses = 0
+  let bypassed = 0
+  let prepared = 0
+  let closed = false
+
+  return {
+    exec: (sql) => db.exec(sql),
+    prepare: (sql) => {
+      const cached = statements.get(sql)
+      if (cached) {
+        hits += 1
+        return cached
+      }
+      if (closed || statements.size >= maxStatements) {
+        bypassed += 1
+        prepared += 1
+        return db.prepare(sql)
+      }
+      misses += 1
+      prepared += 1
+      const statement = db.prepare(sql)
+      statements.set(sql, statement)
+      return statement
+    },
+    close: () => {
+      if (closed) return
+      closed = true
+      statements.clear()
+      db.close()
+    },
+    isClosed: () => closed,
+    statementCache: {
+      stats: () => ({ size: statements.size, hits, misses, bypassed, prepared }),
+      clear: () => statements.clear()
+    }
+  }
+}
+
 /**
  * Abre o banco e aplica as migrações. Nunca lança: qualquer falha vira
  * `{ ok:false }` com log `memory`, e o chamador degrada a memória.
@@ -284,7 +368,9 @@ export function openMemoryDatabase(options: OpenMemoryDatabaseOptions): MemoryDb
     raw.exec('PRAGMA foreign_keys = ON')
     raw.exec('PRAGMA busy_timeout = 3000')
     const version = migrateMemoryDatabase(raw, options.targetVersion ?? MEMORY_SCHEMA_VERSION)
-    const handle = raw
+    // Migrações rodam na conexão crua; o cache nasce depois, já com o schema
+    // final, e é descartado junto com a conexão em `close`.
+    const handle = createCachedSqlDatabase(raw)
     return {
       ok: true,
       database: {
@@ -311,3 +397,7 @@ export function openMemoryDatabase(options: OpenMemoryDatabaseOptions): MemoryDb
     return { ok: false, error: message }
   }
 }
+
+// Reexportado aqui para o wiring de manutenção/shutdown importar de `./db`.
+export { checkpointMemoryDb, optimizeMemoryDb } from './maintenance'
+export type { OptimizeMemoryDbOptions } from './maintenance'

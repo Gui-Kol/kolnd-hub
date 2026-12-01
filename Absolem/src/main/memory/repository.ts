@@ -508,7 +508,7 @@ export function createMemoryRepository(db: SqlDatabase): MemoryRepository {
     const memoryId = requireId(id)
     const current = getMemory(memoryId)
     if (!current) return null
-    assertAllowedPatchKeys(patch as Record<string, unknown>)
+    assertAllowedPatchKeys(patch)
     const now = Date.now()
     const kind = patch.kind === undefined ? current.kind : requireKind(patch.kind)
     const content = patch.content === undefined ? current.content : requireContent(patch.content)

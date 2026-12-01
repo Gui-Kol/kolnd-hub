@@ -77,9 +77,9 @@ function destroyWindow(label: string, getWindow: () => BrowserWindow | null): vo
  * Marca `isQuitting` ANTES de qualquer `app.quit()`: sem isso o handler de
  * `close` da janela intercepta a saída e o processo fica preso. Os ganchos e a
  * destruição das janelas são best-effort e logados; uma falha não impede a
- * saída. O electron-store grava de forma síncrona a cada `set`, então não há
- * estado pendente a persistir nesta fase - quando houver, ele entra como um
- * gancho registrado.
+ * saída. O `config.json` agora grava em lote (`flushStore()`), e o flush é
+ * aguardado no `before-quit` de `index.ts`, não aqui: este caminho precisa
+ * continuar síncrono.
  */
 export function shutdownApp(ctx: ShutdownContext, reason: ShutdownReason = 'tray'): void {
   if (shutdownStarted) return

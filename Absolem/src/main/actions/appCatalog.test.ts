@@ -34,8 +34,9 @@ function createFs(
       return entries
     },
     stat: async (path) => {
-      if (!(path in mtimes)) throw new Error('ENOENT')
-      return { mtimeMs: mtimes[path] }
+      const mtimeMs = mtimes[path]
+      if (mtimeMs === undefined) throw new Error('ENOENT')
+      return { mtimeMs }
     },
     readFile: async (path) => {
       const value = files.get(path)

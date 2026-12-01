@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { normalizeBlocklist, DEFAULT_SCREEN_BLOCKLIST } from '../../shared/screen'
 import { createDefaultToolRegistry } from '../gemini/tools/internal'
 import type { ForegroundWindow } from '../overlay/foreground'
-import type { CaptureControllerDeps, CapturedImage } from './controller'
+import type {
+  CaptureAuditEvent,
+  CaptureConfirmRequest,
+  CaptureControllerDeps,
+  CapturedImage
+} from './controller'
 import { createCaptureController } from './controller'
 import { registerScreenTool, SCREEN_TOOL_NAME } from './tool'
 
@@ -78,7 +83,7 @@ describe('política de privacidade da tela', () => {
   })
 
   it('ask pede confirmação', async () => {
-    const confirm = vi.fn(async () => false)
+    const confirm = vi.fn<(request: CaptureConfirmRequest) => Promise<boolean>>(async () => false)
     const grab = vi.fn(async () => image())
     const controller = createCaptureController(
       deps({
@@ -95,10 +100,11 @@ describe('política de privacidade da tela', () => {
       expect.objectContaining({
         kind: 'screen',
         title: 'Tela 1',
-        displayId: '0',
-        reason: expect.stringContaining('Gemini')
+        displayId: '0'
       })
     )
+    const confirmArg = confirm.mock.calls[0]?.[0] as { reason?: string } | undefined
+    expect(confirmArg?.reason).toContain('Gemini')
     expect(grab).not.toHaveBeenCalled()
 
     confirm.mockResolvedValue(true)
@@ -109,13 +115,14 @@ describe('política de privacidade da tela', () => {
   })
 
   it('auditoria não contém a imagem', async () => {
-    const audit = vi.fn()
+    const audit = vi.fn<(event: CaptureAuditEvent) => void>()
     const controller = createCaptureController(deps({ audit }))
 
     const result = await controller.capture({ kind: 'screen' })
 
     expect(result.ok).toBe(true)
     const event = audit.mock.calls[0]?.[0]
+    if (!event) throw new Error('auditoria não chamada')
     expect(Object.keys(event).sort()).toEqual(
       ['at', 'bytes', 'h', 'kind', 'mode', 'sha256', 'titleHash', 'w'].sort()
     )

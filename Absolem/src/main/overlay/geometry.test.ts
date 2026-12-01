@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import type { OverlayPosition } from '../../shared/config'
 import { computeOverlayBounds } from './geometry'
 
 const workArea = { x: 0, y: 0, width: 1920, height: 1080 }
@@ -53,7 +52,7 @@ describe('computeOverlayBounds', () => {
   })
 
   it('posição inválida cai em bottom-left', () => {
-    const invalid = computeOverlayBounds(workArea, size, 'middle' as OverlayPosition)
+    const invalid = computeOverlayBounds(workArea, size, 'middle')
     const fallback = computeOverlayBounds(workArea, size, 'bottom-left')
 
     expect(invalid).toEqual(fallback)

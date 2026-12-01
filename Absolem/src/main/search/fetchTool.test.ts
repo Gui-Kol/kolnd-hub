@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { SearchRequestCancelledError } from './cache'
+import { extractReadable } from './extract'
 import type { FetchedPage } from './fetchPage'
 import { DYNAMIC_PAGE_WARNING, createFetchUrlHandler } from './tools'
 
@@ -34,6 +35,7 @@ describe('ferramenta fetch_url', () => {
   it('avisa quando a página parece dinâmica', async () => {
     const handler = createFetchUrlHandler({
       isEnabled: () => true,
+      extract: extractReadable,
       fetchPage: async () =>
         page({
           body: '<html><body><div id="root"></div><script>renderApp()</script></body></html>',
@@ -49,6 +51,7 @@ describe('ferramenta fetch_url', () => {
   it('resposta inclui a URL final depois de redirect', async () => {
     const handler = createFetchUrlHandler({
       isEnabled: () => true,
+      extract: extractReadable,
       fetchPage: async () => page({ finalUrl: 'https://final.example/artigo' })
     })
     const result = await handler({ url: 'https://example.test/antigo' })
@@ -65,7 +68,11 @@ describe('ferramenta fetch_url', () => {
       expect(signal).toBe(controller.signal)
       return page()
     })
-    const handler = createFetchUrlHandler({ isEnabled: () => true, fetchPage })
+    const handler = createFetchUrlHandler({
+      isEnabled: () => true,
+      extract: extractReadable,
+      fetchPage
+    })
 
     await handler({ url: 'https://example.test/artigo' }, { signal: controller.signal })
     expect(fetchPage).toHaveBeenCalledTimes(1)

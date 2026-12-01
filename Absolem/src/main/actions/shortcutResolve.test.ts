@@ -15,7 +15,9 @@ import {
 function embeddedPaths(script: string): string[] {
   const match = /FromBase64String\('([^']+)'\)/.exec(script)
   if (!match) throw new Error('base64 dos caminhos ausente no script')
-  return JSON.parse(Buffer.from(match[1], 'base64').toString('utf8')) as string[]
+  const encoded = match[1]
+  if (encoded === undefined) throw new Error('base64 dos caminhos vazio no script')
+  return JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as string[]
 }
 
 describe('resolver de atalhos', () => {

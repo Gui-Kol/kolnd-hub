@@ -605,8 +605,8 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
     uia,
     listWindows: () => windowTools.list(),
     focusWindow: (input) => windowTools.focus(input),
-    readClipboard: async () => readClipboardText(clipboard),
-    writeClipboard: async (text) => writeClipboardText(clipboard, text),
+    readClipboard: () => Promise.resolve(readClipboardText(clipboard)),
+    writeClipboard: (text) => Promise.resolve(writeClipboardText(clipboard, text)),
     mediaControl: (action) => mediaControl(action),
     limiter
   }

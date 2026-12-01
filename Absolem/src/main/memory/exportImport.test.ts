@@ -136,9 +136,8 @@ describe('exportar e importar memória', () => {
       expect(result.imported).toBe(1)
       expect(result.duplicates).toBe(1)
       expect(repo.list().total).toBe(2)
-      expect(confirm).toHaveBeenCalledWith(
-        expect.objectContaining({ detail: expect.stringContaining('1 duplicada') })
-      )
+      const dialogArg = confirm.mock.calls[0]?.[0] as { detail?: string } | undefined
+      expect(dialogArg?.detail).toContain('1 duplicada')
     } finally {
       cleanup()
     }

@@ -109,7 +109,7 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       },
       (error) => {
         signal.removeEventListener('abort', onAbort)
-        reject(error)
+        reject(error as Error)
       }
     )
   })

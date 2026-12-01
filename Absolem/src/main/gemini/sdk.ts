@@ -202,8 +202,8 @@ export class SdkGeminiTransport implements GeminiTransport {
     const ai = new GoogleGenAI({ apiKey: request.apiKey })
     const stream = await ai.models.generateContentStream({
       model: request.model,
-      contents: toContents(request.contents) as never,
-      config: buildConfig(request) as never
+      contents: toContents(request.contents),
+      config: buildConfig(request)
     })
     for await (const chunk of stream) {
       const text = typeof chunk.text === 'string' ? chunk.text : ''
@@ -224,8 +224,8 @@ export class SdkGeminiTransport implements GeminiTransport {
     const ai = new GoogleGenAI({ apiKey: request.apiKey })
     const response = await ai.models.generateContent({
       model: request.model,
-      contents: toContents(request.contents) as never,
-      config: buildConfig(request) as never
+      contents: toContents(request.contents),
+      config: buildConfig(request)
     })
     return {
       text: typeof response.text === 'string' ? response.text : '',
@@ -365,7 +365,7 @@ export class SdkLiveTransport implements LiveTransport {
 
     const session = await ai.live.connect({
       model: options.model,
-      config: config as never,
+      config: config,
       callbacks: {
         onmessage: (message) => {
           const content = message.serverContent
@@ -429,7 +429,7 @@ export class SdkLiveTransport implements LiveTransport {
         turns: options.history.map((turn) => ({
           role: turn.role,
           parts: [{ text: turn.text }]
-        })) as never,
+        })),
         turnComplete: false
       })
     }
@@ -452,15 +452,15 @@ export class SdkLiveTransport implements LiveTransport {
             data: imageToBase64(image),
             mimeType: image.mime
           }
-        } as never)
+        })
       },
       sendImageAndText: (image, text) => {
         // Um único realtimeInput mantém a pergunta associada ao frame e evita
         // o `inlineData` de clientContent, que não é entrada visual realtime.
-        session.sendRealtimeInput(buildLiveImageRealtimeInputPayload(image, text) as never)
+        session.sendRealtimeInput(buildLiveImageRealtimeInputPayload(image, text))
       },
       sendToolResponse: (responses) => {
-        session.sendToolResponse(buildToolResponsePayload(responses) as never)
+        session.sendToolResponse(buildToolResponsePayload(responses))
       },
       interrupt: () => {
         // Atividade de usuário interrompe a resposta por padrão

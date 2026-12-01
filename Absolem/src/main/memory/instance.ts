@@ -15,7 +15,7 @@ import { registerShutdownHook } from '../shutdown'
 import type { IpcContext } from '../ipc/lifecycle'
 import type { MemoryService } from '../ipc/memory'
 import { consolidate, ConsolidationCancelled, needsConsolidation } from './consolidate'
-import { openMemoryDatabase, type MemoryDatabase } from './db'
+import { checkpointMemoryDb, openMemoryDatabase, optimizeMemoryDb, type MemoryDatabase } from './db'
 import { runExtraction, type ExtractionGenerator } from './extract'
 import { createMemoryIO, type MemoryIODialog, type MemoryIOFs } from './exportImport'
 import { composeSystemMemory } from './format'
@@ -107,8 +107,8 @@ function unavailable(error: string): MemoryService {
     remove: fail,
     removeAll: fail,
     stats: fail,
-    exportFile: async () => ({ ok: false, error: `Memória indisponível: ${error}` }),
-    importFile: async () => ({ ok: false, error: `Memória indisponível: ${error}` }),
+    exportFile: () => Promise.resolve({ ok: false, error: `Memória indisponível: ${error}` }),
+    importFile: () => Promise.resolve({ ok: false, error: `Memória indisponível: ${error}` }),
     recordAudit: () => undefined
   }
 }
@@ -295,15 +295,43 @@ function createMemoryRuntime(ctx: IpcContext): MemoryRuntime {
   }
 
   // Consolidação na abertura, se atrasada. Fica fora do boot (task 06/T2):
-  // agenda depois dos canais IPC e cancela no encerramento, para não segurar a
-  // primeira janela. Pausada não apaga nada.
+  // espera o primeiro paint da janela principal (ou modo bandeja) e só então
+  // roda, em vez de competir com o carregamento. Pausada não apaga nada.
   let shuttingDown = false
   let consolidationTimer: ReturnType<typeof setTimeout> | null = null
+  let maintenanceTimer: ReturnType<typeof setInterval> | null = null
+  let windowWaitDeadline = 0
   const CONSOLIDATION_START_DELAY_MS = 1500
+  const WINDOW_READY_POLL_MS = 250
+  const WINDOW_READY_MAX_WAIT_MS = 10_000
+  const OPTIMIZE_INTERVAL_MS = 30 * 60 * 1000
 
-  function runDeferredConsolidation(): void {
-    consolidationTimer = null
-    if (shuttingDown) return
+  function stopTimers(): void {
+    if (consolidationTimer) {
+      clearTimeout(consolidationTimer)
+      consolidationTimer = null
+    }
+    if (maintenanceTimer) {
+      clearInterval(maintenanceTimer)
+      maintenanceTimer = null
+    }
+  }
+
+  /** `true` enquanto a janela existe mas ainda não mostrou o primeiro paint. */
+  function mainWindowStillLoading(): boolean {
+    try {
+      const window = ctx.getMainWindow()
+      if (!window || window.isDestroyed()) return false
+      if (window.webContents.isLoading()) return true
+      // Criada mas ainda oculta (antes do `ready-to-show`): espera com prazo,
+      // para uma janela escondida na bandeja não adiar a manutenção para sempre.
+      return !window.isVisible() && Date.now() < windowWaitDeadline
+    } catch {
+      return false
+    }
+  }
+
+  function runConsolidation(): void {
     try {
       if (!memoryEnabled() || !needsConsolidation(getStoreSnapshot().memory.lastConsolidationAt)) {
         return
@@ -330,17 +358,49 @@ function createMemoryRuntime(ctx: IpcContext): MemoryRuntime {
     }
   }
 
+  function runDeferredConsolidation(): void {
+    consolidationTimer = null
+    if (shuttingDown) return
+    if (mainWindowStillLoading()) {
+      consolidationTimer = setTimeout(runDeferredConsolidation, WINDOW_READY_POLL_MS)
+      consolidationTimer.unref?.()
+      return
+    }
+    // `setTimeout(0)` deixa o evento de paint/`ready-to-show` terminar antes do
+    // trabalho síncrono. A consolidação em si não muda (uma transação).
+    consolidationTimer = setTimeout(() => {
+      consolidationTimer = null
+      if (shuttingDown) return
+      try {
+        runConsolidation()
+      } finally {
+        // Manutenção depois do pico: nunca durante o boot nem no caminho quente.
+        optimizeMemoryDb(database.handle)
+      }
+    }, 0)
+    consolidationTimer.unref?.()
+  }
+
+  function closeDatabase(): void {
+    shuttingDown = true
+    stopTimers()
+    // Encurta o `-wal` antes de fechar; banco já fechado vira no-op silencioso.
+    checkpointMemoryDb(database.handle)
+    database.close()
+  }
+
+  windowWaitDeadline = Date.now() + WINDOW_READY_MAX_WAIT_MS
   consolidationTimer = setTimeout(runDeferredConsolidation, CONSOLIDATION_START_DELAY_MS)
   consolidationTimer.unref?.()
+  // `PRAGMA optimize` é barato e roda a cada 30 min; o `ANALYZE` completo só
+  // quando solicitado, porque o próprio optimize já analisa o que mudou.
+  maintenanceTimer = setInterval(() => {
+    if (shuttingDown) return
+    optimizeMemoryDb(database.handle)
+  }, OPTIMIZE_INTERVAL_MS)
+  maintenanceTimer.unref?.()
 
-  registerShutdownHook('memory', () => {
-    shuttingDown = true
-    if (consolidationTimer) {
-      clearTimeout(consolidationTimer)
-      consolidationTimer = null
-    }
-    database.close()
-  })
+  registerShutdownHook('memory', closeDatabase)
 
   return {
     available: true,
@@ -355,7 +415,7 @@ function createMemoryRuntime(ctx: IpcContext): MemoryRuntime {
       getMemoryStats(repo.handle, {
         lastConsolidationAt: getStoreSnapshot().memory.lastConsolidationAt
       }),
-    close: () => database.close()
+    close: closeDatabase
   }
 }
 

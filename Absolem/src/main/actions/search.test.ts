@@ -39,7 +39,7 @@ describe('pesquisa de arquivos', () => {
     for (let depth = 0; depth <= 7; depth += 1) {
       tree[current] = [file(`alvo-d${depth}.txt`)]
       if (depth < 7) {
-        tree[current].push(dir(`d${depth + 1}`))
+        ;(tree[current] ??= []).push(dir(`d${depth + 1}`))
         current = `${current}\\d${depth + 1}`
       }
     }

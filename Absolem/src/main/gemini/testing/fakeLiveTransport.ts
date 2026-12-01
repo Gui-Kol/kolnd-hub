@@ -92,12 +92,13 @@ export class FakeLiveTransport implements LiveTransport {
     private readonly responseDelayMs = 0
   ) {}
   /** Erro por tentativa (índice = tentativa - 1); `undefined` conecta. */
-  failures: Array<unknown | undefined> = []
+  failures: unknown[] = []
 
   async connect(options: LiveConnectOptions): Promise<LiveConnection> {
     const attempt = this.connects.length
     this.connects.push(options)
     const failure = attempt < this.failures.length ? this.failures[attempt] : undefined
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- dublê lança o valor cru configurado pelo teste
     if (failure !== undefined) throw failure
     const connection = new FakeLiveConnection(options, this.autoRespond, this.responseDelayMs)
     this.connections.push(connection)

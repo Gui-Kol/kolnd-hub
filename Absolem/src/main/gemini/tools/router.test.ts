@@ -8,7 +8,6 @@ import {
   type ConfirmationHandler,
   type ToolRouterOptions
 } from './router'
-import type { ToolHandler } from './internal'
 
 const DANGER: ToolDefinition = {
   name: 'danger_test',
@@ -32,7 +31,7 @@ function harness(options?: {
   const dangerHandler = vi.fn(() => ({ done: true }))
   const registered = registry.registerTool(DANGER)
   if (!registered.ok) throw new Error(registered.error)
-  handlers.set(DANGER.name, dangerHandler as unknown as ToolHandler)
+  handlers.set(DANGER.name, dangerHandler)
 
   const audits: AuditEvent[] = []
   const confirm = vi.fn(options?.confirmation ?? (async () => true))
@@ -71,7 +70,7 @@ describe('roteador de ferramentas', () => {
     expect(confirm).not.toHaveBeenCalled()
     expect(dangerHandler).toHaveBeenCalledWith(
       { target: 'janela' },
-      expect.objectContaining({ signal: expect.any(AbortSignal) })
+      expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal })
     )
     expect(result).toEqual({ ok: true, result: { done: true } })
   })
@@ -254,7 +253,7 @@ describe('roteador de ferramentas', () => {
       () =>
         new Promise((resolve) => {
           setTimeout(() => resolve({ late: true }), 150)
-        }) as never
+        })
     )
 
     const result = await routeToolCall(routerOptions, { name: 'slow_test', args: {} })

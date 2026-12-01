@@ -17,12 +17,12 @@ export interface PauseShortcutApi {
   unregister: (accelerator: string) => void
 }
 
-let api: PauseShortcutApi = globalShortcut as unknown as PauseShortcutApi
+let api: PauseShortcutApi = globalShortcut
 let registered: string | null = null
 let quitHookInstalled = false
 
 export function setPauseShortcutApiForTests(next: PauseShortcutApi | null): void {
-  api = next ?? (globalShortcut as unknown as PauseShortcutApi)
+  api = next ?? globalShortcut
 }
 
 function installQuitHook(): void {
@@ -68,5 +68,5 @@ export function unregisterPauseShortcut(): void {
 export function resetPauseShortcutForTests(): void {
   registered = null
   quitHookInstalled = false
-  api = globalShortcut as unknown as PauseShortcutApi
+  api = globalShortcut
 }

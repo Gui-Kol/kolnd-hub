@@ -14,8 +14,8 @@ import { registerIpc } from './ipc'
 import type { IpcContext } from './ipc'
 import { setThemeFromRequest } from './ipc/theme'
 import { isQuitting, markQuitting } from './quitState'
-import { getStoreSnapshot } from './store'
-import { logger } from './logger'
+import { flushStore, getStoreSnapshot } from './store'
+import { flushLogger, logger } from './logger'
 import { getUsageMeter, getGeminiEngine } from './gemini/instance'
 import { getSearchRuntime } from './search/instance'
 import { extractReadable } from './search/extract'
@@ -102,317 +102,7 @@ if (gotSingleInstanceLock) {
   app.quit()
 }
 
-/** Loga visibilidade e bounds reais do overlay no smoke. */
-function logOverlaySmoke(label: string): void {
-  const window = getOverlayWindow()
-  const status = getOverlayStatus()
-  const bounds = window && !window.isDestroyed() ? window.getBounds() : null
-  logger.info('lifecycle', `smoke: overlay ${label}`, {
-    visible: isOverlayVisible(),
-    autoHidden: status.autoHidden,
-    window: window !== null,
-    bounds
-  })
-}
-
-/**
- * Smoke de runtime (dev/teste): prova o ciclo oculto -> visível -> oculto pelo
- * clique da bandeja e encerra. Só roda com ABSOLEM_SMOKE=1 e fora do app
- * empacotado; em produção a env var não existe e o build instalado nunca entra
- * neste caminho.
- */
-function scheduleSmoke(): void {
-  if (app.isPackaged || process.env.ABSOLEM_SMOKE !== '1') return
-  let themeSentAt = 0
-  setTimeout(() => {
-    logger.info('lifecycle', 'smoke: estado no boot')
-    logger.info('lifecycle', 'smoke: workArea primária', screen.getPrimaryDisplay().workArea)
-    logger.info('lifecycle', 'smoke: tema persistido no boot', {
-      presetId: ctx.getStoreSnapshot().theme.presetId,
-      primaryColor: ctx.getStoreSnapshot().theme.primaryColor
-    })
-    logOverlaySmoke('boot')
-  }, 400)
-  setTimeout(() => {
-    // Prova que o parser (linkedom bundlado) roda no Node 18 do Electron 28,
-    // inclusive o motor de seletores (css-select é declarado para Node 20+).
-    try {
-      const page = extractReadable(
-        '<html><head><title>Smoke</title></head><body><article><h1>Título</h1><p>Texto extraído.</p></article><script>ignorar()</script></body></html>'
-      )
-      logger.info('lifecycle', 'smoke: extractReadable', {
-        title: page.title,
-        chars: page.chars,
-        hasText: page.text.includes('Texto extraído.')
-      })
-    } catch (err) {
-      logger.error('lifecycle', 'smoke: extractReadable falhou', err)
-    }
-  }, 450)
-  setTimeout(() => {
-    // Prova a persistência de `usage`: no segundo smoke com o mesmo
-    // ABSOLEM_TEST_USERDATA, `before` já traz os tokens do primeiro.
-    const before = getUsageMeter().snapshot()
-    const after = getUsageMeter().record({ input: 3, output: 2 })
-    logger.info('lifecycle', 'smoke: usage (boot -> record)', { before, after })
-  }, 500)
-  setTimeout(() => {
-    logger.info('lifecycle', 'smoke: simulando clique esquerdo na bandeja')
-    tray?.emit('click')
-    logOverlaySmoke('após clique 1')
-  }, 1000)
-  setTimeout(() => {
-    logOverlaySmoke('aberto')
-  }, 1400)
-  setTimeout(() => {
-    // Prova o push `theme:changed` sem gravar no config de teste.
-    themeSentAt = Date.now()
-    const result = setThemeFromRequest(ctx, {
-      theme: { presetId: 'custom', primaryColor: '#22d3ee' },
-      persist: false
-    })
-    logger.info('lifecycle', 'smoke: theme:set', result)
-  }, 1600)
-  setTimeout(() => {
-    const window = getOverlayWindow()
-    if (!window) {
-      logger.warn('lifecycle', 'smoke: overlay ausente ao ler o tema')
-      return
-    }
-    void window.webContents
-      .executeJavaScript(
-        `(() => ({
-          presetId: document.querySelector('[data-theme-preset]')?.getAttribute('data-theme-preset') ?? '',
-          receivedAt: Number(document.documentElement.dataset.themeReceivedAt ?? 0)
-        }))()`
-      )
-      .then((info: unknown) => {
-        const received = info as { presetId?: unknown; receivedAt?: unknown }
-        const presetId = typeof received.presetId === 'string' ? received.presetId : ''
-        const receivedAt = typeof received.receivedAt === 'number' ? received.receivedAt : 0
-        logger.info('lifecycle', 'smoke: theme:changed no overlay', {
-          presetId,
-          applied: presetId === 'custom',
-          latencyMs: receivedAt > 0 && themeSentAt > 0 ? receivedAt - themeSentAt : -1
-        })
-      })
-      .catch((err: unknown) => {
-        logger.warn('lifecycle', 'smoke: falha ao ler o tema do overlay', err)
-      })
-  }, 2000)
-  setTimeout(() => {
-    // Persistência real no userData temporário: uma segunda execução do smoke
-    // com o mesmo ABSOLEM_TEST_USERDATA deve logar `jade` no boot.
-    const result = setThemeFromRequest(ctx, {
-      theme: { presetId: 'jade', primaryColor: '#10b981' }
-    })
-    logger.info('lifecycle', 'smoke: tema persistido', result)
-  }, 2100)
-  setTimeout(() => {
-    // Prova os canais do motor sem chave e sem rede: `gemini:status` lê o
-    // estado local; `diagnostics:gemini` devolve metadados (nunca a chave).
-    const window = getOverlayWindow()
-    if (!window) {
-      logger.warn('lifecycle', 'smoke: overlay ausente ao ler gemini:status')
-      return
-    }
-    void window.webContents
-      .executeJavaScript(
-        `(async () => ({
-          status: await window.absolem.gemini.status(),
-          diagnostics: await window.absolem.diagnostics.gemini()
-        }))()`
-      )
-      .then((info: unknown) => {
-        logger.info('lifecycle', 'smoke: gemini:status + diagnostics:gemini', info)
-      })
-      .catch((err: unknown) => {
-        logger.warn('lifecycle', 'smoke: falha ao ler gemini:status', err)
-      })
-  }, 2450)
-  setTimeout(() => {
-    // Voz sem chave: `voice:status` responde localmente e `voice:start` vira
-    // `error`/auth sem abrir microfone nem rede. Com chave configurada o smoke
-    // nunca inicia captura (o teste manual cobre o caminho real).
-    const window = getOverlayWindow()
-    if (!window) {
-      logger.warn('lifecycle', 'smoke: overlay ausente ao ler voice:status')
-      return
-    }
-    const configured = getGeminiEngine().isConfigured()
-    const script = configured
-      ? `(async () => ({ status: await window.absolem.voice.status(), start: 'ignorado (chave configurada)' }))()`
-      : `(async () => ({ status: await window.absolem.voice.status(), start: await window.absolem.voice.start(), after: await window.absolem.voice.status() }))()`
-    void window.webContents
-      .executeJavaScript(script)
-      .then((info: unknown) => {
-        logger.info('lifecycle', 'smoke: voice:status + voice:start sem chave', info)
-      })
-      .catch((err: unknown) => {
-        logger.warn('lifecycle', 'smoke: falha ao exercitar a voz', err)
-      })
-  }, 2500)
-  setTimeout(() => {
-    logger.info('lifecycle', 'smoke: abrindo Configurações (rota #settings)')
-    showMainWindow()
-  }, 2200)
-  setTimeout(() => {
-    const window = getMainWindow()
-    if (!window || window.isDestroyed()) {
-      logger.warn('lifecycle', 'smoke: janela de Configurações ausente')
-      return
-    }
-    void window.webContents
-      .executeJavaScript(
-        `(() => {
-          const controls = Array.from(document.querySelectorAll('input, select'))
-          const labelled = controls.filter((el) => el.id && document.querySelector('label[for="' + el.id + '"]'))
-          return {
-            hash: location.hash,
-            title: document.querySelector('h1')?.textContent ?? '',
-            primaryColor: document.querySelector('#appearance-primary-color') !== null,
-            controls: controls.length,
-            labelled: labelled.length
-          }
-        })()`
-      )
-      .then((info: unknown) => {
-        logger.info('lifecycle', 'smoke: Configurações carregada', info)
-      })
-      .catch((err: unknown) => {
-        logger.warn('lifecycle', 'smoke: falha ao ler a janela de Configurações', err)
-      })
-  }, 2700)
-  setTimeout(() => {
-    // Visão de tela: com o default `privacy.screen.mode = 'off'`, o status
-    // aparece, mas `capture:ask` e `capture:region` são recusados sem capturar
-    // e sem abrir janela de seleção. O teste manual cobre os modos ligados.
-    const window = getOverlayWindow()
-    if (!window) {
-      logger.warn('lifecycle', 'smoke: overlay ausente ao ler capture:status')
-      return
-    }
-    void window.webContents
-      .executeJavaScript(
-        `(async () => ({
-          status: await window.absolem.capture.status(),
-          ask: await window.absolem.capture.ask({ requestId: 'smoke-capture', kind: 'screen', question: 'olha minha tela' }),
-          region: await window.absolem.capture.region()
-        }))()`
-      )
-      .then((info: unknown) => {
-        logger.info('lifecycle', 'smoke: capture:status + recusas em modo off', info)
-      })
-      .catch((err: unknown) => {
-        logger.warn('lifecycle', 'smoke: falha ao exercitar a visão de tela', err)
-      })
-  }, 2950)
-  setTimeout(() => {
-    // Ações: prova os defaults (system.power=deny), a pausa alternando e que
-    // nenhuma ferramenta de ação é chamada por este smoke.
-    const window = getOverlayWindow()
-    if (!window) {
-      logger.warn('lifecycle', 'smoke: overlay ausente ao ler permissions:get')
-      return
-    }
-    void window.webContents
-      .executeJavaScript(
-        `(async () => {
-          const before = await window.absolem.permissions.get()
-          const statusBefore = await window.absolem.actions.status()
-          const pauseOn = await window.absolem.actions.pause(true)
-          const during = await window.absolem.actions.status()
-          const pauseOff = await window.absolem.actions.pause(false)
-          const after = await window.absolem.actions.status()
-          return { before, statusBefore, pauseOn, during, pauseOff, after }
-        })()`
-      )
-      .then((info: unknown) => {
-        logger.info('lifecycle', 'smoke: permissions:get + actions:pause/status', info)
-      })
-      .catch((err: unknown) => {
-        logger.warn('lifecycle', 'smoke: falha ao exercitar permissões/pausa', err)
-      })
-  }, 3200)
-  setTimeout(() => {
-    // Pesquisa na internet: default ligado, `search:status` responde e, com
-    // `web.enabled=false`, as duas ferramentas somem do registro. Restaura no
-    // fim para não deixar o userData de teste desligado.
-    const window = getOverlayWindow()
-    if (!window) {
-      logger.warn('lifecycle', 'smoke: overlay ausente ao ler search:status')
-      return
-    }
-    void window.webContents
-      .executeJavaScript(
-        `(async () => {
-          const before = await window.absolem.search.status()
-          const disabled = await window.absolem.storeSet('web', { enabled: false })
-          const off = await window.absolem.search.status()
-          const restored = await window.absolem.storeSet('web', { enabled: true })
-          const after = await window.absolem.search.status()
-          const cache = await window.absolem.search.clearCache()
-          return { before, disabled, off, restored, after, cache }
-        })()`
-      )
-      .then((info: unknown) => {
-        logger.info('lifecycle', 'smoke: search:status ligado/desligado', info)
-      })
-      .catch((err: unknown) => {
-        logger.warn('lifecycle', 'smoke: falha ao exercitar search:status', err)
-      })
-  }, 3350)
-  setTimeout(() => {
-    logger.info('lifecycle', 'smoke: simulando segundo clique (fechar)')
-    tray?.emit('click')
-    logOverlaySmoke('após clique 2')
-  }, 3450)
-  setTimeout(() => {
-    logOverlaySmoke('oculto')
-  }, 3750)
-  setTimeout(() => {
-    logger.info('lifecycle', 'smoke: solicitando encerramento')
-    requestQuit()
-  }, 4100)
-}
-
-/**
- * Smoke do app empacotado: prova que o módulo nativo do SQLite carrega e que
- * `memory:stats` responde no renderer (preload + IPC + banco). Só roda com
- * `ABSOLEM_MEMORY_SMOKE=1`; não existe em produção.
- */
-function scheduleMemorySmoke(): void {
-  if (process.env.ABSOLEM_MEMORY_SMOKE !== '1') return
-  let attempts = 0
-  const run = (): void => {
-    attempts += 1
-    const window = getOverlayWindow()
-    if (!window || window.isDestroyed()) {
-      if (attempts === 1) showOverlay()
-      if (attempts < 20) {
-        setTimeout(run, 250)
-        return
-      }
-      logger.warn('lifecycle', 'smoke: overlay ausente para memory:stats')
-      requestQuit()
-      return
-    }
-    void window.webContents
-      .executeJavaScript('window.absolem.memory.stats()')
-      .then((info: unknown) => {
-        logger.info('lifecycle', 'smoke: memory:stats', info)
-      })
-      .catch((err: unknown) => {
-        logger.warn('lifecycle', 'smoke: falha em memory:stats', err)
-      })
-      .finally(() => {
-        setTimeout(requestQuit, 400)
-      })
-  }
-  setTimeout(run, 1200)
-}
-
-app.whenReady().then(() => {
+void app.whenReady().then(() => {
   // Lock negado: o app.quit() acima já encerra; nada de bootstrap.
   if (!gotSingleInstanceLock) return
 
@@ -457,8 +147,34 @@ app.whenReady().then(() => {
     }
   }
 
-  scheduleSmoke()
-  scheduleMemorySmoke()
+  // Smoke/harness de desenvolvimento (task 20): vive em `dev/smoke.ts`, só é
+  // baixado quando `import.meta.env.DEV` é true e recebe as dependências do
+  // boot por parâmetro. O build de produção substitui o teste por `false` e o
+  // Rollup remove o ramo inteiro — nenhum timer de smoke é registrado.
+  if (import.meta.env.DEV) {
+    void import('./dev/smoke').then(({ runDevSmoke }) =>
+      runDevSmoke({
+        isPackaged: () => app.isPackaged,
+        getPrimaryWorkArea: () => screen.getPrimaryDisplay().workArea,
+        logger,
+        getStoreSnapshot,
+        getOverlayWindow,
+        getMainWindow,
+        isOverlayVisible,
+        getOverlayStatus,
+        extractReadable,
+        getUsageMeter,
+        isGeminiConfigured: () => getGeminiEngine().isConfigured(),
+        setTheme: (input) => setThemeFromRequest(ctx, input),
+        showMainWindow,
+        showOverlay,
+        clickTray: () => {
+          tray?.emit('click')
+        },
+        requestQuit
+      })
+    )
+  }
   // Evidência visual (task 23): só existe com ABSOLEM_VISUAL_DIR e fora do
   // empacotado. Reaproveita o mesmo showOverlay da bandeja.
   scheduleVisualCapture(ctx, requestQuit)
@@ -468,8 +184,23 @@ if (gotSingleInstanceLock) {
   // Fechar a janela não encerra o app: ele continua na bandeja.
   app.on('window-all-closed', () => {})
 
-  app.on('before-quit', () => {
+  // `before-quit` é síncrono, mas o log e o config são gravados em lote de
+  // forma assíncrona. Na primeira passada seguramos a saída, esperamos os
+  // flushes (com teto de 3 s para nunca travar o encerramento) e só então
+  // deixamos o app sair — a segunda passada não é mais interceptada.
+  let flushingBeforeQuit = false
+  app.on('before-quit', (event) => {
     markQuitting()
+    if (flushingBeforeQuit) return
+    flushingBeforeQuit = true
+    event.preventDefault()
+    const timeout = new Promise<void>((resolve) => {
+      setTimeout(resolve, 3000).unref()
+    })
+    void Promise.race([
+      Promise.allSettled([flushLogger(), flushStore()]).then(() => undefined),
+      timeout
+    ]).finally(() => app.quit())
   })
 
   // Cache de páginas é só memória; ao sair, nada permanece.

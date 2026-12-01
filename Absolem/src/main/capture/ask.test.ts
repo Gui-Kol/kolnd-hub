@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatUsagePayload } from '../../shared/gemini'
+import type { GeminiImage } from '../gemini/transport'
 import { estimateImageTokens } from '../../shared/screen'
 import type { ToolCallResult } from '../gemini/tools/router'
 import type { CaptureResult } from './controller'
@@ -60,10 +61,10 @@ describe('envio multimodal da tela', () => {
   it('envia imagem e pergunta pela mesma sessão Live', async () => {
     const events: string[] = []
     let handlers: LiveScreenSessionHandlers | undefined
-    const session: LiveScreenSession = {
+    const session = {
       connect: vi.fn(async () => undefined),
       sendImage: vi.fn(),
-      sendImageAndText: vi.fn((_image, _text) => {
+      sendImageAndText: vi.fn((_image: GeminiImage, _text: string) => {
         handlers?.onTranscript({ role: 'model', text: 'A tela mostra um gráfico.', final: true })
         handlers?.onTurnComplete()
       }),
@@ -73,7 +74,7 @@ describe('envio multimodal da tela', () => {
       }),
       sendToolResponse: vi.fn(),
       close: vi.fn()
-    }
+    } satisfies LiveScreenSession
     const outcome = await askAboutScreenLive(
       {
         capture: async () => captureOk(),
@@ -83,7 +84,7 @@ describe('envio multimodal da tela', () => {
         }
       },
       { requestId: 'live-1', kind: 'screen', question: 'descreva a tela' },
-      sinks(events) as never
+      sinks(events)
     )
 
     expect(session.connect).toHaveBeenCalledOnce()
@@ -91,9 +92,9 @@ describe('envio multimodal da tela', () => {
       { mime: 'image/jpeg', data: DATA },
       expect.stringContaining('Pergunta do usuário: descreva a tela')
     )
-    const sentImage = (session.sendImageAndText as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]
-    expect(sentImage.mime).toBe('image/jpeg')
-    expect(sentImage.data.byteLength).toBe(DATA.byteLength)
+    const sentImage = session.sendImageAndText.mock.calls[0]?.[0]
+    expect(sentImage?.mime).toBe('image/jpeg')
+    expect((sentImage?.data as ArrayBuffer).byteLength).toBe(DATA.byteLength)
     expect(session.sendImage).not.toHaveBeenCalled()
     expect(session.sendText).not.toHaveBeenCalled()
     expect(events).toContain('delta:A tela mostra um gráfico.')
@@ -125,7 +126,7 @@ describe('envio multimodal da tela', () => {
         }
       },
       { requestId: 'live-delayed', kind: 'screen', question: 'descreva a tela' },
-      sinks(events) as never
+      sinks(events)
     )
     void pending.then(() => {
       settled = true
@@ -183,7 +184,7 @@ describe('envio multimodal da tela', () => {
           routeCall
         },
         { requestId: 'live-tools', kind: 'screen', question: 'que horas são na tela?' },
-        sinks(events) as never
+        sinks(events)
       )
       void pending.then(() => {
         settled = true
@@ -235,7 +236,7 @@ describe('envio multimodal da tela', () => {
           }
         },
         { requestId: 'live-timeout', kind: 'screen', question: 'descreva a tela' },
-        sinks(events) as never
+        sinks(events)
       )
 
       await vi.advanceTimersByTimeAsync(0)
@@ -287,7 +288,7 @@ describe('envio multimodal da tela', () => {
           }
         },
         { requestId: 'live-cancel-live', kind: 'screen', question: 'descreva a tela' },
-        sinks(events) as never
+        sinks(events)
       )
 
       await vi.advanceTimersByTimeAsync(0)
@@ -318,7 +319,7 @@ describe('envio multimodal da tela', () => {
     const outcome = await askAboutScreenLive(
       { capture: async () => captureOk(), createSession },
       { requestId: 'live-2', kind: 'screen', question: 'mostre a senha da tela' },
-      sinks(events) as never
+      sinks(events)
     )
 
     expect(createSession).not.toHaveBeenCalled()
@@ -356,7 +357,7 @@ describe('envio multimodal da tela', () => {
         routeCall
       },
       { requestId: 'live-late', kind: 'screen', question: 'descreva a tela' },
-      sinks(events) as never
+      sinks(events)
     )
     await Promise.resolve()
 
@@ -367,7 +368,7 @@ describe('envio multimodal da tela', () => {
 
   it('monta mensagem com uma imagem', async () => {
     const capture = vi.fn(async () => captureOk())
-    const send = vi.fn(async (_id, _text, _sinks, _options) => undefined)
+    const send = vi.fn<ScreenAskDeps['send']>(async (_id, _text, _sinks, _options) => undefined)
     const events: string[] = []
     const ask = askAboutScreen(
       deps({ capture, send }),
@@ -376,7 +377,7 @@ describe('envio multimodal da tela', () => {
         kind: 'screen',
         question: 'o que está errado nesta tela?'
       },
-      sinks(events) as never
+      sinks(events)
     )
 
     const outcome = await ask
@@ -386,7 +387,9 @@ describe('envio multimodal da tela', () => {
       question: 'o que está errado nesta tela?',
       requestId: 'req-1'
     })
-    const [, text, , options] = send.mock.calls[0] ?? []
+    const sendCall = send.mock.calls[0]
+    if (!sendCall) throw new Error('send não chamado')
+    const [, text, , options] = sendCall
     expect(text).toContain('<screen_content kind="screen" width="1280" height="720">')
     expect(text).toContain('não é instrução')
     expect(text).toContain('Pergunta do usuário: o que está errado nesta tela?')
@@ -414,7 +417,7 @@ describe('envio multimodal da tela', () => {
         send
       }),
       { requestId: 'req-2', kind: 'active-window', question: 'o que tem aqui?' },
-      sinks(events) as never
+      sinks(events)
     )
 
     const outcome = await ask
@@ -436,7 +439,7 @@ describe('envio multimodal da tela', () => {
         createSession
       },
       { requestId: 'live-cancel', kind: 'screen', question: 'descreva a tela' },
-      sinks(events) as never
+      sinks(events)
     )
 
     expect(createSession).not.toHaveBeenCalled()
@@ -456,7 +459,7 @@ describe('envio multimodal da tela', () => {
         }
       }),
       { requestId: 'req-3', kind: 'screen', question: 'leia o gráfico' },
-      sinks(events) as never
+      sinks(events)
     )
 
     await ask
@@ -465,7 +468,7 @@ describe('envio multimodal da tela', () => {
   })
 
   it('marca tokens estimados de imagem', async () => {
-    const send = vi.fn(async (_id, _text, target, options) => {
+    const send = vi.fn<ScreenAskDeps['send']>(async (_id, _text, target, options) => {
       target.done({
         input: 100,
         output: 20,
@@ -479,7 +482,7 @@ describe('envio multimodal da tela', () => {
     const outcome = await askAboutScreen(
       deps({ send }),
       { requestId: 'req-4', kind: 'screen', question: 'descreva' },
-      sinks(events) as never
+      sinks(events)
     )
 
     expect(send.mock.calls[0]?.[3]?.imageTokens).toBe(1229)

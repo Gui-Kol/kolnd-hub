@@ -96,13 +96,15 @@ export function parseTasklistCsv(text: string): ProcessInfo[] {
     if (!line) continue
     const fields = parseCsvLine(line)
     if (fields.length < 5) continue
-    const pid = Number(fields[1])
+    // `length >= 5` garante as posições 0..4; os defaults só satisfazem o TS.
+    const [name = '', pidField = '', sessionName = '', , memField = ''] = fields
+    const pid = Number(pidField)
     if (!Number.isInteger(pid) || pid <= 0 || pid > MAX_PID) continue
-    const memKB = Number(fields[4].replace(/[^\d]/g, ''))
+    const memKB = Number(memField.replace(/[^\d]/g, ''))
     result.push({
-      name: fields[0].trim(),
+      name: name.trim(),
       pid,
-      sessionName: fields[2].trim(),
+      sessionName: sessionName.trim(),
       memKB: Number.isFinite(memKB) ? memKB : 0
     })
     if (result.length >= MAX_PROCESS_ROWS) break

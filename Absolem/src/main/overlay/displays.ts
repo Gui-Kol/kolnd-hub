@@ -38,7 +38,7 @@ export const DISPLAY_EVENTS = [
 
 /** `screen` real do Electron; só deve ser chamado depois de `whenReady`. */
 export function currentScreen(): ScreenLike {
-  return screen as unknown as ScreenLike
+  return screen
 }
 
 function intersects(a: OverlayBounds, b: OverlayBounds): boolean {

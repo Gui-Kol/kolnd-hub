@@ -10,7 +10,7 @@ import {
 import type { ToolEntry, ToolHandlerContext } from '../gemini/tools/internal'
 import type { ToolRegistry } from '../gemini/tools/registry'
 import { SearchRequestCancelledError } from './cache'
-import { extractReadable, type ExtractedPage } from './extract'
+import type { ExtractedPage } from './extract'
 import type { FetchedPage } from './fetchPage'
 import { buildInjectionWarning, buildUntrustedWebContent, detectInjection } from './injection'
 import { SearchLimitError, SearchQuotaError, type SearchTurnLimits } from './limits'
@@ -45,7 +45,13 @@ export interface FetchUrlToolDeps {
   /** `web.enabled` lido a cada chamada; desligado recusa sem rede. */
   isEnabled: () => boolean
   fetchPage: (url: string, signal?: AbortSignal) => Promise<FetchedPage>
-  extract?: (html: string, url: string) => ExtractedPage
+  /**
+   * Extração de conteúdo. Em produção vem do worker (`utilityProcess`), por
+   * isso aceita Promise; testes unitários passam o extrator síncrono de
+   * `extract.ts`, e o `await` funciona nos dois casos. Sem esta dependência o
+   * handler falha antes de extrair: a main não deve parsear HTML por conta.
+   */
+  extract?: (html: string, url: string) => ExtractedPage | Promise<ExtractedPage>
   /** Contadores do turno; ausente apenas em teste unitário do extrator. */
   limits?: SearchTurnLimits
   /** Indicador do overlay (`search:indicator`). */
@@ -113,7 +119,6 @@ function titleFor(page: FetchedPage, extracted: ExtractedPage): string {
 }
 
 export function createFetchUrlHandler(deps: FetchUrlToolDeps) {
-  const extract = deps.extract ?? extractReadable
   return async (
     args: Record<string, unknown>,
     context?: ToolHandlerContext
@@ -152,7 +157,9 @@ export function createFetchUrlHandler(deps: FetchUrlToolDeps) {
     try {
       const page = await deps.fetchPage(allowed, signal)
       bytes = page.bytes
-      const extracted = extract(page.body, page.finalUrl)
+      const extract = deps.extract
+      if (!extract) throw new Error('Extração de página não configurada.')
+      const extracted = await extract(page.body, page.finalUrl)
       const warnings: string[] = []
       if (looksLikeDynamicPage(page.body, extracted)) warnings.push(DYNAMIC_PAGE_WARNING)
       const injectionWarning = buildInjectionWarning(detectInjection(extracted.text))
@@ -199,12 +206,12 @@ export function createWebToolEntries(options: {
   if (options.webSearch) {
     entries.push({
       definition: createWebSearchDefinition(),
-      handler: createWebSearchHandler(options.webSearch) as unknown as ToolEntry['handler']
+      handler: createWebSearchHandler(options.webSearch)
     })
   }
   entries.push({
     definition: createFetchUrlDefinition(),
-    handler: createFetchUrlHandler(options.fetchUrl) as unknown as ToolEntry['handler']
+    handler: createFetchUrlHandler(options.fetchUrl)
   })
   return entries
 }

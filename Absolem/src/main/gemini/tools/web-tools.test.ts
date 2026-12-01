@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createToolRegistry } from './registry'
+import type { ToolHandler } from './internal'
 import {
   FETCH_URL_TOOL_TIMEOUT_MS,
   WEB_SEARCH_TOOL_TIMEOUT_MS,
@@ -39,7 +40,7 @@ function webSearchDeps(overrides: Partial<WebSearchToolDeps> = {}): WebSearchToo
 describe('registro das ferramentas web', () => {
   it('schema recusa query vazia', () => {
     const registry = createToolRegistry()
-    const handlers = new Map()
+    const handlers = new Map<string, ToolHandler>()
     const result = registerWebTools(registry, handlers, {
       enabled: true,
       fetchUrl: fetchUrlDeps(),
@@ -70,7 +71,7 @@ describe('registro das ferramentas web', () => {
 
   it('desligado remove do registry', () => {
     const registry = createToolRegistry()
-    const handlers = new Map()
+    const handlers = new Map<string, ToolHandler>()
     const result = registerWebTools(registry, handlers, {
       enabled: false,
       fetchUrl: fetchUrlDeps(),
