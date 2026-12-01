@@ -1,4 +1,3 @@
-import { ipcMain } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type { ChatCancelRequest, ChatSendRequest, IpcError, SimpleResult } from '../../shared/ipc'
@@ -21,7 +20,7 @@ import type { GeminiFunctionCall, GeminiFunctionResponse } from '../gemini/trans
 import type { ToolCallResult } from '../gemini/tools/router'
 import { recordDiagnosticError } from './diagnostics'
 import type { IpcContext } from './lifecycle'
-import { checkPayloadLimits, isTrustedSender } from '../security/ipcGuard'
+import { handle } from './register'
 import { registerShutdownHook } from '../shutdown'
 import { logger } from '../logger'
 
@@ -141,10 +140,7 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
     })
   }
 
-  ipcMain.handle(IPC.chatSend, (event, payload: unknown): SimpleResult => {
-    if (!isTrustedSender(event)) return failure('Remetente não autorizado.')
-    const limits = checkPayloadLimits(payload)
-    if (!limits.ok) return failure(limits.message)
+  handle(IPC.chatSend, (_event, payload: unknown): SimpleResult => {
     if (
       !isRecord(payload) ||
       typeof payload.requestId !== 'string' ||
@@ -371,8 +367,7 @@ export function registerChatIpc(ctx: IpcContext, _legacyEngine?: unknown): void 
     return { ok: true }
   })
 
-  ipcMain.handle(IPC.chatCancel, (event, payload: unknown): SimpleResult => {
-    if (!isTrustedSender(event)) return failure('Remetente não autorizado.')
+  handle(IPC.chatCancel, (_event, payload: unknown): SimpleResult => {
     if (
       !isRecord(payload) ||
       typeof payload.requestId !== 'string' ||

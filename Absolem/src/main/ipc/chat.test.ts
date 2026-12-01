@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '../../shared/ipc'
+import { trustedEvent } from './testing'
 
 const state = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -230,7 +231,7 @@ describe('chat por IPC', () => {
     state.live.autoComplete = false
     state.memory.block = 'Memória: o usuário se chama Ana.'
 
-    handler(IPC.chatSend)({}, { requestId: 'mem1', text: 'qual é o meu nome?' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'mem1', text: 'qual é o meu nome?' })
     await flushAsync()
 
     expect(state.memory.queries).toEqual(['qual é o meu nome?'])
@@ -240,7 +241,7 @@ describe('chat por IPC', () => {
   it('persiste usuário e resposta em chat.turns e o painel lê', async () => {
     setup()
 
-    handler(IPC.chatSend)({}, { requestId: 'h1', text: 'lembre disso' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'h1', text: 'lembre disso' })
     await flushAsync()
 
     const history = persistedHistory()
@@ -270,7 +271,9 @@ describe('chat por IPC', () => {
     setup()
     state.storeFails = true
 
-    expect(() => handler(IPC.chatSend)({}, { requestId: 'f1', text: 'oi' })).not.toThrow()
+    expect(() =>
+      handler(IPC.chatSend)(trustedEvent(), { requestId: 'f1', text: 'oi' })
+    ).not.toThrow()
     await flushAsync()
 
     expect(state.sent.map((entry) => entry.channel)).toContain(IPC.chatDone)
@@ -284,19 +287,19 @@ describe('chat por IPC', () => {
     setup()
     state.live.autoComplete = false
 
-    handler(IPC.chatSend)({}, { requestId: 'h2', text: 'pergunta' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'h2', text: 'pergunta' })
     await flushAsync()
     live(0).emitTranscript('resposta pela metade')
-    handler(IPC.chatCancel)({}, { requestId: 'h2' })
+    handler(IPC.chatCancel)(trustedEvent(), { requestId: 'h2' })
 
     expect(persistedHistory().getTurns()).toMatchObject([
       { role: 'user', text: 'pergunta' },
       { role: 'model', text: 'resposta pela metade', interrupted: true }
     ])
 
-    handler(IPC.chatSend)({}, { requestId: 'h3', text: 'outra pergunta' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'h3', text: 'outra pergunta' })
     await flushAsync()
-    handler(IPC.chatCancel)({}, { requestId: 'h3' })
+    handler(IPC.chatCancel)(trustedEvent(), { requestId: 'h3' })
 
     expect(
       persistedHistory()
@@ -308,7 +311,7 @@ describe('chat por IPC', () => {
   it('abre, grava e encerra a sessão de memória uma vez por turno', async () => {
     setup()
 
-    handler(IPC.chatSend)({}, { requestId: 'm1', text: 'oi memória' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'm1', text: 'oi memória' })
     await flushAsync()
 
     expect(state.memory.started).toHaveLength(1)
@@ -323,7 +326,7 @@ describe('chat por IPC', () => {
     // Caminhos tardios depois do fim não duplicam modelo nem encerramento.
     live(0).complete('eco: oi memória')
     live(0).emitError('network')
-    handler(IPC.chatCancel)({}, { requestId: 'm1' })
+    handler(IPC.chatCancel)(trustedEvent(), { requestId: 'm1' })
 
     expect(state.memory.turns).toHaveLength(2)
     expect(state.memory.ended).toHaveLength(1)
@@ -333,11 +336,11 @@ describe('chat por IPC', () => {
     setup()
     state.live.autoComplete = false
 
-    handler(IPC.chatSend)({}, { requestId: 'm2', text: 'vai falhar' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'm2', text: 'vai falhar' })
     await flushAsync()
     live(0).emitError('network', 'caiu')
     live(0).emitError('network', 'caiu de novo')
-    handler(IPC.chatCancel)({}, { requestId: 'm2' })
+    handler(IPC.chatCancel)(trustedEvent(), { requestId: 'm2' })
 
     expect(state.memory.started).toHaveLength(1)
     expect(state.memory.turns).toMatchObject([
@@ -349,7 +352,7 @@ describe('chat por IPC', () => {
   it('chat:send responde antes da geração e empurra delta/done', async () => {
     setup()
 
-    const result = handler(IPC.chatSend)({}, { requestId: 'r1', text: 'oi' })
+    const result = handler(IPC.chatSend)(trustedEvent(), { requestId: 'r1', text: 'oi' })
 
     expect(result).toEqual({ ok: true })
     expect(state.sent).toHaveLength(0)
@@ -369,7 +372,7 @@ describe('chat por IPC', () => {
   it('responde pelo Live sem objeto cru do SDK', async () => {
     setup()
 
-    handler(IPC.chatSend)({}, { requestId: 'r1', text: 'oi' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'r1', text: 'oi' })
     await Promise.resolve()
 
     expect(state.sent.map((entry) => entry.channel)).toEqual([
@@ -383,22 +386,22 @@ describe('chat por IPC', () => {
   it('chat:cancel valida payload e cancela pelo requestId', () => {
     setup()
 
-    expect(handler(IPC.chatCancel)({}, { requestId: '' })).toEqual({
+    expect(handler(IPC.chatCancel)(trustedEvent(), { requestId: '' })).toEqual({
       ok: false,
       error: 'Payload inválido para chat:cancel.'
     })
     expect(state.sent).toHaveLength(0)
 
-    expect(handler(IPC.chatCancel)({}, { requestId: 'r1' })).toEqual({ ok: true })
+    expect(handler(IPC.chatCancel)(trustedEvent(), { requestId: 'r1' })).toEqual({ ok: true })
   })
 
   it('novo requestId encerra o anterior sem delta/done tardio', async () => {
     setup()
     state.live.autoComplete = false
 
-    handler(IPC.chatSend)({}, { requestId: 'r1', text: 'primeiro' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'r1', text: 'primeiro' })
     await flushAsync()
-    handler(IPC.chatSend)({}, { requestId: 'r2', text: 'segundo' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'r2', text: 'segundo' })
     await flushAsync()
 
     expect(live(0).closeReasons).toEqual(['superseded'])
@@ -425,10 +428,10 @@ describe('chat por IPC', () => {
     setup()
     state.live.autoComplete = false
 
-    handler(IPC.chatSend)({}, { requestId: 'r1', text: 'oi' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'r1', text: 'oi' })
     await flushAsync()
-    expect(handler(IPC.chatCancel)({}, { requestId: 'r1' })).toEqual({ ok: true })
-    expect(handler(IPC.chatCancel)({}, { requestId: 'r1' })).toEqual({ ok: true })
+    expect(handler(IPC.chatCancel)(trustedEvent(), { requestId: 'r1' })).toEqual({ ok: true })
+    expect(handler(IPC.chatCancel)(trustedEvent(), { requestId: 'r1' })).toEqual({ ok: true })
 
     live(0).complete('não deve aparecer')
     live(0).emitError('network', 'não deve aparecer')
@@ -442,8 +445,8 @@ describe('chat por IPC', () => {
     setup()
     state.live.failConnect = true
 
-    handler(IPC.chatSend)({}, { requestId: 'r1', text: 'oi' })
-    handler(IPC.chatCancel)({}, { requestId: 'r1' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'r1', text: 'oi' })
+    handler(IPC.chatCancel)(trustedEvent(), { requestId: 'r1' })
     await flushAsync()
 
     expect(state.sent).toHaveLength(0)
@@ -454,10 +457,10 @@ describe('chat por IPC', () => {
     setup()
     state.live.autoComplete = false
 
-    handler(IPC.chatSend)({}, { requestId: 'r1', text: 'oi' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'r1', text: 'oi' })
     await flushAsync()
     live(0).emitToolCall([{ name: 'get_current_time', args: {} }])
-    handler(IPC.chatCancel)({}, { requestId: 'r1' })
+    handler(IPC.chatCancel)(trustedEvent(), { requestId: 'r1' })
     await flushAsync()
 
     expect(live(0).sendToolResponse.mock.calls).toHaveLength(0)
@@ -467,12 +470,12 @@ describe('chat por IPC', () => {
     setup()
     state.live.autoComplete = false
 
-    handler(IPC.chatSend)({}, { requestId: 'r1', text: 'oi' })
-    handler(IPC.chatSend)({}, { requestId: 'r1', text: 'oi de novo' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'r1', text: 'oi' })
+    handler(IPC.chatSend)(trustedEvent(), { requestId: 'r1', text: 'oi de novo' })
     await flushAsync()
 
     expect(state.live.instances).toHaveLength(1)
-    expect(handler(IPC.chatCancel)({}, { requestId: 'r1' })).toEqual({ ok: true })
+    expect(handler(IPC.chatCancel)(trustedEvent(), { requestId: 'r1' })).toEqual({ ok: true })
     expect(live(0).closeReasons).toEqual(['cancelled'])
   })
 
@@ -484,7 +487,10 @@ describe('chat por IPC', () => {
     await Promise.all(
       Array.from({ length: 100 }, (_, index) =>
         Promise.resolve(
-          handler(IPC.chatSend)({}, { requestId: `r${index}`, text: `pergunta ${index}` })
+          handler(IPC.chatSend)(trustedEvent(), {
+            requestId: `r${index}`,
+            text: `pergunta ${index}`
+          })
         )
       )
     )

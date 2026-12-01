@@ -1,4 +1,3 @@
-import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type { IpcError, OverlayStatusResult, SimpleResult } from '../../shared/ipc'
 import {
@@ -16,6 +15,7 @@ import {
   toggleOverlay
 } from '../overlay/controller'
 import type { IpcContext } from './lifecycle'
+import { handle, on } from './register'
 
 /** Payload de canal sem argumentos: só `undefined`/`null` são aceitos. */
 function isVoidPayload(value: unknown): boolean {
@@ -64,24 +64,24 @@ export function registerOverlayIpc(ctx?: IpcContext): void {
     return Boolean(overlay && !overlay.isDestroyed() && overlay.webContents === event.sender)
   }
 
-  ipcMain.handle(
+  handle(
     IPC.overlayShow,
     voidChannel(IPC.overlayShow, () => ({ ok: true, status: showOverlay() }))
   )
-  ipcMain.handle(
+  handle(
     IPC.overlayHide,
     voidChannel(IPC.overlayHide, () => ({ ok: true, status: hideOverlay() }))
   )
-  ipcMain.handle(
+  handle(
     IPC.overlayToggle,
     voidChannel(IPC.overlayToggle, () => ({ ok: true, status: toggleOverlay() }))
   )
-  ipcMain.handle(
+  handle(
     IPC.overlayStatus,
     voidChannel(IPC.overlayStatus, () => ({ ok: true, status: getOverlayStatus() }))
   )
 
-  ipcMain.handle(IPC.overlaySetLayout, (_event, payload: unknown): OverlayStatusResult => {
+  handle(IPC.overlaySetLayout, (_event, payload: unknown): OverlayStatusResult => {
     try {
       return setOverlayLayoutFromRequest(payload)
     } catch (err) {
@@ -90,7 +90,7 @@ export function registerOverlayIpc(ctx?: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC.overlaySetInteractive, (_event, payload: unknown): OverlayStatusResult => {
+  handle(IPC.overlaySetInteractive, (_event, payload: unknown): OverlayStatusResult => {
     try {
       return setOverlayInteractiveFromRequest(payload)
     } catch (err) {
@@ -99,7 +99,7 @@ export function registerOverlayIpc(ctx?: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC.overlaySetShortcut, (_event, payload: unknown): OverlayStatusResult => {
+  handle(IPC.overlaySetShortcut, (_event, payload: unknown): OverlayStatusResult => {
     try {
       return setOverlayShortcutFromRequest(payload)
     } catch (err) {
@@ -110,7 +110,7 @@ export function registerOverlayIpc(ctx?: IpcContext): void {
 
   // Arrasto: início e fim usam invoke; o movimento é fire-and-forget para não
   // criar centenas de promises por segundo.
-  ipcMain.handle(IPC.overlayDragStart, (event, payload: unknown): SimpleResult => {
+  handle(IPC.overlayDragStart, (event, payload: unknown): SimpleResult => {
     if (!isOverlaySender(event)) return failure('Apenas o overlay pode ser arrastado.')
     try {
       return beginOverlayDragFromRequest(payload)
@@ -120,7 +120,7 @@ export function registerOverlayIpc(ctx?: IpcContext): void {
     }
   })
 
-  ipcMain.on(IPC.overlayDragMove, (event, payload: unknown) => {
+  on(IPC.overlayDragMove, (event, payload: unknown) => {
     if (!isOverlaySender(event)) return
     try {
       moveOverlayDragFromRequest(payload)
@@ -129,7 +129,7 @@ export function registerOverlayIpc(ctx?: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC.overlayDragEnd, (event, payload: unknown): OverlayStatusResult => {
+  handle(IPC.overlayDragEnd, (event, payload: unknown): OverlayStatusResult => {
     if (!isOverlaySender(event)) return failure('Apenas o overlay pode ser arrastado.')
     try {
       return endOverlayDragFromRequest(payload)
@@ -140,7 +140,7 @@ export function registerOverlayIpc(ctx?: IpcContext): void {
   })
 
   // Foco temporário do campo de texto: só a janela do overlay pode pedir.
-  ipcMain.handle(IPC.overlaySetInputMode, (event, payload: unknown): SimpleResult => {
+  handle(IPC.overlaySetInputMode, (event, payload: unknown): SimpleResult => {
     if (!isOverlaySender(event)) return failure('Apenas o overlay pode ativar o campo de texto.')
     try {
       return setOverlayInputModeFromRequest(payload)

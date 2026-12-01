@@ -1,4 +1,3 @@
-import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type {
   CaptureAskRequest,
@@ -13,7 +12,8 @@ import { isCaptureKind, normalizeRegionSelection, type CaptureSource } from '../
 import { logger } from '../logger'
 import type { CaptureRuntime } from '../capture/instance'
 import { listSources } from '../capture/sources'
-import { checkPayloadLimits, isTrustedSender, sanitizeIpcError } from '../security/ipcGuard'
+import { sanitizeIpcError } from '../security/ipcGuard'
+import { handle, on } from './register'
 
 /**
  * Canais IPC da visão de tela (task 07).
@@ -105,7 +105,7 @@ function parseCancel(payload: unknown): CaptureCancelRequest | string {
 }
 
 export function registerCaptureIpc(runtime: CaptureRuntime): void {
-  ipcMain.handle(IPC.captureSources, async (): Promise<CaptureSourcesResult> => {
+  handle(IPC.captureSources, async (): Promise<CaptureSourcesResult> => {
     try {
       const sources = await listSources()
       return {
@@ -120,10 +120,7 @@ export function registerCaptureIpc(runtime: CaptureRuntime): void {
     }
   })
 
-  ipcMain.handle(IPC.captureAsk, (event, payload: unknown): SimpleResult => {
-    if (!isTrustedSender(event)) return failure('Remetente não autorizado.')
-    const limits = checkPayloadLimits(payload)
-    if (!limits.ok) return failure(limits.message)
+  handle(IPC.captureAsk, (_event, payload: unknown): SimpleResult => {
     const parsed = parseAsk(payload)
     if (typeof parsed === 'string') return failure(parsed)
     if (runtime.status().mode === 'off') return failure(modeOffMessage())
@@ -131,8 +128,7 @@ export function registerCaptureIpc(runtime: CaptureRuntime): void {
     return { ok: true }
   })
 
-  ipcMain.handle(IPC.captureRegion, async (event): Promise<CaptureRegionResult> => {
-    if (!isTrustedSender(event)) return failure('Remetente não autorizado.')
+  handle(IPC.captureRegion, async (): Promise<CaptureRegionResult> => {
     if (runtime.status().mode === 'off') return failure(modeOffMessage())
     try {
       const selection = await runtime.selector.select()
@@ -144,18 +140,14 @@ export function registerCaptureIpc(runtime: CaptureRuntime): void {
     }
   })
 
-  ipcMain.handle(IPC.captureStatus, (): CaptureStatusResult => runtime.statusResult())
+  handle(IPC.captureStatus, (): CaptureStatusResult => runtime.statusResult())
 
-  ipcMain.handle(IPC.captureResult, (event, payload: unknown): SimpleResult => {
-    if (!isTrustedSender(event)) return failure('Remetente não autorizado.')
-    const limits = checkPayloadLimits(payload)
-    if (!limits.ok) return failure(limits.message)
+  handle(IPC.captureResult, (_event, payload: unknown): SimpleResult => {
     const result = runtime.handleFrameResult(payload)
     return result.ok ? { ok: true } : failure(result.error ?? 'captura falhou')
   })
 
-  ipcMain.handle(IPC.captureCancel, (event, payload: unknown): SimpleResult => {
-    if (!isTrustedSender(event)) return failure('Remetente não autorizado.')
+  handle(IPC.captureCancel, (_event, payload: unknown): SimpleResult => {
     const parsed = parseCancel(payload)
     if (typeof parsed === 'string') return failure(parsed)
     runtime.cancel(parsed)
@@ -163,13 +155,9 @@ export function registerCaptureIpc(runtime: CaptureRuntime): void {
   })
 
   // Canal interno da janela de região. Só aceita conteúdo criado por ela.
-  ipcMain.on(IPC.captureRegionResult, (event, payload: unknown) => {
-    if (!isTrustedSender(event)) {
-      logger.warn('capture', 'resultado de região ignorado (remetente não autorizado)')
-      return
-    }
-    const contentsId = event.sender.id
-    if (!runtime.isRegionContents(contentsId)) {
+  on(IPC.captureRegionResult, (event, payload: unknown) => {
+    const contentsId = event.sender?.id
+    if (contentsId === undefined || !runtime.isRegionContents(contentsId)) {
       logger.warn('capture', 'resultado de região ignorado (remetente desconhecido)')
       return
     }

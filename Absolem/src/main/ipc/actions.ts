@@ -1,4 +1,3 @@
-import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import {
   ACTION_LIMITS,
@@ -15,6 +14,7 @@ import type {
 } from '../../shared/ipc'
 import type { PermissionsState } from '../../shared/permissions'
 import type { IpcContext } from './lifecycle'
+import { handle } from './register'
 import { setStoreValue } from '../store'
 
 /**
@@ -93,7 +93,7 @@ export function actionStatus(ctx: IpcContext): ActionsStatusResult {
 export function registerActionsIpc(ctx: IpcContext): void {
   const writeStore: StoreWriter = (value) => setStoreValue('permissions', value)
 
-  ipcMain.handle(IPC.permissionsGet, (): PermissionsGetResult => {
+  handle(IPC.permissionsGet, (): PermissionsGetResult => {
     try {
       return { ok: true, permissions: readPermissions(ctx) }
     } catch (err) {
@@ -102,13 +102,13 @@ export function registerActionsIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC.permissionsSet, (_event, payload: unknown): SimpleResult =>
+  handle(IPC.permissionsSet, (_event, payload: unknown): SimpleResult =>
     setPermissionFromPayload(ctx, payload, writeStore)
   )
 
-  ipcMain.handle(IPC.actionsPause, (_event, payload: unknown): ActionsPauseResult =>
+  handle(IPC.actionsPause, (_event, payload: unknown): ActionsPauseResult =>
     setPausedFromPayload(ctx, payload, writeStore)
   )
 
-  ipcMain.handle(IPC.actionsStatus, (): ActionsStatusResult => actionStatus(ctx))
+  handle(IPC.actionsStatus, (): ActionsStatusResult => actionStatus(ctx))
 }

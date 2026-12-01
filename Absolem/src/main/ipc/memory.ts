@@ -1,4 +1,3 @@
-import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type {
   IpcError,
@@ -32,6 +31,7 @@ import type {
   RemoveAllOptions,
   RemoveAllResult
 } from '../memory/repository'
+import { handle } from './register'
 
 /**
  * Casca IPC da memória (task 09/T6).
@@ -102,7 +102,8 @@ function optionalTags(value: unknown): string[] | undefined {
   if (!Array.isArray(value) || value.some((tag) => typeof tag !== 'string')) {
     throw new Error('Campo tags deve ser uma lista de textos.')
   }
-  return value
+  // O laço acima já garantiu que todos os itens são string.
+  return value as string[]
 }
 
 function optionalConfidence(value: unknown): number | undefined {
@@ -375,11 +376,11 @@ export function createMemoryHandlers(service: MemoryService): Record<string, Mem
   }
 }
 
-/** Registra os 9 canais. `ipcMain.handle` é o único ponto que toca Electron. */
+/** Registra os 9 canais. `handle` é o único ponto que toca Electron. */
 export function registerMemoryIpc(service: MemoryService): void {
   const handlers = createMemoryHandlers(service)
   for (const [channel, handler] of Object.entries(handlers)) {
-    ipcMain.handle(channel, (_event, payload: unknown) => handler(payload))
+    handle(channel, (_event, payload: unknown) => handler(payload))
   }
 }
 

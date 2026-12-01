@@ -1,4 +1,3 @@
-import { ipcMain } from 'electron'
 import type { BrowserWindow } from 'electron'
 import {
   clampAvatarLevel,
@@ -11,6 +10,7 @@ import { IPC } from '../../shared/ipc'
 import type { AvatarGetStatusResult, IpcError, SimpleResult } from '../../shared/ipc'
 import { onOverlayWindowCreated } from '../overlay/overlayWindow'
 import type { IpcContext } from './lifecycle'
+import { handle } from './register'
 
 /**
  * Estado do avatar no main.
@@ -130,7 +130,7 @@ export function registerAvatarIpc(ctx: IpcContext): void {
   unsubscribeCreated = onOverlayWindowCreated((window) => bindWindow(window))
   ensureBound()
 
-  ipcMain.handle(IPC.avatarSetState, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.avatarSetState, (_event, payload: unknown): SimpleResult => {
     if (!isRecord(payload) || !isAvatarState(payload.state)) {
       return failure(`Payload inválido para ${IPC.avatarSetState}: ${describe(payload)}`)
     }
@@ -139,7 +139,7 @@ export function registerAvatarIpc(ctx: IpcContext): void {
     return { ok: true }
   })
 
-  ipcMain.handle(IPC.avatarSetLevel, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.avatarSetLevel, (_event, payload: unknown): SimpleResult => {
     if (
       !isRecord(payload) ||
       typeof payload.level !== 'number' ||
@@ -152,7 +152,7 @@ export function registerAvatarIpc(ctx: IpcContext): void {
     return { ok: true }
   })
 
-  ipcMain.handle(IPC.avatarGetStatus, (_event, payload: unknown): AvatarGetStatusResult => {
+  handle(IPC.avatarGetStatus, (_event, payload: unknown): AvatarGetStatusResult => {
     if (payload !== undefined && payload !== null) {
       return failure(`Payload inválido para ${IPC.avatarGetStatus}: ${describe(payload)}`)
     }

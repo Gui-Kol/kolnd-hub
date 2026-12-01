@@ -1,13 +1,13 @@
-import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type { IpcError, VoiceStatusResult } from '../../shared/ipc'
 import type { VoiceSetDeviceRequest } from '../../shared/voice'
 import type { VoiceController } from '../voice/controller'
+import { handle, on } from './register'
 
 /**
  * Casca IPC da voz. Toda validação de payload acontece aqui; o controlador
- * recebe dados já normalizados. Os canais de áudio usam `ipcMain.on` (sem
- * resposta) para não bloquear o renderer.
+ * recebe dados já normalizados. Os canais de áudio usam `on` do wrapper (sem
+ * resposta) para não bloquear o renderer, mas com a mesma validação de origem.
  */
 
 function failure(error: string): IpcError {
@@ -55,28 +55,28 @@ export function registerVoiceIpc(controller: VoiceController): void {
     }
   }
 
-  ipcMain.handle(
+  handle(
     IPC.voiceStart,
     voidAction(IPC.voiceStart, () => statusFrom(controller.start()))
   )
-  ipcMain.handle(
+  handle(
     IPC.voiceStop,
     voidAction(IPC.voiceStop, () => statusFrom(controller.stop()))
   )
-  ipcMain.handle(
+  handle(
     IPC.voiceToggle,
     voidAction(IPC.voiceToggle, () => statusFrom(controller.toggle()))
   )
-  ipcMain.handle(
+  handle(
     IPC.voiceStatus,
     voidAction(IPC.voiceStatus, () => ({ ok: true, status: controller.status() }))
   )
-  ipcMain.handle(
+  handle(
     IPC.voiceInterrupt,
     voidAction(IPC.voiceInterrupt, () => statusFrom(controller.interrupt()))
   )
 
-  ipcMain.handle(IPC.voiceSetConsent, (_event, payload: unknown): VoiceStatusResult => {
+  handle(IPC.voiceSetConsent, (_event, payload: unknown): VoiceStatusResult => {
     if (!isRecord(payload) || typeof payload.granted !== 'boolean') {
       return failure(`Payload inválido para ${IPC.voiceSetConsent}.`)
     }
@@ -90,7 +90,7 @@ export function registerVoiceIpc(controller: VoiceController): void {
     }
   })
 
-  ipcMain.handle(IPC.voiceSetDevice, (_event, payload: unknown): VoiceStatusResult => {
+  handle(IPC.voiceSetDevice, (_event, payload: unknown): VoiceStatusResult => {
     if (!isRecord(payload)) {
       return failure(`Payload inválido para ${IPC.voiceSetDevice}.`)
     }
@@ -105,13 +105,13 @@ export function registerVoiceIpc(controller: VoiceController): void {
       if (payload.inputDeviceId !== null && typeof payload.inputDeviceId !== 'string') {
         return failure(`Dispositivo de entrada inválido em ${IPC.voiceSetDevice}.`)
       }
-      request.inputDeviceId = payload.inputDeviceId as string | null
+      request.inputDeviceId = payload.inputDeviceId
     }
     if (payload.outputDeviceId !== undefined) {
       if (payload.outputDeviceId !== null && typeof payload.outputDeviceId !== 'string') {
         return failure(`Dispositivo de saída inválido em ${IPC.voiceSetDevice}.`)
       }
-      request.outputDeviceId = payload.outputDeviceId as string | null
+      request.outputDeviceId = payload.outputDeviceId
     }
     try {
       const result = controller.setDevice(request)
@@ -123,14 +123,14 @@ export function registerVoiceIpc(controller: VoiceController): void {
     }
   })
 
-  ipcMain.on(IPC.voiceAudioChunk, (_event, payload: unknown) => {
+  on(IPC.voiceAudioChunk, (_event, payload: unknown) => {
     controller.handleAudioChunk(toBytes(payload))
   })
-  ipcMain.on(IPC.voiceBargeIn, (_event, payload: unknown) => {
+  on(IPC.voiceBargeIn, (_event, payload: unknown) => {
     if (!isVoidPayload(payload)) return
     controller.handleBargeIn()
   })
-  ipcMain.on(IPC.voiceSilence, (_event, payload: unknown) => {
+  on(IPC.voiceSilence, (_event, payload: unknown) => {
     if (!isVoidPayload(payload)) return
     controller.handleSilence()
   })

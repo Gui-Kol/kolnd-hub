@@ -1,4 +1,4 @@
-import { dialog, ipcMain } from 'electron'
+import { dialog } from 'electron'
 import { writeFile } from 'fs'
 import { IPC } from '../../shared/ipc'
 import type {
@@ -17,6 +17,7 @@ import {
 import type { GeminiDiagnostics, GeminiErrorSummary, GeminiStatusInfo } from '../../shared/gemini'
 import { resolveHubVersion } from '../../shared/version'
 import { GEMINI_SDK_PACKAGE, GEMINI_SDK_VERSION } from '../gemini/sdk'
+import { handle } from './register'
 
 /**
  * Diagnóstico do motor Gemini e do app (tasks 05/11).
@@ -99,7 +100,7 @@ export function registerDiagnosticsIpc(
   engine: DiagnosticsSource,
   options: DiagnosticsIpcOptions = {}
 ): void {
-  ipcMain.handle(IPC.diagnosticsGemini, (_event, payload: unknown): DiagnosticsGeminiResult => {
+  handle(IPC.diagnosticsGemini, (_event, payload: unknown): DiagnosticsGeminiResult => {
     if (payload !== undefined && payload !== null) {
       return failure(`Payload inválido para ${IPC.diagnosticsGemini}.`)
     }
@@ -115,7 +116,7 @@ export function registerDiagnosticsIpc(
     }
   })
 
-  ipcMain.handle(IPC.diagnosticsOverlay, async (): Promise<DiagnosticsOverlayResult> => {
+  handle(IPC.diagnosticsOverlay, async (): Promise<DiagnosticsOverlayResult> => {
     try {
       const fps = options.getOverlayFps ? await options.getOverlayFps() : null
       return { ok: true, fps: typeof fps === 'number' && Number.isFinite(fps) ? fps : null }
@@ -124,7 +125,7 @@ export function registerDiagnosticsIpc(
     }
   })
 
-  ipcMain.handle(IPC.diagnosticsExport, async (): Promise<DiagnosticsExportResult> => {
+  handle(IPC.diagnosticsExport, async (): Promise<DiagnosticsExportResult> => {
     try {
       const appInfo = options.getAppInfo?.() ?? {
         name: 'Absolem',
@@ -158,11 +159,7 @@ export function registerDiagnosticsIpc(
 
 function defaultExportDeps(): DiagnosticsExportDeps {
   return {
-    showSaveDialog: (dialogOptions) =>
-      dialog.showSaveDialog(dialogOptions) as Promise<{
-        canceled: boolean
-        filePath?: string
-      }>,
+    showSaveDialog: (dialogOptions) => dialog.showSaveDialog(dialogOptions),
     writeFile: (path, data) =>
       new Promise((resolve, reject) => {
         writeFile(path, data, 'utf8', (err) => (err ? reject(err) : resolve()))

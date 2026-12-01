@@ -1,8 +1,8 @@
-import { ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type { IpcError, SimpleResult, StoreGetResult } from '../../shared/ipc'
 import { getMemoryRuntime } from '../memory/instance'
 import { getStoreSnapshot, isStoreKey, setStoreValue } from '../store'
+import { handle } from './register'
 
 /**
  * Acesso genérico ao store (`store:get`/`store:set`).
@@ -22,7 +22,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function registerStoreIpc(): void {
-  ipcMain.handle(IPC.storeGet, (_event, payload: unknown): StoreGetResult => {
+  handle(IPC.storeGet, (_event, payload: unknown): StoreGetResult => {
     if (!isRecord(payload) || !isStoreKey(payload.key)) {
       return failure(`Payload inválido para ${IPC.storeGet}.`)
     }
@@ -33,7 +33,7 @@ export function registerStoreIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.storeSet, (_event, payload: unknown): SimpleResult => {
+  handle(IPC.storeSet, (_event, payload: unknown): SimpleResult => {
     if (!isRecord(payload) || !isStoreKey(payload.key)) {
       return failure(`Payload inválido para ${IPC.storeSet}.`)
     }

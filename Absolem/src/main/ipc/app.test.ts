@@ -5,6 +5,7 @@ import { IPC } from '../../shared/ipc'
 import { defaultTheme } from '../../shared/theme'
 import { resolveHubVersion } from '../../shared/version'
 import type { IpcContext } from './lifecycle'
+import { trustedEvent } from './testing'
 
 type Handler = (event: unknown, payload: unknown) => unknown
 
@@ -119,7 +120,7 @@ beforeEach(async () => {
 
 describe('IPC base do app', () => {
   it('app:get-info devolve nome, versão e plataforma', () => {
-    const result = handlerFor(IPC.appGetInfo)(undefined, undefined)
+    const result = handlerFor(IPC.appGetInfo)(trustedEvent(), undefined)
     expect(result).toEqual({
       ok: true,
       info: {
@@ -137,7 +138,7 @@ describe('IPC base do app', () => {
     const previous = process.env.ABSOLEM_HUB_VERSION
     process.env.ABSOLEM_HUB_VERSION = '1.2.2'
     try {
-      const result = handlerFor(IPC.appGetInfo)(undefined, undefined)
+      const result = handlerFor(IPC.appGetInfo)(trustedEvent(), undefined)
       expect(result).toMatchObject({ ok: true, info: { version: '1.2.2' } })
     } finally {
       if (previous === undefined) delete process.env.ABSOLEM_HUB_VERSION
@@ -149,7 +150,7 @@ describe('IPC base do app', () => {
     const previous = process.env.ABSOLEM_HUB_VERSION
     process.env.ABSOLEM_HUB_VERSION = 'não-é-versão'
     try {
-      const result = handlerFor(IPC.appGetInfo)(undefined, undefined)
+      const result = handlerFor(IPC.appGetInfo)(trustedEvent(), undefined)
       expect(result).toMatchObject({ ok: true, info: { version: pkg.version } })
     } finally {
       if (previous === undefined) delete process.env.ABSOLEM_HUB_VERSION
@@ -162,7 +163,7 @@ describe('IPC base do app', () => {
   it.runIf(process.env.ABSOLEM_HUB_VERSION === '1.2.2')(
     'T6: app:get-info devolve a versão 1.2.2 injetada pela Hub no processo',
     () => {
-      const result = handlerFor(IPC.appGetInfo)(undefined, undefined)
+      const result = handlerFor(IPC.appGetInfo)(trustedEvent(), undefined)
       expect(result).toEqual({
         ok: true,
         info: {
@@ -181,19 +182,19 @@ describe('IPC base do app', () => {
     const getInfo = handlerFor(IPC.appGetInfo)
     const invalidGetInfo = { unexpected: true }
 
-    expect(() => getInfo(undefined, invalidGetInfo)).not.toThrow()
-    expect(getInfo(undefined, invalidGetInfo)).toMatchObject({ ok: false })
+    expect(() => getInfo(trustedEvent(), invalidGetInfo)).not.toThrow()
+    expect(getInfo(trustedEvent(), invalidGetInfo)).toMatchObject({ ok: false })
 
     const quit = handlerFor(IPC.appQuit)
-    expect(() => quit(undefined, { unexpected: true })).not.toThrow()
-    expect(quit(undefined, { unexpected: true })).toMatchObject({ ok: false })
+    expect(() => quit(trustedEvent(), { unexpected: true })).not.toThrow()
+    expect(quit(trustedEvent(), { unexpected: true })).toMatchObject({ ok: false })
     expect(state.quit).not.toHaveBeenCalled()
   })
 
   it('app:quit chama markQuitting antes de app.quit', () => {
     expect(quitState.isQuitting()).toBe(false)
 
-    const result = handlerFor(IPC.appQuit)(undefined, undefined)
+    const result = handlerFor(IPC.appQuit)(trustedEvent(), undefined)
 
     expect(result).toEqual({ ok: true })
     expect(state.quit).toHaveBeenCalledTimes(1)
@@ -202,7 +203,7 @@ describe('IPC base do app', () => {
   })
 
   it('app:relaunch agenda o mesmo executável e encerra ordenadamente', () => {
-    const result = handlerFor(IPC.appRelaunch)(undefined, undefined)
+    const result = handlerFor(IPC.appRelaunch)(trustedEvent(), undefined)
 
     expect(result).toEqual({ ok: true })
     expect(state.relaunch).toHaveBeenCalledTimes(1)
@@ -212,10 +213,10 @@ describe('IPC base do app', () => {
 
   it('app:relaunch é idempotente e valida payload', () => {
     const relaunch = handlerFor(IPC.appRelaunch)
-    expect(relaunch(undefined, { unexpected: true })).toMatchObject({ ok: false })
+    expect(relaunch(trustedEvent(), { unexpected: true })).toMatchObject({ ok: false })
     expect(state.relaunch).not.toHaveBeenCalled()
-    expect(relaunch(undefined, undefined)).toEqual({ ok: true })
-    expect(relaunch(undefined, undefined)).toEqual({ ok: true })
+    expect(relaunch(trustedEvent(), undefined)).toEqual({ ok: true })
+    expect(relaunch(trustedEvent(), undefined)).toEqual({ ok: true })
     expect(state.relaunch).toHaveBeenCalledTimes(1)
   })
 })

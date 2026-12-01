@@ -1,9 +1,10 @@
-import { ipcMain, shell } from 'electron'
+import { shell } from 'electron'
 import { IPC } from '../../shared/ipc'
 import type { IpcError, SearchStatusResult, SimpleResult } from '../../shared/ipc'
 import { MAX_FETCH_URL_CHARS, parseAllowedExternalUrl } from '../../shared/search'
 import { logger } from '../logger'
 import type { SearchRuntime } from '../search/instance'
+import { handle } from './register'
 
 /**
  * Canais IPC mínimos da pesquisa (task 10, T9).
@@ -25,12 +26,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function registerSearchIpc(runtime: SearchRuntime): void {
-  ipcMain.handle(IPC.searchStatus, (): SearchStatusResult => ({
+  handle(IPC.searchStatus, (): SearchStatusResult => ({
     ok: true,
     status: runtime.status()
   }))
 
-  ipcMain.handle(IPC.searchOpenUrl, async (_event, payload: unknown): Promise<SimpleResult> => {
+  handle(IPC.searchOpenUrl, async (_event, payload: unknown): Promise<SimpleResult> => {
     if (!isRecord(payload) || typeof payload.url !== 'string') {
       return failure(`Payload inválido para ${IPC.searchOpenUrl}.`)
     }
@@ -51,7 +52,7 @@ export function registerSearchIpc(runtime: SearchRuntime): void {
     }
   })
 
-  ipcMain.handle(IPC.searchClearCache, (): SimpleResult => {
+  handle(IPC.searchClearCache, (): SimpleResult => {
     runtime.clearCache()
     return { ok: true }
   })

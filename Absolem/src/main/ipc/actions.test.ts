@@ -3,14 +3,19 @@ import type { AbsolemConfig } from '../../shared/config'
 import type { PermissionsState } from '../../shared/permissions'
 import { IPC } from '../../shared/ipc'
 import type { IpcContext } from './lifecycle'
+import { trustedEvent } from './testing'
 
 type Handler = (event: unknown, payload: unknown) => unknown
 
-const state = vi.hoisted(() => ({
-  handlers: new Map<string, Handler>(),
-  config: undefined as unknown,
-  writes: [] as unknown[]
-}))
+const state = vi.hoisted(
+  (): { handlers: Map<string, Handler>; config: AbsolemConfig | undefined; writes: unknown[] } => {
+    return {
+      handlers: new Map<string, Handler>(),
+      config: undefined,
+      writes: [] as unknown[]
+    }
+  }
+)
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -44,11 +49,16 @@ const DEFAULT_PERMISSIONS: PermissionsState = {
   }
 }
 
+/** Fixture parcial: os handlers testados só leem `permissions` e `routines`. */
+function configFixture(value: Partial<AbsolemConfig>): AbsolemConfig {
+  return value as AbsolemConfig
+}
+
 function makeContext(): IpcContext {
-  state.config = {
+  state.config = configFixture({
     permissions: structuredClone(DEFAULT_PERMISSIONS),
     routines: []
-  } as unknown as AbsolemConfig
+  })
   return {
     getMainWindow: () => null,
     getOverlayWindow: () => null,
@@ -77,7 +87,7 @@ describe('canais de permissões e pausa', () => {
   it('permissions:get devolve os defaults (ask/allow/deny)', () => {
     registerActionsIpc(makeContext())
 
-    const result = handlerFor(IPC.permissionsGet)(null, undefined)
+    const result = handlerFor(IPC.permissionsGet)(trustedEvent(), undefined)
 
     expect(result).toMatchObject({
       ok: true,
@@ -101,14 +111,14 @@ describe('canais de permissões e pausa', () => {
     config.permissions.microphone = true
     registerActionsIpc(ctx)
 
-    const result = handlerFor(IPC.permissionsSet)(null, {
+    const result = handlerFor(IPC.permissionsSet)(trustedEvent(), {
       category: 'files.read',
       decision: 'deny'
     })
 
     expect(result).toEqual({ ok: true })
     expect(state.writes).toHaveLength(1)
-    const current = handlerFor(IPC.permissionsGet)(null, undefined) as {
+    const current = handlerFor(IPC.permissionsGet)(trustedEvent(), undefined) as {
       permissions: PermissionsState
     }
     expect(current.permissions.categories['files.read']).toBe('deny')
@@ -120,12 +130,14 @@ describe('canais de permissões e pausa', () => {
     registerActionsIpc(makeContext())
 
     expect(
-      handlerFor(IPC.permissionsSet)(null, { category: 'shell.livre', decision: 'allow' })
+      handlerFor(IPC.permissionsSet)(trustedEvent(), { category: 'shell.livre', decision: 'allow' })
     ).toMatchObject({ ok: false })
     expect(
-      handlerFor(IPC.permissionsSet)(null, { category: 'files.read', decision: 'talvez' })
+      handlerFor(IPC.permissionsSet)(trustedEvent(), { category: 'files.read', decision: 'talvez' })
     ).toMatchObject({ ok: false })
-    expect(handlerFor(IPC.permissionsSet)(null, { category: 'files.read' })).toMatchObject({
+    expect(
+      handlerFor(IPC.permissionsSet)(trustedEvent(), { category: 'files.read' })
+    ).toMatchObject({
       ok: false
     })
     expect(state.writes).toHaveLength(0)
@@ -134,11 +146,11 @@ describe('canais de permissões e pausa', () => {
   it('actions:pause persiste e actions:status reflete pausa, permissões e limites', () => {
     registerActionsIpc(makeContext())
 
-    const paused = handlerFor(IPC.actionsPause)(null, { paused: true })
+    const paused = handlerFor(IPC.actionsPause)(trustedEvent(), { paused: true })
     expect(paused).toEqual({ ok: true, paused: true })
     expect(state.writes).toHaveLength(1)
 
-    const status = handlerFor(IPC.actionsStatus)(null, undefined) as {
+    const status = handlerFor(IPC.actionsStatus)(trustedEvent(), undefined) as {
       ok: boolean
       status: { paused: boolean; permissions: PermissionsState; routines: unknown[] }
     }
@@ -147,8 +159,10 @@ describe('canais de permissões e pausa', () => {
     expect(status.status.permissions.categories['system.power']).toBe('deny')
     expect(status.status.routines).toEqual([])
 
-    expect(handlerFor(IPC.actionsPause)(null, { paused: 'sim' })).toMatchObject({ ok: false })
-    expect(handlerFor(IPC.actionsPause)(null, { paused: false })).toEqual({
+    expect(handlerFor(IPC.actionsPause)(trustedEvent(), { paused: 'sim' })).toMatchObject({
+      ok: false
+    })
+    expect(handlerFor(IPC.actionsPause)(trustedEvent(), { paused: false })).toEqual({
       ok: true,
       paused: false
     })

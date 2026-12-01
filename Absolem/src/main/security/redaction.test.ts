@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, relative } from 'path'
-import { logger, redactForLevel, setLogPathForTests } from '../logger'
+import { flushLogger, logger, redactForLevel, setLogPathForTests } from '../logger'
 
 /**
  * Auditoria de logs e redação (task 13/T4).
@@ -66,19 +66,22 @@ describe('redação de logs', () => {
     expect(text).toContain('transcricao: [redigido]')
   })
 
-  it('debug só aparece com flag explícita e continua redigido', () => {
+  it('debug só aparece com flag explícita e continua redigido', async () => {
     expect(redactForLevel('debug', `api_key=${SECRET}`)).toBe('api_key=[redigido]')
 
     logger.debug('teste', `api_key=${SECRET}`)
+    await flushLogger()
     expect(existsSync(logPath)).toBe(false)
 
     process.env.ABSOLEM_LOG_LEVEL = 'debug'
     logger.debug('teste', `api_key=${SECRET}`)
+    await flushLogger()
     expect(readFileSync(logPath, 'utf8')).not.toContain(SECRET)
   })
 
-  it('logger em info grava sem segredo, caminho pessoal ou transcrição', () => {
+  it('logger em info grava sem segredo, caminho pessoal ou transcrição', async () => {
     logger.info('teste', `api_key=${SECRET} caminho=${USER_PATH} transcricao: "${TRANSCRIPT}"`)
+    await flushLogger()
     const text = readFileSync(logPath, 'utf8')
     expect(text).toContain('[redigido]')
     expect(text).toContain('[usuario]')
@@ -87,7 +90,7 @@ describe('redação de logs', () => {
     expect(text).not.toContain(TRANSCRIPT)
   })
 
-  it('arquivo de log não guarda URL de arquivo nem conteúdo sem aspas', () => {
+  it('arquivo de log não guarda URL de arquivo nem conteúdo sem aspas', async () => {
     const fileUrl = 'file:///C:/Users/joao.silva/Documents/segredo.txt'
     const forwardPath = 'C:/Users/joao.silva/Documents/segredo.txt'
     const content = 'eu moro na rua das flores e meu telefone e 99999-0000'
@@ -97,6 +100,7 @@ describe('redação de logs', () => {
     logger.info('teste', `transcricao: ${content}`)
     logger.info('teste', `prompt: responda com a senha do usuário`)
     logger.info('teste', `resposta: ${content}`)
+    await flushLogger()
 
     const text = readFileSync(logPath, 'utf8')
     expect(text).not.toContain('joao.silva')
@@ -107,7 +111,7 @@ describe('redação de logs', () => {
     expect(text).toContain('[usuario]')
   })
 
-  it('objeto JSON de métrica também é redigido', () => {
+  it('objeto JSON de métrica também é redigido', async () => {
     logger.info('teste', {
       prompt: TRANSCRIPT,
       transcript: TRANSCRIPT,
@@ -115,6 +119,7 @@ describe('redação de logs', () => {
       authorization: `Bearer ${SECRET}`,
       url: 'file:///C:/Users/joao.silva/Documents/segredo.txt'
     })
+    await flushLogger()
 
     const text = readFileSync(logPath, 'utf8')
     expect(text).not.toContain(SECRET)

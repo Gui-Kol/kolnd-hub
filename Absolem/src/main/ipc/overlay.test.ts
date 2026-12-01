@@ -2,22 +2,27 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AbsolemConfig } from '../../shared/config'
 import { IPC } from '../../shared/ipc'
 import { defaultTheme } from '../../shared/theme'
+import { trustedEvent } from './testing'
 
 type Handler = (event: unknown, payload: unknown) => unknown
 
-const state = vi.hoisted(() => ({
-  handlers: new Map<string, Handler>(),
-  visible: false,
-  destroyed: false,
-  layout: {} as Record<string, unknown>,
-  shortcut: { registered: true, accelerator: 'Control+Alt+A' },
-  registerAccepted: true,
-  lastRegisterInput: undefined as string | undefined,
-  sent: [] as Array<{ channel: string; payload: unknown }>,
-  config: {} as Record<string, unknown>,
-  onTrigger: undefined as (() => void) | undefined,
-  displayListener: undefined as (() => void) | undefined
-}))
+const state = vi.hoisted(() => {
+  const layout: Record<string, unknown> = {}
+  const config: Record<string, unknown> = {}
+  return {
+    handlers: new Map<string, Handler>(),
+    visible: false,
+    destroyed: false,
+    layout,
+    shortcut: { registered: true, accelerator: 'Control+Alt+A' },
+    registerAccepted: true,
+    lastRegisterInput: undefined as string | undefined,
+    sent: [] as Array<{ channel: string; payload: unknown }>,
+    config,
+    onTrigger: undefined as (() => void) | undefined,
+    displayListener: undefined as (() => void) | undefined
+  }
+})
 
 const window = {
   isDestroyed: () => state.destroyed,
@@ -206,20 +211,27 @@ beforeEach(async () => {
 describe('IPC do overlay', () => {
   it('payload inválido devolve ok false', () => {
     expect(() =>
-      handlerFor(IPC.overlaySetInteractive)(undefined, { interactive: 'sim' })
+      handlerFor(IPC.overlaySetInteractive)(trustedEvent(), { interactive: 'sim' })
     ).not.toThrow()
-    expect(handlerFor(IPC.overlaySetInteractive)(undefined, { interactive: 'sim' })).toMatchObject({
+    expect(
+      handlerFor(IPC.overlaySetInteractive)(trustedEvent(), { interactive: 'sim' })
+    ).toMatchObject({
       ok: false
     })
-    expect(handlerFor(IPC.overlaySetLayout)(undefined, 'nope')).toMatchObject({ ok: false })
-    expect(handlerFor(IPC.overlayShow)(undefined, { extra: true })).toMatchObject({ ok: false })
+    expect(handlerFor(IPC.overlaySetLayout)(trustedEvent(), 'nope')).toMatchObject({ ok: false })
+    expect(handlerFor(IPC.overlayShow)(trustedEvent(), { extra: true })).toMatchObject({
+      ok: false
+    })
   })
 
   it('toggle alterna visibilidade', () => {
     const toggle = handlerFor(IPC.overlayToggle)
 
-    expect(toggle(undefined, undefined)).toMatchObject({ ok: true, status: { visible: true } })
-    expect(toggle(undefined, undefined)).toMatchObject({ ok: true, status: { visible: false } })
+    expect(toggle(trustedEvent(), undefined)).toMatchObject({ ok: true, status: { visible: true } })
+    expect(toggle(trustedEvent(), undefined)).toMatchObject({
+      ok: true,
+      status: { visible: false }
+    })
   })
 
   it('100 show/hide intercalados terminam sem erro e com status coerente', async () => {
@@ -230,27 +242,29 @@ describe('IPC do overlay', () => {
 
     const results = await Promise.all(
       Array.from({ length: 50 }, () =>
-        Promise.resolve([show(undefined, undefined), hide(undefined, undefined)])
+        Promise.resolve([show(trustedEvent(), undefined), hide(trustedEvent(), undefined)])
       )
     )
 
     expect(performance.now() - startedAt).toBeLessThan(2_000)
     expect(results.flat().every((result) => (result as { ok: boolean }).ok)).toBe(true)
-    expect(status(undefined, undefined)).toMatchObject({ ok: true, status: { visible: false } })
-  })
-
-  it('status emitido após show', () => {
-    const result = handlerFor(IPC.overlayShow)(undefined, undefined)
-
-    expect(result).toMatchObject({ ok: true, status: { visible: true } })
-    expect(state.sent).toContainEqual({
-      channel: IPC.overlayStatusChanged,
-      payload: expect.objectContaining({ visible: true })
+    expect(status(trustedEvent(), undefined)).toMatchObject({
+      ok: true,
+      status: { visible: false }
     })
   })
 
+  it('status emitido após show', () => {
+    const result = handlerFor(IPC.overlayShow)(trustedEvent(), undefined)
+
+    expect(result).toMatchObject({ ok: true, status: { visible: true } })
+    const sent = state.sent.at(-1)
+    expect(sent?.channel).toBe(IPC.overlayStatusChanged)
+    expect(sent?.payload).toMatchObject({ visible: true })
+  })
+
   it('set-shortcut aplica e persiste o atalho normalizado', () => {
-    const result = handlerFor(IPC.overlaySetShortcut)(undefined, { shortcut: 'ctrl+shift+k' })
+    const result = handlerFor(IPC.overlaySetShortcut)(trustedEvent(), { shortcut: 'ctrl+shift+k' })
 
     expect(result).toMatchObject({
       ok: true,
@@ -258,16 +272,15 @@ describe('IPC do overlay', () => {
     })
     expect(state.lastRegisterInput).toBe('Control+Shift+K')
     expect(state.config.overlay).toMatchObject({ shortcut: 'Control+Shift+K' })
-    expect(state.sent).toContainEqual({
-      channel: IPC.overlayStatusChanged,
-      payload: expect.objectContaining({
-        shortcut: { registered: true, accelerator: 'Control+Shift+K' }
-      })
+    const sent = state.sent.at(-1)
+    expect(sent?.channel).toBe(IPC.overlayStatusChanged)
+    expect(sent?.payload).toMatchObject({
+      shortcut: { registered: true, accelerator: 'Control+Shift+K' }
     })
   })
 
   it('set-shortcut inválido não persiste', () => {
-    const result = handlerFor(IPC.overlaySetShortcut)(undefined, { shortcut: 'K' })
+    const result = handlerFor(IPC.overlaySetShortcut)(trustedEvent(), { shortcut: 'K' })
 
     expect(result).toMatchObject({ ok: false })
     expect(state.config.overlay).toMatchObject({ shortcut: 'Control+Alt+A' })
@@ -275,7 +288,7 @@ describe('IPC do overlay', () => {
 
   it('set-shortcut em conflito mantém o anterior', () => {
     state.registerAccepted = false
-    const result = handlerFor(IPC.overlaySetShortcut)(undefined, {
+    const result = handlerFor(IPC.overlaySetShortcut)(trustedEvent(), {
       shortcut: 'Control+Shift+K'
     })
 
@@ -288,14 +301,14 @@ describe('IPC do overlay', () => {
     const shown = vi.fn()
     events.onOverlayShown(shown)
 
-    handlerFor(IPC.overlayShow)(undefined, undefined)
+    handlerFor(IPC.overlayShow)(trustedEvent(), undefined)
     expect(shown).toHaveBeenCalledTimes(1)
 
-    handlerFor(IPC.overlayShow)(undefined, undefined)
+    handlerFor(IPC.overlayShow)(trustedEvent(), undefined)
     expect(shown).toHaveBeenCalledTimes(1)
 
-    handlerFor(IPC.overlayHide)(undefined, undefined)
-    handlerFor(IPC.overlayShow)(undefined, undefined)
+    handlerFor(IPC.overlayHide)(trustedEvent(), undefined)
+    handlerFor(IPC.overlayShow)(trustedEvent(), undefined)
     expect(shown).toHaveBeenCalledTimes(2)
   })
 
@@ -305,13 +318,13 @@ describe('IPC do overlay', () => {
       controller.resetOverlayControllerForTests()
       controller.initializeOverlay(makeContext())
 
-      handlerFor(IPC.overlayShow)(undefined, undefined)
+      handlerFor(IPC.overlayShow)(trustedEvent(), undefined)
       expect(vi.getTimerCount()).toBe(1)
 
-      handlerFor(IPC.overlayHide)(undefined, undefined)
+      handlerFor(IPC.overlayHide)(trustedEvent(), undefined)
       expect(vi.getTimerCount()).toBe(0)
 
-      handlerFor(IPC.overlayShow)(undefined, undefined)
+      handlerFor(IPC.overlayShow)(trustedEvent(), undefined)
       expect(vi.getTimerCount()).toBe(1)
       controller.shutdownOverlay()
       expect(vi.getTimerCount()).toBe(0)
