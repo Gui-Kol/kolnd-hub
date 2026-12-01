@@ -16,6 +16,12 @@ export interface OverlayDisplay {
   bounds: OverlayBounds
   workArea: OverlayBounds
   scaleFactor: number
+  /**
+   * `Display.id` do Electron. É estável entre mudanças de métrica do mesmo
+   * monitor (DPI, resolução, barra de tarefas), mas pode faltar em dublês
+   * antigos de teste — por isso é opcional.
+   */
+  id?: number
 }
 
 /** Subconjunto de `Electron.Screen` usado pelo módulo (injetável em teste). */
@@ -46,29 +52,60 @@ function intersects(a: OverlayBounds, b: OverlayBounds): boolean {
 }
 
 /**
+ * Último monitor escolhido, por `Display.id`.
+ *
+ * `display-metrics-changed` pode encolher o retângulo do monitor em DIPs
+ * (100% → 200% num 4K, por exemplo). Os bounds anteriores então deixam de
+ * intersectar QUALQUER display mesmo com o monitor ainda conectado; sem esta
+ * memória o seletor cairia no primário e o overlay pularia de tela. O id só
+ * decide quando nada intersecta: monitor removido de verdade não está mais na
+ * lista e continua voltando ao primário.
+ */
+let lastDisplayId: number | undefined
+
+function rememberDisplay(display: OverlayDisplay): OverlayDisplay {
+  if (typeof display.id === 'number' && Number.isFinite(display.id)) {
+    lastDisplayId = display.id
+  }
+  return display
+}
+
+/** Hook de teste: esquece o último monitor escolhido. */
+export function resetDisplaySelectionForTests(): void {
+  lastDisplayId = undefined
+}
+
+/**
  * Escolhe o monitor da posição anterior.
  *
  * `getDisplayMatching` do Electron devolve o monitor mais próximo mesmo quando
  * o retângulo está fora de todos (monitor removido). Por isso primeiro
  * verificamos se os bounds anteriores ainda intersectam algum display; se não,
- * a posição persistida não existe mais e voltamos ao primário.
+ * a posição persistida não existe mais e voltamos ao primário — a não ser que
+ * o monitor continue presente com outro tamanho em DIPs (mudança de DPI em
+ * runtime), caso em que ele é mantido.
  */
 export function selectDisplay(
   screenApi: Pick<ScreenLike, 'getAllDisplays' | 'getPrimaryDisplay' | 'getDisplayMatching'>,
   previousBounds: OverlayBounds | null
 ): OverlayDisplay {
   const primary = screenApi.getPrimaryDisplay()
-  if (!previousBounds) return primary
+  if (!previousBounds) return rememberDisplay(primary)
 
-  const stillExists = screenApi
-    .getAllDisplays()
-    .some((display) => intersects(previousBounds, display.bounds))
-  if (!stillExists) return primary
+  const displays = screenApi.getAllDisplays()
+  const stillExists = displays.some((display) => intersects(previousBounds, display.bounds))
+  if (!stillExists) {
+    const remembered =
+      lastDisplayId === undefined
+        ? undefined
+        : displays.find((display) => display.id === lastDisplayId)
+    return rememberDisplay(remembered ?? primary)
+  }
 
   try {
-    return screenApi.getDisplayMatching(previousBounds)
+    return rememberDisplay(screenApi.getDisplayMatching(previousBounds))
   } catch {
-    return primary
+    return rememberDisplay(primary)
   }
 }
 
