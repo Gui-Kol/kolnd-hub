@@ -18,7 +18,6 @@ task além de `@axe-core/playwright` (dev, autorizada na T9).
 | `linkedom`       | 0.18.15 | ISC        | Extração de HTML sem executar script     |
 | `react`          | 18.3.1  | MIT        | UI do renderer                           |
 | `react-dom`      | 18.3.1  | MIT        | UI do renderer                           |
-| `three`          | 0.187.0 | MIT        | Avatar holográfico (WebGL)               |
 
 ## 2. Dependências de desenvolvimento principais
 
@@ -47,7 +46,6 @@ task além de `@axe-core/playwright` (dev, autorizada na T9).
 | `prebuild-install`          | 7.1.3       | MIT        | Baixa o prebuild do `better-sqlite3`      |
 | `@types/react`              | 18.3.32     | MIT        | Tipos                                     |
 | `@types/react-dom`          | 18.3.7      | MIT        | Tipos                                     |
-| `@types/three`              | 0.187.0     | MIT        | Tipos                                     |
 
 A única devDependency adicionada na task 13 é `@axe-core/playwright` (T9). A
 justificativa é objetiva: a auditoria automática roda dentro do Playwright que
@@ -113,7 +111,7 @@ instalado: `tar` e `tinypool` só rodam no build/teste.
 - `npm ls --all` não reportou `extraneous`, `invalid` nem `missing` de
   dependência obrigatória. As linhas `UNMET OPTIONAL DEPENDENCY` são opcionais
   de plataforma (Rollup para outros sistemas, `fsevents` de macOS, etc.).
-- Não há dependência direta sem uso comprovado: todas as sete de runtime são
+- Não há dependência direta sem uso comprovado: todas as seis de runtime são
   importadas pelo código; as de desenvolvimento aparecem em build, teste, lint,
   formatação, tipos ou empacotamento.
 
@@ -129,7 +127,14 @@ electron-builder install-app-deps`.
     a ABI do Electron.
 - `allowScripts` em `package.json`: `electron: true`, `esbuild: true`,
   `better-sqlite3: false` (o binário vem do `prebuild-install`, não do script do
-  pacote).
+  pacote). **Não é resquício**: é campo padrão do npm 11, mantido pelo comando
+  `npm install-scripts` (approve/deny/prune) e lido pelo próprio npm. Scripts de
+  instalação de dependências ficam bloqueados por padrão e só rodam com entrada
+  `true`. Validado com npm 11.20.0: `npm install-scripts ls` lista apenas
+  `protobufjs@7.6.6` como pendente e `npm install-scripts prune --dry-run`
+  confirma que as três entradas ainda casam com pacotes instalados. Em npm 10 o
+  campo é ignorado (npm 10 roda todos os scripts de dependência), então
+  instalações limpas devem usar npm 11+ apesar de `engines.npm: ">=10"`.
 - `protobufjs` (transitiva do SDK) tem `postinstall` apenas para conferir o
   esquema de versão; o npm o deixou **não coberto** por `allowScripts` e o
   script não roda. Não há efeito funcional conhecido; registrar se uma próxima

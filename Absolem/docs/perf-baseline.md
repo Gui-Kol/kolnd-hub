@@ -52,6 +52,13 @@ não é inferido a partir de um ambiente de desenvolvimento.
 
 ## Baseline registrado (27/11/2026)
 
+> **Atualização 2026-12-01:** os **165 fps** abaixo são **históricos** da build
+> com avatar WebGL (2026-11-27). Desde então o avatar é Canvas2D
+> (`src/renderer/src/overlay/avatar/ball.ts`) com teto de **30 fps em `idle`** e
+> **60 fps nos estados animados** (`frameGate.ts`). Não houve nova medição de
+> FPS; 165 fps não é o baseline atual. O limite “FPS ≥ 60” da seção Limites vale
+> para os estados animados.
+
 Duas execuções consecutivas com o roteiro sintético em modo source
 (`ABSOLEM_BASELINE_SOURCE=1`; o artefato empacotado não abriu janela em 90 s).
 Estes números não substituem uma medição do artefato distribuído.

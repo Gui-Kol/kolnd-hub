@@ -184,6 +184,12 @@ lógica entra na conta automaticamente pelo `include`.
 
 ### 2.11 Renderer (unitário/jsdom)
 
+> **Atualização 2026-12-01:** o avatar atual é a bola **Canvas2D** em
+> `src/renderer/src/overlay/avatar/ball.ts`, coberta por `ball.test.ts` e
+> `frameGate.test.ts`. A linha de fallback abaixo cita WebGL porque
+> `fallback.test.ts` ainda testa o detector legado; esse caminho não é usado
+> pelo avatar Canvas2D.
+
 | Módulo                   | Tipo     | Arquivo                                                            | Critério                           |
 | ------------------------ | -------- | ------------------------------------------------------------------ | ---------------------------------- |
 | Áudio (PCM)              | unidade  | `src/renderer/src/audio/pcm.test.ts`                               | Conversão 16 kHz e base64          |
@@ -195,7 +201,7 @@ lógica entra na conta automaticamente pelo `include`.
 | Avatar (material)        | unidade  | `src/renderer/src/overlay/avatar/holoMaterial.test.ts`             | Fresnel, scanline, tema            |
 | Avatar (expressões)      | unidade  | `src/renderer/src/overlay/avatar/expressions.test.ts`              | Estados                            |
 | Avatar (lip-sync)        | unidade  | `src/renderer/src/overlay/avatar/lipSync.test.ts`                  | Amplitude e boca                   |
-| Avatar (fallback)        | unidade  | `src/renderer/src/overlay/avatar/fallback.test.ts`                 | WebGL indisponível                 |
+| Avatar (fallback)        | unidade  | `src/renderer/src/overlay/avatar/fallback.test.ts`                 | Detector legado; avatar é Canvas2D |
 | Avatar (perf)            | unidade  | `src/renderer/src/overlay/avatar/perf.test.ts`                     | Orçamento de partículas            |
 | Avatar (render loop)     | unidade  | `src/renderer/src/overlay/avatar/renderLoop.test.ts`               | Pausa e retomada                   |
 | Avatar (tema)            | unidade  | `src/renderer/src/overlay/avatar/themeAdapter.test.ts`             | Tema para material                 |

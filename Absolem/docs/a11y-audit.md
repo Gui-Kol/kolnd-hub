@@ -6,6 +6,11 @@ buildado e a passada manual. Data: **2026-11-26**. Ferramenta:
 roda dentro do Playwright já existente e cobre todas as telas sem manter uma
 lista manual de regras).
 
+> **Atualização 2026-12-01:** o avatar atual é **Canvas2D** em
+> `src/renderer/src/overlay/avatar/ball.ts`, não WebGL/`three`. A auditoria de
+> 2026-11-26 continua válida para telas e overlay; a menção a canvas WebGL na
+> seção 3 foi corrigida abaixo.
+
 ## 1. Método
 
 Comando:
@@ -51,7 +56,8 @@ contraste foi a única mudança visual necessária.
   blocklist, memória, chave write-only, diagnóstico e sobre.
 - **Overlay:** avatar, indicador de voz, balão de resposta, botões de ação e
   cartão de primeira configuração.
-- **Não coberto pelo axe:** canvas WebGL (marcado `aria-hidden`), áudio e
+- **Não coberto pelo axe:** canvas do avatar em Canvas2D
+  (`src/renderer/src/overlay/avatar/ball.ts`, marcado `aria-hidden`), áudio e
   comportamento de foco durante a fala. O teste de UI `a11y.test.tsx` cobre
   rótulos, foco inicial e `aria-live`.
 

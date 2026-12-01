@@ -83,7 +83,9 @@ extra. Registrado em `docs/memory.md` e no gate de privacidade da task 09.
 
 Risco residual aceito: o banco não usa SQLCipher. Quem copiar
 `memory.sqlite`, `-wal` e `-shm` com o usuário desbloqueado lê o conteúdo.
-Cifragem fica para decisão futura; não é promessa da v1.
+Cifragem fica para decisão futura; não é promessa da v1. O plano técnico, as
+opções (SQLCipher/DPAPI, criptografia por campo e mínimo viável) e os critérios
+de migração/rollback estão em `docs/memory-encryption-plan.md`.
 
 ### 4.3 Áudio e microfone
 
@@ -200,6 +202,16 @@ caracteres/4 é aproximada; o valor cobrado é o da conta Google.
 
 Risco residual aceito: a v1 não é assinada. A integridade depende do SHA-256
 publicado por um canal confiável e da conferência manual do usuário.
+
+Migração de runtime: o Electron 28 está fora de suporte. Versão-alvo, fuses e
+integridade de asar estão em [`docs/electron-upgrade-plan.md`](electron-upgrade-plan.md).
+
+Privilégio: enquanto o executável exigir `requireAdministrator`
+(`electron-builder.yml:77-79`), o modelo de ameaças inteiro roda com o token
+administrativo; o risco residual de main comprometido da seção 4.7 vira comprometimento
+administrativo. O plano para adotar `asInvoker` e elevação sob demanda, incluindo a
+decisão sobre um helper assinado, está em
+[`docs/asinvoker-migration-plan.md`](./asinvoker-migration-plan.md).
 
 ## 5. Riscos residuais aceitos (resumo)
 

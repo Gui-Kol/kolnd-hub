@@ -78,11 +78,11 @@ Este repositório é um **monorepo** e contém o Hub, os programas que ele geren
 
 ## Ecossistema
 
-| Componente | O que é | Stack | Distribuição |
-| --- | --- | --- | --- |
-| **Kolnd Hub** | O aplicativo principal: dashboard, biblioteca, chat, Meu PC, configurações e bandeja. | Electron 28 + electron-vite + React 18 + TypeScript + Tailwind CSS | Instalador NSIS `per-user` |
-| **Absolem** | Assistente de IA na área de trabalho, com avatar holográfico, voz em tempo real, memória local e Gemini. | Electron 28 + React 18 + TypeScript + Three.js + SQLite | Embutido em `resources/programs/Absolem` |
-| **Kloud Games** | Servidor self-hosted de streaming de jogos para Moonlight (fork do Sunshine, da LizardByte). | C++ / CMake / MSYS2 (UCRT64) / WiX | MSI embutido, instalado em `C:\Program Files\KLOUD_GAMES` |
+| Componente      | O que é                                                                                                  | Stack                                                              | Distribuição                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
+| **Kolnd Hub**   | O aplicativo principal: dashboard, biblioteca, chat, Meu PC, configurações e bandeja.                    | Electron 28 + electron-vite + React 18 + TypeScript + Tailwind CSS | Instalador NSIS `per-user`                                |
+| **Absolem**     | Assistente de IA na área de trabalho, com avatar holográfico, voz em tempo real, memória local e Gemini. | Electron 28 + React 18 + TypeScript + Canvas2D + SQLite            | Embutido em `resources/programs/Absolem`                  |
+| **Kloud Games** | Servidor self-hosted de streaming de jogos para Moonlight (fork do Sunshine, da LizardByte).             | C++ / CMake / MSYS2 (UCRT64) / WiX                                 | MSI embutido, instalado em `C:\Program Files\KLOUD_GAMES` |
 
 ```mermaid
 flowchart LR
@@ -208,14 +208,14 @@ A opção **“Apagar também meus dados e configurações”** é irreversível
 
 ### Stack
 
-| Camada | Tecnologias |
-| --- | --- |
-| Shell desktop | Electron 28 + electron-vite 2 + electron-builder (NSIS) |
-| Interface | React 18 + TypeScript 5 (strict) + Tailwind CSS 3 + Framer Motion + lucide-react |
-| Processo principal | Node.js/Electron, `electron-store` 8, `tree-kill` |
-| Sensores e FPS | PawnIO + CIM/WMI + NVML + PresentMon 2.6.0 |
-| Qualidade | Vitest, Playwright, ESLint 10 (flat config), Prettier, CodeQL |
-| Kloud Games | C++ / CMake / MSYS2 UCRT64 / WiX / Moonlight protocol |
+| Camada             | Tecnologias                                                                      |
+| ------------------ | -------------------------------------------------------------------------------- |
+| Shell desktop      | Electron 28 + electron-vite 2 + electron-builder (NSIS)                          |
+| Interface          | React 18 + TypeScript 5 (strict) + Tailwind CSS 3 + Framer Motion + lucide-react |
+| Processo principal | Node.js/Electron, `electron-store` 8, `tree-kill`                                |
+| Sensores e FPS     | PawnIO + CIM/WMI + NVML + PresentMon 2.6.0                                       |
+| Qualidade          | Vitest, Playwright, ESLint 10 (flat config), Prettier, CodeQL                    |
+| Kloud Games        | C++ / CMake / MSYS2 UCRT64 / WiX / Moonlight protocol                            |
 
 ### Processos e IPC
 
@@ -309,17 +309,19 @@ O Kloud Games usa **11 submódulos** (moonlight-common-c, libvirtualhid, nvapi, 
 
 ### Pré-requisitos
 
-| Ferramenta | Versão | Necessário para |
-| --- | --- | --- |
-| Windows | 10/11 x64 | Tudo (o Hub usa `tree-kill`/`taskkill` e recursos do Windows) |
-| Node.js | 22 LTS | Hub e Absolem |
-| npm | 10+ | Dependências e scripts |
-| Git | recente | Clone e submódulos |
-| MSYS2 (UCRT64) | em `C:\msys64` | Compilar o Kloud Games |
-| .NET SDK 8 | — | WiX/cpack do instalador do Kloud Games |
-| Python 3.14 + uv | — | Tooling Python do Kloud Games (opcional) |
+| Ferramenta       | Versão         | Necessário para                                               |
+| ---------------- | -------------- | ------------------------------------------------------------- |
+| Windows          | 10/11 x64      | Tudo (o Hub usa `tree-kill`/`taskkill` e recursos do Windows) |
+| Node.js          | 22 LTS         | Hub e Absolem                                                 |
+| npm              | 10+            | Dependências e scripts                                        |
+| Git              | recente        | Clone e submódulos                                            |
+| MSYS2 (UCRT64)   | em `C:\msys64` | Compilar o Kloud Games                                        |
+| .NET SDK 8       | —              | WiX/cpack do instalador do Kloud Games                        |
+| Python 3.14 + uv | —              | Tooling Python do Kloud Games (opcional)                      |
 
 O `.npmrc` usa `engine-strict=true`: versões antigas de Node falham cedo, com erro claro.
+Node 22 + npm 10+ são requisitos de **build/desenvolvimento**. Os apps empacotados rodam no
+**Node embutido do Electron 28** (Node 18.x), não no Node do sistema.
 
 ### Primeiros passos
 
@@ -350,24 +352,26 @@ npm run dev
 
 Em produção, o Absolem é embutido no Hub em `resources/programs/Absolem`; o script `kolnd-hub/scripts/build-absolem.ps1` gera esse bundle (use `-SkipBuild` para reaproveitar `Absolem/dist/win-unpacked`).
 
+A matriz de scripts do Absolem (`verify`, `test:coverage`, `test:e2e`, `test:bundle`, ...) está em [`Absolem/README.md`](Absolem/README.md#comandos-desenvolvimento-e-build). No CI, `.github/workflows/verify.yml` roda `verify` + `test:coverage` em push/PR para `Dev`/`main`, e `.github/workflows/e2e.yml` roda `test:e2e` no nightly (06:00 UTC) e sob demanda.
+
 ### Scripts do Hub
 
 Execute em `kolnd-hub/`:
 
-| Comando | O que faz |
-| --- | --- |
-| `npm run dev` | Abre o app em modo desenvolvimento com HMR |
-| `npm run build` | Gera os bundles em `out/` |
-| `npm run package` | Gera bundles + instalador NSIS em `dist/` |
-| `npm run typecheck` | `tsc --noEmit` nos projetos main e renderer |
-| `npm test` | Testes unitários (Vitest) |
-| `npm run test:coverage` | Testes + cobertura V8 em `coverage/` |
-| `npm run test:e2e` | Build + Playwright no Electron real |
-| `npm run lint` | ESLint (flat config) |
-| `npm run format` | Prettier `--write` |
-| `npm run format:check` | Prettier em modo verificação |
-| `npm run verify` | typecheck → lint → format:check → testes |
-| `npm run verify:build` | `verify` + `build` (gate antes de empacotar) |
+| Comando                 | O que faz                                    |
+| ----------------------- | -------------------------------------------- |
+| `npm run dev`           | Abre o app em modo desenvolvimento com HMR   |
+| `npm run build`         | Gera os bundles em `out/`                    |
+| `npm run package`       | Gera bundles + instalador NSIS em `dist/`    |
+| `npm run typecheck`     | `tsc --noEmit` nos projetos main e renderer  |
+| `npm test`              | Testes unitários (Vitest)                    |
+| `npm run test:coverage` | Testes + cobertura V8 em `coverage/`         |
+| `npm run test:e2e`      | Build + Playwright no Electron real          |
+| `npm run lint`          | ESLint (flat config)                         |
+| `npm run format`        | Prettier `--write`                           |
+| `npm run format:check`  | Prettier em modo verificação                 |
+| `npm run verify`        | typecheck → lint → format:check → testes     |
+| `npm run verify:build`  | `verify` + `build` (gate antes de empacotar) |
 
 > **Gate de commit:** rode `npm run verify` antes de qualquer commit e `npm run verify:build` se mexeu em build, empacotamento ou dependências.
 
@@ -436,14 +440,14 @@ O processo oficial de release — bump de versão, teste em máquina limpa, buil
 
 ## Qualidade e CI
 
-| Workflow | Gatilho | O que faz |
-| --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | push em `main`/`master`/`Dev` e PRs | secret guard, `npm ci`, typecheck, lint, format, testes, cobertura informativa, build e empacotamento NSIS |
-| [`codeql.yml`](.github/workflows/codeql.yml) | push, PR e semanal | análise estática JavaScript/TypeScript |
-| [`dev-to-main-pr.yml`](.github/workflows/dev-to-main-pr.yml) | push em `Dev` | mantém um único PR automático de `Dev` para `main` |
-| [`release.yml`](.github/workflows/release.yml) | manual (`workflow_dispatch`) | build de release com versão e confirmação explícitas; sobe artefato com retenção de 30 dias, sem publicar release |
-| [`build-kloud-games.yml`](.github/workflows/build-kloud-games.yml) | manual e semanal | compila o MSI do Kloud Games (~30–60 min) e publica o artefato |
-| [`kloud-games.yml`](.github/workflows/kloud-games.yml) | manual e semanal | verificação barata da árvore do fork, submódulo obrigatório e patch |
+| Workflow                                                           | Gatilho                             | O que faz                                                                                                         |
+| ------------------------------------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [`ci.yml`](.github/workflows/ci.yml)                               | push em `main`/`master`/`Dev` e PRs | secret guard, `npm ci`, typecheck, lint, format, testes, cobertura informativa, build e empacotamento NSIS        |
+| [`codeql.yml`](.github/workflows/codeql.yml)                       | push, PR e semanal                  | análise estática JavaScript/TypeScript                                                                            |
+| [`dev-to-main-pr.yml`](.github/workflows/dev-to-main-pr.yml)       | push em `Dev`                       | mantém um único PR automático de `Dev` para `main`                                                                |
+| [`release.yml`](.github/workflows/release.yml)                     | manual (`workflow_dispatch`)        | build de release com versão e confirmação explícitas; sobe artefato com retenção de 30 dias, sem publicar release |
+| [`build-kloud-games.yml`](.github/workflows/build-kloud-games.yml) | manual e semanal                    | compila o MSI do Kloud Games (~30–60 min) e publica o artefato                                                    |
+| [`kloud-games.yml`](.github/workflows/kloud-games.yml)             | manual e semanal                    | verificação barata da árvore do fork, submódulo obrigatório e patch                                               |
 
 - **Vitest**: testes co-localizados (`src/**/*.test.ts(x)`), com cobertura V8 e limites por área (`main`, `shared`, `preload`, `renderer/lib`, `renderer/hooks`).
 - **Playwright**: smoke no Electron real, com `userData` temporário e stubs de `winget`/`msiexec` para garantir que nenhum instalador seja chamado.
@@ -475,26 +479,26 @@ O processo oficial de release — bump de versão, teste em máquina limpa, buil
 
 ## Documentação
 
-| Documento | Conteúdo |
-| --- | --- |
-| [`CHANGELOG.md`](CHANGELOG.md) | Histórico de mudanças por versão |
-| [`docs/architecture.md`](docs/architecture.md) | Arquitetura técnica do Hub: processos, IPC, store, first-run e segurança |
-| [`docs/RELEASE.md`](docs/RELEASE.md) | Guia e checklist de release |
-| [`docs/FIRST-RUN-CHECKLIST.md`](docs/FIRST-RUN-CHECKLIST.md) | Validação da primeira execução em máquina limpa |
-| [`docs/perf.md`](docs/perf.md) · [`docs/bundle-baseline.md`](docs/bundle-baseline.md) | Performance e baseline do bundle |
-| [`docs/patches.md`](docs/patches.md) | Patches aplicados ao Kloud Games |
-| [`docs/a11y-contrast-audit.md`](docs/a11y-contrast-audit.md) | Auditoria de contraste e acessibilidade |
-| [`kolnd-hub/README.md`](kolnd-hub/README.md) | Comandos, qualidade/CI, primeira execução e solução de problemas do Hub |
-| [`kolnd-hub/AGENTS.md`](kolnd-hub/AGENTS.md) | Regras operacionais para agentes e contribuidores |
-| [`Absolem/README.md`](Absolem/README.md) · [`Absolem/docs/`](Absolem/docs) | Assistente, voz, memória, permissões, custo e segurança |
-| [`kloud-games/docs/`](kloud-games/docs) | Build, configuração, troubleshooting e API do fork |
+| Documento                                                                             | Conteúdo                                                                 |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| [`CHANGELOG.md`](CHANGELOG.md)                                                        | Histórico de mudanças por versão                                         |
+| [`docs/architecture.md`](docs/architecture.md)                                        | Arquitetura técnica do Hub: processos, IPC, store, first-run e segurança |
+| [`docs/RELEASE.md`](docs/RELEASE.md)                                                  | Guia e checklist de release                                              |
+| [`docs/FIRST-RUN-CHECKLIST.md`](docs/FIRST-RUN-CHECKLIST.md)                          | Validação da primeira execução em máquina limpa                          |
+| [`docs/perf.md`](docs/perf.md) · [`docs/bundle-baseline.md`](docs/bundle-baseline.md) | Performance e baseline do bundle                                         |
+| [`docs/patches.md`](docs/patches.md)                                                  | Patches aplicados ao Kloud Games                                         |
+| [`docs/a11y-contrast-audit.md`](docs/a11y-contrast-audit.md)                          | Auditoria de contraste e acessibilidade                                  |
+| [`kolnd-hub/README.md`](kolnd-hub/README.md)                                          | Comandos, qualidade/CI, primeira execução e solução de problemas do Hub  |
+| [`kolnd-hub/AGENTS.md`](kolnd-hub/AGENTS.md)                                          | Regras operacionais para agentes e contribuidores                        |
+| [`Absolem/README.md`](Absolem/README.md) · [`Absolem/docs/`](Absolem/docs)            | Assistente, voz, memória, permissões, custo e segurança                  |
+| [`kloud-games/docs/`](kloud-games/docs)                                               | Build, configuração, troubleshooting e API do fork                       |
 
 ## Licença
 
-| Componente | Licença |
-| --- | --- |
-| `kolnd-hub/` | MIT |
-| `Absolem/` | MIT (ver `Absolem/LICENSE`) |
+| Componente     | Licença                                |
+| -------------- | -------------------------------------- |
+| `kolnd-hub/`   | MIT                                    |
+| `Absolem/`     | MIT (ver `Absolem/LICENSE`)            |
 | `kloud-games/` | GPL-3.0 (fork do Sunshine, LizardByte) |
 
 Binários de terceiros embarcados mantêm suas licenças originais, incluindo **PresentMon 2.6.0** (MIT, ver `kolnd-hub/resources/fps/COPYING`) e **PawnIO** (ver `kolnd-hub/resources/pawnio/COPYING`).
