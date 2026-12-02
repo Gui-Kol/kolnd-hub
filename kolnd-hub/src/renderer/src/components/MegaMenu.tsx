@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { Gamepad2, LogOut, MessagesSquare, Monitor, Search, Settings, Wrench } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useReducedMotion } from '../lib/motion'
+import { CHAT_UNREAD_NONE, chatUnreadAriaLabel, type ChatUnread } from '../../../shared/chat'
 import { Button } from './ui'
 import type { Page } from '../types'
 
@@ -31,6 +32,8 @@ export interface MegaMenuProps {
   runningCount: number
   /** Total de ferramentas configuradas (mesmo `apps.length` do Dashboard). */
   toolCount: number
+  /** Não lidas do Chat (contagem/indicador; o título do site nunca chega aqui). */
+  chatUnread: ChatUnread
   onNavigate: (page: Page) => void
   onOpenSearch: () => void
   onExit?: () => void
@@ -50,6 +53,7 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
     pcName,
     runningCount,
     toolCount,
+    chatUnread,
     onNavigate,
     onOpenSearch,
     onExit,
@@ -136,6 +140,15 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
   const renderItem = (item: MegaMenuItem): JSX.Element => {
     const Icon = item.icon
     const active = item.page !== undefined && item.page === currentPage
+    const unread = item.id === 'chat' ? chatUnread : CHAT_UNREAD_NONE
+    const unreadLabel = chatUnreadAriaLabel(unread)
+    const badge = unread.hasUnread
+      ? unread.count > 9
+        ? '9+'
+        : unread.count > 0
+          ? String(unread.count)
+          : null
+      : null
     const toneClass =
       item.tone === 'danger'
         ? 'text-danger hover:bg-danger-bg hover:text-danger'
@@ -149,6 +162,8 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
         type="button"
         onClick={() => runItem(item)}
         aria-current={active ? 'page' : undefined}
+        aria-label={unreadLabel}
+        title={unreadLabel}
         className={`relative flex w-full items-start gap-2.5 rounded-control px-2.5 py-2 text-left transition-colors duration-1 ${toneClass}`}
       >
         {active && (
@@ -170,6 +185,19 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
             </span>
           )}
         </span>
+        {unread.hasUnread && (
+          <span
+            data-testid="chat-unread-badge"
+            aria-hidden="true"
+            className={
+              badge === null
+                ? 'mt-1 h-1.5 w-1.5 shrink-0 rounded-pill bg-accent'
+                : 'tnum mt-0.5 inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-pill bg-accent px-1 text-[10px] font-semibold leading-none text-accent-contrast'
+            }
+          >
+            {badge}
+          </span>
+        )}
         {item.kbd && (
           <kbd className="mt-0.5 shrink-0 rounded-sm border border-[var(--border-subtle)] bg-surface-2 px-1 text-[10px] font-bold text-ink-tertiary">
             {item.kbd}

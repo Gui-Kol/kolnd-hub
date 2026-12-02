@@ -128,8 +128,109 @@ A topbar expõe **5 páginas**: Ferramentas, Biblioteca, Chat, Meu PC (Inicializ
 Configurações. Só a página **Chat** renderiza um `<webview>` (Go Live) e fica fora das
 transições animadas; as demais seguem no `AnimatePresence` do `App.tsx`. Depois da
 primeira visita o Chat **permanece montado** ao trocar de aba — fica escondido com
-`visibility: hidden`/`pointer-events: none` e o guest não é destruído (a sessão, o
-login e o scroll do site continuam intactos). A página **Ferramentas** agrupa os
+opacidade ~0, `pointer-events: none` e `inert` (nunca `visibility: hidden`/`display: none`,
+que podem marcar a página do site como oculta) e o guest não é destruído: a sessão, o
+login e o scroll do site continuam intactos, e a Page Visibility e os timers seguem
+ativos. O `<webview>` recebe `backgroundThrottling: false` em `will-attach-webview`
+(`src/main/chat.ts`), então a chamada continua com a aba inativa, com a janela oculta na
+bandeja ou minimizada. Nesses dois últimos estados o Chromium ainda reporta
+`document.visibilityState === 'hidden'` ao guest, mas os timers não são estrangulados —
+coberto pelo E2E do Chat. Falhas do guest também são tratadas no renderer:
+`did-fail-load` passa por `describeChatLoadError` (offline, DNS, timeout, recusa,
+certificado, bloqueio — mensagens e retry em pt-BR), cada navegação tem timeout de 45 s,
+falhas repetíveis têm no máximo duas recargas automáticas e crash/travamento mostram uma
+tela de erro com **Reiniciar Chat** (recria o `<webview>` na mesma partição) e **Abrir no
+navegador**. Eventos `online`/`offline` só mostram a faixa de status; uma página já
+carregada nunca é recarregada por um evento tardio. Em tela cheia HTML
+(`enter-html-full-screen`/`leave-html-full-screen`) o root do Chat vira `fixed inset-0`,
+o cabeçalho do Hub é ocultado e o guest ocupa a viewport; ao sair, o layout e o
+`fullBleed` voltam ao normal sem recriar o `<webview>`. O estado é só de sessão (não vai
+para o store). Como o Electron 28 compõe a superfície do `<webview>` em fullscreen acima
+do HTML do embedder, o Hub não consegue desenhar um botão flutuante por cima do vídeo: a
+saída visível é o controle nativo do site, e Esc é tratado no main. As ações do
+cabeçalho que derrubam a chamada (**Recarregar**, **Início**, **Voltar** e
+**Avançar**) passam por `shouldConfirmChatExit`: confirmam quando o `pathname`
+atual é de sala (`isChatRoomPath`: `/rooms/<id>`, `/room/<id>`, `/watch/<id>`,
+`/stream/<id>`, `/cam/<id>` — nunca `/rooms` nem `/groups`) ou quando
+`view.isCurrentlyAudible()` indica áudio ativo, salvo se o usuário marcou
+"Não perguntar nesta sessão". A decisão é lida no clique (a SPA muda de rota
+sem reload) e o diálogo reutiliza `Modal`/`useFocusTrap`: foco inicial em
+Cancelar, Esc fecha, foco volta ao botão de origem e o `<webview>` não é
+recriado. O checkbox é só de sessão (memória do componente), nunca do store.
+`isCurrentlyAudible()` pode ser falso com o usuário mudo/silêncio total; por
+isso o caminho de sala é o sinal primário e a heurística não bloqueia a
+navegação normal do site. O clique direito no guest abre um menu nativo montado
+pelo main a partir de `buildChatContextMenuModel` (`shared/chat.ts`): sugestões
+de ortografia, Copiar/Colar/Selecionar tudo, Copiar link e — só quando
+`classifyChatNavigation` devolve `external` — Abrir link no navegador. A ação
+roda no main com APIs do `WebContents`/`clipboard` (limite de 4 KB), nunca
+executa JavaScript de `params` e o menu fecha sem tirar o foco do guest. A
+sessão do Chat recebe `setSpellCheckerLanguages(['pt-BR'])` quando o dicionário
+já existe no Electron; se não existir, mantém o padrão e loga, sem baixar nada.
+"Inspecionar elemento" só é incluído em build não empacotado com
+`KOLND_HUB_LOG_LEVEL=debug`. Os controles do cabeçalho são de sessão e não vão
+para o store: **Avançar** espelha `canGoForward`/`goForward` (sincronizados em
+`did-navigate`, `did-navigate-in-page` e `did-stop-loading`), o **zoom** vai de
+0,5× a 2,0× em passos de 0,1 (`getZoomFactor`/`setZoomFactor`, reset no
+percentual), o **mudo** usa `setAudioMuted`/`isAudioMuted` e silencia todo o
+áudio do guest — não é o microfone do site — e **Copiar link da sala** lê
+`view.getURL()`, valida com `isChatUrl`/`isChatNavigationUrl` e envia ao main
+por `window.api.copyText` (`clipboard:write`, string ≤ 8 KB); o log guarda só o
+tamanho, nunca a URL. O feedback “Link copiado”/“Falha ao copiar o link” usa
+`role="status"`/`aria-live` por 2 s. O título de `page-title-updated` é limpo
+(sem ` | Go Live`, máximo de 80 caracteres) e vira o subtítulo, com fallback
+“Grupos e salas do Go Live”. Em larguras estreitas os textos dos botões
+primários somem e o `aria-label` permanece; o cabeçalho não quebra linha nem
+cria overflow horizontal (testado em 900 e 1280 px). O compartilhamento de tela
+também é escolhido no renderer: quando o site chama `getDisplayMedia`, o main
+lista telas/janelas com
+`desktopCapturer` (320×180, `fetchWindowIcons`, até 50 fontes), normaliza os
+dados e envia `chat:display-request`; o `ChatScreenShareModal` reutiliza
+`Modal`/`useFocusTrap`, separa **Telas** e **Janelas**, seleciona uma fonte
+(foco inicial na primeira tela) e oferece o checkbox de áudio do sistema — só
+quando o main informa que o loopback está disponível (Windows). **Cancelar**/Esc
+responde `sourceId: null`; **Compartilhar** devolve apenas o id escolhido, e
+nada é capturado antes dessa resposta explícita. O item **Chat** da topbar e do mega
+menu mostra **não lidas** a partir do `page-title-updated` do guest: o main converte
+`(N) …`, `[N] …`, `•`/`*`, “N mensagens” e “nova mensagem” em
+`{ count, hasUnread }` com `parseChatUnread` (`shared/chat.ts`) e envia `chat:unread`
+só quando o valor muda; o título do site (que pode conter nome de grupo/canal) nunca
+atravessa o IPC nem vai para o log. O `App.tsx` assina `window.api.onChatUnread`,
+ignora eventos enquanto a página Chat está ativa, zera o indicador ao navegar para o
+Chat e só re-renderiza quando o valor calculado muda. Sem número, o badge vira um
+ponto; acima de 9, `9+`; o estado é só de sessão (não vai para o store) e não há
+animação piscando. O clique da notificação nativa é tratado pelo Chromium/Windows —
+o Hub não o intercepta. A última sala do Chat é persistida localmente pelo main
+em `chatPrefs.lastPath` (`normalizeChatLastPath` em `shared/chat.ts`): só o
+`pathname`, sem query/hash, nunca hosts/caminhos de login/OAuth/convite e no
+máximo 300 caracteres. O `Chat.tsx` busca `chat:get-preferences` **antes** de
+criar o `<webview>`, revalida com `isChatUrl`/`normalizeChatLastPath` e usa
+`https://golive.nemtudo.me<lastPath>` como `src`; qualquer valor inválido cai em
+`CHAT_URL` e o **Início** continua indo para `/groups`. O menu **Mais opções** do
+cabeçalho expõe **Abrir no navegador** (URL fixa, sem query) e **Limpar sessão do
+Chat**: um modal pt-BR avisa que o usuário vai sair da conta e perder a sala; ao
+confirmar, o IPC `chat:clear-session` (só a janela principal) limpa
+`session.fromPartition('persist:golive')` com `clearStorageData()` + `clearCache()`,
+zera `chatPrefs.lastPath` e o renderer recria o guest em `CHAT_URL`. Durante a
+operação a UI mostra **Limpando…** e não aceita duplo clique; nenhuma outra
+partição/sessão do Hub é apagada. Na acessibilidade, o `<webview>` tem nome
+explícito **Chat do Go Live** (`title` + `aria-label`, sem `role="application"`
+para não prender o leitor), o `<h1>` nomeia a região do guest e os estados usam
+regiões vivas: carregamento `role="status"`/`aria-live="polite"`, erro
+`role="alert"` com foco na ação de recuperação, offline/travamento
+`role="status"` e uma região curta para “Link copiado”, zoom e mudo. Com a aba
+inativa, `inert` + `aria-hidden` impedem Tab/mouse no guest; ao voltar, o foco
+vai ao cabeçalho (nunca ao site). Os controles expõem `aria-label`/`title`,
+`aria-pressed` no mudo, valor atual no zoom e `aria-haspopup`/`aria-expanded`
+em **Mais opções**; o badge de não lidas leva o rótulo “Chat, N não lidas” no
+botão e o número/ponto é decorativo (`aria-hidden`). Os três modais reutilizam
+`Modal`/`useFocusTrap` com título/descrição vinculados, foco inicial em
+Cancelar (no seletor de tela, na primeira fonte), Esc fechando e devolvendo o
+foco, checkbox com label e radiogroup com foco “roving” por setas/Home/End.
+O contrato funcional completo do Chat — permissões, login/OAuth, segundo
+plano, downloads, não lidas, última sala, matriz E2E × manual e limitações —
+está em [`chat.md`](chat.md).
+A página **Ferramentas** agrupa os
 programas por categoria e permite criar tabelas personalizadas (`shared/sections.ts`,
 persistidas em `sections`).
 
@@ -224,6 +325,7 @@ Chaves do schema (`HubStoreSchema`):
 | `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom) |
 | `launchKloudOnStart` | boolean, default `false`                                                 |
 | `hud`                | atalho global, visibilidade e tamanho da sobreposição                    |
+| `chatPrefs`          | `{ lastPath }` do Chat: só pathname da última sala, sem query/hash       |
 
 Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.14.0'`**:
 
@@ -239,6 +341,10 @@ Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.1
 - `1.12.0` — `ramAuto` (otimização automática de RAM)
 - `1.13.0` — `sections` (tabelas personalizadas da página Ferramentas)
 - `1.14.0` — remove `gamepad`/`bigPicture` (modo Big Picture removido)
+
+A chave `chatPrefs` (última sala do Go Live) entra **só pelo default do schema** +
+`normalizeChatLastPath` na leitura/escrita — **sem migração**: o app está na
+versão 1.3.2 e o electron-store ignora migrações acima da versão do projeto.
 
 Regras para quem mexer no store:
 
@@ -364,16 +470,67 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   a partição é fixada em `persist:golive`. O elemento tem `allowpopups` (sem ele o
   Chromium descarta `window.open`/`target="_blank"` antes do handler) e, nesse guest
   (`did-attach-webview`), o `setWindowOpenHandler` **nega toda janela** (`action: 'deny'`)
-  e encaminha somente `http:`/`https:`/`mailto:` externos para o navegador padrão via
-  `isAllowedExternalUrl` — nenhum popup é criado no Hub. `will-navigate`/`will-redirect`
-  só permitem `golive.nemtudo.me` e os hosts do login (`apigolive.nemtudo.me` e
-  `discord.com`), para o OAuth do Discord concluir dentro do próprio webview; link
-  simples para outro host também abre no navegador. Depois da primeira visita o Chat
+  e decide o destino com `resolveChatPopup`: popup para o site ou hosts de login/OAuth
+  navega o próprio guest (`guest.loadURL`), `http:`/`https:`/`mailto:` de outro host abre
+  no navegador padrão via `isAllowedExternalUrl`, e esquema perigoso, URL vazia ou
+  `about:blank` é bloqueado com log — nenhum popup é criado no Hub.
+  `will-navigate`/`will-redirect` só permitem `golive.nemtudo.me` e os hosts do login
+  (`apigolive.nemtudo.me` e `discord.com`), para o OAuth do Discord concluir dentro do
+  próprio webview; link simples para outro host também abre no navegador. URLs nos logs do
+  Chat passam por `redactChatUrl` (esquema + host + path, sem query/hash, que podem conter
+  convite/token). Depois da primeira visita o Chat
   continua montado (escondido) ao trocar de aba, com o guest vivo.
+  O main também registra `render-process-gone` (motivo/código), `unresponsive` e
+  `responsive` do guest no logger — sem URL, título ou conteúdo da página. Para a tela
+  cheia HTML, o main acompanha `enter-html-full-screen`/`leave-html-full-screen` do guest
+  e, somente enquanto o fullscreen está ativo, intercepta `before-input-event` com
+  `Escape`: previne o keydown, executa `document.exitFullscreen()` (com catch) no guest e
+  chama `window.setFullScreen(false)`. Fora do fullscreen, Esc e os demais atalhos não são
+  tocados.
   Na sessão da partição, `media`/`display-capture`/`fullscreen`/
-  `clipboard-sanitized-write` são concedidos **apenas** à origem do site (o resto é negado
-  e logado), o compartilhamento de tela usa a tela primária + loopback quando possível e
-  downloads são cancelados. O guest não recebe `window.api`.
+  `clipboard-sanitized-write`/`notifications` são concedidos **apenas** à origem exata
+  do site (`isChatPermissionAllowed` + `isChatUrl`; o resto é negado e logado). O
+  login/OAuth e outros hosts nunca recebem notificações; o usuário ainda pode negar no
+  próprio site. O título usado para contar não lidas é lido localmente e só o par
+  contagem/indicador sai do main — título e conteúdo de notificação não vão para o
+  Hub nem para os logs. O compartilhamento de tela abre um seletor próprio: o main valida a origem,
+  lista `screen`/`window` com miniaturas 320×180 (máximo de 50), guarda o `callback`
+  pendente com timeout de 30 s e só aceita `chat:respond-display-request` da janela
+  principal com `sourceId` da lista capturada no pedido atual. Cancelar/sem resposta chama
+  `callback({})`; o áudio `loopback` é opcional (Windows) e cai para vídeo sem áudio se
+  falhar. Nomes/títulos de janela nunca vão para o log — só contagem/tipo. Downloads do
+  Chat nunca são automáticos: no `will-download`, o main pausa o `DownloadItem`, valida
+  `item.getURL()` com `isAllowedExternalUrl` + esquema http/https (`blob:`/`data:`/`file:`
+  cancelam), sanitiza o nome com `sanitizeChatDownloadName` (último segmento, sem
+  caracteres de controle/proibidos, sem nomes reservados do Windows e limitado a 120
+  caracteres) e recusa acima de 200 MB. Só então mostra `dialog.showMessageBox` na janela
+  principal (**Salvar…** como padrão, **Cancelar** como escape), abre
+  `dialog.showSaveDialog` com o nome sanitizado e, se o usuário confirmar, chama
+  `item.setSavePath` **apenas** com o caminho retornado pelo diálogo e `item.resume()`.
+  Cancelar, fechar a janela, falha ou o timeout de 2 min cancelam o item, sem gravar.
+  Ao concluir, uma mensagem **“Arquivo salvo”** confirma sem abrir o arquivo
+  (`shell.openPath` não é usado); erro/interrupção mostram uma mensagem clara. Logs
+  carregam só nome sanitizado e tamanho — nunca URL ou caminho completo. A
+  limpeza de sessão do Chat (`chat:clear-session`) só é aceita da janela
+  principal e chama `clearStorageData()`/`clearCache()` **apenas** em
+  `session.fromPartition('persist:golive')`; cookies das demais sessões do Hub
+  ficam intactos. O guest não
+  recebe `window.api`. A confirmação de
+  Recarregar/Início/Voltar é só UI do renderer: não altera permissões, popups,
+  display media, downloads nem as guardas do `<webview>`, e não usa `confirm()`
+  do navegador. O menu de contexto (`context-menu` em `did-attach-webview`)
+  também só monta ações seguras e executa no main: copiar/colar/selecionar,
+  copiar link (`clipboard.writeText`, http/https/mailto válido e ≤ 4 KB) e abrir
+  link no navegador apenas quando a classificação é `external` — link do
+  site/login nunca sai para o navegador externo. Sugestões de ortografia usam
+  `replaceMisspelling` e o dicionário da sessão; nenhuma ação interpreta
+  JavaScript, comando ou caminho vindo de `params`. A sessão usa ortografia
+  `pt-BR` quando o dicionário já vem com o Electron (sem download em runtime), e
+  "Inspecionar elemento" só existe em build não empacotado com log `debug`. O
+  E2E cobre o modelo e o wiring (evento → template → ações e idioma da sessão);
+  o menu nativo e o sublinhado visual da ortografia são validação manual.
+  O contrato de segurança completo, a matriz de testes e o checklist manual do
+  Chat estão em [`chat.md`](chat.md).
 - **Single instance**: segunda instância nunca toca no disco nem no IPC.
 - **Crash reporting local** (`crashReporting.ts`, primeiro import do main):
   `crashReporter.start({ uploadToServer: false, submitURL: '', compress: true })` — nada

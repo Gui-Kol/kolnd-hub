@@ -14,13 +14,27 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 - **Botão Novidades na barra de título**: ao lado dos controles da janela, o botão **Novidades** (com o rótulo acessível "Ver as novidades da última versão") abre o mesmo modal com a descrição da release estável mais recente, consultada na hora. Sem rede ou sem release publicada, um toast avisa e a página atual continua intacta; abrir pelo botão não marca a versão instalada como vista
 
+- **Chat (Go Live) com o fluxo completo**: o guest agora trata popups internos e OAuth navegando o próprio webview (sem janela), mantém a chamada viva com a aba inativa/bandeja/minimizada, recupera timeout, offline, travamento e crash com **Reiniciar Chat**, ocupa a janela em tela cheia HTML, pede confirmação antes de Recarregar/Início/Voltar/Avançar, oferece menu de contexto pt-BR, seletor de compartilhamento de tela (telas/janelas e áudio do sistema), notificações do site e badge de não lidas, downloads com confirmação, controles de voltar/avançar/zoom/mudo/copiar link/título, retorno à última sala e **Limpar sessão do Chat**. Inclui os ajustes de acessibilidade (nome do guest, regiões vivas, `inert`/`aria-hidden`, foco nos modais e nos controles)
+
+- **Testes e documentação do Chat**: `shared/chat.test.ts` cobre as políticas puras (permissão, popup, sala, não lidas, erro, última sala, downloads, tela e redação de URL) com casos adversariais; o E2E `chat.spec.ts` passa a cobrir 16 comportamentos no Electron real; `docs/chat.md` centraliza arquitetura, matriz E2E × manual, limitações e checklist, e o README/architecture apontam para ele
+
 ### Alterado
 
 - **Novo ícone do Absolem**: `resources/icon-source.png` e `resources/tray-source.png` passaram a usar a nova arte 500×500 com fundo transparente, e `icon.ico`, `icon.png`, `tray-icon.png` e `tray-icon@2x.png` foram regerados por `node scripts/generate-icons.cjs`. O card do Absolem no Hub passa a mostrar o novo ícone depois do próximo build do programa, porque o ícone é extraído do `.exe`
 
+- **Segundo plano do Chat sem `visibility: hidden`**: a página inativa usa opacidade ~0, `pointer-events: none` e `inert`, e o guest recebe `backgroundThrottling: false`; a sessão, o scroll, os timers e o áudio continuam ativos ao trocar de aba, ocultar na bandeja ou minimizar
+
+- **Permissões e logs do Chat mais restritos**: `notifications` entra na allowlist somente para a origem exata do Go Live; toda URL de log do Chat passa por `redactChatUrl`, que devolve esquema + host + caminho sem query/hash, e o `openExternal` bloqueado do shell registra só o esquema recusado
+
 ### Corrigido
 
 - **Ícones legíveis na bandeja e na barra de tarefas do Hub e do Absolem**: os tamanhos pequenos (16, 24 e 32 px) agora têm composição própria — no Hub, o "K" sem o aro prateado; no Absolem, o rosto da lagarta (antenas, olhos e sorriso) — recortada e preenchida a 96% do quadrado, em vez de reduzir a arte detalhada. A arte completa continua a partir de 48 px, agora recortada sem a margem transparente. O `icon.ico` do Absolem ganhou a entrada de 24 px e o Hub passou a ter `tray-icon@2x.png`. A mudança só aparece no app instalado depois de reempacotar/reinstalar o Hub e de sincronizar o build do Absolem (`build-absolem.ps1`)
+
+- **Links internos e OAuth do Chat**: `window.open`/`target="_blank"` para o site e para os hosts de login (`apigolive.nemtudo.me`, `discord.com`) navegam o guest em vez de serem negados; link externo continua no navegador padrão e esquema perigoso é bloqueado, sem nenhum popup no Hub
+
+- **Falhas do Chat deixam de deixar o overlay eterno**: timeout de 45 s, tela de erro em pt-BR com **Tentar novamente**/**Abrir no navegador**, aviso offline sem cobrir a página e recriação do guest em crash/travamento
+
+- **Ações destrutivas e downloads do Chat**: Recarregar/Início/Voltar/Avançar confirmam quando há sala/áudio ativo e downloads só são salvos após confirmação explícita (com nome sanitizado, limite de 200 MB e caminho escolhido pelo usuário); cancelar não grava nada
 
 ## [1.3.2] - 2026-11-30
 

@@ -34,6 +34,16 @@ import type {
   RemoteStatus,
   ZeroTierPowerResult
 } from '../shared/remote'
+import type {
+  ChatDisplayRequestPayload,
+  ChatDisplayResponsePayload,
+  ChatUnread
+} from '../shared/chat'
+
+// Handler único do seletor de tela do Chat. O renderer chama `off` ao
+// desmontar; trocar de assinatura remove a anterior para nunca duplicar.
+let chatDisplayRequestHandler:
+  ((_event: Electron.IpcRendererEvent, payload: ChatDisplayRequestPayload) => void) | null = null
 
 const api = {
   // ── Sistema ─────────────────────────────────────
@@ -186,6 +196,53 @@ const api = {
   minimizeWindow: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
   maximizeWindow: (): Promise<void> => ipcRenderer.invoke('window:maximize'),
   closeWindow: (): Promise<void> => ipcRenderer.invoke('window:close'),
+  // Tela cheia HTML do Chat (vídeo/chamada): o main só aceita booleano.
+  setFullScreen: (value: boolean): Promise<void> =>
+    ipcRenderer.invoke('window:set-full-screen', value),
+
+  // ── Compartilhamento de tela do Chat ────────────
+  // O main envia a lista normalizada; o renderer devolve só a escolha.
+  // Devolve o unsubscribe (padrão dos demais `on*`) e também oferece `off`.
+  onChatDisplayRequest: (callback: (payload: ChatDisplayRequestPayload) => void): (() => void) => {
+    if (chatDisplayRequestHandler) {
+      ipcRenderer.removeListener('chat:display-request', chatDisplayRequestHandler)
+    }
+    const handler = (_event: Electron.IpcRendererEvent, payload: ChatDisplayRequestPayload): void =>
+      callback(payload)
+    chatDisplayRequestHandler = handler
+    ipcRenderer.on('chat:display-request', handler)
+    return (): void => {
+      ipcRenderer.removeListener('chat:display-request', handler)
+      if (chatDisplayRequestHandler === handler) chatDisplayRequestHandler = null
+    }
+  },
+
+  // Remove a assinatura ativa; o retorno booleano indica se havia handler.
+  offChatDisplayRequest: (): boolean => {
+    if (!chatDisplayRequestHandler) return false
+    ipcRenderer.removeListener('chat:display-request', chatDisplayRequestHandler)
+    chatDisplayRequestHandler = null
+    return true
+  },
+
+  respondChatDisplayRequest: (payload: ChatDisplayResponsePayload): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('chat:respond-display-request', payload),
+
+  // Não lidas do Chat: o main manda só contagem/indicador (nunca o título).
+  onChatUnread: (callback: (unread: ChatUnread) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, unread: ChatUnread): void =>
+      callback(unread)
+    ipcRenderer.on('chat:unread', handler)
+    return () => ipcRenderer.removeListener('chat:unread', handler)
+  },
+
+  // Última sala persistida: só o pathname validado pelo main (sem query/hash).
+  getChatPreferences: (): Promise<{ lastPath: string }> =>
+    ipcRenderer.invoke('chat:get-preferences'),
+
+  // Limpa APENAS a partição `persist:golive` (cookies, cache e storage local).
+  clearChatSession: (): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('chat:clear-session'),
 
   // ── Encerramento completo do Hub ────────────────
   shutdownHub: (): Promise<{ success: boolean; error?: string }> =>
@@ -611,6 +668,8 @@ const api = {
   // ── Shell ───────────────────────────────────────
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
   openPath: (path: string): Promise<void> => ipcRenderer.invoke('shell:openPath', path),
+  // Cópia iniciada pelo usuário; o main valida string e o limite de 8 KB.
+  copyText: (text: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('clipboard:write', text),
   // Abre `%APPDATA%/kolnd-hub/logs` no Explorer (05-5.7) — sem argumentos.
   openLogsFolder: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('app:open-logs-folder'),

@@ -28,7 +28,8 @@ const methods = {
   maximize: vi.fn(),
   unmaximize: vi.fn(),
   isMaximized: vi.fn(() => false),
-  hide: vi.fn()
+  hide: vi.fn(),
+  setFullScreen: vi.fn()
 }
 
 let mainWindow: typeof methods | null = methods
@@ -68,6 +69,36 @@ describe('window:minimize / window:maximize', () => {
     methods.isMaximized.mockReturnValue(true)
     call('window:maximize')
     expect(methods.unmaximize).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('window:set-full-screen', () => {
+  it('entra e sai da tela cheia com booleano', () => {
+    call('window:set-full-screen', true)
+    expect(methods.setFullScreen).toHaveBeenLastCalledWith(true)
+
+    call('window:set-full-screen', false)
+    expect(methods.setFullScreen).toHaveBeenLastCalledWith(false)
+    expect(methods.setFullScreen).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignora valores que não são booleano', () => {
+    for (const value of ['true', 'false', 1, 0, {}, [], null, undefined]) {
+      call('window:set-full-screen', value)
+    }
+    expect(methods.setFullScreen).not.toHaveBeenCalled()
+  })
+
+  it('durante desinstalação é inerte', () => {
+    mocks.isAnyUninstallInProgress.mockReturnValue(true)
+    call('window:set-full-screen', true)
+    expect(methods.setFullScreen).not.toHaveBeenCalled()
+  })
+
+  it('sem janela não lança', () => {
+    mainWindow = null
+    expect(() => call('window:set-full-screen', true)).not.toThrow()
+    expect(methods.setFullScreen).not.toHaveBeenCalled()
   })
 })
 

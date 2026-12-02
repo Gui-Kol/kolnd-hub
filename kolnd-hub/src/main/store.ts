@@ -27,6 +27,7 @@ import {
 } from '../shared/hud'
 import { HWMON_INTERVAL_DEFAULT_MS, normalizeHwmonIntervalMs } from '../shared/hwmon'
 import { defaultUsageLogPrefs, isUsageRetentionDays, type UsageLogPrefs } from '../shared/usage'
+import { normalizeChatLastPath } from '../shared/chat'
 import {
   defaultRamAutoPrefs,
   normalizeRamAutoIntervalMinutes,
@@ -159,6 +160,11 @@ export interface HubStoreSchema {
    */
   ramAuto: RamAutoPrefs
   /**
+   * Chat (Go Live): caminho da última sala usada. Guarda SÓ o pathname, sem
+   * query/hash; sempre revalidado por `normalizeChatLastPath` na leitura/escrita.
+   */
+  chatPrefs: ChatPrefs
+  /**
    * Desligamento programado pelo Hub: deadline (epoch ms) do `shutdown.exe`.
    * Conteúdo sempre revalidado por `normalizePowerPrefs`.
    */
@@ -265,6 +271,12 @@ export function normalizeRamAutoPrefs(input: unknown): RamAutoPrefs {
 export interface PowerPrefs {
   /** Epoch ms do desligamento agendado; null = nenhum. */
   shutdownAt: number | null
+}
+
+/** Preferências do Chat (Go Live) persistidas localmente. */
+export interface ChatPrefs {
+  /** Só o pathname da última sala, sem query/hash; `''` = nenhum. */
+  lastPath: string
 }
 
 /**
@@ -885,6 +897,20 @@ const schema: Store.Schema<HubStoreSchema> = {
     },
     additionalProperties: false
   },
+  // Chat (Go Live): chave nova `chatPrefs` com default no schema — NÃO criar
+  // migração para o app 1.3.2 (migrações acima da versão são ignoradas; ver
+  // README da pasta de melhorias). O nome evita colisão com a chave `chat` de
+  // outros apps que usam o fallback default do electron-store. O caminho é
+  // revalidado por normalizeChatLastPath() na leitura/escrita; sem maxLength no
+  // schema para um valor editado à mão nunca derrubar a criação do config.json.
+  chatPrefs: {
+    type: 'object',
+    default: { lastPath: '' },
+    properties: {
+      lastPath: { type: 'string' }
+    },
+    additionalProperties: false
+  },
   // Chave nova com default: o ajv preenche nas instalações antigas (não exige
   // migração). Ver GAME_ICON_PIPELINE_VERSION em games/icons.ts.
   gameIconsVersion: {
@@ -1384,6 +1410,46 @@ export function setNotifyOnCrash(value: unknown): { success: boolean; error?: st
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar notifyOnCrash:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Preferências do Chat (Go Live). `lastPath` é sempre normalizado na leitura:
+ * só o pathname do site, sem query/hash nem fluxos de login/OAuth; `''` quando
+ * o valor salvo é inválido/ausente. O caminho nunca é logado (pode identificar
+ * uma sala privada).
+ */
+export function getChatPrefs(): ChatPrefs {
+  if (!store) return { lastPath: '' }
+  try {
+    const raw: unknown = store.get('chatPrefs', { lastPath: '' })
+    const lastPath =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>).lastPath
+        : ''
+    return { lastPath: normalizeChatLastPath(lastPath) }
+  } catch (err) {
+    logger.error('store', 'Falha ao ler chatPrefs:', err)
+    return { lastPath: '' }
+  }
+}
+
+/**
+ * Persiste o caminho da última sala do Chat. Sempre normaliza antes de gravar:
+ * entrada inválida (host errado, login/OAuth, query/hash) vira `''` — o store
+ * nunca guarda um fluxo sensível nem caminho acima de 300 caracteres.
+ */
+export function setChatLastPath(raw: unknown): { success: boolean; error?: string } {
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const lastPath = normalizeChatLastPath(raw)
+    store.set('chatPrefs', { lastPath })
+    logger.info('chat', lastPath ? 'última sala do Chat salva' : 'última sala do Chat limpa')
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar chatPrefs:', message)
     return { success: false, error: message }
   }
 }

@@ -32,6 +32,11 @@ import type {
   RemoteStatus,
   ZeroTierPowerResult
 } from '../shared/remote'
+import type {
+  ChatDisplayRequestPayload,
+  ChatDisplayResponsePayload,
+  ChatUnread
+} from '../shared/chat'
 
 declare global {
   interface Window {
@@ -124,6 +129,22 @@ declare global {
       minimizeWindow: () => Promise<void>
       maximizeWindow: () => Promise<void>
       closeWindow: () => Promise<void>
+      /** Tela cheia HTML do Chat (vídeo/chamada); o main só aceita booleano. */
+      setFullScreen: (value: boolean) => Promise<void>
+
+      // ── Compartilhamento de tela do Chat ────────────
+      /** Assina o pedido do main; a lista já vem normalizada (sem caminhos). */
+      onChatDisplayRequest: (callback: (payload: ChatDisplayRequestPayload) => void) => () => void
+      /** Remove a assinatura; `true` quando havia handler ativo. */
+      offChatDisplayRequest: () => boolean
+      /** Devolve só a escolha (`sourceId:null` = cancelou) ao main. */
+      respondChatDisplayRequest: (payload: ChatDisplayResponsePayload) => Promise<{ ok: boolean }>
+      /** Assina o contador de não lidas do Chat (só contagem/indicador, sem título). */
+      onChatUnread: (callback: (unread: ChatUnread) => void) => () => void
+      /** Última sala persistida: só o pathname validado (sem query/hash). */
+      getChatPreferences: () => Promise<{ lastPath: string }>
+      /** Limpa só a sessão/cache da partição do Chat e zera a última sala. */
+      clearChatSession: () => Promise<{ ok: boolean; error?: string }>
 
       // ── Inicialização do PC (startup) ───────────────
       startupList: () => Promise<
@@ -403,6 +424,8 @@ declare global {
       // ── Shell ───────────────────────────────────────
       openExternal: (url: string) => Promise<void>
       openPath: (path: string) => Promise<void>
+      /** Copia texto para a área de transferência (main valida string e ≤ 8 KB). */
+      copyText: (text: string) => Promise<{ ok: boolean }>
       // Abre `%APPDATA%/kolnd-hub/logs` no Explorer (05-5.7) — sem argumentos.
       openLogsFolder: () => Promise<{ success: boolean; error?: string }>
 
