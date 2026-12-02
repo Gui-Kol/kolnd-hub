@@ -15,6 +15,16 @@ export function registerWindowIpc(ctx: IpcContext): void {
     }
   })
 
+  // Tela cheia da janela pedida pelo renderer (tela cheia HTML do vídeo/chamada
+  // do Chat). Aceita só booleano: string/objeto é ignorado, sem repassar ao
+  // BrowserWindow. Durante a desinstalação destrutiva, como os outros controles,
+  // o comando fica inerte.
+  ipcMain.handle('window:set-full-screen', (_event, value: unknown) => {
+    if (typeof value !== 'boolean') return
+    if (isAnyUninstallInProgress()) return
+    ctx.getMainWindow()?.setFullScreen(value)
+  })
+
   ipcMain.handle('window:close', () => {
     // Durante uma desinstalação destrutiva, fechar pelo title bar é inerte
     // (nem oculta: o fluxo precisa da janela à vista).

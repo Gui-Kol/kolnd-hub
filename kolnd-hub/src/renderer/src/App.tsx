@@ -4,11 +4,13 @@ import { AlertTriangle } from 'lucide-react'
 import { useReducedMotion } from './lib/motion'
 import { Button, Modal, Toast } from './components/ui'
 import { Layout } from './components/Layout'
+import { ChatUnreadProvider } from './components/Topbar'
 import { Dashboard } from './components/Dashboard'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { LoadingScreen } from './components/LoadingScreen'
 import { apps as defaultApps } from './config/apps'
 import type { ReleaseInfo, UpdateCheckResult } from '../../shared/updates'
+import { CHAT_UNREAD_MAX, CHAT_UNREAD_NONE, type ChatUnread } from '../../shared/chat'
 import {
   AppConfig,
   AppState,
@@ -162,6 +164,11 @@ function App(): JSX.Element {
   // Chat (Go Live): monta na primeira visita e nunca desmonta — trocar de aba
   // esconde o guest em vez de destruí-lo, preservando login/posição no site.
   const [chatStarted, setChatStarted] = useState<boolean>(false)
+  // Não lidas do Chat (só sessão): chegam do main pelo título do site, nunca
+  // com o título em si. Zero ao abrir o Chat e ocultas enquanto ele está ativo.
+  const [chatUnread, setChatUnread] = useState<ChatUnread>(CHAT_UNREAD_NONE)
+  // Espelho síncrono da página atual para o callback IPC não depender do render.
+  const currentPageRef = useRef<Page>(currentPage)
   // Garante que o autostart do Kloud Games seja avaliado uma única vez por
   // sessão (StrictMode invoca os efeitos duas vezes em dev).
   const kloudAutoLaunchTriedRef = useRef(false)
@@ -173,8 +180,40 @@ function App(): JSX.Element {
   // Navegação: a primeira ida ao Chat monta o <webview>; depois disso ele nunca
   // desmonta — trocar de aba só alterna a visibilidade (preserva sessão/scroll).
   const navigate = useCallback((page: Page): void => {
-    if (page === 'chat') setChatStarted(true)
+    if (page === 'chat') {
+      setChatStarted(true)
+      // Abrir o Chat marca as não lidas como vistas no Hub; o próximo título do
+      // site reflete a leitura real. O contador nunca vai para o store.
+      setChatUnread(CHAT_UNREAD_NONE)
+    }
+    currentPageRef.current = page
     setCurrentPage(page)
+  }, [])
+
+  // Mantém o espelho da página atual para descartar não lidas enquanto o Chat
+  // está aberto (o usuário já está olhando a página do site).
+  useEffect(() => {
+    currentPageRef.current = currentPage
+  }, [currentPage])
+
+  // Não lidas do Chat: o main manda só contagem/indicador. Valida o formato,
+  // ignora enquanto o Chat está ativo e só re-renderiza quando o valor muda.
+  useEffect(() => {
+    // Preload antigo/incompleto (ex.: harness de teste) não pode derrubar o App.
+    const subscribe = window.api.onChatUnread
+    if (typeof subscribe !== 'function') return
+    const unsubscribe = subscribe((payload) => {
+      if (!payload || typeof payload.count !== 'number' || !Number.isFinite(payload.count)) return
+      const next: ChatUnread = {
+        count: Math.max(0, Math.min(CHAT_UNREAD_MAX, Math.trunc(payload.count))),
+        hasUnread: payload.hasUnread === true
+      }
+      if (currentPageRef.current === 'chat') return
+      setChatUnread((prev) =>
+        prev.count === next.count && prev.hasUnread === next.hasUnread ? prev : next
+      )
+    })
+    return unsubscribe
   }, [])
 
   // Registro de uso: uma chamada por troca de página. O ref evita evento
@@ -809,6 +848,10 @@ function App(): JSX.Element {
 
   const runningCount = Object.values(effectiveStates).filter((s) => s.status === 'running').length
 
+  // Com o Chat aberto o badge nunca aparece; ao sair, só volta se o site
+  // publicar um novo valor de não lidas.
+  const chatUnreadForUi = currentPage === 'chat' ? CHAT_UNREAD_NONE : chatUnread
+
   // Toast de aviso/erro/sucesso — compartilhado entre o shell normal e a Zona
   // de perigo (via onToast). Mesmo canto inferior direito e 7 s do aviso
   // anterior, agora via primitivo <Toast/> (cores/ícones tokenizados). `kind`
@@ -842,105 +885,107 @@ function App(): JSX.Element {
         <LoadingScreen onReady={handleLoadingReady} />
       ) : (
         <>
-          <Layout
-            currentPage={currentPage}
-            onNavigate={navigate}
-            runningCount={runningCount}
-            toolCount={apps.length}
-            fullBleed={currentPage === 'chat'}
-            pcName={pcName}
-            onExit={() => setExitModalOpen(true)}
-            onOpenSearch={() => setSearchOpen(true)}
-            onOpenLatestRelease={handleOpenLatestRelease}
-            updateBanner={
-              updateInfo && !updateDismissed ? (
-                <Suspense fallback={null}>
-                  <UpdateBanner
-                    release={updateInfo.release}
-                    canAutoInstall={updateInfo.canAutoInstall}
-                    onDismiss={() => setUpdateDismissed(true)}
-                  />
-                </Suspense>
-              ) : null
-            }
-          >
-            {/* ── Transição única de página (13.19): fade + slide ≤ 8 px, 200 ms,
+          <ChatUnreadProvider value={chatUnreadForUi}>
+            <Layout
+              currentPage={currentPage}
+              onNavigate={navigate}
+              runningCount={runningCount}
+              toolCount={apps.length}
+              fullBleed={currentPage === 'chat'}
+              pcName={pcName}
+              onExit={() => setExitModalOpen(true)}
+              onOpenSearch={() => setSearchOpen(true)}
+              onOpenLatestRelease={handleOpenLatestRelease}
+              updateBanner={
+                updateInfo && !updateDismissed ? (
+                  <Suspense fallback={null}>
+                    <UpdateBanner
+                      release={updateInfo.release}
+                      canAutoInstall={updateInfo.canAutoInstall}
+                      onDismiss={() => setUpdateDismissed(true)}
+                    />
+                  </Suspense>
+                ) : null
+              }
+            >
+              {/* ── Transição única de página (13.19): fade + slide ≤ 8 px, 200 ms,
                 easing --ease-standard; uma camada por página. Com reduce: 0 ms.
                 O <main> rolável vem do Layout; o wrapper anima só a troca. ── */}
-            {/* D7: o <webview> fica FORA do motion — transform no ancestral
+              {/* D7: o <webview> fica FORA do motion — transform no ancestral
                 quebra a composição do guest. Ele monta na primeira visita e
                 nunca desmonta: trocar de aba esconde o guest e preserva o
                 lugar no site. As outras páginas seguem no AnimatePresence. */}
-            {chatStarted && (
-              <ErrorBoundary>
-                <Suspense fallback={null}>
-                  <Chat active={currentPage === 'chat'} />
-                </Suspense>
-              </ErrorBoundary>
-            )}
+              {chatStarted && (
+                <ErrorBoundary>
+                  <Suspense fallback={null}>
+                    <Chat active={currentPage === 'chat'} />
+                  </Suspense>
+                </ErrorBoundary>
+              )}
 
-            {currentPage !== 'chat' && (
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={currentPage}
-                  initial={{ opacity: 0, y: reduced ? 0 : 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: reduced ? 0 : -8 }}
-                  transition={
-                    reduced ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
-                  }
-                >
-                  {currentPage === 'dashboard' ? (
-                    <Dashboard
-                      apps={apps}
-                      appStates={effectiveStates}
-                      sections={sections}
-                      onLaunch={handleLaunch}
-                      onStop={handleStop}
-                      onSaveSections={handleSaveSections}
-                      onAddApp={handleAddApp}
-                      onRemoveApp={handleRemoveApp}
-                      onRemoveSectionApps={handleRemoveSectionApps}
-                      onToast={onToast}
-                      onOpenSettings={() => setCurrentPage('settings')}
-                    />
-                  ) : currentPage === 'inicializacao' ? (
-                    <ErrorBoundary>
+              {currentPage !== 'chat' && (
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={currentPage}
+                    initial={{ opacity: 0, y: reduced ? 0 : 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: reduced ? 0 : -8 }}
+                    transition={
+                      reduced ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
+                    }
+                  >
+                    {currentPage === 'dashboard' ? (
+                      <Dashboard
+                        apps={apps}
+                        appStates={effectiveStates}
+                        sections={sections}
+                        onLaunch={handleLaunch}
+                        onStop={handleStop}
+                        onSaveSections={handleSaveSections}
+                        onAddApp={handleAddApp}
+                        onRemoveApp={handleRemoveApp}
+                        onRemoveSectionApps={handleRemoveSectionApps}
+                        onToast={onToast}
+                        onOpenSettings={() => setCurrentPage('settings')}
+                      />
+                    ) : currentPage === 'inicializacao' ? (
+                      <ErrorBoundary>
+                        <Suspense fallback={null}>
+                          <Inicializacao
+                            pcName={pcName ?? ''}
+                            items={startupItems}
+                            importance={startupImportance}
+                            labels={IMPORTANCE_LABELS}
+                            onRemove={handleRemoveStartup}
+                            onRemoveBatch={handleRemoveBatchStartup}
+                            onAdd={handleAddStartup}
+                            onAddBatch={handleAddBatchStartup}
+                            onReload={() => loadStartupItems(true)}
+                            appsNotInStartup={appsNotInStartup}
+                          />
+                        </Suspense>
+                      </ErrorBoundary>
+                    ) : currentPage === 'biblioteca' ? (
+                      <ErrorBoundary>
+                        <Suspense fallback={null}>
+                          <Biblioteca />
+                        </Suspense>
+                      </ErrorBoundary>
+                    ) : (
                       <Suspense fallback={null}>
-                        <Inicializacao
-                          pcName={pcName ?? ''}
-                          items={startupItems}
-                          importance={startupImportance}
-                          labels={IMPORTANCE_LABELS}
-                          onRemove={handleRemoveStartup}
-                          onRemoveBatch={handleRemoveBatchStartup}
-                          onAdd={handleAddStartup}
-                          onAddBatch={handleAddBatchStartup}
-                          onReload={() => loadStartupItems(true)}
-                          appsNotInStartup={appsNotInStartup}
+                        <Settings
+                          apps={apps}
+                          sections={sections}
+                          onSave={handleSaveApps}
+                          onToast={onToast}
                         />
                       </Suspense>
-                    </ErrorBoundary>
-                  ) : currentPage === 'biblioteca' ? (
-                    <ErrorBoundary>
-                      <Suspense fallback={null}>
-                        <Biblioteca />
-                      </Suspense>
-                    </ErrorBoundary>
-                  ) : (
-                    <Suspense fallback={null}>
-                      <Settings
-                        apps={apps}
-                        sections={sections}
-                        onSave={handleSaveApps}
-                        onToast={onToast}
-                      />
-                    </Suspense>
-                  )}
-                </motion.div>
-              </AnimatePresence>
-            )}
-          </Layout>
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+              )}
+            </Layout>
+          </ChatUnreadProvider>
 
           {/* ── Error toast ──────────────────────────────── */}
           {noticeToast}

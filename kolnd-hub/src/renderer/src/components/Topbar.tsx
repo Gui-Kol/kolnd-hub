@@ -1,8 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Search } from 'lucide-react'
 import { MegaMenu } from './MegaMenu'
 import { Badge } from './ui'
+import { CHAT_UNREAD_NONE, chatUnreadAriaLabel, type ChatUnread } from '../../../shared/chat'
 import type { Page } from '../types'
+
+/**
+ * Não lidas do Chat entregues ao Topbar/MegaMenu sem tocar no `Layout`: o App
+ * é o dono da assinatura IPC e fornece o valor pelo contexto abaixo.
+ */
+const ChatUnreadContext = createContext<ChatUnread>(CHAT_UNREAD_NONE)
+
+export const ChatUnreadProvider = ChatUnreadContext.Provider
+
+/** Valor atual das não lidas (zero quando o Chat está ativo/limpo). */
+export function useChatUnread(): ChatUnread {
+  return useContext(ChatUnreadContext)
+}
 
 export interface TopbarProps {
   currentPage: Page
@@ -42,6 +56,7 @@ export function Topbar({
   onExit
 }: TopbarProps): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
+  const chatUnread = useChatUnread()
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
 
@@ -85,12 +100,23 @@ export function Topbar({
       <nav aria-label="Navegação principal" className="flex h-full items-stretch">
         {NAV_ITEMS.map((item) => {
           const active = currentPage === item.id
+          const unread = item.id === 'chat' ? chatUnread : CHAT_UNREAD_NONE
+          const unreadLabel = chatUnreadAriaLabel(unread)
+          const badge = unread.hasUnread
+            ? unread.count > 9
+              ? '9+'
+              : unread.count > 0
+                ? String(unread.count)
+                : null
+            : null
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
               aria-current={active ? 'page' : undefined}
+              aria-label={unreadLabel}
+              title={unreadLabel}
               className={`relative flex h-full items-center px-2.5 text-[12.5px] font-medium transition-colors duration-1 min-[1100px]:px-3.5 ${
                 active
                   ? 'text-ink-primary'
@@ -98,6 +124,19 @@ export function Topbar({
               }`}
             >
               {item.label}
+              {unread.hasUnread && (
+                <span
+                  data-testid="chat-unread-badge"
+                  aria-hidden="true"
+                  className={
+                    badge === null
+                      ? 'ml-1.5 h-1.5 w-1.5 shrink-0 rounded-pill bg-accent'
+                      : 'tnum ml-1.5 inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-pill bg-accent px-1 text-[10px] font-semibold leading-none text-accent-contrast'
+                  }
+                >
+                  {badge}
+                </span>
+              )}
               {active && (
                 <span
                   aria-hidden="true"
@@ -173,6 +212,7 @@ export function Topbar({
           pcName={pcName}
           runningCount={runningCount}
           toolCount={toolCount}
+          chatUnread={chatUnread}
           onNavigate={onNavigate}
           onOpenSearch={onOpenSearch}
           onExit={onExit}

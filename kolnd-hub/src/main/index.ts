@@ -37,6 +37,7 @@ import { registerCommandValidateIpc } from './commandValidate'
 import { registerGameImportIpc } from './gameImport'
 import { registerShellIpc, isAllowedExternalUrl } from './ipc/shell'
 import { registerDialogIpc } from './ipc/dialog'
+import { registerChatIpc } from './ipc/chat'
 import { registerWindowIpc } from './ipc/window'
 import { registerAppIpc } from './ipc/app'
 import { registerKloudGamesIpc } from './ipc/kloudGames'
@@ -456,6 +457,9 @@ app.whenReady().then(() => {
   // Registra os canais IPC de controles de janela (minimize/maximize/close).
   registerWindowIpc(ctx)
 
+  // Registra a resposta do seletor de compartilhamento de tela do Chat.
+  registerChatIpc(ctx)
+
   // Registra os canais IPC de gestão de programas (launch/stop/status/logs/shutdown).
   registerAppIpc(ctx)
 
@@ -491,8 +495,9 @@ app.whenReady().then(() => {
   })
 
   // Sessão do <webview> do Chat: permissões restritas à origem do site. Precisa
-  // existir antes do primeiro attach (a janela é criada logo abaixo).
-  configureChatSession()
+  // existir antes do primeiro attach (a janela é criada logo abaixo). O getter
+  // da janela é usado só pelo seletor de compartilhamento de tela.
+  configureChatSession(ctx.getMainWindow)
 
   const firstRun = isFirstRun()
   // --hidden: o Windows lança o Hub com essa flag (args registrados no Run,
