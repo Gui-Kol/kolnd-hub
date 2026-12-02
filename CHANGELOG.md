@@ -8,6 +8,8 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+## [1.3.3] - 2026-12-02
+
 ### Adicionado
 
 - **Novidades da versão após atualizar o Hub**: quando o app abre com uma versão mais nova do que a última exibida, o Hub consulta as releases do GitHub e mostra um modal central com a descrição da versão instalada (títulos, itens e parágrafos, sem HTML). A consulta acontece uma única vez por versão e a versão exibida fica em `whatsNewSeenVersion` no electron-store; numa instalação nova o valor é registrado em silêncio, e falha de rede não consome o aviso (tenta de novo na próxima abertura). O modal traz os botões **Ver no GitHub** e **Entendi**; `KOLND_HUB_FORCE_WHATS_NEW=1` força a exibição para teste manual

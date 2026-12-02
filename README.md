@@ -498,7 +498,7 @@ O processo oficial de release — bump de versão, teste em máquina limpa, buil
 ## Status do projeto
 
 - Desenvolvimento ativo na branch **`Dev`**; a **`main`** é mantida estável e recebe mudanças por PR.
-- Versão atual do app: **1.3.2** (fonte única: `kolnd-hub/package.json`).
+- Versão atual do app: **1.3.3** (fonte única: `kolnd-hub/package.json`).
 - O `CHANGELOG.md` segue Keep a Changelog + SemVer e é a base das release notes.
 - Itens ainda pendentes de validação real:
   - execução do checklist de primeira execução em VM/máquina limpa;

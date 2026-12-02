@@ -327,7 +327,7 @@ Chaves do schema (`HubStoreSchema`):
 | `hud`                | atalho global, visibilidade e tamanho da sobreposição                    |
 | `chatPrefs`          | `{ lastPath }` do Chat: só pathname da última sala, sem query/hash       |
 
-Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.14.0'`**:
+Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.15.0'`**:
 
 - `1.0.0` — baseline (nada a fazer; defaults vêm do schema)
 - `1.1.0` — normaliza `apps` (campos faltantes/`useShell`) e `startupImportance`
@@ -341,10 +341,11 @@ Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.1
 - `1.12.0` — `ramAuto` (otimização automática de RAM)
 - `1.13.0` — `sections` (tabelas personalizadas da página Ferramentas)
 - `1.14.0` — remove `gamepad`/`bigPicture` (modo Big Picture removido)
+- `1.15.0` — `whatsNewSeenVersion` (modal de novidades após atualizar)
 
 A chave `chatPrefs` (última sala do Go Live) entra **só pelo default do schema** +
 `normalizeChatLastPath` na leitura/escrita — **sem migração**: o app está na
-versão 1.3.2 e o electron-store ignora migrações acima da versão do projeto.
+versão 1.3.3 e o electron-store ignora migrações acima da versão do projeto.
 
 Regras para quem mexer no store:
 
