@@ -68,6 +68,21 @@ function mockExecFileOutputs(regOut: string, folderOut: string): void {
   )
 }
 
+/** Faz o `execFile` responder sucesso/erro (callback) para add/remove. */
+function mockExecFileResult(options: { error?: Error; stdout?: string } = {}): void {
+  execFileMock.mockImplementation(
+    (
+      _cmd: string,
+      _args: string[],
+      _opts: unknown,
+      cb: (err: Error | null, stdout: string, stderr: string) => void
+    ) => {
+      cb(options.error ?? null, options.stdout ?? 'ok', '')
+      return {}
+    }
+  )
+}
+
 describe('listStartupItems', () => {
   it('saída em array do PowerShell → lista de itens (registro + pasta)', async () => {
     mockExecFileOutputs(
@@ -177,11 +192,15 @@ describe('listRunningProcesses', () => {
 })
 
 describe('removeStartupItem / addStartupItem', () => {
-  it('remove do registro chama powershell com o nome via env', () => {
-    execFileSyncMock.mockReturnValue('ok')
-    const res = removeStartupItem({ location: 'registro', scope: 'usuario', name: 'Kolnd Hub' })
+  it('remove do registro chama powershell com o nome via env', async () => {
+    mockExecFileResult()
+    const res = await removeStartupItem({
+      location: 'registro',
+      scope: 'usuario',
+      name: 'Kolnd Hub'
+    })
     expect(res.success).toBe(true)
-    const [cmd, args, opts] = execFileSyncMock.mock.lastCall as [
+    const [cmd, args, opts] = execFileMock.mock.lastCall as [
       string,
       string[],
       { env: Record<string, string> }
@@ -191,15 +210,15 @@ describe('removeStartupItem / addStartupItem', () => {
     expect(opts.env.KOLND_STARTUP_NAME).toBe('Kolnd Hub')
   })
 
-  it('remove da pasta de inicialização filtra por BaseName', () => {
-    execFileSyncMock.mockReturnValue('ok')
-    const res = removeStartupItem({
+  it('remove da pasta de inicialização filtra por BaseName', async () => {
+    mockExecFileResult()
+    const res = await removeStartupItem({
       location: 'pasta-inicializacao',
       scope: 'usuario',
       name: 'Atalho'
     })
     expect(res.success).toBe(true)
-    const [cmd, args] = execFileSyncMock.mock.lastCall as [
+    const [, args] = execFileMock.mock.lastCall as [
       string,
       string[],
       { env: Record<string, string> }
@@ -207,20 +226,22 @@ describe('removeStartupItem / addStartupItem', () => {
     expect(args[4]).toContain('BaseName -eq')
   })
 
-  it('falha no powershell → {success: false, error}', () => {
-    execFileSyncMock.mockImplementation(() => {
-      throw new Error('acesso negado')
+  it('falha no powershell → {success: false, error}', async () => {
+    mockExecFileResult({ error: new Error('acesso negado') })
+    const res = await removeStartupItem({
+      location: 'registro',
+      scope: 'usuario',
+      name: 'X'
     })
-    const res = removeStartupItem({ location: 'registro', scope: 'usuario', name: 'X' })
     expect(res.success).toBe(false)
     expect(res.error).toContain('acesso negado')
   })
 
-  it('addStartupItem grava a chave Run do usuário', () => {
-    execFileSyncMock.mockReturnValue('ok')
-    const res = addStartupItem({ name: 'App', path: 'C:\\App\\app.exe' })
+  it('addStartupItem grava a chave Run do usuário', async () => {
+    mockExecFileResult()
+    const res = await addStartupItem({ name: 'App', path: 'C:\\App\\app.exe' })
     expect(res.success).toBe(true)
-    const [cmd, args, opts] = execFileSyncMock.mock.lastCall as [
+    const [, args, opts] = execFileMock.mock.lastCall as [
       string,
       string[],
       { env: Record<string, string> }
@@ -232,14 +253,22 @@ describe('removeStartupItem / addStartupItem', () => {
 })
 
 describe('batch operations', () => {
-  it('removeStartupItemsBatch agrega erros e continua', () => {
-    execFileSyncMock
-      .mockReturnValueOnce('ok')
-      .mockImplementationOnce(() => {
-        throw new Error('falhou item 2')
-      })
-      .mockReturnValueOnce('ok')
-    const res = removeStartupItemsBatch([
+  it('removeStartupItemsBatch agrega erros e continua', async () => {
+    let call = 0
+    execFileMock.mockImplementation(
+      (
+        _cmd: string,
+        _args: string[],
+        _opts: unknown,
+        cb: (err: Error | null, stdout: string, stderr: string) => void
+      ) => {
+        call += 1
+        if (call === 2) cb(new Error('falhou item 2'), '', '')
+        else cb(null, 'ok', '')
+        return {}
+      }
+    )
+    const res = await removeStartupItemsBatch([
       { location: 'registro', scope: 'usuario', name: 'A' },
       { location: 'registro', scope: 'usuario', name: 'B' },
       { location: 'registro', scope: 'usuario', name: 'C' }
@@ -249,9 +278,9 @@ describe('batch operations', () => {
     expect(res.errors[0]).toContain('B')
   })
 
-  it('addStartupItemsBatch bem-sucedido → success true, sem erros', () => {
-    execFileSyncMock.mockReturnValue('ok')
-    const res = addStartupItemsBatch([
+  it('addStartupItemsBatch bem-sucedido → success true, sem erros', async () => {
+    mockExecFileResult()
+    const res = await addStartupItemsBatch([
       { name: 'A', path: 'C:\\A\\a.exe' },
       { name: 'B', path: 'C:\\B\\b.exe' }
     ])

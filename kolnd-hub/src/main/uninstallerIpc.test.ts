@@ -8,8 +8,8 @@ const mocks = vi.hoisted(() => ({
   mkdirSync: vi.fn(),
   cpSync: vi.fn(),
   openPath: vi.fn(),
-  detectKloudGames: vi.fn(),
-  findHubUninstaller: vi.fn(),
+  detectKloudGamesAsync: vi.fn(),
+  findHubUninstallerAsync: vi.fn(),
   logPath: vi.fn(),
   isAnyUninstallInProgress: vi.fn(),
   isHubUninstallInProgress: vi.fn(),
@@ -45,8 +45,8 @@ vi.mock('fs', () => ({
   cpSync: mocks.cpSync
 }))
 vi.mock('./uninstallDetection', () => ({
-  detectKloudGames: mocks.detectKloudGames,
-  findHubUninstaller: mocks.findHubUninstaller
+  detectKloudGamesAsync: mocks.detectKloudGamesAsync,
+  findHubUninstallerAsync: mocks.findHubUninstallerAsync
 }))
 vi.mock('./kloudGames', () => ({
   getKloudGamesUninstallLogPath: mocks.logPath
@@ -101,6 +101,18 @@ beforeEach(() => {
   mocks.uninstall.mockResolvedValue(undefined)
   mocks.uninstallOrphan.mockResolvedValue(undefined)
   mocks.removeKloudGamesService.mockResolvedValue({ success: true })
+  mocks.detectKloudGamesAsync.mockResolvedValue({
+    status: 'missing',
+    exePath: null,
+    service: 'missing',
+    entry: null
+  })
+  mocks.findHubUninstallerAsync.mockResolvedValue({
+    available: false,
+    uninstallerPath: null,
+    source: null,
+    entry: null
+  })
   mocks.logPath.mockReturnValue('C:\\Users\\u\\AppData\\Roaming\\kolnd-hub\\logs\\uninstall.log')
   registerUninstallIpc(() => window as unknown as BrowserWindow)
 })
@@ -156,17 +168,53 @@ describe('registerUninstallIpc — eventos', () => {
 })
 
 describe('uninstall:kloud-status', () => {
-  it('devolve a detecção ou o erro', () => {
-    mocks.detectKloudGames.mockReturnValue({ installed: true })
-    expect(call('uninstall:kloud-status')).toEqual({
-      ok: true,
-      detection: { installed: true }
+  it('devolve a detecção ou o erro', async () => {
+    mocks.detectKloudGamesAsync.mockRejectedValueOnce(new Error('registry falhou'))
+    await expect(call('uninstall:kloud-status')).resolves.toEqual({
+      ok: false,
+      error: 'registry falhou'
     })
 
-    mocks.detectKloudGames.mockImplementationOnce(() => {
-      throw new Error('registry falhou')
+    const detection = { status: 'installed', exePath: 'C:\\k.exe', service: 'running', entry: null }
+    mocks.detectKloudGamesAsync.mockResolvedValueOnce(detection)
+    await expect(call('uninstall:kloud-status')).resolves.toEqual({
+      ok: true,
+      detection
     })
-    expect(call('uninstall:kloud-status')).toEqual({ ok: false, error: 'registry falhou' })
+  })
+
+  it('usa cache de 5 s para chamadas repetidas', async () => {
+    await call('uninstall:kloud-status')
+    await call('uninstall:kloud-status')
+    expect(mocks.detectKloudGamesAsync).toHaveBeenCalledTimes(1)
+  })
+
+  it('deduplica a requisição em voo (uma Promise compartilhada)', async () => {
+    let release: (value: unknown) => void = () => undefined
+    mocks.detectKloudGamesAsync.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve
+        })
+    )
+
+    const first = call('uninstall:kloud-status')
+    const second = call('uninstall:kloud-status')
+    expect(mocks.detectKloudGamesAsync).toHaveBeenCalledTimes(1)
+
+    release({ status: 'missing', exePath: null, service: 'missing', entry: null })
+    await expect(first).resolves.toMatchObject({ ok: true })
+    await expect(second).resolves.toMatchObject({ ok: true })
+    expect(mocks.detectKloudGamesAsync).toHaveBeenCalledTimes(1)
+  })
+
+  it('limpa o cache ao iniciar a desinstalação do Kloud Games', async () => {
+    await call('uninstall:kloud-status')
+    expect(mocks.detectKloudGamesAsync).toHaveBeenCalledTimes(1)
+
+    await call('uninstall:kloud-games')
+    await call('uninstall:kloud-status')
+    expect(mocks.detectKloudGamesAsync).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -230,9 +278,14 @@ describe('fluxos de desinstalação', () => {
 })
 
 describe('status, backup e logs', () => {
-  it('uninstall:hub-status devolve disponibilidade e isPackaged', () => {
-    mocks.findHubUninstaller.mockReturnValue({ available: true, uninstallerPath: 'C:\\u.exe' })
-    expect(call('uninstall:hub-status')).toEqual({
+  it('uninstall:hub-status devolve disponibilidade e isPackaged', async () => {
+    mocks.findHubUninstallerAsync.mockResolvedValue({
+      available: true,
+      uninstallerPath: 'C:\\u.exe',
+      source: 'default-path',
+      entry: null
+    })
+    await expect(call('uninstall:hub-status')).resolves.toEqual({
       available: true,
       uninstallerPath: 'C:\\u.exe',
       isPackaged: true

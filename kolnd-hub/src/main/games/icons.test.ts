@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   lookupIconDataUrl: vi.fn(),
   storeIconDataUrl: vi.fn(),
   invalidateIconCache: vi.fn(),
+  accessAsync: vi.fn(),
+  statAsync: vi.fn(),
+  readFileAsync: vi.fn(),
   readExeIconIco: vi.fn(),
   findGameExecutable: vi.fn(),
   steamGameRootFromExe: vi.fn(),
@@ -59,6 +62,11 @@ vi.mock('fs', () => ({
   rmSync: mocks.rmSync,
   statSync: mocks.statSync,
   writeFileSync: mocks.writeFileSync
+}))
+vi.mock('fs/promises', () => ({
+  access: mocks.accessAsync,
+  stat: mocks.statAsync,
+  readFile: mocks.readFileAsync
 }))
 vi.mock('os', () => ({ tmpdir: () => 'C:\\fake-tmp' }))
 vi.mock('../store', () => ({
@@ -106,6 +114,7 @@ import {
   GAME_ICON_PIPELINE_VERSION,
   gameIconsDir,
   getGameIcon,
+  getGameIconAsync,
   iconCandidates,
   pickGameIcon,
   previewExeIcon,
@@ -153,6 +162,9 @@ beforeEach(() => {
   mocks.getGameIconsVersion.mockReturnValue(GAME_ICON_PIPELINE_VERSION)
   mocks.existsSync.mockReturnValue(false)
   mocks.readdirSync.mockReturnValue([])
+  mocks.accessAsync.mockResolvedValue(undefined)
+  mocks.statAsync.mockResolvedValue({ isFile: () => true, size: 10, mtimeMs: 1 })
+  mocks.readFileAsync.mockResolvedValue(Buffer.from('abc'))
   mocks.readExeIconIco.mockReturnValue(null)
   mocks.getFileIcon.mockResolvedValue(image())
   mocks.steamGameRootFromExe.mockReturnValue(null)
@@ -621,6 +633,54 @@ describe('getGameIcon / deleteCachedIcon', () => {
     expect(() => deleteCachedIcon(game())).not.toThrow()
     expect(mocks.rmSync).toHaveBeenCalledWith(join(ICONS, 'game-1.png'), { force: true })
     expect(mocks.logWarn).toHaveBeenCalled()
+  })
+})
+
+describe('getGameIconAsync — leitura assíncrona', () => {
+  it('id inválido ou jogo ausente → null', async () => {
+    await expect(getGameIconAsync(42)).resolves.toBeNull()
+    mocks.getStoredGames.mockReturnValue([])
+    await expect(getGameIconAsync('game-1')).resolves.toBeNull()
+  })
+
+  it('serve do cache LRU quando o stat assíncrono bate', async () => {
+    const iconPath = join(ICONS, 'game-1.png')
+    mocks.getStoredGames.mockReturnValue([game({ iconPath })])
+    mocks.accessAsync.mockResolvedValue(undefined)
+    mocks.statAsync.mockResolvedValue({ isFile: () => true, size: 10, mtimeMs: 1 })
+    mocks.lookupIconDataUrl.mockReturnValue('data:image/png;base64,old')
+
+    await expect(getGameIconAsync('game-1')).resolves.toBe('data:image/png;base64,old')
+    expect(mocks.readFileAsync).not.toHaveBeenCalled()
+  })
+
+  it('lê via fs/promises e devolve a dataURL', async () => {
+    const iconPath = join(ICONS, 'game-1.png')
+    mocks.getStoredGames.mockReturnValue([game({ iconPath })])
+    mocks.accessAsync.mockResolvedValue(undefined)
+    mocks.statAsync.mockResolvedValue({ isFile: () => true, size: 10, mtimeMs: 1 })
+    mocks.lookupIconDataUrl.mockReturnValue(null)
+    mocks.readFileAsync.mockResolvedValue(Buffer.from('abc'))
+
+    await expect(getGameIconAsync('game-1')).resolves.toBe('data:image/png;base64,YWJj')
+    expect(mocks.readFileAsync).toHaveBeenCalledWith(iconPath)
+    expect(mocks.storeIconDataUrl).toHaveBeenCalled()
+  })
+
+  it('qualquer falha → null (access/stat/leitura)', async () => {
+    const iconPath = join(ICONS, 'game-1.png')
+    mocks.getStoredGames.mockReturnValue([game({ iconPath })])
+
+    mocks.accessAsync.mockRejectedValue(new Error('ENOENT'))
+    await expect(getGameIconAsync('game-1')).resolves.toBeNull()
+
+    mocks.accessAsync.mockResolvedValue(undefined)
+    mocks.statAsync.mockResolvedValue({ isFile: () => true, size: 0, mtimeMs: 1 })
+    await expect(getGameIconAsync('game-1')).resolves.toBeNull()
+
+    mocks.statAsync.mockResolvedValue({ isFile: () => true, size: 10, mtimeMs: 1 })
+    mocks.readFileAsync.mockRejectedValue(new Error('EACCES'))
+    await expect(getGameIconAsync('game-1')).resolves.toBeNull()
   })
 })
 

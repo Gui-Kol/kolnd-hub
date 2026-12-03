@@ -38,7 +38,7 @@ test('configurações: seção de acesso remoto renderiza com status do main', a
       timeout: 45_000
     })
 
-    await window.getByRole('button', { name: 'Mais' }).click()
+    await window.getByRole('button', { name: 'Mais', exact: true }).click()
     await window
       .locator('#topbar-mais-menu')
       .getByRole('button', { name: /Configurações/ })

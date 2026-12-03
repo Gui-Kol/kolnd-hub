@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import type { ChildProcessWithoutNullStreams } from 'child_process'
 import { hostname } from 'os'
 import { logger } from './logger'
@@ -85,19 +85,7 @@ while ($true) {
 }
 `
 
-function ps(script: string, extraEnv: Record<string, string> = {}): string {
-  return execFileSync(
-    'powershell.exe',
-    ['-STA', '-NoProfile', '-NonInteractive', '-Command', script],
-    {
-      encoding: 'utf8',
-      maxBuffer: 100 * 1024 * 1024,
-      windowsHide: true,
-      env: { ...process.env, ...extraEnv }
-    }
-  ).trim()
-}
-
+/** Converte a saída JSON do PowerShell em array tolerante (objeto único → [obj]). */
 function jsonArray(out: string): unknown[] {
   if (!out) return []
   try {
@@ -108,7 +96,7 @@ function jsonArray(out: string): unknown[] {
   }
 }
 
-/** Igual a `ps()`, mas sem bloquear o event loop do main (abertura e leituras). */
+/** Igual ao antigo `ps()` síncrono, mas sem bloquear o event loop do main. */
 function psAsync(script: string, extraEnv: Record<string, string> = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -339,19 +327,19 @@ export function resetProcessListForTests(): void {
 }
 
 /** Remove um item da inicialização (valor de registro ou atalho da pasta). */
-export function removeStartupItem(item: {
+export async function removeStartupItem(item: {
   location: StartupLocation
   scope: StartupScope
   name: string
-}): { success: boolean; error?: string } {
+}): Promise<{ success: boolean; error?: string }> {
   try {
     if (item.location === 'registro') {
-      ps(
+      await psAsync(
         `$ErrorActionPreference = 'SilentlyContinue'\n$name = $env:KOLND_STARTUP_NAME\nforeach ($path in 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run') { if (Test-Path $path) { try { Remove-ItemProperty -Path $path -Name $name -ErrorAction Stop } catch {} } }\nexit 0`,
         { KOLND_STARTUP_NAME: item.name }
       )
     } else {
-      ps(
+      await psAsync(
         `$ErrorActionPreference = 'SilentlyContinue'\n$name = $env:KOLND_STARTUP_NAME\nforeach ($f in @([Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup'))) { if (Test-Path $f) { Get-ChildItem -Path $f -File | Where-Object { $_.BaseName -eq $name -and ($_.Extension -eq '.lnk' -or $_.Extension -eq '.exe') } | ForEach-Object { try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch {} } } }\nexit 0`,
         { KOLND_STARTUP_NAME: item.name }
       )
@@ -362,18 +350,18 @@ export function removeStartupItem(item: {
   }
 }
 
-/** Remove vários itens da inicialização em lote. */
-export function removeStartupItemsBatch(
+/** Remove vários itens da inicialização em lote (sequencial, preserva a ordem). */
+export async function removeStartupItemsBatch(
   items: Array<{
     location: StartupLocation
     scope: StartupScope
     name: string
   }>
-): { success: boolean; errors: string[] } {
+): Promise<{ success: boolean; errors: string[] }> {
   const errors: string[] = []
   let ok = true
   for (const item of items) {
-    const result = removeStartupItem(item)
+    const result = await removeStartupItem(item)
     if (!result.success) {
       ok = false
       errors.push(`${item.name}: ${result.error ?? 'erro desconhecido'}`)
@@ -383,12 +371,12 @@ export function removeStartupItemsBatch(
 }
 
 /** Adiciona um item à inicialização (chave de registro Run do usuário atual). */
-export function addStartupItem(item: { name: string; path: string }): {
-  success: boolean
-  error?: string
-} {
+export async function addStartupItem(item: {
+  name: string
+  path: string
+}): Promise<{ success: boolean; error?: string }> {
   try {
-    ps(
+    await psAsync(
       `$ErrorActionPreference = 'SilentlyContinue'\n$name = $env:KOLND_STARTUP_NAME\n$value = $env:KOLND_STARTUP_PATH\n$reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\nif (-not (Test-Path $reg)) { New-Item -Path $reg -Force | Out-Null }\ntry { New-ItemProperty -Path $reg -Name $name -Value $value -PropertyType String -Force -ErrorAction Stop } catch { Set-ItemProperty -Path $reg -Name $name -Value $value -ErrorAction Stop }\nexit 0`,
       { KOLND_STARTUP_NAME: item.name, KOLND_STARTUP_PATH: item.path }
     )
@@ -398,15 +386,15 @@ export function addStartupItem(item: { name: string; path: string }): {
   }
 }
 
-/** Adiciona vários itens à inicialização em lote. */
-export function addStartupItemsBatch(items: Array<{ name: string; path: string }>): {
+/** Adiciona vários itens à inicialização em lote (sequencial, preserva a ordem). */
+export async function addStartupItemsBatch(items: Array<{ name: string; path: string }>): Promise<{
   success: boolean
   errors: string[]
-} {
+}> {
   const errors: string[] = []
   let ok = true
   for (const item of items) {
-    const result = addStartupItem(item)
+    const result = await addStartupItem(item)
     if (!result.success) {
       ok = false
       errors.push(`${item.name}: ${result.error ?? 'erro desconhecido'}`)

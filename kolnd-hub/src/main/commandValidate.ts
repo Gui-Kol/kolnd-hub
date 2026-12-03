@@ -1,4 +1,5 @@
 import { existsSync } from 'fs'
+import { access } from 'fs/promises'
 import { ipcMain } from 'electron'
 import { checkCommandLine, splitCommandLine, type CommandLineIssue } from './commandLine'
 
@@ -22,6 +23,13 @@ export interface CommandValidateDeps {
   env?: NodeJS.ProcessEnv
   /** Verificação de existência (default: fs.existsSync; injetável para testes). */
   exists?: (path: string) => boolean
+}
+
+export interface CommandValidateAsyncDeps {
+  /** Mapa de ambiente para expandir %VAR% (default: process.env). */
+  env?: NodeJS.ProcessEnv
+  /** Verificação assíncrona (default: fs.promises.access; injetável para testes). */
+  exists?: (path: string) => Promise<boolean>
 }
 
 /**
@@ -88,21 +96,17 @@ function extractShellExecutable(expanded: string): { token: string; quoted: bool
 }
 
 /**
- * Resolve o executável candidato e reporta `error` quando ele parece um
- * caminho absoluto mas não existe. Qualquer outra situação (nome nu via
- * PATH, caminho relativo, variável não expandida, shell complexo) não
- * reporta — ver heurística acima.
+ * Resolve o executável candidato (token) ou null quando não é possível decidir
+ * com segurança (nome via PATH, relativo, variável não expandida, shell complexo).
  */
-function checkExecutableExists(
+function resolveExecutableToken(
   command: string,
   useShell: boolean,
-  deps: CommandValidateDeps
-): CommandLineIssue | null {
+  env: NodeJS.ProcessEnv
+): string | null {
   const trimmed = command.trim()
   if (!trimmed) return null
 
-  const env = deps.env ?? process.env
-  const exists = deps.exists ?? existsSync
   const expanded = expandEnvVars(trimmed, env)
 
   // Sobrou % → alguma variável não foi expandida: não dá para checar, não reporta.
@@ -120,8 +124,74 @@ function checkExecutableExists(
   if (!token) return null
 
   if (!ABSOLUTE_PATH_RE.test(token)) return null // nome via PATH/relativo: fora do escopo
-  if (exists(token)) return null
+  return token
+}
+
+function missingExecutableIssue(token: string): CommandLineIssue {
   return { level: 'error', message: `Executável não encontrado: ${token}` }
+}
+
+/**
+ * Resolve o executável candidato e reporta `error` quando ele parece um
+ * caminho absoluto mas não existe. Qualquer outra situação (nome nu via
+ * PATH, caminho relativo, variável não expandida, shell complexo) não
+ * reporta — ver heurística acima.
+ */
+function checkExecutableExists(
+  command: string,
+  useShell: boolean,
+  deps: CommandValidateDeps
+): CommandLineIssue | null {
+  const token = resolveExecutableToken(command, useShell, deps.env ?? process.env)
+  if (!token) return null
+  const exists = deps.exists ?? existsSync
+  if (exists(token)) return null
+  return missingExecutableIssue(token)
+}
+
+/** `true` quando o caminho existe — `fs.promises.access`, sem bloquear o main. */
+async function existsAsync(target: string): Promise<boolean> {
+  try {
+    await access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Versão assíncrona de `checkExecutableExists` (mesma semântica). */
+async function checkExecutableExistsAsync(
+  command: string,
+  useShell: boolean,
+  deps: CommandValidateAsyncDeps
+): Promise<CommandLineIssue | null> {
+  const token = resolveExecutableToken(command, useShell, deps.env ?? process.env)
+  if (!token) return null
+  const exists = deps.exists ?? existsAsync
+  if (await exists(token)) return null
+  return missingExecutableIssue(token)
+}
+
+type CommandArgsValidation = { early: CommandLineIssue[] } | { command: string; shell: boolean }
+
+/** Validação da entrada comum aos fluxos sync/async (nunca lança). */
+function validateCommandArgs(command: unknown, useShell: unknown): CommandArgsValidation {
+  if (typeof command !== 'string') {
+    return { early: [{ level: 'error', message: 'Comando inválido: esperado texto' }] }
+  }
+  if (useShell !== undefined && typeof useShell !== 'boolean') {
+    return {
+      early: [{ level: 'error', message: 'Parâmetro "useShell" inválido: esperado booleano' }]
+    }
+  }
+  if (command.length > MAX_COMMAND_INPUT) {
+    return {
+      early: [
+        { level: 'warning', message: `Comando muito longo (> ${MAX_COMMAND_INPUT} caracteres)` }
+      ]
+    }
+  }
+  return { command, shell: useShell !== false }
 }
 
 /**
@@ -138,29 +208,36 @@ export function validateCommandLine(
   useShell?: unknown,
   deps: CommandValidateDeps = {}
 ): CommandLineIssue[] {
-  if (typeof command !== 'string') {
-    return [{ level: 'error', message: 'Comando inválido: esperado texto' }]
-  }
-  if (useShell !== undefined && typeof useShell !== 'boolean') {
-    return [{ level: 'error', message: 'Parâmetro "useShell" inválido: esperado booleano' }]
-  }
-  const shell = useShell !== false
+  const parsed = validateCommandArgs(command, useShell)
+  if ('early' in parsed) return parsed.early
 
-  if (command.length > MAX_COMMAND_INPUT) {
-    return [
-      { level: 'warning', message: `Comando muito longo (> ${MAX_COMMAND_INPUT} caracteres)` }
-    ]
-  }
-
-  const issues = checkCommandLine(command)
-  const exeIssue = checkExecutableExists(command, shell, deps)
+  const issues = checkCommandLine(parsed.command)
+  const exeIssue = checkExecutableExists(parsed.command, parsed.shell, deps)
   if (exeIssue) issues.push(exeIssue)
   return issues
 }
 
-/** Registra o canal `command:validate`. Síncrono e barato — sem spawn, sem disco além do existsSync. */
+/**
+ * Versão assíncrona de `validateCommandLine`: a checagem de existência usa
+ * `fs.promises.access` para não bloquear o main no mount de Configurações.
+ */
+export async function validateCommandLineAsync(
+  command: unknown,
+  useShell?: unknown,
+  deps: CommandValidateAsyncDeps = {}
+): Promise<CommandLineIssue[]> {
+  const parsed = validateCommandArgs(command, useShell)
+  if ('early' in parsed) return parsed.early
+
+  const issues = checkCommandLine(parsed.command)
+  const exeIssue = await checkExecutableExistsAsync(parsed.command, parsed.shell, deps)
+  if (exeIssue) issues.push(exeIssue)
+  return issues
+}
+
+/** Registra o canal `command:validate`. A checagem de disco é assíncrona. */
 export function registerCommandValidateIpc(): void {
   ipcMain.handle('command:validate', (_event, command: unknown, useShell: unknown) =>
-    validateCommandLine(command, useShell)
+    validateCommandLineAsync(command, useShell)
   )
 }

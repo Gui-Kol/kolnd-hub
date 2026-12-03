@@ -60,6 +60,7 @@ import {
 import type { IpcContext } from './ipc/lifecycle'
 import { isQuitting, markQuitting } from './quitState'
 import { logger } from './logger'
+import { isEventLoopWatchdogEnabled, startEventLoopWatchdog } from './eventLoopWatchdog'
 
 /**
  * Hook de teste (E2E, task 04-4.1): isola o diretório userData (%APPDATA%\\kolnd-hub)
@@ -74,6 +75,7 @@ if (testUserData) {
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
+let stopEventLoopWatchdog: (() => void) | null = null
 
 // Registro de uso local (task logs-uso-detalhados): uma sessão por execução do
 // Hub. O id é aleatório e nenhum dado sensível entra no arquivo.
@@ -362,6 +364,12 @@ app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return
   electronApp.setAppUserModelId('com.kolnd.hub')
 
+  // Guarda de regressão: detecta stalls do main (ex.: sync pesado em IPC) e
+  // registra em `perf`. Desligado no app empacotado, salvo log em debug.
+  stopEventLoopWatchdog = startEventLoopWatchdog({
+    enabled: isEventLoopWatchdogEnabled(app.isPackaged)
+  })
+
   // Relative paths in Settings resolve from the project root in dev and from
   // the installation directory once packaged (never from an inherited cwd).
   setBaseDir(is.dev ? process.cwd() : dirname(app.getPath('exe')))
@@ -553,6 +561,9 @@ if (gotSingleInstanceLock) {
   app.on('will-quit', () => {
     // Para o timer único de processos: nenhuma consulta durante a saída.
     stopProcessWatch()
+    // Para o watchdog do event loop (timer unref, mas sai limpo).
+    stopEventLoopWatchdog?.()
+    stopEventLoopWatchdog = null
   })
 
   app.on('activate', () => {

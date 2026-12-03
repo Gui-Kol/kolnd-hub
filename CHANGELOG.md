@@ -22,6 +22,10 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 - **HUD translúcido, colorido e com fonte maior**: a sobreposição usa um único fundo `rgba(8, 12, 17)` com a opacidade configurável, sem borda nem cartões internos. Rótulos, valores, unidades e rodapé têm contorno escuro (`text-shadow` nas 8 direções), com opacidades ajustadas para leitura sobre jogos claros ou escuros. A fonte foi ampliada (valores de 15/17/20 px nas escalas compacta/normal/grande) e cada seção ganhou cor própria — FPS verde, CPU laranja, GPU amarelo, RAM verde e energia ciano; a VRAM passou a ser exibida em GB (`2,2/8,0 GB`) para caber no layout de 300 px. Layout, posição fixa, largura/escala, atalho, click-through e always-on-top continuam iguais
 
+### Corrigido
+
+- **Configurações não travam mais o mouse**: o status de desinstalação do Kloud Games (zona de perigo) deixou de executar `powershell.exe`/`sc` de forma síncrona no main. A detecção agora é assíncrona, as três hives do registro rodam em paralelo, e o resultado é cacheado por 5 s com deduplicação de chamadas simultâneas. O status do desinstalador do Hub, a validação de comando, os ícones/capas da Biblioteca e o resumo/exportação do registro de uso também passaram a ler com `execFile`/`fs/promises`, sem congelar a janela. Um watchdog de event loop (ativo em dev ou com `KOLND_HUB_LOG_LEVEL=debug`) registra stalls futuros em `perf`
+
 ## [1.3.3] - 2026-12-02
 
 ### Adicionado
