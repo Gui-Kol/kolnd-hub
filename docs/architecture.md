@@ -230,6 +230,23 @@ foco, checkbox com label e radiogroup com foco “roving” por setas/Home/End.
 O contrato funcional completo do Chat — permissões, login/OAuth, segundo
 plano, downloads, não lidas, última sala, matriz E2E × manual e limitações —
 está em [`chat.md`](chat.md).
+
+O **Big Picture** (`components/bigPicture/`) **não é uma segunda `BrowserWindow`**:
+é um overlay `position: fixed` da janela principal, montado no `App.tsx` como
+sibling do `Layout`. O `Layout` (e o `<webview>` do Chat, se já montado) continua
+montado atrás do overlay — o shell recebe `inert`/`aria-hidden`/`pointer-events-none`
+(nunca `display: none`, que redimensionaria o guest) e o main coloca a janela em
+tela cheia no monitor escolhido, guardando bounds/maximizado/tela cheia para
+restaurar na saída. A máquina de estados `entering → active → exiting` fica no
+`App.tsx`; o shell do modo desenha o carrossel, a transição (≈1,1 s, pulável por
+qualquer tecla; fade de 150 ms com `prefers-reduced-motion`), as opções
+(Menu/Start), as dicas e o aviso de controle desconectado. A biblioteca chega por
+`useBigPictureLibrary` (jogos, ícones, capas do foco ±2 e "em execução"); o
+controle é lido pela Gamepad API em `hooks/useGamepad.ts` + `lib/gamepad/`
+(mapeamento `standard`) e traduzido em intenções puras por
+`lib/bigPictureControls.ts`. O atalho do HUD (padrão R3, configurável) chama o
+IPC existente `hud:toggle`; `H` faz o mesmo pelo teclado.
+
 A página **Ferramentas** agrupa os
 programas por categoria e permite criar tabelas personalizadas (`shared/sections.ts`,
 persistidas em `sections`).
@@ -246,22 +263,37 @@ Todo canal é `ipcMain.handle` (request/response) ou `ipcMain.on` via eventos
 Os canais são registrados por funções `register*Ipc()` chamadas em `app.whenReady()`,
 mais handlers inline em `index.ts`:
 
-| Registro                                 | Arquivo                                                                        | Canais (exemplos)                                                                                                                                                                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `registerConfigIpc` / `registerPrefsIpc` | `store.ts`                                                                     | `config:get`, `config:setApps`, `config:setSections`, `config:migrate`, `prefs:get`/`prefs:set`                                                                                                                                        |
-| `registerFirstRunIpc`                    | `firstRunInstaller.ts`                                                         | `firstRun:start`/`cancel`/`retry-kloud-games` + eventos `firstRun:*`                                                                                                                                                                  |
-| `registerWingetIpc`                      | `wingetUpdater.ts`                                                             | `winget:list-upgrades`, `winget:upgrade-one`, `winget:kill-upgrade`                                                                                                                                                                   |
-| `registerTempCleanerIpc`                 | `tempCleaner.ts`                                                               | `system:clean-temp`                                                                                                                                                                                                                   |
-| `registerRamMonitorIpc`                  | `ramMonitor.ts`                                                                | `ram:info`                                                                                                                                                                                                                            |
-| `registerRamOptimizerIpc`                | `ramOptimizer.ts`                                                              | `ram:optimize`, `ram:purge-standby`                                                                                                                                                                                                   |
-| `registerRamAutoIpc`                     | `ramAutoOptimizer.ts`                                                          | `ram:auto-get`, `ram:auto-set`                                                                                                                                                                                                        |
-| `registerDisplayIpc`                     | `displaySettings.ts`                                                           | `display:get`, `display:set-resolution`, `display:set-scale`, `display:confirm-change`, `display:revert-change` + evento `display:change-reverted`                                                                                    |
-| `registerGamesIpc`                       | `games.ts`                                                                     | `games:get`/`add`/`update`/`remove`/`launch`/`stop`/…                                                                                                                                                                                 |
-| `registerGameImportIpc`                  | `gameImport.ts` (+ `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`) | `games:import-all`                                                                                                                                                                                                                    |
-| `registerRemoteAccessIpc`                | `ipc/remoteAccess.ts`                                                          | `remote:status`/`get-mode`/`set-mode`/`public-ip`/`install-zerotier`/`open-zerotier`/`set-zerotier-open`/`open-kloud-web`/`copy`                                                                                                      |
-| `registerUpdatesIpc`                     | `ipc/updates.ts`                                                               | `updates:check`, `updates:install`, `updates:cancel` + evento `update:progress`                                                                                                                                                       |
-| `registerUninstallIpc`                   | `uninstaller.ts` (barrel; domínio em `uninstall/{shared,kloud,hub}.ts`)        | `uninstall:kloud-status`/`kloud-games`/`kloud-orphan`/`remove-kloud-service`, `uninstall:hub-status`, `uninstall:backup-data`, `uninstall:open-logs` + eventos `uninstall:progress/log/complete`                                      |
+| Registro                                 | Arquivo                                                                        | Canais (exemplos)                                                                                                                                                                                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `registerConfigIpc` / `registerPrefsIpc` | `store.ts`                                                                     | `config:get`, `config:setApps`, `config:setSections`, `config:migrate`, `prefs:get`/`prefs:set`                                                                                                                                                      |
+| `registerFirstRunIpc`                    | `firstRunInstaller.ts`                                                         | `firstRun:start`/`cancel`/`retry-kloud-games` + eventos `firstRun:*`                                                                                                                                                                                 |
+| `registerWingetIpc`                      | `wingetUpdater.ts`                                                             | `winget:list-upgrades`, `winget:upgrade-one`, `winget:kill-upgrade`                                                                                                                                                                                  |
+| `registerTempCleanerIpc`                 | `tempCleaner.ts`                                                               | `system:clean-temp`                                                                                                                                                                                                                                  |
+| `registerRamMonitorIpc`                  | `ramMonitor.ts`                                                                | `ram:info`                                                                                                                                                                                                                                           |
+| `registerRamOptimizerIpc`                | `ramOptimizer.ts`                                                              | `ram:optimize`, `ram:purge-standby`                                                                                                                                                                                                                  |
+| `registerRamAutoIpc`                     | `ramAutoOptimizer.ts`                                                          | `ram:auto-get`, `ram:auto-set`                                                                                                                                                                                                                       |
+| `registerDisplayIpc`                     | `displaySettings.ts`                                                           | `display:get`, `display:set-resolution`, `display:set-scale`, `display:confirm-change`, `display:revert-change` + evento `display:change-reverted`                                                                                                   |
+| `registerBigPictureIpc`                  | `bigPicture.ts`                                                                | `bigPicture:get-prefs`/`set-prefs`/`get-monitors`/`enter`/`exit`/`status` + evento `bigPicture:fullscreen-changed`                                                                                                                                   |
+| `registerGamesIpc`                       | `games.ts`                                                                     | `games:get`/`add`/`update`/`remove`/`launch`/`stop`/…                                                                                                                                                                                                |
+| `registerGameImportIpc`                  | `gameImport.ts` (+ `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`) | `games:import-all`                                                                                                                                                                                                                                   |
+| `registerRemoteAccessIpc`                | `ipc/remoteAccess.ts`                                                          | `remote:status`/`get-mode`/`set-mode`/`public-ip`/`install-zerotier`/`open-zerotier`/`set-zerotier-open`/`open-kloud-web`/`copy`                                                                                                                     |
+| `registerUpdatesIpc`                     | `ipc/updates.ts`                                                               | `updates:check`, `updates:install`, `updates:cancel` + evento `update:progress`                                                                                                                                                                      |
+| `registerUninstallIpc`                   | `uninstaller.ts` (barrel; domínio em `uninstall/{shared,kloud,hub}.ts`)        | `uninstall:kloud-status`/`kloud-games`/`kloud-orphan`/`remove-kloud-service`, `uninstall:hub-status`, `uninstall:backup-data`, `uninstall:open-logs` + eventos `uninstall:progress/log/complete`                                                     |
 | inline em `index.ts`                     | —                                                                              | `app:launch`/`stop`/`status`/`all-status`/`logs`/`shutdown`/`preview-icon`, `kloud-games:launch`/`status`, `window:*`, `shell:*`, `system:*`, `startup:*`, `dialog:pick-path`, `diagnostic:export`, `firstRun:check`/`markComplete`, `uninstall:hub` |
+
+**Big Picture:** `bigPicture:set-prefs` recebe `unknown` e passa por
+`normalizeBigPictureConfig` (`shared/bigPicture.ts`) antes de gravar — só
+`monitorId` no formato de id do Electron, `hudButton` inteiro 0–15 ou `null`
+(desligado) e `sounds` boolean. `bigPicture:enter`/`exit` não aceitam monitor,
+bounds nem coordenadas do renderer: o main resolve o monitor com
+`resolveBigPictureMonitor` (id salvo → primário → primeiro), tira o snapshot da
+janela antes de `unmaximize`/`setBounds`/`setFullScreen(true)` e restaura no
+`leave-full-screen` (com fallback de 1 s e token que invalida um restore
+anterior). Se o SO derrubar a tela cheia (Esc/atalho do Windows), o main emite
+`bigPicture:fullscreen-changed { active: false }` e o renderer desmonta o
+overlay; `bigPicture:status` permite reidratar o modo após um reload. O handler
+é idempotente (entrar duas vezes não sobrescreve o snapshot original) e fica
+bloqueado durante a desinstalação destrutiva.
 
 ### Atualizações do PC (winget)
 
@@ -317,15 +349,16 @@ Configuração persistente via **electron-store** (`name: 'config'` → arquivo
 
 Chaves do schema (`HubStoreSchema`):
 
-| Chave                | Conteúdo                                                                 |
-| -------------------- | ------------------------------------------------------------------------ |
-| `apps`               | lista de `StoredAppConfig` (id, command, cwd, category, …)               |
-| `sections`           | tabelas personalizadas da página Ferramentas (`AppSection[]`, máx. 20)   |
-| `startupImportance`  | `Record<string, 'critico' \| 'recomendado' \| 'opcional' \| 'inutil'>`   |
-| `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom) |
-| `launchKloudOnStart` | boolean, default `false`                                                 |
-| `hud`                | atalho global, visibilidade e tamanho da sobreposição                    |
-| `chatPrefs`          | `{ lastPath }` do Chat: só pathname da última sala, sem query/hash       |
+| Chave                | Conteúdo                                                                   |
+| -------------------- | -------------------------------------------------------------------------- |
+| `apps`               | lista de `StoredAppConfig` (id, command, cwd, category, …)                 |
+| `sections`           | tabelas personalizadas da página Ferramentas (`AppSection[]`, máx. 20)     |
+| `startupImportance`  | `Record<string, 'critico' \| 'recomendado' \| 'opcional' \| 'inutil'>`     |
+| `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom)   |
+| `launchKloudOnStart` | boolean, default `false`                                                   |
+| `hud`                | atalho global, visibilidade e tamanho da sobreposição                      |
+| `chatPrefs`          | `{ lastPath }` do Chat: só pathname da última sala, sem query/hash         |
+| `bigPicture`         | `{ monitorId, hudButton, sounds }` do Big Picture (monitor, atalho do HUD) |
 
 Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.15.0'`**:
 
@@ -346,6 +379,17 @@ Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.1
 A chave `chatPrefs` (última sala do Go Live) entra **só pelo default do schema** +
 `normalizeChatLastPath` na leitura/escrita — **sem migração**: o app está na
 versão 1.3.3 e o electron-store ignora migrações acima da versão do projeto.
+
+A chave **`bigPicture`** segue a mesma regra: `{ monitorId: string | null,
+hudButton: 0–15 | null, sounds: boolean }`, default do schema + normalizador
+(`normalizeBigPictureConfig`) na leitura **e** na escrita, **sem migração**. O
+formato antigo (`{ sounds }`, das versões em que o Big Picture foi removido) é
+aceito e completado com os defaults. Como `projectVersion` é `app.getVersion()`
+= **1.3.3**, as migrações lançadas acima dela (`1.4.0`…`1.15.0`, incluindo a
+`1.14.0`, que apagava as chaves antigas de `gamepad`/`bigPicture`) **não rodam**
+nesta versão; criar uma `1.16.0` também não teria efeito. Numa versão futura em
+que a `1.14.0` venha a rodar, a leitura cai no default do schema e a próxima
+escrita recria a chave normalizada — o modo não depende de migração.
 
 Regras para quem mexer no store:
 
@@ -629,32 +673,33 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
 
 ## 9. Mapa de arquivos
 
-| Assunto                                 | Arquivo                                                                                                                                                                                 |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bootstrap / janela / tray / IPC inline  | `kolnd-hub/src/main/index.ts`                                                                                                                                                           |
-| Crash reporting                         | `kolnd-hub/src/main/crashReporting.ts`                                                                                                                                                  |
-| Store + migrações                       | `kolnd-hub/src/main/store.ts`                                                                                                                                                           |
-| Logger                                  | `kolnd-hub/src/main/logger.ts`                                                                                                                                                          |
-| First-run (flag/fluxo)                  | `kolnd-hub/src/main/firstRun.ts`, `firstRunInstaller.ts`                                                                                                                                |
-| Dependências (python/pip)               | `kolnd-hub/src/main/dependencyChecker.ts`                                                                                                                                               |
-| Instalação silenciosa                   | `kolnd-hub/src/main/silentInstaller.ts`                                                                                                                                                 |
-| Implantação de programas                | `kolnd-hub/src/main/programsDeployer.ts`                                                                                                                                                |
-| Gerenciamento de processos              | `kolnd-hub/src/main/processManager.ts`, `processKiller.ts`, `commandLine.ts`                                                                                                            |
-| Jogos / Steam, Epic e Minecraft         | `kolnd-hub/src/main/games.ts`, `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`, `gameImport.ts`                                                                              |
-| Kloud Games (estado + abertura elevada) | `kolnd-hub/src/main/kloudGames.ts`                                                                                                                                                      |
-| Startup do PC                           | `kolnd-hub/src/main/startupManager.ts`                                                                                                                                                  |
-| Desinstalação                           | `kolnd-hub/src/main/uninstaller.ts` (barrel), `uninstall/shared.ts`, `uninstall/kloud.ts`, `uninstall/hub.ts`, `uninstall/appConfigs.ts`, `uninstallDetection.ts`, `uninstallVerify.ts` |
-| Diagnóstico                             | `kolnd-hub/src/main/diagnostic.ts`                                                                                                                                                      |
-| Vídeo e energia (tela + desligamento)   | `kolnd-hub/src/main/displaySettings.ts`, `powerSchedule.ts`, `src/shared/display.ts`, `src/shared/power.ts`                                                                             |
-| Sensores avançados (PawnIO + agente)    | `kolnd-hub/src/main/hwmon/` (`agent.ts`, `driver.ts`, `cpuVoltage.ts`, `cpuPower.ts`)                                                                                                   |
-| FPS do app em foco (PresentMon)         | `kolnd-hub/src/main/fps/` (`engine.ts`, `agent.ts`, `paths.ts`, `reader.ts`, `target.ts`, `aggregate.ts`, `index.ts`), `src/shared/fps.ts`, `resources/fps/`                            |
-| Monitor sem privilégio (CIM/NVML)       | `kolnd-hub/src/main/hwmon/` (`collector.ts`, `cimScripts.ts`, `nativeSensors.ts`, `nvml.ts`, `index.ts`)                                                                                |
-| Preload (`window.api`)                  | `kolnd-hub/src/preload/index.ts` (+ `index.d.ts`)                                                                                                                                       |
-| Chat (Go Live embutido)                 | `kolnd-hub/src/main/chat.ts`, `kolnd-hub/src/shared/chat.ts`, `kolnd-hub/src/renderer/src/components/Chat.tsx`                                                                          |
-| Legado de migração (Big Picture)        | `kolnd-hub/src/main/legacyGamepadConfig.ts` (usado só pelas migrações 1.4.0/1.14.0)                                                                                                      |
-| Fallback de config                      | `kolnd-hub/src/renderer/src/lib/hubConfig.ts`                                                                                                                                           |
-| Build                                   | `kolnd-hub/electron.vite.config.ts`, `electron-builder.yml`                                                                                                                             |
-| Testes                                  | `kolnd-hub/vitest.config.ts` (co-localizados, `src/**/*.test.ts(x)`)                                                                                                                    |
+| Assunto                                 | Arquivo                                                                                                                                                                                                                                                                                                                            |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bootstrap / janela / tray / IPC inline  | `kolnd-hub/src/main/index.ts`                                                                                                                                                                                                                                                                                                      |
+| Crash reporting                         | `kolnd-hub/src/main/crashReporting.ts`                                                                                                                                                                                                                                                                                             |
+| Store + migrações                       | `kolnd-hub/src/main/store.ts`                                                                                                                                                                                                                                                                                                      |
+| Logger                                  | `kolnd-hub/src/main/logger.ts`                                                                                                                                                                                                                                                                                                     |
+| First-run (flag/fluxo)                  | `kolnd-hub/src/main/firstRun.ts`, `firstRunInstaller.ts`                                                                                                                                                                                                                                                                           |
+| Dependências (python/pip)               | `kolnd-hub/src/main/dependencyChecker.ts`                                                                                                                                                                                                                                                                                          |
+| Instalação silenciosa                   | `kolnd-hub/src/main/silentInstaller.ts`                                                                                                                                                                                                                                                                                            |
+| Implantação de programas                | `kolnd-hub/src/main/programsDeployer.ts`                                                                                                                                                                                                                                                                                           |
+| Gerenciamento de processos              | `kolnd-hub/src/main/processManager.ts`, `processKiller.ts`, `commandLine.ts`                                                                                                                                                                                                                                                       |
+| Jogos / Steam, Epic e Minecraft         | `kolnd-hub/src/main/games.ts`, `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`, `gameImport.ts`                                                                                                                                                                                                                         |
+| Kloud Games (estado + abertura elevada) | `kolnd-hub/src/main/kloudGames.ts`                                                                                                                                                                                                                                                                                                 |
+| Startup do PC                           | `kolnd-hub/src/main/startupManager.ts`                                                                                                                                                                                                                                                                                             |
+| Desinstalação                           | `kolnd-hub/src/main/uninstaller.ts` (barrel), `uninstall/shared.ts`, `uninstall/kloud.ts`, `uninstall/hub.ts`, `uninstall/appConfigs.ts`, `uninstallDetection.ts`, `uninstallVerify.ts`                                                                                                                                            |
+| Diagnóstico                             | `kolnd-hub/src/main/diagnostic.ts`                                                                                                                                                                                                                                                                                                 |
+| Vídeo e energia (tela + desligamento)   | `kolnd-hub/src/main/displaySettings.ts`, `powerSchedule.ts`, `src/shared/display.ts`, `src/shared/power.ts`                                                                                                                                                                                                                        |
+| Sensores avançados (PawnIO + agente)    | `kolnd-hub/src/main/hwmon/` (`agent.ts`, `driver.ts`, `cpuVoltage.ts`, `cpuPower.ts`)                                                                                                                                                                                                                                              |
+| FPS do app em foco (PresentMon)         | `kolnd-hub/src/main/fps/` (`engine.ts`, `agent.ts`, `paths.ts`, `reader.ts`, `target.ts`, `aggregate.ts`, `index.ts`), `src/shared/fps.ts`, `resources/fps/`                                                                                                                                                                       |
+| Monitor sem privilégio (CIM/NVML)       | `kolnd-hub/src/main/hwmon/` (`collector.ts`, `cimScripts.ts`, `nativeSensors.ts`, `nvml.ts`, `index.ts`)                                                                                                                                                                                                                           |
+| Preload (`window.api`)                  | `kolnd-hub/src/preload/index.ts` (+ `index.d.ts`)                                                                                                                                                                                                                                                                                  |
+| Chat (Go Live embutido)                 | `kolnd-hub/src/main/chat.ts`, `kolnd-hub/src/shared/chat.ts`, `kolnd-hub/src/renderer/src/components/Chat.tsx`                                                                                                                                                                                                                     |
+| Big Picture (tela cheia + carrossel)    | `kolnd-hub/src/shared/bigPicture.ts`, `kolnd-hub/src/main/bigPicture.ts`, `kolnd-hub/src/renderer/src/components/bigPicture/`, `.../hooks/useGamepad.ts`, `useGamepadButtonCapture.ts`, `useBigPictureLibrary.ts`, `.../lib/gamepad/`, `lib/bigPicture.ts`, `lib/bigPictureControls.ts`, `lib/bigPictureSettings.ts`, `lib/sfx.ts` |
+| Legado de migração (Big Picture)        | `kolnd-hub/src/main/legacyGamepadConfig.ts` (usado só pelas migrações 1.4.0/1.14.0)                                                                                                                                                                                                                                                |
+| Fallback de config                      | `kolnd-hub/src/renderer/src/lib/hubConfig.ts`                                                                                                                                                                                                                                                                                      |
+| Build                                   | `kolnd-hub/electron.vite.config.ts`, `electron-builder.yml`                                                                                                                                                                                                                                                                        |
+| Testes                                  | `kolnd-hub/vitest.config.ts` (co-localizados, `src/**/*.test.ts(x)`)                                                                                                                                                                                                                                                               |
 
 Documentos relacionados: [`kolnd-hub/README.md`](../kolnd-hub/README.md) (comandos,
 qualidade/CI, primeira execução, desinstalação), [`kolnd-hub/AGENTS.md`](../kolnd-hub/AGENTS.md)

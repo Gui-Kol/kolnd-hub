@@ -139,10 +139,18 @@ function press(key: string): void {
   })
 }
 
+/** Dispara a tecla no elemento focado (o carrossel escuta no próprio listbox). */
+function pressOn(element: Element, key: string): void {
+  act(() => {
+    element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+}
+
 beforeEach(() => {
   reducedMotion.value = false
   library.ensureIcons.mockClear()
   library.ensureCovers.mockClear()
+  launchGame.mockClear()
   ;(window as unknown as { api: Record<string, unknown> }).api = { launchGame }
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -247,6 +255,31 @@ describe('BigPicture', () => {
     press('x')
 
     expect(onEntered).toHaveBeenCalledTimes(1)
+  })
+
+  it('Enter durante a entrada só pula a transição e não lança o jogo', () => {
+    const onEntered = vi.fn()
+    render({ phase: 'entering', onEntered })
+    const listbox = container.querySelector<HTMLElement>('[role="listbox"]')
+
+    expect(listbox).not.toBeNull()
+    pressOn(listbox as HTMLElement, 'Enter')
+
+    expect(onEntered).toHaveBeenCalledTimes(1)
+    expect(launchGame).not.toHaveBeenCalled()
+  })
+
+  it('seta durante a entrada não move o carrossel', () => {
+    const onEntered = vi.fn()
+    render({ phase: 'entering', onEntered })
+    const listbox = container.querySelector<HTMLElement>('[role="listbox"]') as HTMLElement
+    const before = listbox.getAttribute('aria-activedescendant')
+
+    pressOn(listbox, 'ArrowRight')
+
+    expect(onEntered).toHaveBeenCalledTimes(1)
+    expect(listbox.getAttribute('aria-activedescendant')).toBe(before)
+    expect(launchGame).not.toHaveBeenCalled()
   })
 
   it('onExited dispara ao fim da transição de saída', () => {

@@ -16,6 +16,8 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 - **Opacidade do fundo do HUD**: o painel ganhou um slider **Opacidade do fundo** (0–100%, passo de 5, padrão **60%**) na aba Monitor, com preview durante o arrasto e gravação ao soltar. O valor é aplicado na hora, persiste em `hud.backgroundOpacity` no electron-store sem migração e em 0% deixa só os textos visíveis
 
+- **Modo Big Picture em tela cheia**: carrossel da Biblioteca com um jogo em foco por vez, transição cinematográfica de entrada/saída, navegação por controle (mapeamento padrão) ou teclado/mouse, escolha do monitor em Configurações e atalho de controle para o HUD (padrão R3, com `H` no teclado). Ao sair, a janela volta ao tamanho, posição e estado anteriores; o Chat continua montado atrás do overlay, preservando login e sala
+
 ### Alterado
 
 - **Padrão dos itens do HUD**: a sobreposição agora nasce com **Consumo da CPU**, **Consumo da GPU**, **Consumo da plataforma**, **Ocupação da RAM**, **Clock da RAM**, **Tensão da RAM** e **Hora da atualização** desligados; as demais informações continuam ligadas. Vale para instalações novas, para o botão **Restaurar itens padrão** e para configurações antigas que ainda não tinham `hud.items` — escolhas já salvas pelo usuário são preservadas

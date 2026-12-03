@@ -354,6 +354,10 @@ export function BigPicture({
       }
       if (phase === 'entering') {
         if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt') return
+        // A tecla pula a transição e pertence só a ela: sem isto, o Enter
+        // continuaria até o carrossel e lançaria o jogo focado durante a entrada.
+        event.preventDefault()
+        event.stopPropagation()
         completeEntering()
         return
       }

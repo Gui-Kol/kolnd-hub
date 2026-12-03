@@ -69,6 +69,7 @@ npm run verify:build # verify + build (gate completo antes de empacotar)
 ### Smoke E2E (Playwright)
 
 - `npm run test:e2e` encadeia `npm run build` + `playwright test --config=tests/e2e/playwright.config.ts`. O smoke (`tests/e2e/smoke.spec.ts`) abre o Hub no **Electron real**, espera o Dashboard, clica no 1º card e confere o modal de detalhe (abre; `Esc` fecha); ao final exige zero invocações de `winget`/`msiexec` (via `stubs.log`).
+- O `tests/e2e/big-picture.spec.ts` cobre a entrada pela topbar, a tela cheia real (`BrowserWindow.isFullScreen()` lido no main), o estado vazio ou o carrossel, a navegação por `ArrowRight` e a saída com `Esc` restaurando a janela. O teste semeia jogos de mentira e não abre jogo real; **gamepad não é simulado** (a Gamepad API não recebe eventos confiáveis pelo Playwright), então o controle fica na checklist manual.
 - **Pré-requisitos:** Windows com display disponível (o Electron abre janela real — não é headless-first) e o build em `out/` (o script já faz `npm run build` antes). `npx playwright install` **não** é necessário: o smoke usa o Electron do próprio projeto, não navegadores baixados.
 - **Isolamento:** `userData` vai para um diretório temporário com `first-run-complete.flag` semeada (via env `KOLDND_HUB_TEST_USERDATA`, ver o hook documentado em `src/main/index.ts`) — nada em `%APPDATA%\kolnd-hub` real é lido/gravado; o teardown (`global-teardown.ts`) remove o diretório.
 - **Stubs:** `winget.exe`/`msiexec.exe` são PEs compilados em runtime via Add-Type do .NET Framework (`tests/e2e/stubs.ts`) — `spawn('winget')` sem shell exige executável de verdade no Windows. Cada stub anexa `<nome> <args>` a `stubs.log` e sai com 0. O smoke não invoca nenhum dos dois; o stub existe como mecanismo para futuros fluxos E2E.
@@ -187,6 +188,17 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 4. O botão **X** (e Alt+F4) manda o app para a bandeja; use o ícone da bandeja para reabrir.
    Para encerrar de verdade, use **Mais → Encerrar Hub** ou o **Sair** da bandeja.
 5. Em **Configurações**, ajuste comando e diretório de trabalho de cada programa.
+
+### Big Picture
+
+- Abra pelo botão **Big Picture** da topbar, pelo item do mega menu **Mais** ou pelo card **Big Picture** em Configurações → **Abrir Big Picture**.
+- A janela principal vai para **tela cheia** no monitor escolhido e o Hub fica coberto por um carrossel com um jogo em foco por vez. O `Layout` e o Chat continuam montados atrás do overlay — login e sala são preservados.
+- Navegue com **D-pad ←/→**, analógico esquerdo, teclado **←/→**, roda do mouse ou clique em um vizinho; **LB/RB** pulam 5 jogos.
+- **A/Enter/clique no centro** abre o jogo; **B/Esc** sai. **Menu/Start** abre as opções (Continuar, HUD ligado/desligado, Configurações do Big Picture e Sair).
+- O botão configurado (padrão **R3**) alterna o HUD de desempenho; a tecla **H** faz o mesmo sem controle.
+- Em **Configurações → Big Picture**, escolha o monitor (com **Atualizar**), capture o botão do HUD e ligue/desligue os efeitos sonoros. Sem monitor configurado/conectado, o modo abre no principal.
+- Ao sair, a janela volta ao tamanho, posição e estado maximizado/tela cheia anteriores. A transição dura ~1,1 s, pode ser pulada por qualquer tecla e vira um fade curto com `prefers-reduced-motion`.
+- Controles são suportados pelo mapeamento **standard** da Gamepad API; controles fora desse mapeamento podem não responder. O botão Guide/PS não é usado.
 
 Caminhos aceitam:
 

@@ -119,6 +119,14 @@ flowchart LR
 - Inicia o jogo ou foca a janela se ele já estiver aberto; **encerra a árvore de processos** ao parar.
 - Remoção em lote com confirmação destrutiva (os arquivos do jogo não são apagados).
 
+### Big Picture
+
+- Modo **tela cheia** para jogar, aberto pelo botão da topbar, pelo mega menu **Mais** ou pelo card em Configurações. A janela principal é usada como está — o Chat, se aberto, continua montado atrás do overlay com login e sala preservados.
+- **Carrossel da Biblioteca** com um jogo em foco por vez, transição cinematográfica de entrada/saída e estado vazio amigável (com dica para adicionar jogos).
+- Navegação por **D-pad/analógico/teclado/setas/roda do mouse**; **A/Enter** joga, **B/Esc** sai, **Menu/Start** abre as opções e **LB/RB** pulam 5 jogos.
+- **Escolha do monitor** e captura do **atalho de HUD** (padrão R3, tecla `H` sem controle) em **Configurações → Big Picture**; os efeitos sonoros podem ser desligados.
+- Ao sair, a janela volta ao tamanho, posição e estado anteriores. Controles fora do mapeamento **standard** da Gamepad API podem não responder.
+
 ### Chat (Go Live)
 
 > Documento central — arquitetura do guest, permissões, matriz E2E × manual,
