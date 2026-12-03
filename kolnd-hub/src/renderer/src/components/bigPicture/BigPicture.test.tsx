@@ -164,8 +164,52 @@ describe('BigPicture', () => {
     expect(container.querySelector('[data-testid="big-picture"]')).not.toBeNull()
     expect(container.querySelector('[role="listbox"]')).not.toBeNull()
     expect(container.textContent).toContain('Hades')
+    expect(container.textContent).toContain('Jogar')
+    expect(container.textContent).toContain('R3')
     expect(library.ensureIcons).toHaveBeenCalled()
     expect(library.ensureCovers).toHaveBeenCalled()
+  })
+
+  it('M abre as opções e Esc fecha o overlay antes de sair, devolvendo o foco', () => {
+    const onRequestExit = vi.fn()
+    render({ onRequestExit })
+
+    press('m')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+
+    press('Escape')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).toBeNull()
+    expect(onRequestExit).not.toHaveBeenCalled()
+    expect(container.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement?.getAttribute('role')).toBe('listbox')
+  })
+
+  it('B fecha as opções primeiro; o segundo B pede a saída', () => {
+    const onRequestExit = vi.fn()
+    render({ onRequestExit })
+
+    press('m')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+
+    press('b')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).toBeNull()
+    expect(onRequestExit).not.toHaveBeenCalled()
+
+    press('b')
+    expect(onRequestExit).toHaveBeenCalledTimes(1)
+  })
+
+  it('H alterna o HUD e confirma com toast', async () => {
+    const hudToggle = vi.fn(async () => ({ config: { visible: true }, registered: true }))
+    ;(window as unknown as { api: Record<string, unknown> }).api = { launchGame, hudToggle }
+    render()
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }))
+    })
+
+    expect(hudToggle).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain('Sobreposição ativada')
   })
 
   it('Escape chama onRequestExit', () => {
