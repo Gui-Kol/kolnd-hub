@@ -36,13 +36,37 @@ const mocks = vi.hoisted(() => ({
   systemPcName: vi.fn(async () => 'PC-TESTE'),
   startupList: vi.fn(async () => []),
   getLaunchKloudOnStart: vi.fn(async () => false),
-  previewAppIcon: vi.fn(async () => ({ success: false }))
+  previewAppIcon: vi.fn(async () => ({ success: false })),
+  bigPictureEnter: vi.fn(
+    async (): Promise<{ ok: boolean; error?: string; monitorId?: string }> => ({ ok: true })
+  ),
+  bigPictureExit: vi.fn(async () => ({ ok: true })),
+  bigPictureStatus: vi.fn(async () => ({ active: false })),
+  onBigPictureFullscreenChanged: vi.fn(() => vi.fn())
 }))
 
 vi.mock('./components/Layout', async () => {
   const React = await import('react')
   return {
-    Layout: ({ children }: { children?: ReactNode }) => React.createElement('div', null, children)
+    Layout: ({
+      children,
+      onEnterBigPicture
+    }: {
+      children?: ReactNode
+      onEnterBigPicture?: () => void
+    }) =>
+      React.createElement(
+        'div',
+        null,
+        onEnterBigPicture
+          ? React.createElement(
+              'button',
+              { type: 'button', 'data-testid': 'enter-big-picture', onClick: onEnterBigPicture },
+              'Big Picture'
+            )
+          : null,
+        children
+      )
   }
 })
 vi.mock('./components/Dashboard', async () => {
@@ -51,7 +75,16 @@ vi.mock('./components/Dashboard', async () => {
 })
 vi.mock('./components/LoadingScreen', async () => {
   const React = await import('react')
-  return { LoadingScreen: () => React.createElement('div', null, 'carregando') }
+  return {
+    LoadingScreen: ({ onReady }: { onReady?: () => void }) => {
+      // O shell (e o botão Big Picture) só aparece depois que a loading
+      // termina; nos testes o ready é imediato para não esperar animação.
+      React.useEffect(() => {
+        onReady?.()
+      }, [onReady])
+      return React.createElement('div', null, 'carregando')
+    }
+  }
 })
 vi.mock('./components/ErrorBoundary', async () => {
   const React = await import('react')
@@ -73,6 +106,22 @@ vi.mock('./lib/hubConfig', () => ({
   loadImportanceMap: vi.fn(async () => ({})),
   loadAppSections: vi.fn(async () => []),
   saveAppSections: vi.fn(async () => undefined)
+}))
+
+// O shell do Big Picture é testado à parte; aqui basta uma biblioteca vazia e
+// estável para o overlay montar sem tocar nas IPCs de jogos.
+vi.mock('./hooks/useBigPictureLibrary', () => ({
+  useBigPictureLibrary: () => ({
+    games: [],
+    icons: {},
+    covers: {},
+    runningIds: new Set<string>(),
+    loading: false,
+    error: null,
+    reload: vi.fn(async () => undefined),
+    ensureIcons: vi.fn(),
+    ensureCovers: vi.fn()
+  })
 }))
 
 let container: HTMLDivElement
@@ -101,7 +150,11 @@ beforeEach(() => {
     systemPcName: mocks.systemPcName,
     startupList: mocks.startupList,
     getLaunchKloudOnStart: mocks.getLaunchKloudOnStart,
-    previewAppIcon: mocks.previewAppIcon
+    previewAppIcon: mocks.previewAppIcon,
+    bigPictureEnter: mocks.bigPictureEnter,
+    bigPictureExit: mocks.bigPictureExit,
+    bigPictureStatus: mocks.bigPictureStatus,
+    onBigPictureFullscreenChanged: mocks.onBigPictureFullscreenChanged
   }
   visibility = 'visible'
   Object.defineProperty(document, 'visibilityState', {
@@ -169,5 +222,58 @@ describe('App — consumidor do agendador de processos', () => {
 
     expect(mocks.processUpdate).toBeTypeOf('function')
     expect(mocks.systemRunningProcesses).not.toHaveBeenCalled()
+  })
+})
+
+describe('App — Big Picture', () => {
+  function enterButton(): HTMLElement | null {
+    return container.querySelector<HTMLElement>('[data-testid="enter-big-picture"]')
+  }
+
+  async function clickEnter(): Promise<void> {
+    await act(async () => {
+      enterButton()?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+  }
+
+  it('o botão chama bigPictureEnter e monta o overlay', async () => {
+    await act(async () => {
+      root.render(<App />)
+    })
+
+    expect(enterButton()).not.toBeNull()
+    await clickEnter()
+
+    expect(mocks.bigPictureEnter).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-testid="big-picture"]')).not.toBeNull()
+  })
+
+  it('Escape inicia a saída e chama bigPictureExit depois da animação', async () => {
+    await act(async () => {
+      root.render(<App />)
+    })
+    await clickEnter()
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+
+    expect(mocks.bigPictureExit).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-testid="big-picture"]')).toBeNull()
+  })
+
+  it('erro ao entrar mostra toast e não monta o overlay', async () => {
+    mocks.bigPictureEnter.mockResolvedValueOnce({ ok: false, error: 'sem monitor' })
+    await act(async () => {
+      root.render(<App />)
+    })
+
+    await clickEnter()
+
+    expect(container.textContent).toContain('Não foi possível abrir o Big Picture: sem monitor')
+    expect(container.querySelector('[data-testid="big-picture"]')).toBeNull()
   })
 })

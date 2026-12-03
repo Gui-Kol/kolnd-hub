@@ -5,6 +5,8 @@ import { useReducedMotion } from './lib/motion'
 import { Button, Modal, Toast } from './components/ui'
 import { Layout } from './components/Layout'
 import { ChatUnreadProvider } from './components/Topbar'
+import { BigPicture } from './components/bigPicture/BigPicture'
+import type { BigPicturePhase } from './components/bigPicture/BigPicture'
 import { Dashboard } from './components/Dashboard'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { LoadingScreen } from './components/LoadingScreen'
@@ -68,6 +70,9 @@ interface Notice {
   text: string
   kind?: 'success' | 'error' | 'info'
 }
+
+/** Fases do Big Picture no App: `hidden` = shell normal. */
+type BigPictureState = 'hidden' | BigPicturePhase
 
 function isFirstRunFromQuery(): boolean {
   try {
@@ -161,6 +166,9 @@ function App(): JSX.Element {
   } | null>(null)
   // Busca global (atalho "/"): overlay discreto com apps + jogos.
   const [searchOpen, setSearchOpen] = useState<boolean>(false)
+  // Big Picture: overlay fixo sobre o shell. O Layout (e o <webview> do Chat)
+  // continua montado atrás — sem display:none, preservando login/sala.
+  const [bigPicture, setBigPicture] = useState<BigPictureState>('hidden')
   // Chat (Go Live): monta na primeira visita e nunca desmonta — trocar de aba
   // esconde o guest em vez de destruí-lo, preservando login/posição no site.
   const [chatStarted, setChatStarted] = useState<boolean>(false)
@@ -169,6 +177,16 @@ function App(): JSX.Element {
   const [chatUnread, setChatUnread] = useState<ChatUnread>(CHAT_UNREAD_NONE)
   // Espelho síncrono da página atual para o callback IPC não depender do render.
   const currentPageRef = useRef<Page>(currentPage)
+  // Espelhos do Big Picture: o callback de tela cheia precisa da fase atual sem
+  // esperar um novo render, e o clique duplo na topbar não pode chamar o IPC 2×.
+  const bigPictureRef = useRef<BigPictureState>('hidden')
+  const bigPicturePendingRef = useRef(false)
+  // Intenção de abrir Configurações após a animação de saída (task 05 substitui
+  // o botão de canto por um overlay de opções).
+  const pendingSettingsRef = useRef(false)
+  // Wrapper do Layout: recebe inert/aria-hidden/pointer-events enquanto o
+  // overlay está montado (o Layout em si nunca desmonta).
+  const shellRef = useRef<HTMLDivElement | null>(null)
   // Garante que o autostart do Kloud Games seja avaliado uma única vez por
   // sessão (StrictMode invoca os efeitos duas vezes em dev).
   const kloudAutoLaunchTriedRef = useRef(false)
@@ -189,6 +207,135 @@ function App(): JSX.Element {
     currentPageRef.current = page
     setCurrentPage(page)
   }, [])
+
+  // Mantém o espelho da fase para os callbacks IPC (tela cheia) sem depender
+  // do render seguinte.
+  useEffect(() => {
+    bigPictureRef.current = bigPicture
+  }, [bigPicture])
+
+  // Entrada no Big Picture: valida o shell, fecha overlays que prenderiam o
+  // foco atrás e só monta a transição depois que o main confirmou a tela cheia.
+  const handleEnterBigPicture = useCallback(async (): Promise<void> => {
+    if (isFirstRun || isLoading || exitModalOpen || searchOpen) return
+    if (bigPictureRef.current !== 'hidden' || bigPicturePendingRef.current) return
+
+    bigPicturePendingRef.current = true
+    setSearchOpen(false)
+    setExitModalOpen(false)
+
+    try {
+      const result = await window.api.bigPictureEnter()
+      if (!result.ok) {
+        setNotice({
+          id: Date.now(),
+          text: `Não foi possível abrir o Big Picture: ${result.error ?? 'erro desconhecido'}`,
+          kind: 'error'
+        })
+        return
+      }
+      setBigPicture('entering')
+    } catch (err) {
+      setNotice({
+        id: Date.now(),
+        text: `Não foi possível abrir o Big Picture: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        kind: 'error'
+      })
+    } finally {
+      bigPicturePendingRef.current = false
+    }
+  }, [isFirstRun, isLoading, exitModalOpen, searchOpen])
+
+  // Saída: idempotente — Esc repetido/B não relança a animação. A chamada ao
+  // main só acontece depois que o shell avisa que a transição terminou.
+  const handleExitBigPicture = useCallback((): void => {
+    setBigPicture((current) =>
+      current === 'hidden' || current === 'exiting' ? current : 'exiting'
+    )
+  }, [])
+
+  const handleBigPictureEntered = useCallback((): void => {
+    setBigPicture((current) => (current === 'entering' ? 'active' : current))
+  }, [])
+
+  const handleBigPictureExited = useCallback((): void => {
+    setBigPicture('hidden')
+    // Restaura bounds/tela cheia no main; falha nunca prende a UI no overlay.
+    void Promise.resolve()
+      .then(() => window.api.bigPictureExit())
+      .catch(() => undefined)
+
+    if (pendingSettingsRef.current) {
+      pendingSettingsRef.current = false
+      navigate('settings')
+    }
+  }, [navigate])
+
+  // "Configurações" no canto do overlay: guarda a intenção e sai primeiro —
+  // a navegação ocorre só no onExited, com a janela já restaurada.
+  const handleOpenBigPictureSettings = useCallback((): void => {
+    if (isFirstRun) return
+    pendingSettingsRef.current = true
+    handleExitBigPicture()
+  }, [isFirstRun, handleExitBigPicture])
+
+  // Saída pelo SO/Alt+Tab: o main avisa que a tela cheia caiu; a UI acompanha.
+  useEffect(() => {
+    const subscribe = window.api.onBigPictureFullscreenChanged
+    if (typeof subscribe !== 'function') return
+    return subscribe((event) => {
+      if (event && event.active === false && bigPictureRef.current !== 'hidden') {
+        handleExitBigPicture()
+      }
+    })
+  }, [handleExitBigPicture])
+
+  // Reabertura do renderer com a janela ainda em tela cheia (reload): reidrata
+  // o modo em vez de mostrar o shell atrás de uma janela fullscreen órfã.
+  useEffect(() => {
+    const status = window.api.bigPictureStatus
+    if (typeof status !== 'function') return
+    let mounted = true
+    status()
+      .then((value) => {
+        if (mounted && value?.active && bigPictureRef.current === 'hidden') {
+          setBigPicture('entering')
+        }
+      })
+      .catch(() => {
+        // Sem status: o modo abre normalmente pelo botão.
+      })
+    return (): void => {
+      mounted = false
+    }
+  }, [])
+
+  // Shell inerte enquanto o overlay está montado. O foco vai para o overlay
+  // ANTES do aria-hidden/inert (o Chromium reclama de foco em subtree oculta).
+  useEffect(() => {
+    const shell = shellRef.current
+    if (!shell) return
+    const active = bigPicture !== 'hidden'
+
+    if (active) {
+      const overlay = document.getElementById('big-picture-overlay')
+      if (overlay instanceof HTMLElement && !overlay.contains(document.activeElement)) {
+        overlay.focus({ preventScroll: true })
+      }
+    }
+
+    const inertShell = shell as HTMLDivElement & { inert: boolean }
+    inertShell.inert = active
+    if (active) {
+      shell.setAttribute('inert', '')
+      shell.setAttribute('aria-hidden', 'true')
+    } else {
+      shell.removeAttribute('inert')
+      shell.removeAttribute('aria-hidden')
+    }
+  }, [bigPicture])
 
   // Mantém o espelho da página atual para descartar não lidas enquanto o Chat
   // está aberto (o usuário já está olhando a página do site).
@@ -734,7 +881,7 @@ function App(): JSX.Element {
       if (event.key !== '/') return
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (searchOpen) return
-      if (isFirstRun || isLoading || exitModalOpen) return
+      if (bigPicture !== 'hidden' || isFirstRun || isLoading || exitModalOpen) return
       const target = event.target
       if (target instanceof HTMLElement) {
         const tag = target.tagName
@@ -747,7 +894,7 @@ function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return (): void => window.removeEventListener('keydown', onKeyDown, true)
-  }, [searchOpen, isFirstRun, isLoading, exitModalOpen])
+  }, [searchOpen, bigPicture, isFirstRun, isLoading, exitModalOpen])
 
   const handleSaveApps = useCallback((updatedApps: AppConfig[]): void => {
     setApps(updatedApps)
@@ -886,105 +1033,113 @@ function App(): JSX.Element {
       ) : (
         <>
           <ChatUnreadProvider value={chatUnreadForUi}>
-            <Layout
-              currentPage={currentPage}
-              onNavigate={navigate}
-              runningCount={runningCount}
-              toolCount={apps.length}
-              fullBleed={currentPage === 'chat'}
-              pcName={pcName}
-              onExit={() => setExitModalOpen(true)}
-              onOpenSearch={() => setSearchOpen(true)}
-              onOpenLatestRelease={handleOpenLatestRelease}
-              updateBanner={
-                updateInfo && !updateDismissed ? (
-                  <Suspense fallback={null}>
-                    <UpdateBanner
-                      release={updateInfo.release}
-                      canAutoInstall={updateInfo.canAutoInstall}
-                      onDismiss={() => setUpdateDismissed(true)}
-                    />
-                  </Suspense>
-                ) : null
-              }
+            {/* Wrapper do shell: recebe inert/aria-hidden/pointer-events enquanto
+                o Big Picture está aberto. O Layout (e o Chat) segue montado. */}
+            <div
+              ref={shellRef}
+              className={`h-screen ${bigPicture !== 'hidden' ? 'pointer-events-none' : ''}`}
             >
-              {/* ── Transição única de página (13.19): fade + slide ≤ 8 px, 200 ms,
+              <Layout
+                currentPage={currentPage}
+                onNavigate={navigate}
+                runningCount={runningCount}
+                toolCount={apps.length}
+                fullBleed={currentPage === 'chat'}
+                pcName={pcName}
+                onExit={() => setExitModalOpen(true)}
+                onOpenSearch={() => setSearchOpen(true)}
+                onEnterBigPicture={handleEnterBigPicture}
+                onOpenLatestRelease={handleOpenLatestRelease}
+                updateBanner={
+                  updateInfo && !updateDismissed ? (
+                    <Suspense fallback={null}>
+                      <UpdateBanner
+                        release={updateInfo.release}
+                        canAutoInstall={updateInfo.canAutoInstall}
+                        onDismiss={() => setUpdateDismissed(true)}
+                      />
+                    </Suspense>
+                  ) : null
+                }
+              >
+                {/* ── Transição única de página (13.19): fade + slide ≤ 8 px, 200 ms,
                 easing --ease-standard; uma camada por página. Com reduce: 0 ms.
                 O <main> rolável vem do Layout; o wrapper anima só a troca. ── */}
-              {/* D7: o <webview> fica FORA do motion — transform no ancestral
+                {/* D7: o <webview> fica FORA do motion — transform no ancestral
                 quebra a composição do guest. Ele monta na primeira visita e
                 nunca desmonta: trocar de aba esconde o guest e preserva o
                 lugar no site. As outras páginas seguem no AnimatePresence. */}
-              {chatStarted && (
-                <ErrorBoundary>
-                  <Suspense fallback={null}>
-                    <Chat active={currentPage === 'chat'} />
-                  </Suspense>
-                </ErrorBoundary>
-              )}
+                {chatStarted && (
+                  <ErrorBoundary>
+                    <Suspense fallback={null}>
+                      <Chat active={currentPage === 'chat'} />
+                    </Suspense>
+                  </ErrorBoundary>
+                )}
 
-              {currentPage !== 'chat' && (
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={currentPage}
-                    initial={{ opacity: 0, y: reduced ? 0 : 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: reduced ? 0 : -8 }}
-                    transition={
-                      reduced ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
-                    }
-                  >
-                    {currentPage === 'dashboard' ? (
-                      <Dashboard
-                        apps={apps}
-                        appStates={effectiveStates}
-                        sections={sections}
-                        onLaunch={handleLaunch}
-                        onStop={handleStop}
-                        onSaveSections={handleSaveSections}
-                        onAddApp={handleAddApp}
-                        onRemoveApp={handleRemoveApp}
-                        onRemoveSectionApps={handleRemoveSectionApps}
-                        onToast={onToast}
-                        onOpenSettings={() => setCurrentPage('settings')}
-                      />
-                    ) : currentPage === 'inicializacao' ? (
-                      <ErrorBoundary>
+                {currentPage !== 'chat' && (
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={currentPage}
+                      initial={{ opacity: 0, y: reduced ? 0 : 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: reduced ? 0 : -8 }}
+                      transition={
+                        reduced ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
+                      }
+                    >
+                      {currentPage === 'dashboard' ? (
+                        <Dashboard
+                          apps={apps}
+                          appStates={effectiveStates}
+                          sections={sections}
+                          onLaunch={handleLaunch}
+                          onStop={handleStop}
+                          onSaveSections={handleSaveSections}
+                          onAddApp={handleAddApp}
+                          onRemoveApp={handleRemoveApp}
+                          onRemoveSectionApps={handleRemoveSectionApps}
+                          onToast={onToast}
+                          onOpenSettings={() => setCurrentPage('settings')}
+                        />
+                      ) : currentPage === 'inicializacao' ? (
+                        <ErrorBoundary>
+                          <Suspense fallback={null}>
+                            <Inicializacao
+                              pcName={pcName ?? ''}
+                              items={startupItems}
+                              importance={startupImportance}
+                              labels={IMPORTANCE_LABELS}
+                              onRemove={handleRemoveStartup}
+                              onRemoveBatch={handleRemoveBatchStartup}
+                              onAdd={handleAddStartup}
+                              onAddBatch={handleAddBatchStartup}
+                              onReload={() => loadStartupItems(true)}
+                              appsNotInStartup={appsNotInStartup}
+                            />
+                          </Suspense>
+                        </ErrorBoundary>
+                      ) : currentPage === 'biblioteca' ? (
+                        <ErrorBoundary>
+                          <Suspense fallback={null}>
+                            <Biblioteca />
+                          </Suspense>
+                        </ErrorBoundary>
+                      ) : (
                         <Suspense fallback={null}>
-                          <Inicializacao
-                            pcName={pcName ?? ''}
-                            items={startupItems}
-                            importance={startupImportance}
-                            labels={IMPORTANCE_LABELS}
-                            onRemove={handleRemoveStartup}
-                            onRemoveBatch={handleRemoveBatchStartup}
-                            onAdd={handleAddStartup}
-                            onAddBatch={handleAddBatchStartup}
-                            onReload={() => loadStartupItems(true)}
-                            appsNotInStartup={appsNotInStartup}
+                          <Settings
+                            apps={apps}
+                            sections={sections}
+                            onSave={handleSaveApps}
+                            onToast={onToast}
                           />
                         </Suspense>
-                      </ErrorBoundary>
-                    ) : currentPage === 'biblioteca' ? (
-                      <ErrorBoundary>
-                        <Suspense fallback={null}>
-                          <Biblioteca />
-                        </Suspense>
-                      </ErrorBoundary>
-                    ) : (
-                      <Suspense fallback={null}>
-                        <Settings
-                          apps={apps}
-                          sections={sections}
-                          onSave={handleSaveApps}
-                          onToast={onToast}
-                        />
-                      </Suspense>
-                    )}
-                  </motion.div>
-                </AnimatePresence>
-              )}
-            </Layout>
+                      )}
+                    </motion.div>
+                  </AnimatePresence>
+                )}
+              </Layout>
+            </div>
           </ChatUnreadProvider>
 
           {/* ── Error toast ──────────────────────────────── */}
@@ -1043,6 +1198,17 @@ function App(): JSX.Element {
                 </p>
               </div>
             </Modal>
+          )}
+
+          {/* ── Big Picture: overlay fixo, sibling do Layout ────────────── */}
+          {bigPicture !== 'hidden' && (
+            <BigPicture
+              phase={bigPicture}
+              onEntered={handleBigPictureEntered}
+              onExited={handleBigPictureExited}
+              onRequestExit={handleExitBigPicture}
+              onOpenSettings={handleOpenBigPictureSettings}
+            />
           )}
         </>
       )}

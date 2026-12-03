@@ -15,6 +15,8 @@ interface LayoutProps {
   onExit?: () => void
   /** Abre a busca global existente (o App é dono do estado `searchOpen`). */
   onOpenSearch: () => void
+  /** Abre o Big Picture (overlay em tela cheia sobre o Layout). */
+  onEnterBigPicture?: () => void
   /** Abre o modal de novidades da última release (botão na barra de título). */
   onOpenLatestRelease?: () => void
   /** Faixa de atualização (App decide quando existe e quando foi adiada). */
@@ -40,6 +42,7 @@ export function Layout({
   pcName,
   onExit,
   onOpenSearch,
+  onEnterBigPicture,
   onOpenLatestRelease,
   updateBanner,
   fullBleed = false
@@ -128,6 +131,7 @@ export function Layout({
         toolCount={toolCount}
         pcName={pcName}
         onOpenSearch={onOpenSearch}
+        onEnterBigPicture={onEnterBigPicture}
         onExit={onExit}
       />
 
