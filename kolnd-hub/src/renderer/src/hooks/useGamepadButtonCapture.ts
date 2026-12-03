@@ -23,6 +23,8 @@ export interface UseGamepadButtonCaptureOptions {
 export interface UseGamepadButtonCaptureResult {
   connected: boolean
   controllerName: string | null
+  /** `id` do pad conectado (útil para derivar o perfil/rótulo dos botões). */
+  padId: string | null
 }
 
 const readPressed = (pad: Gamepad): boolean[] => {
@@ -40,10 +42,12 @@ export function useGamepadButtonCapture({
 }: UseGamepadButtonCaptureOptions): UseGamepadButtonCaptureResult {
   const [connected, setConnected] = useState(false)
   const [controllerName, setControllerName] = useState<string | null>(null)
+  const [padId, setPadId] = useState<string | null>(null)
   const onCaptureRef = useRef(onCapture)
-  const published = useRef<{ connected: boolean; name: string | null }>({
+  const published = useRef<{ connected: boolean; name: string | null; padId: string | null }>({
     connected: false,
-    name: null
+    name: null,
+    padId: null
   })
 
   useEffect(() => {
@@ -51,22 +55,31 @@ export function useGamepadButtonCapture({
   }, [onCapture])
 
   useEffect(() => {
-    const publish = (nextConnected: boolean, nextName: string | null): void => {
-      if (published.current.connected === nextConnected && published.current.name === nextName) {
+    const publish = (
+      nextConnected: boolean,
+      nextName: string | null,
+      nextPadId: string | null
+    ): void => {
+      if (
+        published.current.connected === nextConnected &&
+        published.current.name === nextName &&
+        published.current.padId === nextPadId
+      ) {
         return
       }
-      published.current = { connected: nextConnected, name: nextName }
+      published.current = { connected: nextConnected, name: nextName, padId: nextPadId }
       setConnected(nextConnected)
       setControllerName(nextName)
+      setPadId(nextPadId)
     }
 
     if (!enabled) {
-      publish(false, null)
+      publish(false, null, null)
       return
     }
 
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
-      publish(false, null)
+      publish(false, null, null)
       return
     }
 
@@ -81,7 +94,7 @@ export function useGamepadButtonCapture({
       try {
         pads = navigator.getGamepads()
       } catch {
-        publish(false, null)
+        publish(false, null, null)
         previous = null
         padKey = null
         return
@@ -97,7 +110,7 @@ export function useGamepadButtonCapture({
       }
 
       if (!pad) {
-        publish(false, null)
+        publish(false, null, null)
         previous = null
         padKey = null
         return
@@ -111,7 +124,7 @@ export function useGamepadButtonCapture({
       }
 
       const profile = detectProfile(pad.id, pad.mapping)
-      publish(true, friendlyControllerName(pad.id, profile))
+      publish(true, friendlyControllerName(pad.id, profile), pad.id)
 
       const current = readPressed(pad)
       // Primeiro frame (ou pad recém-trocado) só registra a baseline — é o que
@@ -144,5 +157,5 @@ export function useGamepadButtonCapture({
     }
   }, [enabled])
 
-  return { connected, controllerName }
+  return { connected, controllerName, padId }
 }

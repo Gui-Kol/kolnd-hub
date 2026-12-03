@@ -1132,6 +1132,7 @@ function App(): JSX.Element {
                             sections={sections}
                             onSave={handleSaveApps}
                             onToast={onToast}
+                            onEnterBigPicture={handleEnterBigPicture}
                           />
                         </Suspense>
                       )}

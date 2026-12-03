@@ -32,6 +32,7 @@ import {
   History
 } from 'lucide-react'
 import { AppConfig } from '../types'
+import { BigPictureSettingsCard } from './bigPicture/BigPictureSettingsCard'
 import { RemoteAccessSettings } from './RemoteAccessSettings'
 import { UninstallDangerZone } from './UninstallDangerZone'
 import { UsageLogModal } from './UsageLogModal'
@@ -50,6 +51,8 @@ interface SettingsProps {
   onToast?: (msg: string, kind: 'success' | 'error' | 'info') => void
   /** Tabelas personalizadas — usadas só para rotular a categoria dos apps. */
   sections?: AppSection[]
+  /** Abre o Big Picture (repasse do App); o card usa no rodapé. */
+  onEnterBigPicture?: () => void
 }
 
 /** Rótulos curtos dos grupos fixos (mesmo vocabulário da página Ferramentas). */
@@ -70,7 +73,13 @@ function usageSinceDayKey(days: number): string {
   return `${year}-${month}-${day}`
 }
 
-export function Settings({ apps, onSave, onToast, sections = [] }: SettingsProps): JSX.Element {
+export function Settings({
+  apps,
+  onSave,
+  onToast,
+  sections = [],
+  onEnterBigPicture
+}: SettingsProps): JSX.Element {
   // Entradas decorativas das seções (incl. cascata dos cards de apps) viram fade curto com reduce.
   const reduced = useReducedMotion()
   const [editedApps, setEditedApps] = useState<AppConfig[]>(apps.map((a) => ({ ...a })))
@@ -738,6 +747,16 @@ export function Settings({ apps, onSave, onToast, sections = [] }: SettingsProps
 
       {/* ── Acesso remoto (ZeroTier) ─────────────────── */}
       <RemoteAccessSettings onToast={onToast} />
+
+      {/* ── Big Picture (monitor, HUD, sons) ─────────── */}
+      <SectionTitle>Big Picture</SectionTitle>
+
+      <motion.div {...entranceProps(reduced, { y: 20 })}>
+        <BigPictureSettingsCard
+          onToast={onToast}
+          onEnter={onEnterBigPicture ?? (() => undefined)}
+        />
+      </motion.div>
 
       <SectionTitle>Gerenciador de títulos</SectionTitle>
 
