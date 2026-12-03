@@ -57,6 +57,13 @@ describe('preload — contrato de window.api', () => {
       'hudSetBackground',
       'fpsStatus',
       'fpsActivate',
+      'bigPictureGetPrefs',
+      'bigPictureSetPrefs',
+      'bigPictureGetMonitors',
+      'bigPictureEnter',
+      'bigPictureExit',
+      'bigPictureStatus',
+      'onBigPictureFullscreenChanged',
       'remoteSetZeroTierOpen',
       'uninstallHub',
       'onUninstallComplete',
@@ -148,6 +155,24 @@ describe('preload — contrato de window.api', () => {
 
     await api.remoteSetZeroTierOpen(false)
     expect(mocks.invoke).toHaveBeenLastCalledWith('remote:set-zerotier-open', false)
+
+    await api.bigPictureGetPrefs()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('bigPicture:get-prefs')
+
+    await api.bigPictureSetPrefs({ sounds: false })
+    expect(mocks.invoke).toHaveBeenLastCalledWith('bigPicture:set-prefs', { sounds: false })
+
+    await api.bigPictureGetMonitors()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('bigPicture:get-monitors')
+
+    await api.bigPictureEnter()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('bigPicture:enter')
+
+    await api.bigPictureExit()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('bigPicture:exit')
+
+    await api.bigPictureStatus()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('bigPicture:status')
   })
 
   it('todos os métodos invoke encaminham um canal string sem lançar', async () => {
@@ -191,6 +216,9 @@ describe('preload — contrato de window.api', () => {
 
     api.onProcessWatchUpdate(vi.fn() as never)
     expect(mocks.on).toHaveBeenLastCalledWith('process-watch:update', expect.any(Function))
+
+    api.onBigPictureFullscreenChanged(vi.fn() as never)
+    expect(mocks.on).toHaveBeenLastCalledWith('bigPicture:fullscreen-changed', expect.any(Function))
   })
 
   it('onStatusChanged repassa appId e status separadamente', () => {

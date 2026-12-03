@@ -53,6 +53,8 @@ let getLaunchKloudOnStart: typeof import('./store').getLaunchKloudOnStart
 let setLaunchKloudOnStart: typeof import('./store').setLaunchKloudOnStart
 let getNotifyOnCrash: typeof import('./store').getNotifyOnCrash
 let setNotifyOnCrash: typeof import('./store').setNotifyOnCrash
+let getBigPicturePrefs: typeof import('./store').getBigPicturePrefs
+let setBigPicturePrefs: typeof import('./store').setBigPicturePrefs
 let normalizeAppConfig: typeof import('./store').normalizeAppConfig
 let normalizeAppConfigs: typeof import('./store').normalizeAppConfigs
 let normalizeStartupImportance: typeof import('./store').normalizeStartupImportance
@@ -103,6 +105,8 @@ beforeAll(async () => {
   setLaunchKloudOnStart = storeMod.setLaunchKloudOnStart
   getNotifyOnCrash = storeMod.getNotifyOnCrash
   setNotifyOnCrash = storeMod.setNotifyOnCrash
+  getBigPicturePrefs = storeMod.getBigPicturePrefs
+  setBigPicturePrefs = storeMod.setBigPicturePrefs
   normalizeAppConfig = storeMod.normalizeAppConfig
   normalizeAppConfigs = storeMod.normalizeAppConfigs
   normalizeStartupImportance = storeMod.normalizeStartupImportance
@@ -604,6 +608,126 @@ describe('preferências (launchKloudOnStart / notifyOnCrash)', () => {
     const res2 = setNotifyOnCrash(true)
     expect(res2.success).toBe(true)
     expect(holder().set).toHaveBeenCalledWith('notifyOnCrash', true)
+  })
+})
+
+describe('Big Picture (bigPicture)', () => {
+  const defaults = { monitorId: null, hudButton: 11, sounds: true }
+
+  it('store vazio devolve o default do schema', () => {
+    expect(getBigPicturePrefs()).toEqual(defaults)
+    expect(holder().get).toHaveBeenCalledWith('bigPicture', defaults)
+  })
+
+  it('formato antigo `{ sounds: false }` preserva o som e preenche o resto', () => {
+    holder().get.mockImplementation((key: string, def: unknown) =>
+      key === 'bigPicture' ? { sounds: false } : def
+    )
+    expect(getBigPicturePrefs()).toEqual({ monitorId: null, hudButton: 11, sounds: false })
+  })
+
+  it('monitor inválido cai em null e não derruba os outros campos', () => {
+    holder().get.mockImplementation((key: string, def: unknown) =>
+      key === 'bigPicture' ? { monitorId: 'monitor-1', hudButton: 4, sounds: false } : def
+    )
+    expect(getBigPicturePrefs()).toEqual({ monitorId: null, hudButton: 4, sounds: false })
+  })
+
+  it('hudButton inválido volta ao default (16, -1, 1.5) e null desliga', () => {
+    for (const hudButton of [16, -1, 1.5]) {
+      holder().get.mockImplementation((key: string, def: unknown) =>
+        key === 'bigPicture' ? { monitorId: '3', hudButton } : def
+      )
+      expect(getBigPicturePrefs().hudButton).toBe(11)
+    }
+    holder().get.mockImplementation((key: string, def: unknown) =>
+      key === 'bigPicture' ? { monitorId: '3', hudButton: null } : def
+    )
+    expect(getBigPicturePrefs().hudButton).toBeNull()
+  })
+
+  it('round-trip: grava normalizado e lê o mesmo objeto', () => {
+    const h = holder()
+    let saved: unknown = undefined
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'bigPicture' ? (saved ?? def) : def
+    )
+    h.set.mockImplementation((key: string, value: unknown) => {
+      if (key === 'bigPicture') saved = value
+    })
+
+    expect(setBigPicturePrefs({ monitorId: '42', hudButton: 0, sounds: false })).toEqual({
+      success: true,
+      prefs: { monitorId: '42', hudButton: 0, sounds: false }
+    })
+    expect(h.set).toHaveBeenCalledWith('bigPicture', {
+      monitorId: '42',
+      hudButton: 0,
+      sounds: false
+    })
+    expect(getBigPicturePrefs()).toEqual({ monitorId: '42', hudButton: 0, sounds: false })
+  })
+
+  it('setBigPicturePrefs aplica patch parcial sem apagar os outros campos', () => {
+    const h = holder()
+    let saved: unknown = { monitorId: '42', hudButton: 0, sounds: false }
+    h.get.mockImplementation((key: string, def: unknown) => (key === 'bigPicture' ? saved : def))
+    h.set.mockImplementation((key: string, value: unknown) => {
+      if (key === 'bigPicture') saved = value
+    })
+
+    expect(setBigPicturePrefs({ hudButton: 7 })).toEqual({
+      success: true,
+      prefs: { monitorId: '42', hudButton: 7, sounds: false }
+    })
+    expect(saved).toEqual({ monitorId: '42', hudButton: 7, sounds: false })
+
+    expect(setBigPicturePrefs({ sounds: false })).toEqual({
+      success: true,
+      prefs: { monitorId: '42', hudButton: 7, sounds: false }
+    })
+
+    expect(setBigPicturePrefs({ monitorId: null })).toEqual({
+      success: true,
+      prefs: { monitorId: null, hudButton: 7, sounds: false }
+    })
+    expect(saved).toEqual({ monitorId: null, hudButton: 7, sounds: false })
+  })
+
+  it('setBigPicturePrefs normaliza entrada inválida antes de gravar', () => {
+    expect(setBigPicturePrefs(null)).toEqual({ success: true, prefs: defaults })
+    expect(holder().set).toHaveBeenLastCalledWith('bigPicture', defaults)
+
+    expect(setBigPicturePrefs({ monitorId: 'abc', hudButton: 99, sounds: 'sim' })).toEqual({
+      success: true,
+      prefs: defaults
+    })
+    expect(holder().set).toHaveBeenLastCalledWith('bigPicture', defaults)
+  })
+
+  it('schema do bigPicture tem default, tipos e additionalProperties', () => {
+    const schema = (
+      globalThis as {
+        __kolndStoreOptions?: {
+          schema?: {
+            bigPicture?: {
+              type?: string
+              default?: unknown
+              additionalProperties?: boolean
+              properties?: Record<string, unknown>
+            }
+          }
+        }
+      }
+    ).__kolndStoreOptions?.schema
+    expect(schema?.bigPicture?.type).toBe('object')
+    expect(schema?.bigPicture?.default).toEqual(defaults)
+    expect(schema?.bigPicture?.additionalProperties).toBe(true)
+    expect(schema?.bigPicture?.properties).toEqual({
+      monitorId: { type: ['string', 'null'] },
+      hudButton: { type: ['number', 'null'] },
+      sounds: { type: 'boolean' }
+    })
   })
 })
 
@@ -1757,6 +1881,7 @@ describe('store indisponível (construtor do electron-store lança)', () => {
       })
       expect(mod.getRemoteMode()).toBe(false)
       expect(mod.getHwmonIntervalMs()).toBe(500)
+      expect(mod.getBigPicturePrefs()).toEqual({ monitorId: null, hudButton: 11, sounds: true })
 
       // set* reportam erro controlado — nunca exceção crua
       expect(mod.setApps([{ id: 'a', command: 'a.exe', cwd: 'c' } as never])).toEqual({
@@ -1776,6 +1901,7 @@ describe('store indisponível (construtor do electron-store lança)', () => {
       expect(mod.setRemotePublicIp('201.10.20.30', null).success).toBe(false)
       expect(mod.setRemoteMode(true).success).toBe(false)
       expect(mod.setHwmonIntervalMs(500).success).toBe(false)
+      expect(mod.setBigPicturePrefs({ sounds: false }).success).toBe(false)
       expect(mod.migrateFromLegacy({ apps: [] }).success).toBe(false)
 
       // O erro de construção foi registrado no log (escopo 'store', modo fallback)

@@ -7,6 +7,13 @@ import type {
 } from '../shared/display'
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
+import type {
+  BigPictureEnterResult,
+  BigPictureFullscreenEvent,
+  BigPictureMonitor,
+  BigPicturePrefs,
+  BigPicturePrefsResult
+} from '../shared/bigPicture'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type {
   UpdateCheckResult,
@@ -318,6 +325,18 @@ declare global {
       onHudStatus: (callback: (status: HudStatus) => void) => () => void
       hudToggle: () => Promise<HudStatus>
       onHudUpdate: (callback: (update: HudUpdate) => void) => () => void
+
+      // ── Big Picture (tela cheia no monitor escolhido) ─
+      // Tipos canônicos em `src/shared/bigPicture.ts`; o main valida tudo.
+      bigPictureGetPrefs: () => Promise<BigPicturePrefs>
+      bigPictureSetPrefs: (prefs: Partial<BigPicturePrefs>) => Promise<BigPicturePrefsResult>
+      bigPictureGetMonitors: () => Promise<BigPictureMonitor[]>
+      bigPictureEnter: () => Promise<BigPictureEnterResult>
+      bigPictureExit: () => Promise<{ ok: boolean }>
+      bigPictureStatus: () => Promise<{ active: boolean }>
+      onBigPictureFullscreenChanged: (
+        callback: (event: BigPictureFullscreenEvent) => void
+      ) => () => void
 
       // ── Faixa de FPS do HUD ──────────────────────────
       // Tipos canônicos em `src/shared/fps.ts`.

@@ -9,6 +9,13 @@ import type {
 } from '../shared/display'
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
+import type {
+  BigPictureEnterResult,
+  BigPictureFullscreenEvent,
+  BigPictureMonitor,
+  BigPicturePrefs,
+  BigPicturePrefsResult
+} from '../shared/bigPicture'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type {
   UpdateCheckResult,
@@ -526,6 +533,34 @@ const api = {
     const handler = (_event: Electron.IpcRendererEvent, update: HudUpdate): void => callback(update)
     ipcRenderer.on('hud:update', handler)
     return () => ipcRenderer.removeListener('hud:update', handler)
+  },
+
+  // ── Big Picture (tela cheia no monitor escolhido) ─
+  // Tipos canônicos em `src/shared/bigPicture.ts`. `setPrefs` manda o objeto
+  // cru: o main normaliza/valida antes de gravar no store.
+  bigPictureGetPrefs: (): Promise<BigPicturePrefs> => ipcRenderer.invoke('bigPicture:get-prefs'),
+
+  bigPictureSetPrefs: (prefs: Partial<BigPicturePrefs>): Promise<BigPicturePrefsResult> =>
+    ipcRenderer.invoke('bigPicture:set-prefs', prefs),
+
+  bigPictureGetMonitors: (): Promise<BigPictureMonitor[]> =>
+    ipcRenderer.invoke('bigPicture:get-monitors'),
+
+  bigPictureEnter: (): Promise<BigPictureEnterResult> => ipcRenderer.invoke('bigPicture:enter'),
+
+  bigPictureExit: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('bigPicture:exit'),
+
+  bigPictureStatus: (): Promise<{ active: boolean }> => ipcRenderer.invoke('bigPicture:status'),
+
+  // Saída da tela cheia pelo SO (Esc/atalho do Windows) → o renderer desmonta
+  // o overlay. O unsubscribe remove o MESMO handler.
+  onBigPictureFullscreenChanged: (
+    callback: (event: BigPictureFullscreenEvent) => void
+  ): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: BigPictureFullscreenEvent): void =>
+      callback(event)
+    ipcRenderer.on('bigPicture:fullscreen-changed', handler)
+    return () => ipcRenderer.removeListener('bigPicture:fullscreen-changed', handler)
   },
 
   // ── Faixa de FPS do HUD (selo/retry no Monitor) ──

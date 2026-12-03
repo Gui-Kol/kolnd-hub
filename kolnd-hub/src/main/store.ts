@@ -32,6 +32,13 @@ import {
   type HudScale,
   type HudSize
 } from '../shared/hud'
+import {
+  BIG_PICTURE_DEFAULT_HUD_BUTTON,
+  BIG_PICTURE_DEFAULT_PREFS,
+  normalizeBigPictureConfig,
+  type BigPicturePrefs as BigPictureConfig,
+  type BigPicturePrefsResult
+} from '../shared/bigPicture'
 import { HWMON_INTERVAL_DEFAULT_MS, normalizeHwmonIntervalMs } from '../shared/hwmon'
 import { defaultUsageLogPrefs, isUsageRetentionDays, type UsageLogPrefs } from '../shared/usage'
 import { normalizeChatLastPath } from '../shared/chat'
@@ -126,6 +133,14 @@ export interface StoredAppConfig {
   persistLogs?: boolean
 }
 
+/**
+ * Valor bruto de `bigPicture` aceito pelo schema. Inclui o formato antigo
+ * `{ sounds }` SÓ para a migração 1.4.0 (imutável) continuar compilando — toda
+ * leitura/escrita passa por `normalizeBigPictureConfig`, que devolve o formato
+ * atual completo.
+ */
+type StoredBigPicturePrefs = BigPictureConfig | { sounds: boolean }
+
 export interface HubStoreSchema {
   apps: StoredAppConfig[]
   /** Tabelas personalizadas da página Ferramentas (ordem de exibição). */
@@ -142,6 +157,11 @@ export interface HubStoreSchema {
   benchmarkHistory: BenchmarkEntry[]
   /** Sobreposição (HUD): atalho global e visibilidade persistida. */
   hud: HudConfig
+  /**
+   * Big Picture: monitor, botão do HUD e sons. Chave nova entra só pelo default
+   * do schema (sem migração) — ver comentário no `schema` abaixo.
+   */
+  bigPicture: StoredBigPicturePrefs
   /** Acesso remoto: último IP público consultado (só por ação explícita). */
   remoteAccess: RemoteAccessPrefs
   /**
@@ -900,6 +920,26 @@ const schema: Store.Schema<HubStoreSchema> = {
       }
     },
     additionalProperties: false
+  },
+  // Big Picture: chave nova com default no schema — SEM migração. O
+  // projectVersion é a versão do app (1.3.x) e o electron-store ignora
+  // migrações com chave > projectVersion, então uma `1.16.0` nunca rodaria
+  // nesta versão (README do plano, decisão 3). O conteúdo é revalidado por
+  // normalizeBigPictureConfig() na leitura e na escrita; `additionalProperties`
+  // fica `true` para não invalidar um config.json editado à mão.
+  bigPicture: {
+    type: 'object',
+    default: {
+      monitorId: null,
+      hudButton: BIG_PICTURE_DEFAULT_HUD_BUTTON,
+      sounds: true
+    },
+    additionalProperties: true,
+    properties: {
+      monitorId: { type: ['string', 'null'] },
+      hudButton: { type: ['number', 'null'] },
+      sounds: { type: 'boolean' }
+    }
   },
   // Acesso remoto: só o último IP público consultado (ação explícita). O
   // conteúdo é revalidado por normalizeRemoteAccessPrefs() na leitura/escrita.
@@ -1843,6 +1883,58 @@ export function setHudItems(input: unknown): {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar hud.items:', message)
     return { success: false, error: message }
+  }
+}
+
+/**
+ * Lê as preferências do Big Picture (chave `bigPicture`).
+ *
+ * O default vem do schema e o conteúdo é sempre normalizado — um config.json
+ * editado à mão ou no formato antigo (`{ sounds }`) nunca derruba a leitura.
+ * Store indisponível/leitura quebrada → defaults.
+ */
+export function getBigPicturePrefs(): BigPictureConfig {
+  if (!store) return { ...BIG_PICTURE_DEFAULT_PREFS }
+  try {
+    return normalizeBigPictureConfig(store.get('bigPicture', BIG_PICTURE_DEFAULT_PREFS))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler bigPicture:', err)
+    return { ...BIG_PICTURE_DEFAULT_PREFS }
+  }
+}
+
+/**
+ * Normaliza e persiste as preferências do Big Picture.
+ *
+ * O renderer não é confiável: monitor/botão/sons inválidos são corrigidos pelo
+ * normalizador ANTES de gravar. Objeto parcial é PATCH (a task 06 altera um
+ * campo por vez): mescla sobre o que já está salvo para não apagar os demais.
+ * Entrada não-objeto mantém o comportamento antigo (normaliza para defaults).
+ * Em falha, devolve as preferências atuais para a UI não ficar dessincronizada.
+ */
+export function setBigPicturePrefs(input: unknown): BigPicturePrefsResult {
+  const normalized =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? normalizeBigPictureConfig({
+          ...getBigPicturePrefs(),
+          ...(input as Record<string, unknown>)
+        })
+      : normalizeBigPictureConfig(input)
+  if (!store) {
+    return {
+      success: false,
+      prefs: getBigPicturePrefs(),
+      error: 'Store persistente indisponível'
+    }
+  }
+  try {
+    store.set('bigPicture', normalized)
+    logger.info('store', 'preferências do Big Picture salvas')
+    return { success: true, prefs: normalized }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar bigPicture:', message)
+    return { success: false, prefs: getBigPicturePrefs(), error: message }
   }
 }
 
