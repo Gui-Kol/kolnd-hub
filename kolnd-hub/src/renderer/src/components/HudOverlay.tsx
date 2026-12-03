@@ -376,7 +376,7 @@ export function HudOverlay(): JSX.Element {
   // 300 usa o layout compacto, que cabe na altura de uma área de trabalho 720p.
   // Antes do primeiro push usamos o padrão 300, que já é 2 colunas.
   const columns = hudColumnCount(update?.size.width ?? HUD_DEFAULT_WIDTH)
-  // Tolerante a build antigo: ausente/inválido → todos ligados (default).
+  // Tolerante a build antigo: ausente/inválido → default de HUD_DEFAULT_ITEMS.
   const items = normalizeHudItems(update?.items)
   // Também aditivo: ausente/inválido → 60% (default).
   const backgroundOpacity = normalizeHudBackgroundOpacity(update?.backgroundOpacity)

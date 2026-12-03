@@ -103,10 +103,16 @@ export const HUD_ITEM_IDS = [
 
 export type HudItemId = (typeof HUD_ITEM_IDS)[number]
 
-/** Visibilidade de cada informação (todos ligados por padrão). */
+/** Visibilidade de cada informação (padrão em `HUD_DEFAULT_ITEMS`). */
 export type HudItemVisibility = Record<HudItemId, boolean>
 
-/** Default seguro: nada escondido até o usuário escolher o contrário. */
+/**
+ * Default do HUD: as informações essenciais ficam ligadas e as leituras que
+ * costumam faltar (consumo estimado, clocks/tensão do SMBIOS e a hora da
+ * atualização) começam desligadas para o painel não nascer cheio de "—".
+ * O usuário liga o que quiser na aba Monitor; `normalizeHudItems` preserva a
+ * escolha salva.
+ */
 export const HUD_DEFAULT_ITEMS: HudItemVisibility = {
   fps: true,
   'cpu.model': true,
@@ -124,14 +130,14 @@ export const HUD_DEFAULT_ITEMS: HudItemVisibility = {
   'gpu.memClock': true,
   'gpu.fan': true,
   'ram.usage': true,
-  'ram.percent': true,
-  'ram.clock': true,
-  'ram.voltage': true,
+  'ram.percent': false,
+  'ram.clock': false,
+  'ram.voltage': false,
   'energy.total': true,
-  'energy.cpu': true,
-  'energy.gpu': true,
-  'energy.platform': true,
-  updated: true
+  'energy.cpu': false,
+  'energy.gpu': false,
+  'energy.platform': false,
+  updated: false
 }
 
 /** `true` somente para um id conhecido (whitelist do IPC/store). */
@@ -142,7 +148,8 @@ export function isHudItemId(input: unknown): input is HudItemId {
 /**
  * Normaliza a visibilidade dos itens. Entrada não-objeto (config antiga,
  * disco editado à mão) volta ao default; chave desconhecida é descartada e
- * valor não-booleano vira `true` — nunca escondemos uma informação por lixo.
+ * valor não-booleano mantém o default do item — lixo nunca liga nem esconde
+ * uma informação por conta própria.
  */
 export function normalizeHudItems(input: unknown): HudItemVisibility {
   const raw =
@@ -169,7 +176,7 @@ export interface HudConfig {
   scale: HudScale
   /** Opacidade do fundo translúcido do painel (0–100%, inteiro). */
   backgroundOpacity: number
-  /** Quais informações aparecem (todas ligadas por padrão). */
+  /** Quais informações aparecem (padrão em `HUD_DEFAULT_ITEMS`). */
   items: HudItemVisibility
 }
 

@@ -166,32 +166,48 @@ describe('tamanho do HUD', () => {
 })
 
 describe('itens exibidos no HUD', () => {
-  it('entrada ausente/não-objeto volta ao default com os 24 itens ligados', () => {
+  // Informações que nascem desligadas (consumo estimado, leituras do SMBIOS
+  // e o rodapé); todo o resto começa ligado.
+  const HUD_DEFAULT_OFF = [
+    'ram.percent',
+    'ram.clock',
+    'ram.voltage',
+    'energy.cpu',
+    'energy.gpu',
+    'energy.platform',
+    'updated'
+  ] as const
+
+  it('entrada ausente/não-objeto volta ao default (opcionais desligados)', () => {
     for (const input of [undefined, null, 'x', 42, [], ['cpu.temp']]) {
       const items = normalizeHudItems(input)
       expect(items).toEqual(HUD_DEFAULT_ITEMS)
       expect(HUD_ITEM_IDS).toHaveLength(24)
-      expect(Object.values(items).every(Boolean)).toBe(true)
+      for (const id of HUD_ITEM_IDS) {
+        expect(items[id]).toBe(!(HUD_DEFAULT_OFF as readonly string[]).includes(id))
+      }
     }
   })
 
-  it('entrada parcial preserva o restante ligado', () => {
+  it('entrada parcial preserva o restante no default', () => {
     const items = normalizeHudItems({ 'cpu.temp': false, fps: false })
     expect(items['cpu.temp']).toBe(false)
     expect(items.fps).toBe(false)
     expect(items['gpu.temp']).toBe(true)
-    expect(items.updated).toBe(true)
+    expect(items.updated).toBe(false)
+    expect(items['ram.usage']).toBe(true)
   })
 
-  it('descarta chave desconhecida sem esconder nada', () => {
+  it('descarta chave desconhecida mantendo o default', () => {
     expect(normalizeHudItems({ 'cpu.inventado': false, outro: true })).toEqual(HUD_DEFAULT_ITEMS)
   })
 
-  it('valor não-booleano cai em ligado (nunca esconde por lixo)', () => {
+  it('valor não-booleano mantém o default do item', () => {
     const items = normalizeHudItems({ 'cpu.temp': 'não', fps: 0, 'ram.clock': null })
     expect(items['cpu.temp']).toBe(true)
     expect(items.fps).toBe(true)
-    expect(items['ram.clock']).toBe(true)
+    expect(items['ram.clock']).toBe(false)
+    expect(items.updated).toBe(false)
   })
 })
 

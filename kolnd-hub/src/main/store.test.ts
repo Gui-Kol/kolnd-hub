@@ -1327,7 +1327,7 @@ describe('hud', () => {
     })
   })
 
-  it('config antiga sem `items` lê todos ligados e escolhas parciais são preservadas', () => {
+  it('config antiga sem `items` lê o default e escolhas parciais são preservadas', () => {
     holder().get.mockImplementation((key: string, def: unknown) =>
       key === 'hud' ? { shortcut: 'Control+Alt+K', visible: true } : def
     )

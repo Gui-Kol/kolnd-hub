@@ -10,13 +10,15 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ### Adicionado
 
-- **Itens configuráveis no HUD**: o card **Sobreposição (HUD)** da aba Monitor ganhou o bloco **Itens exibidos**, com switches para as 24 informações (FPS, CPU, GPU, RAM, energia e hora da atualização) e o botão **Restaurar itens padrão**. A escolha é aplicada na hora no overlay e persiste em `hud.items` no electron-store, sem migração — configurações antigas abrem com tudo ligado. É permitido desligar tudo (a janela fica vazia, respeitando o mínimo de 120 px)
+- **Itens configuráveis no HUD**: o card **Sobreposição (HUD)** da aba Monitor ganhou o bloco **Itens exibidos**, com switches para as 24 informações (FPS, CPU, GPU, RAM, energia e hora da atualização) e o botão **Restaurar itens padrão**. A escolha é aplicada na hora no overlay e persiste em `hud.items` no electron-store, sem migração — configurações antigas abrem com o padrão atual da aba Monitor. É permitido desligar tudo (a janela fica vazia, respeitando o mínimo de 120 px)
 
 - **Chave mestra por grupo no HUD**: cada grupo do bloco **Itens exibidos** (FPS, CPU, GPU, RAM, Energia e Rodapé) ganhou um switch que liga ou desliga todos os itens daquele grupo de uma só vez, com estado misto (`aria-checked="mixed"`) quando apenas parte está ligada. A alteração é enviada em um único patch ao backend já existente
 
 - **Opacidade do fundo do HUD**: o painel ganhou um slider **Opacidade do fundo** (0–100%, passo de 5, padrão **60%**) na aba Monitor, com preview durante o arrasto e gravação ao soltar. O valor é aplicado na hora, persiste em `hud.backgroundOpacity` no electron-store sem migração e em 0% deixa só os textos visíveis
 
 ### Alterado
+
+- **Padrão dos itens do HUD**: a sobreposição agora nasce com **Consumo da CPU**, **Consumo da GPU**, **Consumo da plataforma**, **Ocupação da RAM**, **Clock da RAM**, **Tensão da RAM** e **Hora da atualização** desligados; as demais informações continuam ligadas. Vale para instalações novas, para o botão **Restaurar itens padrão** e para configurações antigas que ainda não tinham `hud.items` — escolhas já salvas pelo usuário são preservadas
 
 - **HUD translúcido, colorido e com fonte maior**: a sobreposição usa um único fundo `rgba(8, 12, 17)` com a opacidade configurável, sem borda nem cartões internos. Rótulos, valores, unidades e rodapé têm contorno escuro (`text-shadow` nas 8 direções), com opacidades ajustadas para leitura sobre jogos claros ou escuros. A fonte foi ampliada (valores de 15/17/20 px nas escalas compacta/normal/grande) e cada seção ganhou cor própria — FPS verde, CPU laranja, GPU amarelo, RAM verde e energia ciano; a VRAM passou a ser exibida em GB (`2,2/8,0 GB`) para caber no layout de 300 px. Layout, posição fixa, largura/escala, atalho, click-through e always-on-top continuam iguais
 
