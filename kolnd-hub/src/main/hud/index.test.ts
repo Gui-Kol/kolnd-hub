@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HwSnapshot } from '../../shared/hwmon'
-import type { HudStatus } from '../../shared/hud'
+import { HUD_DEFAULT_BACKGROUND_OPACITY, HUD_DEFAULT_ITEMS, type HudStatus } from '../../shared/hud'
 
 const mocks = vi.hoisted(() => ({
   handle: vi.fn(),
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   setHudShortcut: vi.fn(),
   setHudVisible: vi.fn(),
   setHudSize: vi.fn(),
+  setHudItems: vi.fn(),
+  setHudBackground: vi.fn(),
   acquireHwPolling: vi.fn(),
   releaseHwPolling: vi.fn(),
   setHwPollingHudVisible: vi.fn(),
@@ -51,7 +53,9 @@ vi.mock('../store', () => ({
   getHudConfig: mocks.getHudConfig,
   setHudShortcut: mocks.setHudShortcut,
   setHudVisible: mocks.setHudVisible,
-  setHudSize: mocks.setHudSize
+  setHudSize: mocks.setHudSize,
+  setHudItems: mocks.setHudItems,
+  setHudBackground: mocks.setHudBackground
 }))
 vi.mock('./overlayWindow', () => ({
   showHudWindow: mocks.showHudWindow,
@@ -163,12 +167,16 @@ beforeEach(() => {
     shortcut: 'Control+Alt+M',
     visible: false,
     width: 300,
-    scale: 'normal'
+    scale: 'normal',
+    backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+    items: { ...HUD_DEFAULT_ITEMS }
   })
   mocks.register.mockReturnValue(true)
   mocks.setHudShortcut.mockReturnValue({ success: true })
   mocks.setHudVisible.mockReturnValue({ success: true })
   mocks.setHudSize.mockReturnValue({ success: true, size: { width: 420, scale: 'grande' } })
+  mocks.setHudItems.mockReturnValue({ success: true, items: { ...HUD_DEFAULT_ITEMS } })
+  mocks.setHudBackground.mockReturnValue({ success: true, opacity: 40 })
   mocks.onHwSnapshot.mockImplementation(() => vi.fn())
   mocks.collectHwSnapshot.mockResolvedValue(snapshotFixture())
   mocks.showHudWindow.mockReturnValue(fakeWindow)
@@ -195,6 +203,8 @@ describe('registerHudIpc', () => {
     expect([...handlers.keys()].sort()).toEqual([
       'hud:get',
       'hud:report-size',
+      'hud:set-background',
+      'hud:set-items',
       'hud:set-shortcut',
       'hud:set-size',
       'hud:set-visible',
@@ -212,7 +222,9 @@ describe('registerHudIpc', () => {
       shortcut: 'Alt+Shift+F9',
       visible: true,
       width: 420,
-      scale: 'grande'
+      scale: 'grande',
+      backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+      items: { ...HUD_DEFAULT_ITEMS }
     })
     register()
     expect(mocks.register).toHaveBeenCalledWith('Alt+Shift+F9', expect.any(Function))
@@ -229,7 +241,14 @@ describe('hud:get / hud:set-visible / hud:toggle', () => {
     register()
     const status = getHandler('hud:get')({}) as HudStatus
     expect(status).toEqual({
-      config: { shortcut: 'Control+Alt+M', visible: false, width: 300, scale: 'normal' },
+      config: {
+        shortcut: 'Control+Alt+M',
+        visible: false,
+        width: 300,
+        scale: 'normal',
+        backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+        items: HUD_DEFAULT_ITEMS
+      },
       registered: true
     })
     expect(() => getHandler('hud:get')({}, 'extra')).toThrow('Requisição inválida.')
@@ -412,6 +431,98 @@ describe('hud:set-shortcut', () => {
   it('rejeita argumentos extras no IPC', () => {
     register()
     expect(() => getHandler('hud:set-shortcut')({}, 'Control+Alt+K', 'extra')).toThrow(
+      'Requisição inválida.'
+    )
+  })
+})
+
+describe('hud:set-background', () => {
+  it('atualiza o estado, reenvia o push com force e devolve o status', async () => {
+    register()
+    getHandler('hud:set-visible')({}, true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    fakeWindow.webContents.send.mockClear()
+
+    mocks.setHudBackground.mockReturnValue({ success: true, opacity: 35 })
+    const result = getHandler('hud:set-background')({}, 35) as {
+      success: boolean
+      status: HudStatus
+    }
+    expect(mocks.setHudBackground).toHaveBeenCalledWith(35)
+    expect(result.success).toBe(true)
+    expect(result.status.config.backgroundOpacity).toBe(35)
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fakeWindow.webContents.send).toHaveBeenCalledWith(
+      'hud:update',
+      expect.objectContaining({ backgroundOpacity: 35 })
+    )
+  })
+
+  it('erro do store devolve a mensagem e mantém o estado anterior', () => {
+    register()
+    mocks.setHudBackground.mockReturnValue({
+      success: false,
+      error: 'Opacidade do fundo inválida. Use um valor de 0 a 100.'
+    })
+    const result = getHandler('hud:set-background')({}, 'x') as {
+      success: boolean
+      status: HudStatus
+      error?: string
+    }
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('Opacidade do fundo inválida')
+    expect(result.status.config.backgroundOpacity).toBe(HUD_DEFAULT_BACKGROUND_OPACITY)
+    expect(fakeWindow.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('rejeita argumentos extras no IPC', () => {
+    register()
+    expect(() => getHandler('hud:set-background')({}, 40, 'extra')).toThrow('Requisição inválida.')
+  })
+})
+
+describe('hud:set-items', () => {
+  it('atualiza o estado, reenvia o push com force e devolve o status', async () => {
+    register()
+    getHandler('hud:set-visible')({}, true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    fakeWindow.webContents.send.mockClear()
+
+    const nextItems = { ...HUD_DEFAULT_ITEMS, 'cpu.temp': false }
+    mocks.setHudItems.mockReturnValue({ success: true, items: nextItems })
+    const result = getHandler('hud:set-items')({}, { 'cpu.temp': false }) as {
+      success: boolean
+      status: HudStatus
+    }
+    expect(mocks.setHudItems).toHaveBeenCalledWith({ 'cpu.temp': false })
+    expect(result.success).toBe(true)
+    expect(result.status.config.items).toEqual(nextItems)
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fakeWindow.webContents.send).toHaveBeenCalledWith(
+      'hud:update',
+      expect.objectContaining({ items: nextItems })
+    )
+  })
+
+  it('erro do store devolve a mensagem e mantém o estado anterior', () => {
+    register()
+    mocks.setHudItems.mockReturnValue({ success: false, error: 'Item desconhecido: x' })
+    const result = getHandler('hud:set-items')({}, { x: false }) as {
+      success: boolean
+      status: HudStatus
+      error?: string
+    }
+    expect(result.success).toBe(false)
+    expect(result.error).toBe('Item desconhecido: x')
+    expect(result.status.config.items).toEqual(HUD_DEFAULT_ITEMS)
+    expect(fakeWindow.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('rejeita argumentos extras no IPC', () => {
+    register()
+    expect(() => getHandler('hud:set-items')({}, { 'cpu.temp': false }, 'extra')).toThrow(
       'Requisição inválida.'
     )
   })

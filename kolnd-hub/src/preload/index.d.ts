@@ -6,7 +6,7 @@ import type {
   DisplaySetResult
 } from '../shared/display'
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
-import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
+import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type {
   UpdateCheckResult,
@@ -307,6 +307,12 @@ declare global {
       hudSetVisible: (visible: boolean) => Promise<HudStatus>
       hudSetSize: (
         size: Partial<HudSize>
+      ) => Promise<{ success: boolean; status: HudStatus; error?: string }>
+      hudSetItems: (
+        patch: Partial<HudItemVisibility>
+      ) => Promise<{ success: boolean; status: HudStatus; error?: string }>
+      hudSetBackground: (
+        opacity: number
       ) => Promise<{ success: boolean; status: HudStatus; error?: string }>
       hudReportSize: (height: number) => Promise<{ height: number }>
       onHudStatus: (callback: (status: HudStatus) => void) => () => void

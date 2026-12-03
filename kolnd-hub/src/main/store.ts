@@ -14,14 +14,21 @@ import {
   type GamepadConfig
 } from './legacyGamepadConfig'
 import {
+  HUD_DEFAULT_BACKGROUND_OPACITY,
+  HUD_DEFAULT_ITEMS,
   HUD_DEFAULT_SCALE,
   HUD_DEFAULT_SHORTCUT,
   HUD_DEFAULT_WIDTH,
+  isHudItemId,
   isHudScale,
   normalizeAccelerator,
+  normalizeHudBackgroundOpacity,
+  normalizeHudItems,
   normalizeHudScale,
   normalizeHudWidth,
   type HudConfig,
+  type HudItemId,
+  type HudItemVisibility,
   type HudScale,
   type HudSize
 } from '../shared/hud'
@@ -673,7 +680,9 @@ export function normalizeHudConfig(input: unknown): HudConfig {
     shortcut: normalizeAccelerator(raw.shortcut) ?? HUD_DEFAULT_SHORTCUT,
     visible: raw.visible === true,
     width: normalizeHudWidth(raw.width),
-    scale: normalizeHudScale(raw.scale)
+    scale: normalizeHudScale(raw.scale),
+    backgroundOpacity: normalizeHudBackgroundOpacity(raw.backgroundOpacity),
+    items: normalizeHudItems(raw.items)
   }
 }
 
@@ -875,13 +884,20 @@ const schema: Store.Schema<HubStoreSchema> = {
       shortcut: HUD_DEFAULT_SHORTCUT,
       visible: false,
       width: HUD_DEFAULT_WIDTH,
-      scale: HUD_DEFAULT_SCALE
+      scale: HUD_DEFAULT_SCALE,
+      backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+      items: { ...HUD_DEFAULT_ITEMS }
     },
     properties: {
       shortcut: { type: 'string' },
       visible: { type: 'boolean' },
       width: { type: 'number' },
-      scale: { type: 'string' }
+      scale: { type: 'string' },
+      backgroundOpacity: { type: 'number' },
+      items: {
+        type: 'object',
+        additionalProperties: { type: 'boolean' }
+      }
     },
     additionalProperties: false
   },
@@ -1651,7 +1667,9 @@ function defaultHudConfig(): HudConfig {
     shortcut: HUD_DEFAULT_SHORTCUT,
     visible: false,
     width: HUD_DEFAULT_WIDTH,
-    scale: HUD_DEFAULT_SCALE
+    scale: HUD_DEFAULT_SCALE,
+    backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+    items: { ...HUD_DEFAULT_ITEMS }
   }
 }
 
@@ -1744,6 +1762,86 @@ export function setHudSize(input: unknown): {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar hud.width/scale:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Persiste a opacidade do fundo do HUD (0–100, passo de 5).
+ *
+ * Tipo errado é ERRO (nada é gravado): quem chamou pelo IPC precisa saber que
+ * a alteração não entrou. Número válido é normalizado; os demais campos
+ * (atalho/visibilidade/largura/escala/itens) são preservados.
+ */
+export function setHudBackground(input: unknown): {
+  success: boolean
+  opacity?: number
+  error?: string
+} {
+  if (typeof input !== 'number' || !Number.isFinite(input)) {
+    return { success: false, error: 'Opacidade do fundo inválida. Use um valor de 0 a 100.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+
+  const opacity = normalizeHudBackgroundOpacity(input)
+  try {
+    const current = getHudConfig()
+    store.set('hud', { ...current, backgroundOpacity: opacity })
+    logger.info('store', `opacidade do fundo da sobreposição salva: ${opacity}%`)
+    return { success: true, opacity }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar hud.backgroundOpacity:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Persiste a visibilidade de um ou mais itens do HUD.
+ *
+ * Patch parcial mesclado sobre o que já está salvo. Chave desconhecida, valor
+ * não-booleano ou payload vazio são ERRO (nada é gravado): quem chamou pelo IPC
+ * precisa saber que a alteração não entrou. Atalho/visibilidade/largura/escala
+ * nunca são perdidos.
+ */
+export function setHudItems(input: unknown): {
+  success: boolean
+  items?: HudItemVisibility
+  error?: string
+} {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { success: false, error: 'Requisição inválida.' }
+  }
+  const raw = input as Record<string, unknown>
+  const entries = Object.entries(raw)
+  if (entries.length === 0) {
+    return { success: false, error: 'Informe ao menos um item.' }
+  }
+  for (const [key, value] of entries) {
+    if (!isHudItemId(key)) {
+      return { success: false, error: `Item desconhecido: ${key}` }
+    }
+    if (typeof value !== 'boolean') {
+      return { success: false, error: `Valor inválido para o item ${key}.` }
+    }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+
+  const current = getHudConfig()
+  const items: HudItemVisibility = { ...current.items }
+  for (const [key, value] of entries) {
+    items[key as HudItemId] = value as boolean
+  }
+  try {
+    store.set('hud', { ...current, items })
+    logger.info(
+      'store',
+      `itens da sobreposição salvos: ${entries.map(([key, value]) => `${key}=${value}`).join(', ')}`
+    )
+    return { success: true, items }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar hud.items:', message)
     return { success: false, error: message }
   }
 }

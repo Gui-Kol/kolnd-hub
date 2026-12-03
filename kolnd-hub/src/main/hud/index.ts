@@ -8,16 +8,26 @@ import {
   releaseHwPolling,
   setHwPollingHudVisible
 } from '../hwmon'
-import { getHudConfig, setHudShortcut, setHudSize, setHudVisible } from '../store'
+import {
+  getHudConfig,
+  setHudBackground,
+  setHudItems,
+  setHudShortcut,
+  setHudSize,
+  setHudVisible
+} from '../store'
 import { ensureFpsActivation, getCachedFpsReading, refreshFpsReading } from '../fps'
 import type { HudFpsReading } from '../../shared/fps'
 import {
+  HUD_DEFAULT_BACKGROUND_OPACITY,
+  HUD_DEFAULT_ITEMS,
   HUD_DEFAULT_SCALE,
   HUD_DEFAULT_SHORTCUT,
   HUD_DEFAULT_WIDTH,
   normalizeAccelerator,
   normalizeHudHeight,
   type HudConfig,
+  type HudItemVisibility,
   type HudSize,
   type HudStatus,
   type HudUpdate
@@ -48,6 +58,8 @@ const INVALID_SHORTCUT_ERROR = 'Atalho inválido. Use combinações como Ctrl+Al
 
 let shortcut = HUD_DEFAULT_SHORTCUT
 let size: HudSize = { width: HUD_DEFAULT_WIDTH, scale: HUD_DEFAULT_SCALE }
+let backgroundOpacity = HUD_DEFAULT_BACKGROUND_OPACITY
+let items: HudItemVisibility = { ...HUD_DEFAULT_ITEMS }
 let context: IpcContext | null = null
 let registered = false
 let registerError: string | undefined
@@ -73,7 +85,9 @@ function currentStatus(): HudStatus {
     shortcut,
     visible,
     width: size.width,
-    scale: size.scale
+    scale: size.scale,
+    backgroundOpacity,
+    items: { ...items }
   }
   const status: HudStatus = { config, registered }
   if (registerError) status.error = registerError
@@ -89,7 +103,9 @@ function buildHudUpdate(snapshot: HwSnapshot, fps: HudFpsReading | null): HudUpd
   const update: HudUpdate = {
     snapshot,
     size: { width: size.width, scale: size.scale },
-    capturedAt: new Date().toISOString()
+    capturedAt: new Date().toISOString(),
+    backgroundOpacity,
+    items: { ...items }
   }
   if (fps) update.fps = fps
   return update
@@ -298,6 +314,8 @@ export function registerHudIpc(ctx: IpcContext): void {
   const config = getHudConfig()
   shortcut = config.shortcut
   size = { width: config.width, scale: config.scale }
+  backgroundOpacity = config.backgroundOpacity
+  items = { ...config.items }
   setHudWidth(size.width)
   registered = false
   registerError = undefined
@@ -359,6 +377,54 @@ export function registerHudIpc(ctx: IpcContext): void {
     }
   )
 
+  ipcMain.handle(
+    'hud:set-background',
+    (
+      _event,
+      value: unknown,
+      ...args: unknown[]
+    ): { success: boolean; status: HudStatus; error?: string } => {
+      assertNoArguments(args)
+      const result = setHudBackground(value)
+      if (!result.success || result.opacity === undefined) {
+        return {
+          success: false,
+          status: currentStatus(),
+          error: result.error ?? 'Não foi possível salvar a opacidade do fundo.'
+        }
+      }
+      backgroundOpacity = result.opacity
+      broadcastStatus()
+      // Janela aberta: reenvia na hora (force) para a opacidade mudar ao vivo.
+      if (visible) void pushHudUpdateNow()
+      return { success: true, status: currentStatus() }
+    }
+  )
+
+  ipcMain.handle(
+    'hud:set-items',
+    (
+      _event,
+      value: unknown,
+      ...args: unknown[]
+    ): { success: boolean; status: HudStatus; error?: string } => {
+      assertNoArguments(args)
+      const result = setHudItems(value)
+      if (!result.success || !result.items) {
+        return {
+          success: false,
+          status: currentStatus(),
+          error: result.error ?? 'Não foi possível salvar os itens da sobreposição.'
+        }
+      }
+      items = { ...result.items }
+      broadcastStatus()
+      // A janela já está aberta: reenvia na hora (force) para o item sumir/aparecer.
+      if (visible) void pushHudUpdateNow()
+      return { success: true, status: currentStatus() }
+    }
+  )
+
   // Só a própria janela do HUD pode informar a altura do conteúdo: qualquer
   // outro renderer (XSS) não deve redimensionar a sobreposição.
   ipcMain.handle(
@@ -401,6 +467,8 @@ export function resetHudForTests(): void {
   context = null
   shortcut = HUD_DEFAULT_SHORTCUT
   size = { width: HUD_DEFAULT_WIDTH, scale: HUD_DEFAULT_SCALE }
+  backgroundOpacity = HUD_DEFAULT_BACKGROUND_OPACITY
+  items = { ...HUD_DEFAULT_ITEMS }
   registered = false
   registerError = undefined
   visible = false

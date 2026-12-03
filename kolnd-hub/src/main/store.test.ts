@@ -1,4 +1,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HUD_DEFAULT_BACKGROUND_OPACITY, HUD_DEFAULT_ITEMS } from '../shared/hud'
+
+/** Todos os itens ligados — default esperado em config nova/antiga. */
+const HUD_ITEMS = { ...HUD_DEFAULT_ITEMS }
+const HUD_BG = HUD_DEFAULT_BACKGROUND_OPACITY
 
 type StoreMock = {
   get: ReturnType<typeof vi.fn>
@@ -67,6 +72,8 @@ let getHudConfig: typeof import('./store').getHudConfig
 let setHudShortcut: typeof import('./store').setHudShortcut
 let setHudVisible: typeof import('./store').setHudVisible
 let setHudSize: typeof import('./store').setHudSize
+let setHudBackground: typeof import('./store').setHudBackground
+let setHudItems: typeof import('./store').setHudItems
 let normalizeRemoteAccessPrefs: typeof import('./store').normalizeRemoteAccessPrefs
 let getRemoteAccessPrefs: typeof import('./store').getRemoteAccessPrefs
 let setRemotePublicIp: typeof import('./store').setRemotePublicIp
@@ -115,6 +122,8 @@ beforeAll(async () => {
   setHudShortcut = storeMod.setHudShortcut
   setHudVisible = storeMod.setHudVisible
   setHudSize = storeMod.setHudSize
+  setHudBackground = storeMod.setHudBackground
+  setHudItems = storeMod.setHudItems
   normalizeRemoteAccessPrefs = storeMod.normalizeRemoteAccessPrefs
   getRemoteAccessPrefs = storeMod.getRemoteAccessPrefs
   setRemotePublicIp = storeMod.setRemotePublicIp
@@ -762,7 +771,9 @@ describe('config.json corrompido (leitura lançando)', () => {
       shortcut: 'Shift+Insert',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
 
     // Recuperação: a leitura volta a funcionar e o set reescreve um config válido.
@@ -784,7 +795,9 @@ describe('config.json corrompido (leitura lançando)', () => {
       shortcut: 'Shift+Insert',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
   })
 
@@ -890,7 +903,9 @@ describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
       shortcut: 'Shift+Insert',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
     // 1.8.0/1.9.0 garantiram remoteAccess (modo desligado, sem IP consultado)
     expect(s.data.remoteAccess).toEqual({
@@ -1071,7 +1086,9 @@ describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
       shortcut: 'Shift+Insert',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
 
     const valid = makeFakeStore({ hud: { shortcut: 'alt+ctrl+k', visible: true } })
@@ -1080,7 +1097,9 @@ describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
       shortcut: 'Control+Alt+K',
       visible: true,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
   })
 
@@ -1093,7 +1112,9 @@ describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
       shortcut: 'Control+Shift+F9',
       visible: true,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
 
     const invalid = makeFakeStore({
@@ -1104,7 +1125,9 @@ describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
       shortcut: 'Control+Shift+F9',
       visible: true,
       width: 560,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
   })
 })
@@ -1227,7 +1250,9 @@ describe('hud', () => {
       shortcut: 'Shift+Insert',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     }
     expect(normalizeHudConfig(null)).toEqual(defaults)
     expect(normalizeHudConfig({ shortcut: '', visible: true })).toEqual({
@@ -1247,19 +1272,25 @@ describe('hud', () => {
       shortcut: 'Shift+Insert',
       visible: false,
       width: 200,
-      scale: 'compacta'
+      scale: 'compacta',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
     expect(normalizeHudConfig({ width: 9999, scale: 'gigante' })).toEqual({
       shortcut: 'Shift+Insert',
       visible: false,
       width: 560,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
     expect(normalizeHudConfig({ width: '400' })).toEqual({
       shortcut: 'Shift+Insert',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
   })
 
@@ -1268,7 +1299,9 @@ describe('hud', () => {
       shortcut: 'Shift+Insert',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
     holder().get.mockImplementation((key: string, def: unknown) =>
       key === 'hud' ? { shortcut: 'Alt+Shift+F9', visible: true, width: 420, scale: 'grande' } : def
@@ -1277,7 +1310,9 @@ describe('hud', () => {
       shortcut: 'Alt+Shift+F9',
       visible: true,
       width: 420,
-      scale: 'grande'
+      scale: 'grande',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
     holder().get.mockImplementation((key: string, def: unknown) =>
       key === 'hud' ? { shortcut: 'lixo', visible: 'x' } : def
@@ -1286,8 +1321,24 @@ describe('hud', () => {
       shortcut: 'Shift+Insert',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
+  })
+
+  it('config antiga sem `items` lê todos ligados e escolhas parciais são preservadas', () => {
+    holder().get.mockImplementation((key: string, def: unknown) =>
+      key === 'hud' ? { shortcut: 'Control+Alt+K', visible: true } : def
+    )
+    expect(getHudConfig().items).toEqual(HUD_ITEMS)
+
+    holder().get.mockImplementation((key: string, def: unknown) =>
+      key === 'hud' ? { items: { 'cpu.temp': false, desconhecido: true } } : def
+    )
+    const config = getHudConfig()
+    expect(config.items['cpu.temp']).toBe(false)
+    expect(config.items.fps).toBe(true)
   })
 
   it('setHudShortcut recusa atalho inválido sem tocar no disco e salva o válido', () => {
@@ -1307,7 +1358,9 @@ describe('hud', () => {
       shortcut: 'Control+Alt+K',
       visible: false,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
   })
 
@@ -1325,7 +1378,9 @@ describe('hud', () => {
       shortcut: 'Control+Shift+F10',
       visible: true,
       width: 300,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
   })
 
@@ -1358,7 +1413,9 @@ describe('hud', () => {
       shortcut: 'Control+Alt+K',
       visible: true,
       width: 430,
-      scale: 'normal'
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
 
     expect(setHudSize({ scale: 'grande' })).toEqual({
@@ -1369,8 +1426,113 @@ describe('hud', () => {
       shortcut: 'Control+Alt+K',
       visible: true,
       width: 300,
-      scale: 'grande'
+      scale: 'grande',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
     })
+  })
+
+  it('setHudBackground valida tipo, normaliza e preserva atalho/visibilidade/tamanho/itens', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'hud'
+        ? {
+            shortcut: 'Control+Alt+K',
+            visible: true,
+            width: 420,
+            scale: 'grande',
+            items: { ...HUD_ITEMS, 'cpu.temp': false }
+          }
+        : def
+    )
+
+    expect(setHudBackground(null)).toEqual({
+      success: false,
+      error: 'Opacidade do fundo inválida. Use um valor de 0 a 100.'
+    })
+    expect(setHudBackground('60')).toEqual({
+      success: false,
+      error: 'Opacidade do fundo inválida. Use um valor de 0 a 100.'
+    })
+    expect(setHudBackground(Number.NaN).success).toBe(false)
+    expect(h.set).not.toHaveBeenCalled()
+
+    expect(setHudBackground(63)).toEqual({ success: true, opacity: 65 })
+    expect(h.set).toHaveBeenLastCalledWith('hud', {
+      shortcut: 'Control+Alt+K',
+      visible: true,
+      width: 420,
+      scale: 'grande',
+      backgroundOpacity: 65,
+      items: { ...HUD_ITEMS, 'cpu.temp': false }
+    })
+
+    expect(setHudBackground(-10)).toEqual({ success: true, opacity: 0 })
+    expect(setHudBackground(180)).toEqual({ success: true, opacity: 100 })
+  })
+
+  it('setHudItems mescla o patch e preserva atalho/visibilidade/largura/escala', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'hud'
+        ? { shortcut: 'Control+Alt+K', visible: true, width: 420, scale: 'grande' }
+        : def
+    )
+    expect(setHudItems({ 'cpu.temp': false, fps: false })).toEqual({
+      success: true,
+      items: { ...HUD_ITEMS, 'cpu.temp': false, fps: false }
+    })
+    expect(h.set).toHaveBeenCalledWith('hud', {
+      shortcut: 'Control+Alt+K',
+      visible: true,
+      width: 420,
+      scale: 'grande',
+      backgroundOpacity: HUD_BG,
+      items: { ...HUD_ITEMS, 'cpu.temp': false, fps: false }
+    })
+  })
+
+  it('setHudItems recusa payload inválido/desconhecido sem tocar no disco', () => {
+    const h = holder()
+    expect(setHudItems(null)).toEqual({ success: false, error: 'Requisição inválida.' })
+    expect(setHudItems([])).toEqual({ success: false, error: 'Requisição inválida.' })
+    expect(setHudItems({})).toEqual({ success: false, error: 'Informe ao menos um item.' })
+    expect(setHudItems({ 'cpu.inventado': false })).toEqual({
+      success: false,
+      error: 'Item desconhecido: cpu.inventado'
+    })
+    expect(setHudItems({ 'cpu.temp': 'não' })).toEqual({
+      success: false,
+      error: 'Valor inválido para o item cpu.temp.'
+    })
+    expect(h.set).not.toHaveBeenCalled()
+  })
+
+  it('schema do hud aceita `items` booleano e recusa outro tipo', () => {
+    const schema = (
+      globalThis as {
+        __kolndStoreOptions?: {
+          schema?: {
+            hud?: {
+              additionalProperties?: boolean
+              default?: { items?: unknown; backgroundOpacity?: unknown }
+              properties?: {
+                items?: { type?: string; additionalProperties?: unknown }
+                backgroundOpacity?: { type?: string }
+              }
+            }
+          }
+        }
+      }
+    ).__kolndStoreOptions?.schema
+    expect(schema?.hud?.additionalProperties).toBe(false)
+    expect(schema?.hud?.default?.items).toEqual(HUD_ITEMS)
+    expect(schema?.hud?.default?.backgroundOpacity).toBe(HUD_BG)
+    expect(schema?.hud?.properties?.items).toEqual({
+      type: 'object',
+      additionalProperties: { type: 'boolean' }
+    })
+    expect(schema?.hud?.properties?.backgroundOpacity).toEqual({ type: 'number' })
   })
 })
 
@@ -1584,7 +1746,9 @@ describe('store indisponível (construtor do electron-store lança)', () => {
         shortcut: 'Shift+Insert',
         visible: false,
         width: 300,
-        scale: 'normal'
+        scale: 'normal',
+        backgroundOpacity: HUD_BG,
+        items: HUD_ITEMS
       })
       expect(mod.getRemoteAccessPrefs()).toEqual({
         mode: false,

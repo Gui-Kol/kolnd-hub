@@ -53,6 +53,8 @@ describe('preload — contrato de window.api', () => {
       'firstRunCheck',
       'hwmonSnapshot',
       'hudGet',
+      'hudSetItems',
+      'hudSetBackground',
       'fpsStatus',
       'fpsActivate',
       'remoteSetZeroTierOpen',
@@ -131,6 +133,12 @@ describe('preload — contrato de window.api', () => {
 
     await api.hudReportSize(300)
     expect(mocks.invoke).toHaveBeenLastCalledWith('hud:report-size', { height: 300 })
+
+    await api.hudSetItems({ 'cpu.temp': false })
+    expect(mocks.invoke).toHaveBeenLastCalledWith('hud:set-items', { 'cpu.temp': false })
+
+    await api.hudSetBackground(40)
+    expect(mocks.invoke).toHaveBeenLastCalledWith('hud:set-background', 40)
 
     await api.fpsStatus()
     expect(mocks.invoke).toHaveBeenLastCalledWith('fps:status')

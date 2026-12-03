@@ -271,7 +271,122 @@ test('sobreposição (HUD): sem título, canto superior esquerdo e tamanho autom
       await expect(hud.getByTestId(testId)).toBeVisible()
     }
 
-    // (b2) Faixa de FPS semeada pelo fixture: número vivo + frametime + nome
+    // (b1) Um único fundo translúcido no painel (padrão 60%): sem borda, com
+    // contorno escuro e uma cor própria por seção.
+    const overlayStyle = await hud.evaluate(() => {
+      const overlay = document.querySelector('[data-testid="hud-overlay"]')
+      const value = document.querySelector('[data-testid="hud-cpu-usage"]')
+      if (!(overlay instanceof HTMLElement) || !(value instanceof HTMLElement)) return null
+      const root = getComputedStyle(overlay)
+      const colorOf = (testId: string): string | null => {
+        const element = document.querySelector(`[data-testid="${testId}"]`)
+        return element instanceof HTMLElement ? getComputedStyle(element).color : null
+      }
+      return {
+        backgroundColor: root.backgroundColor,
+        borderTopWidth: root.borderTopWidth,
+        textShadow: getComputedStyle(value).textShadow,
+        colors: [
+          colorOf('hud-cpu-usage'),
+          colorOf('hud-gpu-usage'),
+          colorOf('hud-ram-usage'),
+          colorOf('hud-energy-total')
+        ]
+      }
+    })
+    expect(overlayStyle, 'estilo computado do HUD').not.toBeNull()
+    expect(overlayStyle!.backgroundColor).toBe('rgba(8, 12, 17, 0.6)')
+    expect(overlayStyle!.borderTopWidth).toBe('0px')
+    expect(overlayStyle!.textShadow).not.toBe('none')
+    const sectionColors = overlayStyle!.colors
+    expect(sectionColors.every((color) => typeof color === 'string')).toBe(true)
+    expect(new Set(sectionColors).size).toBe(4)
+    expect(sectionColors).not.toContain('rgb(255, 255, 255)')
+    console.log(
+      `[e2e/hud] cores: cpu=${sectionColors[0]} gpu=${sectionColors[1]} ` +
+        `ram=${sectionColors[2]} energia=${sectionColors[3]}`
+    )
+
+    // (b1b) Opacidade do fundo via IPC: 0% transparente, 100% opaco e 60% padrão.
+    await expect(window.getByTestId('hud-background-opacity')).toHaveValue('60')
+    await expect(window.getByTestId('hud-background-opacity-value')).toHaveText('60%')
+
+    const setZero = await window.evaluate(() => window.api.hudSetBackground(0))
+    expect(setZero.success).toBe(true)
+    await expect
+      .poll(
+        () =>
+          hud.evaluate(() => {
+            const overlay = document.querySelector('[data-testid="hud-overlay"]')
+            return overlay instanceof HTMLElement ? getComputedStyle(overlay).backgroundColor : ''
+          }),
+        { timeout: 15_000, intervals: [200] }
+      )
+      .toBe('rgba(0, 0, 0, 0)')
+
+    const setFull = await window.evaluate(() => window.api.hudSetBackground(100))
+    expect(setFull.success).toBe(true)
+    await expect
+      .poll(
+        () =>
+          hud.evaluate(() => {
+            const overlay = document.querySelector('[data-testid="hud-overlay"]')
+            return overlay instanceof HTMLElement ? getComputedStyle(overlay).backgroundColor : ''
+          }),
+        { timeout: 15_000, intervals: [200] }
+      )
+      .toBe('rgb(8, 12, 17)')
+
+    const setDefault = await window.evaluate(() => window.api.hudSetBackground(60))
+    expect(setDefault.success).toBe(true)
+    await expect
+      .poll(
+        () =>
+          hud.evaluate(() => {
+            const overlay = document.querySelector('[data-testid="hud-overlay"]')
+            return overlay instanceof HTMLElement ? getComputedStyle(overlay).backgroundColor : ''
+          }),
+        { timeout: 15_000, intervals: [200] }
+      )
+      .toBe('rgba(8, 12, 17, 0.6)')
+    await expect(window.getByTestId('hud-background-opacity-value')).toHaveText('60%')
+    console.log(
+      '[e2e/hud] fundo: 0%=rgba(0, 0, 0, 0) · 100%=rgb(8, 12, 17) · 60%=rgba(8, 12, 17, 0.6)'
+    )
+
+    // (b2) Chave mestra por grupo: liga/desliga todos os itens, com estado misto
+    // quando só parte está ligada. Um item individual também reflete no grupo.
+    await window.getByTestId('hud-items-reset').click()
+    const cpuGroup = window.getByTestId('hud-group-cpu')
+    const cpuSection = hud.getByTestId('hud-cpu')
+    const cpuTemp = hud.getByTestId('hud-cpu-temp')
+    await expect(cpuGroup).toHaveAttribute('aria-checked', 'true')
+    await expect(window.getByTestId('hud-item-cpu-temp')).toHaveAttribute('aria-checked', 'true')
+    await expect(cpuSection).toBeVisible()
+    await expect(cpuTemp).toBeVisible()
+
+    // Grupo ligado → desliga tudo; a seção CPU some do overlay.
+    await cpuGroup.click()
+    await expect(cpuSection).toHaveCount(0, { timeout: 15_000 })
+    await expect(cpuGroup).toHaveAttribute('aria-checked', 'false')
+
+    // Grupo desligado → liga tudo de volta.
+    await cpuGroup.click()
+    await expect(cpuSection).toBeVisible({ timeout: 15_000 })
+    await expect(cpuGroup).toHaveAttribute('aria-checked', 'true')
+    await expect(cpuTemp).toBeVisible({ timeout: 15_000 })
+
+    // Um único item desligado deixa o grupo em estado misto.
+    await window.getByTestId('hud-item-cpu-temp').click()
+    await expect(cpuGroup).toHaveAttribute('aria-checked', 'mixed')
+    await expect(cpuTemp).toHaveCount(0, { timeout: 15_000 })
+
+    // Clicar no grupo misto religa todos os itens do grupo.
+    await cpuGroup.click()
+    await expect(cpuGroup).toHaveAttribute('aria-checked', 'true')
+    await expect(cpuTemp).toBeVisible({ timeout: 15_000 })
+
+    // (b3) Faixa de FPS semeada pelo fixture: número vivo + frametime + nome
     // longo (sem `.exe`). Nada de elevação: o sink de teste é um arquivo.
     await expect(hud.getByTestId('hud-fps')).toBeVisible()
     await expect(hud.getByTestId('hud-fps-value')).toHaveText('144')
@@ -279,7 +394,7 @@ test('sobreposição (HUD): sem título, canto superior esquerdo e tamanho autom
     await expect(hud.getByTestId('hud-fps-process')).toHaveText(FPS_LONG_PROCESS_DISPLAY)
     await expect(hud.getByTestId('hud-fps-state')).toHaveText('ao vivo')
 
-    // (b3) D3: Hub em primeiro plano = "—" + instrução, nunca o FPS do Hub.
+    // (b4) D3: Hub em primeiro plano = "—" + instrução, nunca o FPS do Hub.
     stopSink()
     const mainPid = await app.evaluate(() => process.pid)
     seedFpsSink(ctx.userDataDir, { foregroundPid: mainPid, foregroundName: 'electron.exe' })
@@ -292,7 +407,7 @@ test('sobreposição (HUD): sem título, canto superior esquerdo e tamanho autom
     await expect(hud.getByTestId('hud-fps-state')).toContainText('Abra o jogo e volte a apertar')
     await expect(hud.getByTestId('hud-fps-process')).toHaveText('—')
 
-    // (b4) Sink velho (> 3 s) = "—" com motivo, sem repetir o último número.
+    // (b5) Sink velho (> 3 s) = "—" com motivo, sem repetir o último número.
     seedFpsSink(ctx.userDataDir, { timestamp: new Date(Date.now() - 10_000).toISOString() })
     await expect
       .poll(async () => hud.getByTestId('hud-fps-state').innerText(), {
@@ -302,7 +417,7 @@ test('sobreposição (HUD): sem título, canto superior esquerdo e tamanho autom
       .toContain('Sem leitura recente')
     await expect(hud.getByTestId('hud-fps-value')).toHaveText('—')
 
-    // (b5) Sem sink = "—" (motivo varia com a tarefa instalada; nunca número).
+    // (b6) Sem sink = "—" (motivo varia com a tarefa instalada; nunca número).
     removeFpsSink(ctx.userDataDir)
     await expect
       .poll(async () => hud.getByTestId('hud-fps-value').innerText(), {
@@ -560,7 +675,7 @@ test('sobreposição (HUD): 1/2 colunas e nenhum corte de 180 a 560 px', async (
 
       // O grid usa a largura do último push (~1 Hz); espera a coluna esperada.
       const stacked = width < 300
-      const expectedCpuUsageFontPx = scale === 'grande' ? 16 : scale === 'normal' ? 14 : 12
+      const expectedCpuUsageFontPx = scale === 'grande' ? 20 : scale === 'normal' ? 17 : 15
       await expect
         .poll(
           async () => {

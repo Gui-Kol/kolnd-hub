@@ -8,7 +8,7 @@ import type {
   DisplaySetResult
 } from '../shared/display'
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
-import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
+import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type {
   UpdateCheckResult,
@@ -500,6 +500,16 @@ const api = {
     size: Partial<HudSize>
   ): Promise<{ success: boolean; status: HudStatus; error?: string }> =>
     ipcRenderer.invoke('hud:set-size', size),
+
+  hudSetItems: (
+    patch: Partial<HudItemVisibility>
+  ): Promise<{ success: boolean; status: HudStatus; error?: string }> =>
+    ipcRenderer.invoke('hud:set-items', patch),
+
+  hudSetBackground: (
+    opacity: number
+  ): Promise<{ success: boolean; status: HudStatus; error?: string }> =>
+    ipcRenderer.invoke('hud:set-background', opacity),
 
   hudReportSize: (height: number): Promise<{ height: number }> =>
     ipcRenderer.invoke('hud:report-size', { height }),

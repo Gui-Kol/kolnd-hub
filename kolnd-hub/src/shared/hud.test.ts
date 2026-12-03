@@ -3,10 +3,18 @@ import {
   acceleratorFromKeyEvent,
   fitHudHeight,
   formatAcceleratorLabel,
+  HUD_BACKGROUND_OPACITY_MAX,
+  HUD_BACKGROUND_OPACITY_MIN,
+  HUD_BACKGROUND_OPACITY_STEP,
+  HUD_DEFAULT_BACKGROUND_OPACITY,
+  HUD_DEFAULT_ITEMS,
   HUD_DEFAULT_SHORTCUT,
+  HUD_ITEM_IDS,
   isValidAccelerator,
   normalizeAccelerator,
+  normalizeHudBackgroundOpacity,
   normalizeHudHeight,
+  normalizeHudItems,
   normalizeHudScale,
   normalizeHudWidth
 } from './hud'
@@ -154,5 +162,60 @@ describe('tamanho do HUD', () => {
     expect(fitHudHeight(Number.NaN, 1040)).toBe(240)
     expect(fitHudHeight(undefined, 1040)).toBe(240)
     expect(fitHudHeight('300', 200)).toBe(176)
+  })
+})
+
+describe('itens exibidos no HUD', () => {
+  it('entrada ausente/não-objeto volta ao default com os 24 itens ligados', () => {
+    for (const input of [undefined, null, 'x', 42, [], ['cpu.temp']]) {
+      const items = normalizeHudItems(input)
+      expect(items).toEqual(HUD_DEFAULT_ITEMS)
+      expect(HUD_ITEM_IDS).toHaveLength(24)
+      expect(Object.values(items).every(Boolean)).toBe(true)
+    }
+  })
+
+  it('entrada parcial preserva o restante ligado', () => {
+    const items = normalizeHudItems({ 'cpu.temp': false, fps: false })
+    expect(items['cpu.temp']).toBe(false)
+    expect(items.fps).toBe(false)
+    expect(items['gpu.temp']).toBe(true)
+    expect(items.updated).toBe(true)
+  })
+
+  it('descarta chave desconhecida sem esconder nada', () => {
+    expect(normalizeHudItems({ 'cpu.inventado': false, outro: true })).toEqual(HUD_DEFAULT_ITEMS)
+  })
+
+  it('valor não-booleano cai em ligado (nunca esconde por lixo)', () => {
+    const items = normalizeHudItems({ 'cpu.temp': 'não', fps: 0, 'ram.clock': null })
+    expect(items['cpu.temp']).toBe(true)
+    expect(items.fps).toBe(true)
+    expect(items['ram.clock']).toBe(true)
+  })
+})
+
+describe('opacidade do fundo do HUD', () => {
+  it('default 60 e limites/passo fixos', () => {
+    expect(HUD_DEFAULT_BACKGROUND_OPACITY).toBe(60)
+    expect(HUD_BACKGROUND_OPACITY_MIN).toBe(0)
+    expect(HUD_BACKGROUND_OPACITY_MAX).toBe(100)
+    expect(HUD_BACKGROUND_OPACITY_STEP).toBe(5)
+  })
+
+  it('entrada inválida cai no default 60', () => {
+    for (const input of [undefined, null, '60', Number.NaN, Number.POSITIVE_INFINITY, {}]) {
+      expect(normalizeHudBackgroundOpacity(input)).toBe(60)
+    }
+  })
+
+  it('arredonda ao passo de 5 e limita a 0–100', () => {
+    expect(normalizeHudBackgroundOpacity(0)).toBe(0)
+    expect(normalizeHudBackgroundOpacity(100)).toBe(100)
+    expect(normalizeHudBackgroundOpacity(62)).toBe(60)
+    expect(normalizeHudBackgroundOpacity(63)).toBe(65)
+    expect(normalizeHudBackgroundOpacity(-30)).toBe(0)
+    expect(normalizeHudBackgroundOpacity(180)).toBe(100)
+    expect(normalizeHudBackgroundOpacity(7)).toBe(5)
   })
 })

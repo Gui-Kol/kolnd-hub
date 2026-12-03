@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { HUD_DEFAULT_WIDTH } from '../../../shared/hud'
+import {
+  HUD_DEFAULT_WIDTH,
+  normalizeHudBackgroundOpacity,
+  normalizeHudItems
+} from '../../../shared/hud'
 import { normalizeHudFpsReading, type HudFpsReason, type HudFpsReading } from '../../../shared/fps'
 import { hudColumnCount } from '../lib/hudLayout'
 import type { HudScale, HudUpdate } from '../types'
@@ -81,24 +85,65 @@ interface Typography {
  */
 const TYPOGRAPHY: Record<HudScale, Typography> = {
   compacta: {
-    label: 'text-[9px]',
-    value: 'text-[12px]',
-    unit: 'text-[9px]'
+    label: 'text-[10px]',
+    value: 'text-[15px]',
+    unit: 'text-[11px]'
   },
   normal: {
-    label: 'text-[9px]',
-    value: 'text-[14px]',
-    unit: 'text-[10px]'
+    label: 'text-[11px]',
+    value: 'text-[17px]',
+    unit: 'text-[12px]'
   },
   grande: {
-    label: 'text-[10px]',
-    value: 'text-[16px]',
-    unit: 'text-[11px]'
+    label: 'text-[12px]',
+    value: 'text-[20px]',
+    unit: 'text-[13px]'
+  }
+}
+
+/** Cores por seção (nunca por limiar de uso/temperatura). */
+interface HudTone {
+  title: string
+  label: string
+  value: string
+  unit: string
+}
+
+const TONES: Record<'fps' | 'cpu' | 'gpu' | 'ram' | 'energy', HudTone> = {
+  fps: {
+    title: 'text-emerald-300/90',
+    label: 'text-emerald-300/90',
+    value: 'text-emerald-200',
+    unit: 'text-emerald-300/75'
+  },
+  cpu: {
+    title: 'text-orange-300',
+    label: 'text-orange-300/90',
+    value: 'text-orange-200',
+    unit: 'text-orange-300/75'
+  },
+  gpu: {
+    title: 'text-yellow-300',
+    label: 'text-yellow-300/90',
+    value: 'text-yellow-200',
+    unit: 'text-yellow-300/75'
+  },
+  ram: {
+    title: 'text-green-300',
+    label: 'text-green-300/90',
+    value: 'text-green-200',
+    unit: 'text-green-300/75'
+  },
+  energy: {
+    title: 'text-cyan-300',
+    label: 'text-cyan-300/90',
+    value: 'text-cyan-200',
+    unit: 'text-cyan-300/75'
   }
 }
 
 function Dash(): JSX.Element {
-  return <span className="text-white/35">{DASH}</span>
+  return <span className="hud-text-outline opacity-60">{DASH}</span>
 }
 
 /**
@@ -129,9 +174,10 @@ interface MetricProps {
   unit?: string
   testId?: string
   typography: Typography
+  tone: HudTone
 }
 
-function Metric({ label, value, unit, testId, typography }: MetricProps): JSX.Element {
+function Metric({ label, value, unit, testId, typography, tone }: MetricProps): JSX.Element {
   // Linha normal: rótulo à esquerda e valor à direita. `flex-wrap` + `ml-auto`
   // garantem que, quando o valor não couber ao lado do rótulo, ele desça para
   // a linha de baixo continuando alinhado à direita — nunca cortado. O
@@ -140,17 +186,19 @@ function Metric({ label, value, unit, testId, typography }: MetricProps): JSX.El
   return (
     <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
       <dt
-        className={`${typography.label} whitespace-nowrap font-medium uppercase tracking-[0.12em] text-white/40`}
+        className={`${typography.label} hud-text-outline whitespace-nowrap font-medium uppercase tracking-[0.12em] ${tone.label}`}
       >
         {label}
       </dt>
       <dd
-        className={`${typography.value} ml-auto whitespace-nowrap text-right font-semibold tabular-nums text-white/90`}
+        className={`${typography.value} hud-text-outline ml-auto whitespace-nowrap text-right font-semibold tabular-nums ${tone.value}`}
         data-testid={testId}
       >
         {value}
         {unit && (
-          <span className={`${typography.unit} ml-1 font-normal text-white/40`}>{unit}</span>
+          <span className={`${typography.unit} hud-text-outline ml-1 font-normal ${tone.unit}`}>
+            {unit}
+          </span>
         )}
       </dd>
     </div>
@@ -161,24 +209,31 @@ interface SectionProps {
   title: string
   testId: string
   typography: Typography
+  tone: HudTone
   /** Nome longo (ex.: GPU) que quebra linha em vez de ser truncado. */
   subtitle?: string | null
   children: ReactNode
 }
 
-function Section({ title, testId, typography, subtitle, children }: SectionProps): JSX.Element {
+function Section({
+  title,
+  testId,
+  typography,
+  tone,
+  subtitle,
+  children
+}: SectionProps): JSX.Element {
   return (
-    <section
-      data-testid={testId}
-      className="min-w-0 rounded-[10px] border border-white/[0.06] bg-white/[0.025] px-1.5 pb-1.5 pt-1"
-    >
+    <section data-testid={testId} className="min-w-0 px-1.5 pb-1.5 pt-1">
       <p
-        className={`${typography.label} border-b border-white/[0.06] pb-1 font-semibold uppercase tracking-[0.18em] text-white/45`}
+        className={`${typography.label} hud-text-outline pb-1 font-semibold uppercase tracking-[0.18em] ${tone.title}`}
       >
         {title}
       </p>
       {subtitle && (
-        <p className="mt-1 break-words text-[10px] leading-snug text-white/50">{subtitle}</p>
+        <p className={`hud-text-outline mt-1 break-words text-[12px] leading-snug ${tone.unit}`}>
+          {subtitle}
+        </p>
       )}
       <dl className="mt-1 space-y-0.5">{children}</dl>
     </section>
@@ -188,6 +243,7 @@ function Section({ title, testId, typography, subtitle, children }: SectionProps
 interface FpsStripProps {
   reading: HudFpsReading | null
   typography: Typography
+  tone: HudTone
 }
 
 /**
@@ -195,31 +251,29 @@ interface FpsStripProps {
  * qualquer outro estado, "—" e o motivo curto. Nada de largura fixa: o nome
  * quebra linha e a altura automática do overlay resolve (matriz 180–560).
  */
-function FpsStrip({ reading, typography }: FpsStripProps): JSX.Element {
+function FpsStrip({ reading, typography, tone }: FpsStripProps): JSX.Element {
   const live = reading?.state === 'live' ? reading : null
   const fps = live?.fps ?? null
   const frametime = live?.frametimeMs ?? null
   const processName = live?.processName ?? null
+  const stateTone = reading?.state === 'live' ? 'text-emerald-300/90' : 'text-amber-200/90'
 
   return (
-    <section
-      data-testid="hud-fps"
-      className="min-w-0 rounded-[10px] border border-white/[0.06] bg-white/[0.025] px-2 pb-1.5 pt-1"
-    >
+    <section data-testid="hud-fps" className="min-w-0 px-2 pb-1.5 pt-1">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span
-          className={`${typography.label} font-semibold uppercase tracking-[0.18em] text-white/45`}
+          className={`${typography.label} hud-text-outline font-semibold uppercase tracking-[0.18em] ${tone.label}`}
         >
           FPS
         </span>
         <span
-          className="whitespace-nowrap text-[20px] font-bold leading-none tabular-nums text-white/90"
+          className={`hud-text-outline-strong whitespace-nowrap text-[26px] font-bold leading-none tabular-nums ${tone.value}`}
           data-testid="hud-fps-value"
         >
           {fps === null ? <Dash /> : formatInt(fps)}
         </span>
         <span
-          className={`${typography.unit} whitespace-nowrap text-white/45`}
+          className={`${typography.unit} hud-text-outline whitespace-nowrap ${tone.unit}`}
           data-testid="hud-fps-frametime"
         >
           {frametime === null ? <Dash /> : `${formatDecimal(frametime, 1)} ms`}
@@ -227,13 +281,13 @@ function FpsStrip({ reading, typography }: FpsStripProps): JSX.Element {
       </div>
       <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span
-          className="min-w-0 break-words text-[10px] leading-snug text-white/60"
+          className={`hud-text-outline min-w-0 break-words text-[11px] leading-snug ${tone.value}`}
           data-testid="hud-fps-process"
         >
           {processName ?? DASH}
         </span>
         <span
-          className="min-w-0 break-words text-[9px] leading-snug text-white/40"
+          className={`hud-text-outline min-w-0 break-words text-[10px] leading-snug ${stateTone}`}
           data-testid="hud-fps-state"
         >
           {fpsStateText(reading)}
@@ -299,6 +353,9 @@ export function HudOverlay(): JSX.Element {
   const gpuWatts = finite(power?.gpuW) ?? finite(gpu?.watts)
   const vramUsed = finite(gpu?.vramUsedMb)
   const vramTotal = finite(gpu?.vramTotalMb)
+  // VRAM em GB (1 casa) cabe com a fonte maior no layout de 300 px.
+  const vramUsedGb = vramUsed === null ? null : vramUsed / 1024
+  const vramTotalGb = vramTotal === null ? null : vramTotal / 1024
   const gpuMemClock = finite(gpu?.memClockMhz)
   const gpuFan = finite(gpu?.fanPercent)
 
@@ -319,204 +376,326 @@ export function HudOverlay(): JSX.Element {
   // 300 usa o layout compacto, que cabe na altura de uma área de trabalho 720p.
   // Antes do primeiro push usamos o padrão 300, que já é 2 colunas.
   const columns = hudColumnCount(update?.size.width ?? HUD_DEFAULT_WIDTH)
+  // Tolerante a build antigo: ausente/inválido → todos ligados (default).
+  const items = normalizeHudItems(update?.items)
+  // Também aditivo: ausente/inválido → 60% (default).
+  const backgroundOpacity = normalizeHudBackgroundOpacity(update?.backgroundOpacity)
+  const showCpu =
+    items['cpu.model'] ||
+    items['cpu.usage'] ||
+    items['cpu.clock'] ||
+    items['cpu.temp'] ||
+    items['cpu.voltage'] ||
+    items['cpu.power']
+  const showGpu =
+    items['gpu.model'] ||
+    items['gpu.usage'] ||
+    items['gpu.clock'] ||
+    items['gpu.temp'] ||
+    items['gpu.power'] ||
+    items['gpu.vram'] ||
+    items['gpu.memClock'] ||
+    items['gpu.fan']
+  const showRam =
+    items['ram.usage'] || items['ram.percent'] || items['ram.clock'] || items['ram.voltage']
+  const showEnergy =
+    items['energy.total'] || items['energy.cpu'] || items['energy.gpu'] || items['energy.platform']
+  const showSections = showCpu || showGpu || showRam || showEnergy
 
   return (
     <div
       ref={rootRef}
       data-testid="hud-overlay"
-      className="flex w-full flex-col gap-2 overflow-visible rounded-[14px] border border-white/[0.08] bg-[rgba(8,12,17,0.86)] p-2.5 text-white"
+      className="flex w-full flex-col gap-2 overflow-visible rounded-[12px] p-1.5 text-white"
+      style={{
+        backgroundColor:
+          backgroundOpacity === 0 ? 'transparent' : `rgba(8, 12, 17, ${backgroundOpacity / 100})`
+      }}
     >
-      <FpsStrip reading={fpsReading} typography={typography} />
+      {items.fps && <FpsStrip reading={fpsReading} typography={typography} tone={TONES.fps} />}
 
-      <div className={`grid gap-2 ${columns === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-        <Section title="CPU" testId="hud-cpu" typography={typography} subtitle={cpu?.model ?? null}>
-          <Metric
-            label="Uso"
-            value={cpuUsage === null ? <Dash /> : formatDecimal(cpuUsage, 1)}
-            unit="%"
-            testId="hud-cpu-usage"
-            typography={typography}
-          />
-          <Metric
-            label="Clock"
-            value={cpuClock === null ? <Dash /> : formatGhz(cpuClock)}
-            unit="GHz"
-            testId="hud-cpu-clock"
-            typography={typography}
-          />
-          <Metric
-            label="Temp."
-            value={cpuTemp === null ? <Dash /> : formatDecimal(cpuTemp, 1)}
-            unit="°C"
-            testId="hud-cpu-temp"
-            typography={typography}
-          />
-          <Metric
-            label="Vcore"
-            value={cpuVoltage === null ? <Dash /> : formatDecimal(cpuVoltage, 3)}
-            unit="V"
-            testId="hud-cpu-voltage"
-            typography={typography}
-          />
-          <Metric
-            label="Potência"
-            value={cpuWatts === null ? <Dash /> : formatDecimal(cpuWatts, 1)}
-            unit="W"
-            testId="hud-cpu-power"
-            typography={typography}
-          />
-        </Section>
+      {showSections && (
+        <div className={`grid gap-2 ${columns === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          {showCpu && (
+            <Section
+              title="CPU"
+              testId="hud-cpu"
+              typography={typography}
+              tone={TONES.cpu}
+              subtitle={items['cpu.model'] ? (cpu?.model ?? null) : null}
+            >
+              {items['cpu.usage'] && (
+                <Metric
+                  label="Uso"
+                  value={cpuUsage === null ? <Dash /> : formatDecimal(cpuUsage, 1)}
+                  unit="%"
+                  testId="hud-cpu-usage"
+                  typography={typography}
+                  tone={TONES.cpu}
+                />
+              )}
+              {items['cpu.clock'] && (
+                <Metric
+                  label="Clock"
+                  value={cpuClock === null ? <Dash /> : formatGhz(cpuClock)}
+                  unit="GHz"
+                  testId="hud-cpu-clock"
+                  typography={typography}
+                  tone={TONES.cpu}
+                />
+              )}
+              {items['cpu.temp'] && (
+                <Metric
+                  label="Temp."
+                  value={cpuTemp === null ? <Dash /> : formatDecimal(cpuTemp, 1)}
+                  unit="°C"
+                  testId="hud-cpu-temp"
+                  typography={typography}
+                  tone={TONES.cpu}
+                />
+              )}
+              {items['cpu.voltage'] && (
+                <Metric
+                  label="Vcore"
+                  value={cpuVoltage === null ? <Dash /> : formatDecimal(cpuVoltage, 3)}
+                  unit="V"
+                  testId="hud-cpu-voltage"
+                  typography={typography}
+                  tone={TONES.cpu}
+                />
+              )}
+              {items['cpu.power'] && (
+                <Metric
+                  label="Potência"
+                  value={cpuWatts === null ? <Dash /> : formatDecimal(cpuWatts, 1)}
+                  unit="W"
+                  testId="hud-cpu-power"
+                  typography={typography}
+                  tone={TONES.cpu}
+                />
+              )}
+            </Section>
+          )}
 
-        <Section title="GPU" testId="hud-gpu" typography={typography} subtitle={gpu?.model ?? null}>
-          <Metric
-            label="Uso"
-            value={gpuUsage === null ? <Dash /> : formatInt(gpuUsage)}
-            unit="%"
-            testId="hud-gpu-usage"
-            typography={typography}
-          />
-          <Metric
-            label="Clock"
-            value={gpuCoreClock === null ? <Dash /> : formatInt(gpuCoreClock)}
-            unit="MHz"
-            testId="hud-gpu-clock"
-            typography={typography}
-          />
-          <Metric
-            label="Temp."
-            value={gpuTemp === null ? <Dash /> : formatDecimal(gpuTemp, 1)}
-            unit="°C"
-            testId="hud-gpu-temp"
-            typography={typography}
-          />
-          <Metric
-            label="Potência"
-            value={gpuWatts === null ? <Dash /> : formatDecimal(gpuWatts, 1)}
-            unit="W"
-            testId="hud-gpu-power"
-            typography={typography}
-          />
-          <Metric
-            label="VRAM"
-            value={
-              vramUsed === null || vramTotal === null ? (
-                <Dash />
-              ) : (
-                `${formatInt(vramUsed)}/${formatInt(vramTotal)}`
-              )
-            }
-            unit="MB"
-            testId="hud-gpu-vram"
-            typography={typography}
-          />
-          <Metric
-            label="VRAM clock"
-            value={gpuMemClock === null ? <Dash /> : formatInt(gpuMemClock)}
-            unit="MHz"
-            testId="hud-gpu-mem-clock"
-            typography={typography}
-          />
-          <Metric
-            label="Ventoinha"
-            value={gpuFan === null ? <Dash /> : formatInt(gpuFan)}
-            unit="%"
-            testId="hud-gpu-fan"
-            typography={typography}
-          />
-        </Section>
+          {showGpu && (
+            <Section
+              title="GPU"
+              testId="hud-gpu"
+              typography={typography}
+              tone={TONES.gpu}
+              subtitle={items['gpu.model'] ? (gpu?.model ?? null) : null}
+            >
+              {items['gpu.usage'] && (
+                <Metric
+                  label="Uso"
+                  value={gpuUsage === null ? <Dash /> : formatInt(gpuUsage)}
+                  unit="%"
+                  testId="hud-gpu-usage"
+                  typography={typography}
+                  tone={TONES.gpu}
+                />
+              )}
+              {items['gpu.clock'] && (
+                <Metric
+                  label="Clock"
+                  value={gpuCoreClock === null ? <Dash /> : formatInt(gpuCoreClock)}
+                  unit="MHz"
+                  testId="hud-gpu-clock"
+                  typography={typography}
+                  tone={TONES.gpu}
+                />
+              )}
+              {items['gpu.temp'] && (
+                <Metric
+                  label="Temp."
+                  value={gpuTemp === null ? <Dash /> : formatDecimal(gpuTemp, 1)}
+                  unit="°C"
+                  testId="hud-gpu-temp"
+                  typography={typography}
+                  tone={TONES.gpu}
+                />
+              )}
+              {items['gpu.power'] && (
+                <Metric
+                  label="Potência"
+                  value={gpuWatts === null ? <Dash /> : formatDecimal(gpuWatts, 1)}
+                  unit="W"
+                  testId="hud-gpu-power"
+                  typography={typography}
+                  tone={TONES.gpu}
+                />
+              )}
+              {items['gpu.vram'] && (
+                <Metric
+                  label="VRAM"
+                  value={
+                    vramUsedGb === null ? (
+                      <Dash />
+                    ) : vramTotalGb === null ? (
+                      formatDecimal(vramUsedGb, 1)
+                    ) : (
+                      `${formatDecimal(vramUsedGb, 1)}/${formatDecimal(vramTotalGb, 1)}`
+                    )
+                  }
+                  unit="GB"
+                  testId="hud-gpu-vram"
+                  typography={typography}
+                  tone={TONES.gpu}
+                />
+              )}
+              {items['gpu.memClock'] && (
+                <Metric
+                  label="VRAM clock"
+                  value={gpuMemClock === null ? <Dash /> : formatInt(gpuMemClock)}
+                  unit="MHz"
+                  testId="hud-gpu-mem-clock"
+                  typography={typography}
+                  tone={TONES.gpu}
+                />
+              )}
+              {items['gpu.fan'] && (
+                <Metric
+                  label="Ventoinha"
+                  value={gpuFan === null ? <Dash /> : formatInt(gpuFan)}
+                  unit="%"
+                  testId="hud-gpu-fan"
+                  typography={typography}
+                  tone={TONES.gpu}
+                />
+              )}
+            </Section>
+          )}
 
-        <Section title="RAM" testId="hud-ram" typography={typography}>
-          <Metric
-            label="Uso"
-            value={
-              ramUsed === null ? (
-                <Dash />
-              ) : ramTotal === null ? (
-                `${formatDecimal(ramUsed, 1)} GB`
-              ) : (
-                `${formatDecimal(ramUsed, 1)}/${formatDecimal(ramTotal, 1)}`
-              )
-            }
-            unit="GB"
-            testId="hud-ram-usage"
-            typography={typography}
-          />
-          <Metric
-            label="Ocupação"
-            value={ramPercent === null ? <Dash /> : formatDecimal(ramPercent, 1)}
-            unit="%"
-            testId="hud-ram-percent"
-            typography={typography}
-          />
-          <Metric
-            label="Clock"
-            value={ramSpeed === null ? <Dash /> : formatInt(ramSpeed)}
-            unit="MHz"
-            testId="hud-ram-clock"
-            typography={typography}
-          />
-          <Metric
-            label="Tensão"
-            value={ramVoltage === null ? <Dash /> : formatDecimal(ramVoltage, 2)}
-            unit="V"
-            testId="hud-ram-voltage"
-            typography={typography}
-          />
-        </Section>
+          {showRam && (
+            <Section title="RAM" testId="hud-ram" typography={typography} tone={TONES.ram}>
+              {items['ram.usage'] && (
+                <Metric
+                  label="Uso"
+                  value={
+                    ramUsed === null ? (
+                      <Dash />
+                    ) : ramTotal === null ? (
+                      `${formatDecimal(ramUsed, 1)} GB`
+                    ) : (
+                      `${formatDecimal(ramUsed, 1)}/${formatDecimal(ramTotal, 1)}`
+                    )
+                  }
+                  unit="GB"
+                  testId="hud-ram-usage"
+                  typography={typography}
+                  tone={TONES.ram}
+                />
+              )}
+              {items['ram.percent'] && (
+                <Metric
+                  label="Ocupação"
+                  value={ramPercent === null ? <Dash /> : formatDecimal(ramPercent, 1)}
+                  unit="%"
+                  testId="hud-ram-percent"
+                  typography={typography}
+                  tone={TONES.ram}
+                />
+              )}
+              {items['ram.clock'] && (
+                <Metric
+                  label="Clock"
+                  value={ramSpeed === null ? <Dash /> : formatInt(ramSpeed)}
+                  unit="MHz"
+                  testId="hud-ram-clock"
+                  typography={typography}
+                  tone={TONES.ram}
+                />
+              )}
+              {items['ram.voltage'] && (
+                <Metric
+                  label="Tensão"
+                  value={ramVoltage === null ? <Dash /> : formatDecimal(ramVoltage, 2)}
+                  unit="V"
+                  testId="hud-ram-voltage"
+                  typography={typography}
+                  tone={TONES.ram}
+                />
+              )}
+            </Section>
+          )}
 
-        <Section title="Energia" testId="hud-energy" typography={typography}>
-          <Metric
-            label="Total"
-            value={
-              totalW === null ? (
-                <Dash />
-              ) : (
-                <>
-                  {formatDecimal(totalW, 1)}
-                  {totalSource && (
-                    <span className={`${typography.unit} ml-1 font-normal text-white/40`}>
-                      {totalSource}
-                    </span>
-                  )}
-                </>
-              )
-            }
-            unit="W"
-            testId="hud-energy-total"
-            typography={typography}
-          />
-          <Metric
-            label="CPU"
-            value={cpuWatts === null ? <Dash /> : formatDecimal(cpuWatts, 1)}
-            unit="W"
-            testId="hud-energy-cpu"
-            typography={typography}
-          />
-          <Metric
-            label="GPU"
-            value={gpuWatts === null ? <Dash /> : formatDecimal(gpuWatts, 1)}
-            unit="W"
-            testId="hud-energy-gpu"
-            typography={typography}
-          />
-          <Metric
-            label="Plataforma"
-            value={platformW === null ? <Dash /> : formatDecimal(platformW, 1)}
-            unit="W"
-            testId="hud-energy-platform"
-            typography={typography}
-          />
-        </Section>
-      </div>
+          {showEnergy && (
+            <Section
+              title="Energia"
+              testId="hud-energy"
+              typography={typography}
+              tone={TONES.energy}
+            >
+              {items['energy.total'] && (
+                <Metric
+                  label="Total"
+                  value={
+                    totalW === null ? (
+                      <Dash />
+                    ) : (
+                      <>
+                        {formatDecimal(totalW, 1)}
+                        {totalSource && (
+                          <span
+                            className={`${typography.unit} hud-text-outline ml-1 font-normal ${TONES.energy.unit}`}
+                          >
+                            {totalSource}
+                          </span>
+                        )}
+                      </>
+                    )
+                  }
+                  unit="W"
+                  testId="hud-energy-total"
+                  typography={typography}
+                  tone={TONES.energy}
+                />
+              )}
+              {items['energy.cpu'] && (
+                <Metric
+                  label="CPU"
+                  value={cpuWatts === null ? <Dash /> : formatDecimal(cpuWatts, 1)}
+                  unit="W"
+                  testId="hud-energy-cpu"
+                  typography={typography}
+                  tone={TONES.energy}
+                />
+              )}
+              {items['energy.gpu'] && (
+                <Metric
+                  label="GPU"
+                  value={gpuWatts === null ? <Dash /> : formatDecimal(gpuWatts, 1)}
+                  unit="W"
+                  testId="hud-energy-gpu"
+                  typography={typography}
+                  tone={TONES.energy}
+                />
+              )}
+              {items['energy.platform'] && (
+                <Metric
+                  label="Plataforma"
+                  value={platformW === null ? <Dash /> : formatDecimal(platformW, 1)}
+                  unit="W"
+                  testId="hud-energy-platform"
+                  typography={typography}
+                  tone={TONES.energy}
+                />
+              )}
+            </Section>
+          )}
+        </div>
+      )}
 
-      <div className="flex items-center border-t border-white/[0.07] pt-1">
-        <span
-          className={`${typography.label} whitespace-nowrap text-white/35`}
-          data-testid="hud-updated"
-        >
-          {update ? formatTime(update.capturedAt) : 'aguardando…'}
-        </span>
-      </div>
+      {items.updated && (
+        <div className="flex items-center pt-1">
+          <span
+            className={`${typography.label} hud-text-outline whitespace-nowrap text-white/70`}
+            data-testid="hud-updated"
+          >
+            {update ? formatTime(update.capturedAt) : 'aguardando…'}
+          </span>
+        </div>
+      )}
     </div>
   )
 }
