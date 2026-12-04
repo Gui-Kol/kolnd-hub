@@ -45,6 +45,7 @@ import { BuscarJogosModal, BuscarJogosState } from './biblioteca/BuscarJogosModa
 import { CompatibilidadeJogoModal } from './biblioteca/CompatibilidadeJogoModal'
 import { EditGameModal } from './biblioteca/EditGameModal'
 import { RemoveGamesModal } from './biblioteca/RemoveGamesModal'
+import { SaudeBiblioteca } from './biblioteca/SaudeBiblioteca'
 
 interface LocalToast {
   id: number
@@ -92,15 +93,22 @@ export function Biblioteca(): JSX.Element {
   const coverRequests = useRef<Set<string>>(new Set())
   // T9 — selo ".exe não encontrado": ids cujo executável não existe mais no disco.
   const [missingExes, setMissingExes] = useState<Set<string>>(new Set())
+  // "Verificar de novo" da Saúde da biblioteca: token que refaz a checagem de exe.
+  const [exeCheckToken, setExeCheckToken] = useState(0)
+  const [exesChecking, setExesChecking] = useState(false)
   // Quais jogos estão com processo aberto (para habilitar o botão "Encerrar").
   const { runningIds, refresh: refreshRunning } = useGamesRunning(games)
   // T9 — jogo aberto no modal "Editar Game" (null = fechado).
   const [editing, setEditing] = useState<Game | null>(null)
+  // Saúde da biblioteca: abre o modal já focado na seção de capa.
+  const [editFocus, setEditFocus] = useState<'cover' | null>(null)
   // Compatibilidade (feature 12): modal de consulta local, sem persistência.
   const [compatibilidadeOpen, setCompatibilidadeOpen] = useState(false)
   // Remoção em lote: modo de seleção, ids marcados e confirmação destrutiva.
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  // Alvo dedicado do painel de saúde; `null` = fluxo de seleção em lote.
+  const [removeTargets, setRemoveTargets] = useState<Game[] | null>(null)
   const [removeModalOpen, setRemoveModalOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
   // Filtros da Biblioteca (T3/T4) — só em memória, nunca persistidos.
@@ -197,27 +205,36 @@ export function Biblioteca(): JSX.Element {
   }, [loadGames, clearAllIconRetries])
 
   // T9 — verifica quais executáveis da biblioteca existem no disco e marca
-  // os ids ausentes para o selo ".exe não encontrado" nos cards.
+  // os ids ausentes para o selo ".exe não encontrado" nos cards. O token de
+  // refresh isola respostas antigas: só a requisição mais recente aplica.
+  const exeCheckRequest = useRef(0)
   useEffect(() => {
     let cancelled = false
+    const requestId = exeCheckRequest.current + 1
+    exeCheckRequest.current = requestId
     if (games.length === 0) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setMissingExes(new Set())
+      setExesChecking(false)
       return
     }
+    setExesChecking(true)
     window.api
       .checkGameExes(games.map((game) => game.exePath))
       .then((flags) => {
-        if (cancelled) return
+        if (cancelled || requestId !== exeCheckRequest.current) return
         setMissingExes(findMissingGameIds(games, flags))
+        setExesChecking(false)
       })
       .catch(() => {
         // Sem verificação, não exibe selo nenhum — melhor do que falso positivo.
+        if (cancelled || requestId !== exeCheckRequest.current) return
+        setExesChecking(false)
       })
     return (): void => {
       cancelled = true
     }
-  }, [games])
+  }, [games, exeCheckToken])
 
   // Descarta a dataURL cacheada de um jogo (ícone trocado/removido) e força
   // o `useEffect` de ícones a buscar a versão nova.
@@ -246,11 +263,23 @@ export function Biblioteca(): JSX.Element {
   }, [])
 
   const openEdit = useCallback((game: Game): void => {
+    setEditFocus(null)
+    setEditing(game)
+  }, [])
+
+  // Mesmo modal, já focado na seção de capa ("Definir capa" do painel).
+  const openCoverEdit = useCallback((game: Game): void => {
+    setEditFocus('cover')
     setEditing(game)
   }, [])
 
   const closeEdit = useCallback((): void => {
     setEditing(null)
+    setEditFocus(null)
+  }, [])
+
+  const handleRefreshExes = useCallback((): void => {
+    setExeCheckToken((token) => token + 1)
   }, [])
 
   // Salvar/remover no modal: descarta o ícone cacheado, fecha e recarrega a grade.
@@ -259,6 +288,7 @@ export function Biblioteca(): JSX.Element {
       dropIconCache(id)
       dropCoverCache(id)
       setEditing(null)
+      setEditFocus(null)
       void loadGames()
       // O modal também pode ter criado coleções novas.
       void loadCollections()
@@ -271,6 +301,7 @@ export function Biblioteca(): JSX.Element {
       dropIconCache(id)
       dropCoverCache(id)
       setEditing(null)
+      setEditFocus(null)
       void loadGames()
     },
     [dropIconCache, dropCoverCache, loadGames]
@@ -281,6 +312,7 @@ export function Biblioteca(): JSX.Element {
   const exitSelectionMode = useCallback((): void => {
     setSelecting(false)
     setSelectedIds(new Set())
+    setRemoveTargets(null)
     setRemoveModalOpen(false)
   }, [])
 
@@ -298,16 +330,33 @@ export function Biblioteca(): JSX.Element {
     setSelectedIds(new Set())
   }, [])
 
-  // Confirmar o modal: um único IPC remove todos; na falha o modo e a seleção
-  // continuam intactos para o usuário tentar de novo.
+  // Alvo dedicado vindo do painel de saúde: não depende da seleção em lote e
+  // sempre passa pelo mesmo modal de confirmação.
+  const handlePanelRemove = useCallback((targets: Game[]): void => {
+    if (targets.length === 0) return
+    setRemoveTargets(targets)
+    setRemoveModalOpen(true)
+  }, [])
+
+  const closeRemoveModal = useCallback((): void => {
+    setRemoveModalOpen(false)
+    setRemoveTargets(null)
+  }, [])
+
+  // Confirmar o modal: um único IPC remove todos. O alvo efetivo é
+  // `removeTargets` (painel de saúde) ou a seleção em lote — nunca os dois.
+  // Na falha o alvo/modo continuam coerentes para o usuário tentar de novo.
   const handleConfirmRemoveSelected = useCallback(async (): Promise<void> => {
-    if (removing || selectedIds.size === 0) return
-    const ids = [...selectedIds]
+    // Lote: exatamente `selectedIds` (comportamento anterior preservado).
+    // Painel: exatamente o alvo confirmado no modal.
+    const ids = removeTargets ? removeTargets.map((game) => game.id) : [...selectedIds]
+    if (removing || ids.length === 0) return
     setRemoving(true)
     try {
       const result = await window.api.removeGames(ids)
       if (!result.success) {
         setRemoveModalOpen(false)
+        setRemoveTargets(null)
         showToast(result.error ?? 'Não foi possível remover os jogos.')
         return
       }
@@ -318,8 +367,12 @@ export function Biblioteca(): JSX.Element {
       }
       const removedGames = games.filter((game) => removedIds.includes(game.id))
       setRemoveModalOpen(false)
-      setSelecting(false)
-      setSelectedIds(new Set())
+      setRemoveTargets(null)
+      // Remoção vinda do painel não mexe na seleção em lote do usuário.
+      if (removeTargets === null) {
+        setSelecting(false)
+        setSelectedIds(new Set())
+      }
       void loadGames()
       // Coleções podem ter ficado sem jogos; recarrega o seletor de filtros.
       void loadCollections()
@@ -330,12 +383,14 @@ export function Biblioteca(): JSX.Element {
       )
     } catch (err) {
       setRemoveModalOpen(false)
+      setRemoveTargets(null)
       showToast(err instanceof Error ? err.message : 'Não foi possível remover os jogos.')
     } finally {
       setRemoving(false)
     }
   }, [
     removing,
+    removeTargets,
     selectedIds,
     games,
     dropIconCache,
@@ -699,6 +754,22 @@ export function Biblioteca(): JSX.Element {
         </div>
       </motion.div>
 
+      {/* ── Saúde da biblioteca (local, sem UAC e sem rede) ── */}
+      {!loading && !loadError && games.length > 0 && (
+        <SaudeBiblioteca
+          games={games}
+          covers={covers}
+          missingExes={missingExes}
+          runningIds={runningIds}
+          exesChecking={exesChecking}
+          onRefreshExes={handleRefreshExes}
+          onEdit={openEdit}
+          onDefineCover={openCoverEdit}
+          onRemove={handlePanelRemove}
+          onFindGames={() => void handleFindGames()}
+        />
+      )}
+
       {/* ── Filtros da Biblioteca (T3/T4) ───────────── */}
       {!loading && !loadError && games.length > 0 && (
         <div
@@ -854,7 +925,10 @@ export function Biblioteca(): JSX.Element {
               variant="danger"
               size="sm"
               data-testid="biblioteca-remove-selected"
-              onClick={() => setRemoveModalOpen(true)}
+              onClick={() => {
+                setRemoveTargets(null)
+                setRemoveModalOpen(true)
+              }}
               disabled={selectedIds.size === 0}
             >
               <Trash2 size={14} aria-hidden="true" />
@@ -963,6 +1037,7 @@ export function Biblioteca(): JSX.Element {
             currentIcon={icons[editing.id] ?? null}
             currentCover={covers[editing.id] ?? null}
             exeMissing={missingExes.has(editing.id)}
+            initialSection={editFocus === 'cover' ? 'cover' : undefined}
             showToast={showToast}
             onClose={closeEdit}
             onSaved={handleSaved}
@@ -974,10 +1049,10 @@ export function Biblioteca(): JSX.Element {
       {/* ── Modal "Remover jogos" (remoção em lote) ──────── */}
       {removeModalOpen && (
         <RemoveGamesModal
-          games={selectedGames}
+          games={removeTargets ?? selectedGames}
           runningIds={runningIds}
           removing={removing}
-          onCancel={() => setRemoveModalOpen(false)}
+          onCancel={closeRemoveModal}
           onConfirm={() => void handleConfirmRemoveSelected()}
         />
       )}

@@ -205,6 +205,16 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 - Ao sair, a janela volta ao tamanho, posição e estado maximizado/tela cheia anteriores. A entrada dura **~1,2 s**: uma coreografia em camadas (letterbox com fio accent, feixe, anéis e o jogo em foco) que termina na geometria exata do carrossel — um **match cut** sem pulo de tamanho nem título duplicado. Pode ser pulada por qualquer tecla e vira um **fade de 150 ms** com `prefers-reduced-motion`.
 - Controles são suportados pelo mapeamento **standard** da Gamepad API; controles fora desse mapeamento podem não responder. O botão Guide/PS não é usado.
 
+### Saúde da biblioteca
+
+- Na **Biblioteca**, o card **Saúde da biblioteca** resume os problemas acionáveis dos jogos já cadastrados. Ele só aparece com a biblioteca carregada e não vazia; some durante o carregamento, em erro de leitura ou com a biblioteca vazia.
+- São quatro verificações, todas com dados locais: **executável ausente**, **pouco espaço no disco do jogo**, **capa ausente** e **entradas duplicadas**. O resumo mostra os jogos verificados, a quantidade por tipo e o estado geral (saudável, atenção ou crítico); a lista detalha cada item e a ação recomendada.
+- **Pouco espaço** usa o snapshot local de volumes e marca o disco quando há menos de **10 GiB livres** **ou** menos de **5%** do volume. Volume sem leitura confiável não é marcado (desconhecido não vira problema). O check é informativo: nada é limpo automaticamente.
+- **Capa** usa o cache da própria grade: sem capa e sem `steamAppId`, o item é de atenção; sem capa com `steamAppId`, vira um aviso informativo de banner online possível, recolhido e fora da contagem de problemas. Nenhum banner é baixado.
+- **Duplicatas** agrupam por sinais fortes (mesmo `steamAppId`, mesmo executável ou mesma pasta normalizada) e, como sinal fraco, mesmo nome + mesma origem ("possível duplicata"). O painel nunca mescla nem apaga sozinho: cada jogo do grupo tem **Editar** e **Remover**.
+- As ações abrem os modais existentes: **Corrigir** abre **Editar Game**; **Definir capa** abre o mesmo modal já focado na capa; **Remover** (inclusive duplicata) passa pelo **modal de confirmação** e remove só o jogo confirmado. O modo de seleção em lote continua removendo exatamente os itens marcados.
+- **Verificar de novo** relê os executáveis e o espaço em disco **sem UAC** e sem rede. Se a leitura de discos falhar, o painel avisa que o check de espaço ficou de fora, em vez de considerar os jogos saudáveis ou doentes por omissão. O painel é somente leitura por padrão e não persiste histórico.
+
 ### Rede e DNS
 
 - Em **Meu PC → Saúde → Rede e DNS**, clique em **Testar** para medir o gateway padrão (latência, perda e jitter), a conectividade TCP neutra (1.1.1.1 e 8.8.8.8 na porta 443) e o tempo de resolução DNS.

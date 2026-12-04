@@ -48,6 +48,8 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 - **Fechar o Kolnd Hub pelo menu do Big Picture**: item com confirmação na própria UI do menu que reaproveita o `app:shutdown` existente; erro (ex.: desinstalação em andamento) vira toast pt-BR
 
+- **Saúde da biblioteca**: a **Biblioteca** ganhou um card que resume problemas acionáveis dos jogos cadastrados — **executável ausente**, **pouco espaço no disco** (atenção abaixo de **10 GiB** livres **ou** **5%** do volume, só com leitura confiável), **capa ausente** (com aviso informativo quando há `steamAppId` para banner online, sem baixar nada) e **entradas duplicadas** (mesmo `steamAppId`, executável ou pasta normalizada; mesmo nome + origem vira "possível duplicata"). O painel lista o jogo/motivo e ações que reutilizam os modais existentes: **Corrigir** abre **Editar Game**, **Definir capa** abre o modal focado na seção de capa, e **Remover** — inclusive em duplicatas — passa pelo **modal de confirmação**, removendo apenas o jogo confirmado. **Verificar de novo** relê executáveis e discos **sem UAC e sem rede**; falha de disco é avisada e não vira falso positivo. Nada é alterado automaticamente, não há IPC/store/migração novos e nenhum histórico é persistido
+
 ### Alterado
 
 - **Saúde reúne as ferramentas de manutenção**: **Rede e DNS**, **Benchmark**, **Atualizações**, **Memória** e **Limpeza** deixaram de ser abas soltas de Meu PC e agora vivem como seções do menu **Saúde**, ao lado de **Visão geral**, **Discos** e **Integridade do Windows**. Só a seção ativa é montada; **Atualizações** continua montada depois da primeira visita para não interromper uma fila de upgrades em andamento, e os atalhos da Visão geral levam às novas seções
