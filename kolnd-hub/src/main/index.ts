@@ -12,6 +12,7 @@ import { ProcessManager, setBaseDir } from './processManager'
 import { isFirstRun } from './firstRun'
 import { registerSystemIpc } from './ipc/system'
 import { registerSaudeWindowsIpc } from './ipc/saude-windows'
+import { registerSaudeDiscosIpc } from './ipc/saude-discos'
 import { registerStartupIpc } from './ipc/startup'
 import { registerLoginItemIpc } from './loginItem'
 import { registerFirstRunIpc as registerFirstRunStatusIpc } from './ipc/firstRun'
@@ -461,6 +462,9 @@ app.whenReady().then(() => {
 
   // Registra os canais IPC da Saúde do Windows (DISM + SFC, UAC único).
   registerSaudeWindowsIpc(ctx)
+
+  // Registra os canais IPC da Saúde dos discos (leitura básica + UAC opcional).
+  registerSaudeDiscosIpc()
 
   // Registra os canais IPC de inicialização do PC (startup).
   registerStartupIpc(ctx)

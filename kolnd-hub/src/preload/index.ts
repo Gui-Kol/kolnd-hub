@@ -29,6 +29,7 @@ import type {
   SaudeWindowsProgress,
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
+import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -349,6 +350,17 @@ const api = {
     ipcRenderer.on('saude-windows:progress', handler)
     return () => ipcRenderer.removeListener('saude-windows:progress', handler)
   },
+
+  // ── Saúde dos discos (Meu PC) ────────────────────
+  // Leitura básica sem UAC por padrão; `{ elevated: true }` abre UMA vez o UAC
+  // para os contadores SMART. Tipos canônicos em `src/shared/saude-discos.ts`.
+  saudeDiscosGet: (params?: SaudeDiscosGetParams): Promise<SaudeDiscosSnapshot> =>
+    params === undefined
+      ? ipcRenderer.invoke('saude-discos:get')
+      : ipcRenderer.invoke('saude-discos:get', params),
+
+  saudeDiscosRefresh: (): Promise<SaudeDiscosSnapshot> =>
+    ipcRenderer.invoke('saude-discos:refresh'),
 
   // ── Memória do PC (Meu PC) ───────────────────────
   ramInfo: (): Promise<RamSnapshot> => ipcRenderer.invoke('ram:info'),

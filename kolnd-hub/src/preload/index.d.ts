@@ -27,6 +27,7 @@ import type {
   SaudeWindowsProgress,
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
+import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -222,6 +223,11 @@ declare global {
       saudeWindowsStatus: () => Promise<SaudeWindowsProgress>
       saudeWindowsCancel: () => Promise<SaudeWindowsCancelResult>
       onSaudeWindowsProgress: (callback: (progress: SaudeWindowsProgress) => void) => () => void
+
+      // ── Saúde dos discos (Meu PC) ────────────────────
+      // Tipos canônicos em `src/shared/saude-discos.ts`; UAC só com `elevated: true`.
+      saudeDiscosGet: (params?: SaudeDiscosGetParams) => Promise<SaudeDiscosSnapshot>
+      saudeDiscosRefresh: () => Promise<SaudeDiscosSnapshot>
 
       // ── Memória do PC (Meu PC) ───────────────────────
       ramInfo: () => Promise<RamSnapshot>

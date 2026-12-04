@@ -13,7 +13,7 @@ import {
   Trash,
   Gauge,
   MemoryStick,
-  ShieldCheck
+  HeartPulse
 } from 'lucide-react'
 import { PcCleanup } from './PcCleanup'
 import { Badge, Button, Card, EmptyState, AppIcon } from './ui'
@@ -35,9 +35,7 @@ const PcBenchmark = lazy(() => import('./PcBenchmark').then((m) => ({ default: m
 const PcMonitor = lazy(() => import('./PcMonitor').then((m) => ({ default: m.PcMonitor })))
 const PcDisplay = lazy(() => import('./PcDisplay').then((m) => ({ default: m.PcDisplay })))
 const PcMemory = lazy(() => import('./PcMemory').then((m) => ({ default: m.PcMemory })))
-const PcSaudeWindows = lazy(() =>
-  import('./PcSaudeWindows').then((m) => ({ default: m.PcSaudeWindows }))
-)
+const PcSaude = lazy(() => import('./PcSaude').then((m) => ({ default: m.PcSaude })))
 
 type PcTab =
   | 'inicializacao'
@@ -47,14 +45,14 @@ type PcTab =
   | 'memoria'
   | 'benchmark'
   | 'monitor'
-  | 'saude-windows'
+  | 'saude'
 
 const PC_TABS: Array<{ id: PcTab; label: string; icon: typeof Monitor }> = [
   { id: 'inicializacao', label: 'Inicialização', icon: Monitor },
   { id: 'tela', label: 'Vídeo e energia', icon: MonitorCog },
   { id: 'atualizacoes', label: 'Atualizações', icon: ArrowUpCircle },
   { id: 'limpeza', label: 'Limpeza', icon: Trash2 },
-  { id: 'saude-windows', label: 'Saúde do Windows', icon: ShieldCheck },
+  { id: 'saude', label: 'Saúde', icon: HeartPulse },
   { id: 'memoria', label: 'Memória', icon: MemoryStick },
   { id: 'benchmark', label: 'Benchmark', icon: Gauge },
   { id: 'monitor', label: 'Monitor', icon: Activity }
@@ -587,10 +585,10 @@ export function Inicializacao({
       {/* ── Aba: Limpeza (temporários do sistema) ────────── */}
       {activeTab === 'limpeza' && <PcCleanup />}
 
-      {/* ── Aba: Saúde do Windows (DISM + SFC, UAC único) ── */}
-      {activeTab === 'saude-windows' && (
+      {/* ── Aba: Saúde (Discos + Integridade do Windows) ── */}
+      {activeTab === 'saude' && (
         <Suspense fallback={null}>
-          <PcSaudeWindows />
+          <PcSaude />
         </Suspense>
       )}
 

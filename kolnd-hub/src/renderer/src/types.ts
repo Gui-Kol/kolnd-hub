@@ -93,6 +93,18 @@ export type {
   SaudeWindowsStartResult
 } from '../../shared/saude-windows'
 
+// Saúde dos discos (aba Meu PC) — `src/shared/saude-discos.ts`.
+export type {
+  SaudeDisco,
+  SaudeDiscoNivel,
+  SaudeDiscoTipo,
+  SaudeDiscoValor,
+  SaudeDiscoVolume,
+  SaudeDiscosGetParams,
+  SaudeDiscosOrigem,
+  SaudeDiscosSnapshot
+} from '../../shared/saude-discos'
+
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'
 
