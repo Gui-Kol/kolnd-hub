@@ -57,7 +57,7 @@ import { stopProcessWatch } from './processWatch'
 import { registerDiagnosticIpc } from './ipc/diagnostic'
 import { registerConfigTransferIpc } from './ipc/configTransfer'
 import { registerUsageIpc } from './ipc/usage'
-import { configureChatSession, installChatGuards } from './chat'
+import { configureChatSession, configureWhatsAppSession, installChatGuards } from './chat'
 import {
   appendUsageEvent,
   buildUsageEvent,
@@ -536,6 +536,9 @@ app.whenReady().then(() => {
   // existir antes do primeiro attach (a janela é criada logo abaixo). O getter
   // da janela é usado só pelo seletor de compartilhamento de tela.
   configureChatSession(ctx.getMainWindow)
+  // Sessão do WhatsApp Web: partição própria, permissões e downloads só na
+  // origem exata. Nenhum cookie é compartilhado com `persist:golive`.
+  configureWhatsAppSession(ctx.getMainWindow)
 
   const firstRun = isFirstRun()
   // --hidden: o Windows lança o Hub com essa flag (args registrados no Run,

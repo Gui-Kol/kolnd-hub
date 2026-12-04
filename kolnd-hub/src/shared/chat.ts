@@ -9,6 +9,12 @@ export const CHAT_URL = 'https://golive.nemtudo.me/groups'
 export const CHAT_HOST = 'golive.nemtudo.me'
 export const CHAT_PARTITION = 'persist:golive'
 
+// Segundo guest do Chat: o WhatsApp Web oficial, em uma partição própria. Nada
+// de API não oficial/automação: o Hub só exibe o site e lê o contador do título.
+export const WHATSAPP_URL = 'https://web.whatsapp.com/'
+export const WHATSAPP_HOST = 'web.whatsapp.com'
+export const WHATSAPP_PARTITION = 'persist:whatsapp'
+
 /** Teto do caminho persistido da última sala (config.json não infla). */
 export const CHAT_LAST_PATH_MAX_LENGTH = 300
 
@@ -94,6 +100,26 @@ export function isChatUrl(raw: string): boolean {
 }
 
 /**
+ * `true` só para https no host exato do WhatsApp Web (sem subdomínio nem porta
+ * alternativa). Vale para o `src` do `<webview>` e para permissões — hosts
+ * estáticos (`static.whatsapp.net`, `mmg.whatsapp.net`) ficam de fora.
+ */
+export function isWhatsAppUrl(raw: string): boolean {
+  return parseHttpsUrl(raw)?.hostname === WHATSAPP_HOST
+}
+
+/**
+ * Decide o guest do Chat a partir do `src` pedido pelo renderer. `null` para
+ * qualquer coisa fora das duas origens oficiais: o `will-attach-webview` usa
+ * esta função para bloquear e para forçar a partição certa.
+ */
+export function chatGuestKindForUrl(raw: string): 'golive' | 'whatsapp' | null {
+  if (isChatUrl(raw)) return 'golive'
+  if (isWhatsAppUrl(raw)) return 'whatsapp'
+  return null
+}
+
+/**
  * Permissões que o Go Live pode pedir. A lista só é consultada junto de
  * `isChatUrl`: nenhuma delas vale para o login, para o Discord ou para outro
  * host. `notifications` entra porque o site usa notificações nativas; o usuário
@@ -121,6 +147,30 @@ export function isChatPermissionAllowed(
 ): boolean {
   if (typeof permission !== 'string' || !CHAT_ALLOWED_PERMISSION_SET.has(permission)) return false
   return typeof origin === 'string' && isChatUrl(origin)
+}
+
+/**
+ * Permissões do WhatsApp Web. Sem `display-capture`: o WhatsApp não compartilha
+ * tela pelo Hub. A lista só vale para a origem exata `https://web.whatsapp.com`.
+ */
+export const WHATSAPP_ALLOWED_PERMISSIONS: readonly string[] = [
+  'media',
+  'fullscreen',
+  'clipboard-sanitized-write',
+  'notifications'
+]
+
+const WHATSAPP_ALLOWED_PERMISSION_SET = new Set(WHATSAPP_ALLOWED_PERMISSIONS)
+
+/** Política pura de permissões da partição do WhatsApp (origem exata). */
+export function isWhatsAppPermissionAllowed(
+  permission: string,
+  origin: string | null | undefined
+): boolean {
+  if (typeof permission !== 'string' || !WHATSAPP_ALLOWED_PERMISSION_SET.has(permission)) {
+    return false
+  }
+  return typeof origin === 'string' && isWhatsAppUrl(origin)
 }
 
 /** Estado de não lidas exibido no item Chat (nunca inclui o título do site). */
@@ -182,6 +232,77 @@ export function chatUnreadAriaLabel(unread: ChatUnread): string | undefined {
   return `Chat, ${unread.count} não lida${unread.count === 1 ? '' : 's'}`
 }
 
+/** Preferências do WhatsApp Web persistidas em `chatPrefs.whatsapp`. */
+export interface WhatsAppPrefs {
+  /** `true` depois da primeira ativação pelo menu; lazy até lá. */
+  enabled: boolean
+  /** Som curto do Hub quando o contador de não lidas aumenta. */
+  sound: boolean
+  /** Silencia o áudio do guest e o som do Hub (o badge continua). */
+  muted: boolean
+}
+
+/** Defaults: desligado, som ligado e sem mudo. Nunca mutado. */
+export const WHATSAPP_PREFS_DEFAULT: WhatsAppPrefs = {
+  enabled: false,
+  sound: true,
+  muted: false
+}
+
+/**
+ * Normaliza `chatPrefs.whatsapp` lido do disco ou do IPC. Tolerante de
+ * propósito: `enabled`/`muted` só ligam com `true` explícito; `sound` só
+ * desliga com `false` explícito; qualquer lixo cai no default. Chaves extras
+ * são ignoradas e um config editado à mão nunca derruba o app.
+ */
+export function normalizeWhatsAppPrefs(input: unknown): WhatsAppPrefs {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ...WHATSAPP_PREFS_DEFAULT }
+  }
+  const record = input as Record<string, unknown>
+  return {
+    enabled: record.enabled === true,
+    sound: record.sound !== false,
+    muted: record.muted === true
+  }
+}
+
+/** Evento de não lidas do WhatsApp publicado pelo main para o renderer. */
+export interface WhatsAppUnreadEvent extends ChatUnread {
+  /** `true` só quando a contagem aumentou em relação ao último título. */
+  increased: boolean
+  /** `true` quando o guest do WhatsApp estava focado no momento do evento. */
+  focused: boolean
+}
+
+/**
+ * `true` quando a não lida do WhatsApp aumentou. O primeiro título depois do
+ * attach (`previous === null`) é baseline e nunca conta como aumento; contagem
+ * igual ou menor também não.
+ */
+export function didWhatsAppUnreadIncrease(previous: ChatUnread | null, next: ChatUnread): boolean {
+  if (previous === null) return false
+  return next.count > previous.count
+}
+
+/**
+ * Decide se o som curto do WhatsApp deve tocar. Nunca com o recurso desligado,
+ * sem som, no mudo ou sem aumento. Também não toca com a aba do WhatsApp
+ * visível **e** o guest focado: o usuário já está olhando a conversa.
+ */
+export function shouldPlayWhatsAppNotification(input: {
+  increased: boolean
+  enabled: boolean
+  sound: boolean
+  muted: boolean
+  tabVisible: boolean
+  guestFocused: boolean
+}): boolean {
+  if (!input.enabled || !input.sound || input.muted || !input.increased) return false
+  if (input.tabVisible && input.guestFocused) return false
+  return true
+}
+
 /** `true` para https nos hosts do site e do login (navegação interna do guest). */
 export function isChatNavigationUrl(raw: string): boolean {
   const url = parseHttpsUrl(raw)
@@ -198,6 +319,25 @@ export type ChatNavigation = 'allow' | 'external' | 'block'
  */
 export function classifyChatNavigation(raw: string): ChatNavigation {
   if (isChatNavigationUrl(raw)) return 'allow'
+
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return 'block'
+  }
+
+  const protocol = url.protocol.toLowerCase()
+  if (protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:') return 'external'
+  return 'block'
+}
+
+/**
+ * Navegação do WhatsApp: só `https://web.whatsapp.com` fica no guest; qualquer
+ * outro host http/https/mailto abre no navegador padrão; o resto é bloqueado.
+ */
+export function classifyWhatsAppNavigation(raw: string): ChatNavigation {
+  if (isWhatsAppUrl(raw)) return 'allow'
 
   let url: URL
   try {
@@ -280,6 +420,13 @@ export type ChatPopupDecision = 'guest' | 'external' | 'block'
 export function resolveChatPopup(raw: string): ChatPopupDecision {
   if (isChatNavigationUrl(raw)) return 'guest'
   if (classifyChatNavigation(raw) === 'external') return 'external'
+  return 'block'
+}
+
+/** Popup do WhatsApp: interno navega o guest, externo abre fora, resto bloqueia. */
+export function resolveWhatsAppPopup(raw: string): ChatPopupDecision {
+  if (isWhatsAppUrl(raw)) return 'guest'
+  if (classifyWhatsAppNavigation(raw) === 'external') return 'external'
   return 'block'
 }
 
@@ -502,6 +649,22 @@ export function isChatDownloadUrl(raw: string): boolean {
 }
 
 /**
+ * `true` para http/https ou para `blob:` cuja origem seja exatamente
+ * `https://web.whatsapp.com`. O WhatsApp entrega mídia como `blob:`; blob de
+ * outra origem, `data:` e `file:` continuam recusados.
+ */
+export function isWhatsAppDownloadUrl(raw: string): boolean {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return false
+  }
+  if (url.protocol === 'http:' || url.protocol === 'https:') return true
+  return url.protocol === 'blob:' && url.origin === `https://${WHATSAPP_HOST}`
+}
+
+/**
  * Sanitiza o nome sugerido por um download do site. Nunca devolve caminho:
  * usa só o último segmento (`../evil.exe` → `evil.exe`, `C:\x\y` → `y`),
  * remove caracteres de controle e `<>:"|?*`, tira espaços/pontos do fim,
@@ -578,6 +741,35 @@ export function validateChatDownload(input: {
   return { ok: true, name, totalBytes }
 }
 
+/**
+ * Validação de download do WhatsApp: mesma política de nome/tamanho do Chat,
+ * aceitando `blob:` só quando a origem é exata do WhatsApp.
+ */
+export function validateWhatsAppDownload(input: {
+  url: unknown
+  name: unknown
+  totalBytes: unknown
+}): ChatDownloadValidation {
+  if (typeof input.url !== 'string' || !isWhatsAppDownloadUrl(input.url)) {
+    return { ok: false, reason: 'url' }
+  }
+
+  const name = sanitizeChatDownloadName(input.name)
+  if (!name) return { ok: false, reason: 'name' }
+
+  const totalBytes = input.totalBytes
+  if (
+    typeof totalBytes !== 'number' ||
+    !Number.isFinite(totalBytes) ||
+    totalBytes < -1 ||
+    totalBytes > CHAT_DOWNLOAD_MAX_BYTES
+  ) {
+    return { ok: false, reason: 'size' }
+  }
+
+  return { ok: true, name, totalBytes }
+}
+
 /** Tamanho legível em pt-BR; `-1` (desconhecido no Electron) vira texto. */
 export function formatChatDownloadSize(totalBytes: number): string {
   if (!Number.isFinite(totalBytes) || totalBytes < 0) return 'tamanho desconhecido'
@@ -628,6 +820,12 @@ export interface ChatDownloadFlowOptions {
   onSaved(name: string): void
   onError(message: string): void
   decisionTimeoutMs?: number
+  /**
+   * Validador de URL/nome/tamanho. Default `validateChatDownload` (http/https).
+   * O WhatsApp passa `validateWhatsAppDownload` para aceitar `blob:` da própria
+   * origem sem duplicar a orquestração.
+   */
+  validate?: (input: { url: unknown; name: unknown; totalBytes: unknown }) => ChatDownloadValidation
 }
 
 /** Resolve com o fallback ao estourar o prazo ou falhar o diálogo. */
@@ -681,7 +879,7 @@ export async function runChatDownloadFlow(
     }
   }
 
-  const validation = validateChatDownload({
+  const validation = (options.validate ?? validateChatDownload)({
     url: options.url,
     name: options.filename,
     totalBytes: options.totalBytes
@@ -1078,6 +1276,17 @@ export class ChatDisplayRequestRegistry<TVideo> {
 }
 
 export function describeChatLoadError(
+  errorCode: number,
+  errorDescription: string,
+  isMainFrame: boolean,
+  site = 'Go Live'
+): ChatLoadError {
+  const error = describeChatLoadErrorCore(errorCode, errorDescription, isMainFrame)
+  if (site === 'Go Live' || !error.message.includes('Go Live')) return error
+  return { ...error, message: error.message.split('Go Live').join(site) }
+}
+
+function describeChatLoadErrorCore(
   errorCode: number,
   errorDescription: string,
   isMainFrame: boolean

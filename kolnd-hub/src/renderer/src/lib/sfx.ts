@@ -85,18 +85,24 @@ const NOTES: Record<SfxKind, readonly ToneNote[]> = {
 }
 
 /**
- * Toca um efeito curto. O primeiro gesto cria/retoma o contexto; depois disso
- * as notas são agendadas no relógio do áudio. Nunca lança.
+ * Som curto do WhatsApp (duas notas curtas). É independente do flag global de
+ * sons do Big Picture: quem decide tocar é a preferência `chatPrefs.whatsapp`
+ * + a regra pura `shouldPlayWhatsAppNotification`.
  */
-export function playSfx(kind: SfxKind): void {
-  if (!enabled || !shouldPlaySfx(true, kind)) return
+const WHATSAPP_NOTES: readonly ToneNote[] = [
+  tone(880, 'triangle', 0, 0.07, 0.06),
+  tone(1174.66, 'triangle', 0.09, 0.11, 0.06)
+]
+
+/** Agenda as notas no contexto de áudio; qualquer falha é silenciosa. */
+function playTones(notes: readonly ToneNote[]): void {
   try {
     const ctx = getContext()
     if (!ctx) return
     if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined)
 
     const now = ctx.currentTime
-    for (const note of NOTES[kind]) {
+    for (const note of notes) {
       const gain = ctx.createGain()
       const peak = clampVolume(note.peak)
       if (peak === 0) continue
@@ -114,4 +120,35 @@ export function playSfx(kind: SfxKind): void {
   } catch {
     // Áudio indisponível/limitado: a navegação continua normalmente.
   }
+}
+
+/**
+ * Toca um efeito curto. O primeiro gesto cria/retoma o contexto; depois disso
+ * as notas são agendadas no relógio do áudio. Nunca lança.
+ */
+export function playSfx(kind: SfxKind): void {
+  if (!enabled || !shouldPlaySfx(true, kind)) return
+  playTones(NOTES[kind])
+}
+
+/**
+ * Cria/retoma o contexto de áudio no gesto do usuário (abrir a aba/menu). Sem
+ * isso o primeiro aviso do WhatsApp poderia tocar mudo por bloqueio de autoplay.
+ */
+export function primeNotificationAudio(): void {
+  try {
+    const ctx = getContext()
+    if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined)
+  } catch {
+    // Sem áudio: o som do WhatsApp simplesmente não toca.
+  }
+}
+
+/**
+ * Som curto de não lidas do WhatsApp. Não consulta o flag `enabled` do Big
+ * Picture — a decisão já foi tomada por `shouldPlayWhatsAppNotification` no
+ * renderer do Chat.
+ */
+export function playWhatsAppNotification(): void {
+  playTones(WHATSAPP_NOTES)
 }

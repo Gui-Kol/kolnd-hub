@@ -397,7 +397,7 @@ Chaves do schema (`HubStoreSchema`):
 | `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom)   |
 | `launchKloudOnStart` | boolean, default `false`                                                   |
 | `hud`                | atalho global, visibilidade e tamanho da sobreposição                      |
-| `chatPrefs`          | `{ lastPath }` do Chat: só pathname da última sala, sem query/hash         |
+| `chatPrefs`          | `{ lastPath, adBlock, whatsapp }` do Chat (Go Live + WhatsApp Web)         |
 | `bigPicture`         | `{ monitorId, hudButton, sounds }` do Big Picture (monitor, atalho do HUD) |
 
 Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.15.0'`**:
@@ -416,9 +416,12 @@ Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.1
 - `1.14.0` — remove `gamepad`/`bigPicture` (modo Big Picture removido)
 - `1.15.0` — `whatsNewSeenVersion` (modal de novidades após atualizar)
 
-A chave `chatPrefs` (última sala do Go Live) entra **só pelo default do schema** +
-`normalizeChatLastPath` na leitura/escrita — **sem migração**: o app está na
-versão 1.3.3 e o electron-store ignora migrações acima da versão do projeto.
+A chave `chatPrefs` (última sala do Go Live + preferências do WhatsApp) entra
+**só pelo default do schema** + `normalizeChatLastPath`/`normalizeWhatsAppPrefs`
+na leitura/escrita — **sem migração**: o app está na versão 1.3.3 e o
+electron-store ignora migrações acima da versão do projeto. O default de
+`whatsapp` é `{ enabled: false, sound: true, muted: false }`; os setters
+existentes preservam a chave ao gravar `lastPath`/`adBlock`.
 
 A chave **`bigPicture`** segue a mesma regra: `{ monitorId: string | null,
 hudButton: 0–15 | null, sounds: boolean }`, default do schema + normalizador
@@ -548,23 +551,29 @@ janela e o `app:shutdown` ficam travados (`lockMainWindowForUninstall` /
 base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`/`data:`).
 - **Navegação**: `will-navigate` bloqueado (dev: só origem do dev server);
   `window.open` sempre negado, abrindo no navegador só `https:`/`http:`/`mailto:`.
-- **`<webview>` do Chat (Go Live)**: `webviewTag: true` **só** na janela principal. O
-  handler `will-attach-webview` valida o `src` pela allowlist (`isChatUrl`, https no host
-  exato), apaga o `preload` e força `nodeIntegration: false`, `contextIsolation: true`,
+- **`<webview>` do Chat (Go Live + WhatsApp Web)**: `webviewTag: true` **só** na janela principal. O
+  handler `will-attach-webview` valida o `src` pela allowlist (`chatGuestKindForUrl`, que usa
+  `isChatUrl`/`isWhatsAppUrl`: https no host exato), apaga o `preload` e força
+  `nodeIntegration: false`, `contextIsolation: true`,
   `sandbox: true`, `webviewTag: false` e `nodeIntegrationInSubFrames: false` no guest;
-  a partição é fixada em `persist:golive`. O elemento tem `allowpopups` (sem ele o
-  Chromium descarta `window.open`/`target="_blank"` antes do handler) e, nesse guest
-  (`did-attach-webview`), o `setWindowOpenHandler` **nega toda janela** (`action: 'deny'`)
-  e decide o destino com `resolveChatPopup`: popup para o site ou hosts de login/OAuth
-  navega o próprio guest (`guest.loadURL`), `http:`/`https:`/`mailto:` de outro host abre
-  no navegador padrão via `isAllowedExternalUrl`, e esquema perigoso, URL vazia ou
-  `about:blank` é bloqueado com log — nenhum popup é criado no Hub.
+  a partição é forçada conforme o kind (`persist:golive` ou `persist:whatsapp`) — o
+  renderer nunca escolhe a sessão. O elemento tem `allowpopups` (sem ele o
+  Chromium descarta `window.open`/`target="_blank"` antes do handler) e, em cada guest
+  (`did-attach-webview`, classificado pela instância de `Session`), o
+  `setWindowOpenHandler` **nega toda janela** (`action: 'deny'`)
+  e decide o destino com `resolveChatPopup`/`resolveWhatsAppPopup`: popup para o site ou
+  hosts de login/OAuth navega o próprio guest (`guest.loadURL`), `http:`/`https:`/`mailto:`
+  de outro host abre no navegador padrão via `isAllowedExternalUrl`, e esquema perigoso,
+  URL vazia ou `about:blank` é bloqueado com log — nenhum popup é criado no Hub.
   `will-navigate`/`will-redirect` só permitem `golive.nemtudo.me` e os hosts do login
   (`apigolive.nemtudo.me` e `discord.com`), para o OAuth do Discord concluir dentro do
-  próprio webview; link simples para outro host também abre no navegador. URLs nos logs do
+  próprio webview; link simples para outro host também abre no navegador. No guest do
+  WhatsApp, `classifyWhatsAppNavigation` permite só `web.whatsapp.com`, manda o resto
+  http/https/mailto para o navegador e bloqueia o resto. URLs nos logs do
   Chat passam por `redactChatUrl` (esquema + host + path, sem query/hash, que podem conter
   convite/token). Depois da primeira visita o Chat
-  continua montado (escondido) ao trocar de aba, com o guest vivo.
+  continua montado (escondido) ao trocar de aba, com os guests vivos; o WhatsApp é lazy
+  até a primeira ativação e pode ser desmontado no menu sem apagar a partição.
   O main também registra `render-process-gone` (motivo/código), `unresponsive` e
   `responsive` do guest no logger — sem URL, título ou conteúdo da página. Para a tela
   cheia HTML, o main acompanha `enter-html-full-screen`/`leave-html-full-screen` do guest
@@ -576,7 +585,9 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   `clipboard-sanitized-write`/`notifications` são concedidos **apenas** à origem exata
   do site (`isChatPermissionAllowed` + `isChatUrl`; o resto é negado e logado). O
   login/OAuth e outros hosts nunca recebem notificações; o usuário ainda pode negar no
-  próprio site. O título usado para contar não lidas é lido localmente e só o par
+  próprio site. Para o WhatsApp, `isWhatsAppPermissionAllowed` concede só
+  `media`/`fullscreen`/`clipboard-sanitized-write`/`notifications` na origem exata
+  `https://web.whatsapp.com` — sem `display-capture`. O título usado para contar não lidas é lido localmente e só o par
   contagem/indicador sai do main — título e conteúdo de notificação não vão para o
   Hub nem para os logs. O compartilhamento de tela abre um seletor próprio: o main valida a origem,
   lista `screen`/`window` com miniaturas 320×180 (máximo de 50), guarda o `callback`
@@ -595,11 +606,13 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   Cancelar, fechar a janela, falha ou o timeout de 2 min cancelam o item, sem gravar.
   Ao concluir, uma mensagem **“Arquivo salvo”** confirma sem abrir o arquivo
   (`shell.openPath` não é usado); erro/interrupção mostram uma mensagem clara. Logs
-  carregam só nome sanitizado e tamanho — nunca URL ou caminho completo. A
+  carregam só nome sanitizado e tamanho — nunca URL ou caminho completo. No WhatsApp,
+  `validateWhatsAppDownload` aceita `blob:` só da origem exata do site e o log não leva
+  o nome do arquivo (só tamanho/resultado). A
   limpeza de sessão do Chat (`chat:clear-session`) só é aceita da janela
   principal e chama `clearStorageData()`/`clearCache()` **apenas** em
   `session.fromPartition('persist:golive')`; cookies das demais sessões do Hub
-  ficam intactos. O guest não
+  (inclusive `persist:whatsapp`) ficam intactos. O guest não
   recebe `window.api`. A confirmação de
   Recarregar/Início/Voltar é só UI do renderer: não altera permissões, popups,
   display media, downloads nem as guardas do `<webview>`, e não usa `confirm()`

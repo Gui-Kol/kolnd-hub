@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { clampVolume, isSfxEnabled, setSfxEnabled, shouldPlaySfx } from './sfx'
+import {
+  clampVolume,
+  isSfxEnabled,
+  playSfx,
+  playWhatsAppNotification,
+  primeNotificationAudio,
+  setSfxEnabled,
+  shouldPlaySfx
+} from './sfx'
 
 afterEach(() => {
   setSfxEnabled(true)
@@ -29,5 +37,16 @@ describe('sfx', () => {
     expect(isSfxEnabled()).toBe(false)
     setSfxEnabled(true)
     expect(isSfxEnabled()).toBe(true)
+  })
+
+  it('som do WhatsApp não lança sem áudio e ignora o flag do Big Picture', () => {
+    // Ambiente node não tem AudioContext: a função precisa falhar em silêncio.
+    setSfxEnabled(false)
+    expect(() => playWhatsAppNotification()).not.toThrow()
+    expect(() => primeNotificationAudio()).not.toThrow()
+    setSfxEnabled(true)
+    expect(() => playWhatsAppNotification()).not.toThrow()
+    // O som do Big Picture continua respeitando o próprio flag.
+    expect(() => playSfx('confirm')).not.toThrow()
   })
 })

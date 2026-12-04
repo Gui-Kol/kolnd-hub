@@ -6,7 +6,16 @@
 // é o main pelos IPCs já validados. Fecha com Esc/clique fora e devolve o foco
 // ao botão que o abriu.
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, LogOut, MoreHorizontal, ShieldCheck, ShieldOff } from 'lucide-react'
+import {
+  Bell,
+  BellOff,
+  ExternalLink,
+  LogOut,
+  MessageCircle,
+  MoreHorizontal,
+  ShieldCheck,
+  ShieldOff
+} from 'lucide-react'
 import { IconButton } from './ui'
 
 interface ChatOptionsMenuProps {
@@ -16,7 +25,16 @@ interface ChatOptionsMenuProps {
   adBlockEnabled: boolean
   /** Contador agregado desta execução; `0` esconde o número. */
   adBlockBlocked: number
+  /** WhatsApp Web habilitado (lazy até a primeira ativação). */
+  whatsAppEnabled: boolean
+  /** Som curto de não lidas do WhatsApp. */
+  whatsAppSound: boolean
+  /** Silencia áudio do guest + som do Hub (badge continua). */
+  whatsAppMuted: boolean
   onToggleAdBlock: (enabled: boolean) => void
+  onToggleWhatsApp: (enabled: boolean) => void
+  onToggleWhatsAppSound: (enabled: boolean) => void
+  onToggleWhatsAppMuted: (enabled: boolean) => void
   onOpenInBrowser: () => void
   onClearSession: () => void
 }
@@ -25,7 +43,13 @@ export function ChatOptionsMenu({
   disabled = false,
   adBlockEnabled,
   adBlockBlocked,
+  whatsAppEnabled,
+  whatsAppSound,
+  whatsAppMuted,
   onToggleAdBlock,
+  onToggleWhatsApp,
+  onToggleWhatsAppSound,
+  onToggleWhatsAppMuted,
   onOpenInBrowser,
   onClearSession
 }: ChatOptionsMenuProps): JSX.Element {
@@ -112,6 +136,66 @@ export function ChatOptionsMenu({
                 {adBlockEnabled ? 'Ligado' : 'Desligado'}
               </span>
             </button>
+            <div aria-hidden="true" className="h-px bg-[var(--border-subtle)]" />
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={whatsAppEnabled}
+              data-testid="chat-options-whatsapp"
+              onClick={() => onToggleWhatsApp(!whatsAppEnabled)}
+              className="flex w-full items-start gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
+            >
+              <MessageCircle
+                size={16}
+                aria-hidden="true"
+                className="mt-0.5 shrink-0 text-ink-secondary"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block">WhatsApp Web</span>
+                <span className="block text-[11px] text-ink-tertiary">
+                  Sessão separada, sem compartilhar cookies
+                </span>
+              </span>
+              <span aria-hidden="true" className="mt-0.5 text-[11px] text-ink-tertiary">
+                {whatsAppEnabled ? 'Ligado' : 'Desligado'}
+              </span>
+            </button>
+            {whatsAppEnabled && (
+              <>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={whatsAppSound}
+                  data-testid="chat-options-whatsapp-sound"
+                  onClick={() => onToggleWhatsAppSound(!whatsAppSound)}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
+                >
+                  {whatsAppSound ? (
+                    <Bell size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+                  ) : (
+                    <BellOff size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+                  )}
+                  <span className="min-w-0 flex-1">Som de notificação</span>
+                  <span aria-hidden="true" className="text-[11px] text-ink-tertiary">
+                    {whatsAppSound ? 'Ligado' : 'Desligado'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={whatsAppMuted}
+                  data-testid="chat-options-whatsapp-muted"
+                  onClick={() => onToggleWhatsAppMuted(!whatsAppMuted)}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
+                >
+                  <BellOff size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+                  <span className="min-w-0 flex-1">Silenciar WhatsApp</span>
+                  <span aria-hidden="true" className="text-[11px] text-ink-tertiary">
+                    {whatsAppMuted ? 'Ligado' : 'Desligado'}
+                  </span>
+                </button>
+              </>
+            )}
             <div aria-hidden="true" className="h-px bg-[var(--border-subtle)]" />
             <button
               type="button"

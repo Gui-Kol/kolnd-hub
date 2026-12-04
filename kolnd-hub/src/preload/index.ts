@@ -59,7 +59,9 @@ import type {
 import type {
   ChatDisplayRequestPayload,
   ChatDisplayResponsePayload,
-  ChatUnread
+  ChatUnread,
+  WhatsAppPrefs,
+  WhatsAppUnreadEvent
 } from '../shared/chat'
 import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
 import type { BenchmarkProfileId, BenchmarkProfiles } from '../shared/benchmarkProfiles'
@@ -268,13 +270,30 @@ const api = {
     return () => ipcRenderer.removeListener('chat:unread', handler)
   },
 
-  // Última sala persistida e toggle do bloqueador (ambos validados no main).
-  getChatPreferences: (): Promise<{ lastPath: string; adBlock: boolean }> =>
-    ipcRenderer.invoke('chat:get-preferences'),
+  // Não lidas do WhatsApp: contagem + `increased`/`focused`; nunca o título.
+  onWhatsAppUnread: (callback: (event: WhatsAppUnreadEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: WhatsAppUnreadEvent): void =>
+      callback(event)
+    ipcRenderer.on('chat:whatsapp-unread', handler)
+    return () => ipcRenderer.removeListener('chat:whatsapp-unread', handler)
+  },
+
+  // Última sala persistida, toggle do bloqueador e preferências do WhatsApp.
+  getChatPreferences: (): Promise<{
+    lastPath: string
+    adBlock: boolean
+    whatsapp: WhatsAppPrefs
+  }> => ipcRenderer.invoke('chat:get-preferences'),
 
   // Bloqueador de anúncios só na sessão do Chat; contador só em memória.
   setChatAdBlock: (payload: { enabled: boolean }): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('chat:set-adblock', payload),
+
+  // Patch parcial estrito de `chatPrefs.whatsapp` (validado no main).
+  setChatWhatsAppPrefs: (
+    payload: Partial<WhatsAppPrefs>
+  ): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('chat:set-whatsapp-prefs', payload),
 
   getChatAdBlockStats: (): Promise<{ blocked: number }> => ipcRenderer.invoke('chat:adblock-stats'),
 

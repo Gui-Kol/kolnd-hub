@@ -27,17 +27,26 @@ import { ChatClearSessionModal } from './ChatClearSessionModal'
 import { ChatExitConfirmModal, type ChatExitAction } from './ChatExitConfirmModal'
 import { ChatOptionsMenu } from './ChatOptionsMenu'
 import { ChatScreenShareModal } from './ChatScreenShareModal'
+import { ChatTabBar, type ChatTab } from './ChatTabBar'
+import { ChatWhatsAppGuest } from './ChatWhatsAppGuest'
+import { playWhatsAppNotification, primeNotificationAudio } from '../lib/sfx'
 import {
   CHAT_HOST,
   CHAT_PARTITION,
+  CHAT_UNREAD_NONE,
   CHAT_URL,
   describeChatLoadError,
   isChatNavigationUrl,
   isChatUrl,
   normalizeChatLastPath,
+  normalizeWhatsAppPrefs,
   shouldConfirmChatExit,
+  shouldPlayWhatsAppNotification,
+  WHATSAPP_PREFS_DEFAULT,
   type ChatDisplayRequestPayload,
-  type ChatLoadError
+  type ChatLoadError,
+  type ChatUnread,
+  type WhatsAppPrefs
 } from '../../../shared/chat'
 
 /** Tempo máximo de uma navegação; generoso para rede lenta, mas finito. */
@@ -180,6 +189,22 @@ export function Chat({ active }: ChatProps): JSX.Element {
   // memória. A UI nunca recebe URL/domínio — só o número de bloqueios.
   const [adBlockEnabled, setAdBlockEnabled] = useState(true)
   const [adBlockBlocked, setAdBlockBlocked] = useState(0)
+  // WhatsApp Web: segundo guest, lazy até a primeira ativação. As preferências
+  // são persistidas em `chatPrefs.whatsapp`; o não lido vem só do contador do
+  // título (nunca o título/conteúdo).
+  const [activeTab, setActiveTab] = useState<ChatTab>('golive')
+  const [whatsAppEnabled, setWhatsAppEnabled] = useState(false)
+  const [whatsAppPrefs, setWhatsAppPrefs] = useState<WhatsAppPrefs>({
+    ...WHATSAPP_PREFS_DEFAULT
+  })
+  const [whatsAppUnread, setWhatsAppUnread] = useState<ChatUnread>(CHAT_UNREAD_NONE)
+  const [whatsAppFullscreen, setWhatsAppFullscreen] = useState(false)
+  const golivePanelRef = useRef<HTMLDivElement | null>(null)
+  const whatsappPanelRef = useRef<HTMLDivElement | null>(null)
+  const activeRef = useRef(active)
+  const activeTabRef = useRef<ChatTab>('golive')
+  const whatsAppEnabledRef = useRef(false)
+  const whatsAppPrefsRef = useRef<WhatsAppPrefs>({ ...WHATSAPP_PREFS_DEFAULT })
 
   const syncHistory = useCallback((): void => {
     try {
@@ -337,6 +362,20 @@ export function Chat({ active }: ChatProps): JSX.Element {
     loadingRef.current = loading
   }, [loading])
 
+  // Espelhos síncronos usados pelo handler de não lidas (assinado uma vez).
+  useEffect(() => {
+    activeRef.current = active
+  }, [active])
+  useEffect(() => {
+    activeTabRef.current = activeTab
+  }, [activeTab])
+  useEffect(() => {
+    whatsAppEnabledRef.current = whatsAppEnabled
+  }, [whatsAppEnabled])
+  useEffect(() => {
+    whatsAppPrefsRef.current = whatsAppPrefs
+  }, [whatsAppPrefs])
+
   // Erro visível: o foco vai para a ação de recuperação (Tentar novamente ou
   // Reiniciar Chat). Só na transição para o erro e com o Chat ativo — um
   // carregamento normal nunca move o foco do site.
@@ -378,6 +417,37 @@ export function Chat({ active }: ChatProps): JSX.Element {
     return () => {
       window.api.offChatDisplayRequest()
     }
+  }, [])
+
+  // Não lidas do WhatsApp: assina uma vez (o Chat fica montado). O payload é
+  // revalidado; qualquer evento inválido é ignorado sem derrubar o Chat. O
+  // título/conteúdo nunca chega aqui — só contagem/increased/focused.
+  useEffect(() => {
+    const off = window.api.onWhatsAppUnread((payload) => {
+      if (!payload || typeof payload !== 'object') return
+      const count = payload.count
+      if (typeof count !== 'number' || !Number.isFinite(count) || count < 0 || count > 99) return
+      if (typeof payload.hasUnread !== 'boolean') return
+      if (typeof payload.increased !== 'boolean') return
+      if (typeof payload.focused !== 'boolean') return
+
+      setWhatsAppUnread({ count: Math.floor(count), hasUnread: payload.hasUnread })
+      const prefs = whatsAppPrefsRef.current
+      const tabVisible = activeRef.current && activeTabRef.current === 'whatsapp'
+      if (
+        shouldPlayWhatsAppNotification({
+          increased: payload.increased,
+          enabled: whatsAppEnabledRef.current,
+          sound: prefs.sound,
+          muted: prefs.muted,
+          tabVisible,
+          guestFocused: payload.focused
+        })
+      ) {
+        playWhatsAppNotification()
+      }
+    })
+    return off
   }, [])
 
   // O aviso "Link copiado" some sozinho; o timer não sobrevive ao desmonte.
@@ -432,6 +502,9 @@ export function Chat({ active }: ChatProps): JSX.Element {
         const restored = lastPath ? `https://${CHAT_HOST}${lastPath}` : CHAT_URL
         setInitialSrc(isChatUrl(restored) ? restored : CHAT_URL)
         setAdBlockEnabled(prefs?.adBlock !== false)
+        const whatsapp = normalizeWhatsAppPrefs(prefs?.whatsapp)
+        setWhatsAppEnabled(whatsapp.enabled)
+        setWhatsAppPrefs(whatsapp)
       })
       .catch(() => {
         if (!cancelled) setInitialSrc(CHAT_URL)
@@ -733,6 +806,27 @@ export function Chat({ active }: ChatProps): JSX.Element {
     ;(root as HTMLElement & { inert: boolean }).inert = !active
   }, [active])
 
+  // Painel inativo (aba ou página) fica fora do Tab/teclado. O guest continua
+  // montado e do tamanho real; só opacidade/pointer-events/inert mudam.
+  useEffect(() => {
+    const golive = golivePanelRef.current
+    if (golive) {
+      ;(golive as HTMLElement & { inert: boolean }).inert = !active || activeTab !== 'golive'
+    }
+    const whatsapp = whatsappPanelRef.current
+    if (whatsapp) {
+      ;(whatsapp as HTMLElement & { inert: boolean }).inert = !active || activeTab !== 'whatsapp'
+    }
+  }, [active, activeTab, whatsAppEnabled])
+
+  // Sair da aba do Go Live com tela cheia HTML aberta sairia do fullscreen com
+  // o layout errado; encerra antes de esconder. O guest segue montado.
+  useEffect(() => {
+    if (activeTab === 'golive') return
+    if (!htmlFullscreenRef.current) return
+    exitHtmlFullscreen()
+  }, [activeTab, exitHtmlFullscreen])
+
   // Ao voltar para o Chat (ex.: item do menu), o foco vai para o `<h1>` do
   // cabeçalho. O guest NÃO é focado automaticamente: ele retoma o teclado
   // quando o usuário clicar nele, sem roubar o foco de quem veio da topbar.
@@ -740,6 +834,9 @@ export function Chat({ active }: ChatProps): JSX.Element {
     const wasActive = wasActiveRef.current
     wasActiveRef.current = active
     if (!active || wasActive) return
+    // Entrar no Chat é um gesto do usuário: aproveita para destravar o áudio do
+    // aviso de WhatsApp antes do primeiro título.
+    primeNotificationAudio()
     const frame = window.requestAnimationFrame(() => {
       if (headingRef.current?.isConnected) headingRef.current.focus()
     })
@@ -1031,6 +1128,93 @@ export function Chat({ active }: ChatProps): JSX.Element {
     [announce]
   )
 
+  /**
+   * Liga/desliga o WhatsApp Web. Ligar mostra as abas, faz o prime do áudio
+   * (gesto) e abre a aba do WhatsApp; desligar volta ao Go Live, limpa o badge
+   * e desmonta o guest (cookies continuam na partição). Persistência otimista:
+   * falha do store volta ao estado anterior e anuncia.
+   */
+  const toggleWhatsApp = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      const previousTab = activeTabRef.current
+      setWhatsAppEnabled(enabled)
+      if (enabled) {
+        primeNotificationAudio()
+        setActiveTab('whatsapp')
+      } else {
+        setActiveTab('golive')
+        setWhatsAppUnread(CHAT_UNREAD_NONE)
+        setWhatsAppFullscreen(false)
+      }
+      try {
+        const result = await window.api.setChatWhatsAppPrefs({ enabled })
+        if (!result?.success) {
+          setWhatsAppEnabled(!enabled)
+          setActiveTab(previousTab)
+          announce('Não foi possível alterar o WhatsApp Web')
+          return
+        }
+        announce(enabled ? 'WhatsApp Web ligado' : 'WhatsApp Web desligado')
+      } catch {
+        setWhatsAppEnabled(!enabled)
+        setActiveTab(previousTab)
+        announce('Não foi possível alterar o WhatsApp Web')
+      }
+    },
+    [announce]
+  )
+
+  /** Som de notificação do WhatsApp (persistido; independe do Big Picture). */
+  const toggleWhatsAppSound = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      const previous = whatsAppPrefsRef.current
+      setWhatsAppPrefs({ ...previous, sound: enabled })
+      try {
+        const result = await window.api.setChatWhatsAppPrefs({ sound: enabled })
+        if (!result?.success) {
+          setWhatsAppPrefs(previous)
+          announce('Não foi possível alterar o som do WhatsApp')
+          return
+        }
+        announce(enabled ? 'Som do WhatsApp ligado' : 'Som do WhatsApp desligado')
+      } catch {
+        setWhatsAppPrefs(previous)
+        announce('Não foi possível alterar o som do WhatsApp')
+      }
+    },
+    [announce]
+  )
+
+  /** Silencia o áudio do guest e o som do Hub; o badge continua. */
+  const toggleWhatsAppMuted = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      const previous = whatsAppPrefsRef.current
+      setWhatsAppPrefs({ ...previous, muted: enabled })
+      try {
+        const result = await window.api.setChatWhatsAppPrefs({ muted: enabled })
+        if (!result?.success) {
+          setWhatsAppPrefs(previous)
+          announce('Não foi possível alterar o silêncio do WhatsApp')
+          return
+        }
+        announce(enabled ? 'WhatsApp silenciado' : 'Áudio do WhatsApp ativado')
+      } catch {
+        setWhatsAppPrefs(previous)
+        announce('Não foi possível alterar o silêncio do WhatsApp')
+      }
+    },
+    [announce]
+  )
+
+  const selectTab = useCallback((tab: ChatTab): void => {
+    if (tab === 'whatsapp') primeNotificationAudio()
+    setActiveTab(tab)
+  }, [])
+
+  const handleWhatsAppFullscreenChange = useCallback((value: boolean): void => {
+    setWhatsAppFullscreen(value)
+  }, [])
+
   // Inativo continua no DOM com tamanho real e opacidade quase zero (nunca
   // `display:none`/`visibility:hidden`/`content-visibility:hidden` nem fora do
   // DOM): o guest não é redimensionado a 0×0 nem deixa de compor, e o site
@@ -1039,11 +1223,19 @@ export function Chat({ active }: ChatProps): JSX.Element {
   // `inert` (no efeito acima) bloqueiam mouse/teclado. Opacidade 0.001 (e não
   // 0) mantém o layer composto pelo Chromium.
   const zoomPercent = Math.round(zoom * 100)
+  const fullscreenActive = htmlFullscreen || whatsAppFullscreen
   const rootClassName = !active
     ? 'pointer-events-none absolute inset-0 flex h-full min-h-0 w-full flex-col opacity-[0.001]'
-    : htmlFullscreen
+    : fullscreenActive
       ? 'fixed inset-0 z-[200] flex min-h-0 w-full flex-col bg-black'
       : 'flex h-full min-h-0 w-full flex-col'
+
+  /** Painel de guest: o inativo mantém tamanho real, só sai de foco/ponteiro. */
+  const guestPanelClassName = (tab: ChatTab): string =>
+    activeTab === tab
+      ? 'absolute inset-0 h-full w-full'
+      : 'pointer-events-none absolute inset-0 h-full w-full opacity-[0.001]'
+  const activeSubtitle = activeTab === 'whatsapp' ? 'WhatsApp Web' : roomTitle
 
   return (
     <div ref={rootRef} data-testid="chat-root" className={rootClassName} aria-hidden={!active}>
@@ -1064,144 +1256,166 @@ export function Chat({ active }: ChatProps): JSX.Element {
             <p
               className="truncate text-xs text-ink-tertiary"
               data-testid="chat-room-title"
-              title={roomTitle}
+              title={activeSubtitle}
             >
-              {roomTitle}
+              {activeSubtitle}
             </p>
           </div>
           {/* Primários com texto em ≥1280 px; abaixo disso só o ícone, sempre
               com aria-label/title. Nada quebra linha nem cria overflow. */}
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <div className="flex items-center gap-0.5" role="group" aria-label="Navegação do Chat">
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Voltar"
-                title="Voltar"
-                onClick={(event) => requestExit('back', event.currentTarget)}
-                disabled={!canGoBack}
-              >
-                <ArrowLeft size={14} aria-hidden="true" />
-                <span className="hidden lg:inline">Voltar</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Avançar"
-                title="Avançar"
-                onClick={(event) => requestExit('forward', event.currentTarget)}
-                disabled={!canGoForward}
-              >
-                <ArrowRight size={14} aria-hidden="true" />
-                <span className="hidden lg:inline">Avançar</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Recarregar"
-                title="Recarregar"
-                onClick={(event) => requestExit('reload', event.currentTarget)}
-              >
-                <RotateCw size={14} aria-hidden="true" />
-                <span className="hidden lg:inline">Recarregar</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Início"
-                title="Início"
-                onClick={(event) => requestExit('home', event.currentTarget)}
-              >
-                <Home size={14} aria-hidden="true" />
-                <span className="hidden lg:inline">Início</span>
-              </Button>
-            </div>
-            <span className="h-5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
-            <div className="flex items-center gap-0.5" role="group" aria-label="Controles do Chat">
-              <div
-                className="flex items-center gap-0.5"
-                role="group"
-                aria-label="Zoom do Chat"
-                data-testid="chat-zoom-controls"
-              >
-                <IconButton
-                  size="sm"
-                  aria-label="Diminuir zoom"
-                  title="Diminuir zoom"
-                  data-testid="chat-zoom-out"
-                  onClick={() => applyZoom(zoomRef.current - ZOOM_STEP)}
-                  disabled={zoom <= ZOOM_MIN}
+            {activeTab === 'golive' && (
+              <>
+                <div
+                  className="flex items-center gap-0.5"
+                  role="group"
+                  aria-label="Navegação do Chat"
                 >
-                  <Minus size={14} aria-hidden="true" />
-                </IconButton>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="min-w-[3.25rem] px-1.5 text-[11px] normal-case tracking-normal"
-                  aria-label={`Zoom atual: ${zoomPercent}%. Restaurar para 100%`}
-                  title={`Zoom atual: ${zoomPercent}%. Restaurar para 100%`}
-                  data-testid="chat-zoom-reset"
-                  onClick={() => applyZoom(1)}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Voltar"
+                    title="Voltar"
+                    onClick={(event) => requestExit('back', event.currentTarget)}
+                    disabled={!canGoBack}
+                  >
+                    <ArrowLeft size={14} aria-hidden="true" />
+                    <span className="hidden lg:inline">Voltar</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Avançar"
+                    title="Avançar"
+                    onClick={(event) => requestExit('forward', event.currentTarget)}
+                    disabled={!canGoForward}
+                  >
+                    <ArrowRight size={14} aria-hidden="true" />
+                    <span className="hidden lg:inline">Avançar</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Recarregar"
+                    title="Recarregar"
+                    onClick={(event) => requestExit('reload', event.currentTarget)}
+                  >
+                    <RotateCw size={14} aria-hidden="true" />
+                    <span className="hidden lg:inline">Recarregar</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Início"
+                    title="Início"
+                    onClick={(event) => requestExit('home', event.currentTarget)}
+                  >
+                    <Home size={14} aria-hidden="true" />
+                    <span className="hidden lg:inline">Início</span>
+                  </Button>
+                </div>
+                <span className="h-5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
+                <div
+                  className="flex items-center gap-0.5"
+                  role="group"
+                  aria-label="Controles do Chat"
                 >
-                  {zoomPercent}%
-                </Button>
-                <IconButton
-                  size="sm"
-                  aria-label="Aumentar zoom"
-                  title="Aumentar zoom"
-                  data-testid="chat-zoom-in"
-                  onClick={() => applyZoom(zoomRef.current + ZOOM_STEP)}
-                  disabled={zoom >= ZOOM_MAX}
-                >
-                  <Plus size={14} aria-hidden="true" />
-                </IconButton>
-              </div>
-              <IconButton
-                size="sm"
-                aria-label={muted ? 'Ativar o áudio do Chat' : 'Silenciar todo o áudio do Chat'}
-                title={
-                  muted
-                    ? 'Ativar o áudio do Chat'
-                    : 'Silenciar todo o áudio do Chat (não é o microfone do site)'
-                }
-                aria-pressed={muted}
-                data-testid="chat-mute"
-                onClick={toggleMute}
-              >
-                {muted ? (
-                  <VolumeX size={14} aria-hidden="true" />
-                ) : (
-                  <Volume2 size={14} aria-hidden="true" />
-                )}
-              </IconButton>
-              <IconButton
-                size="sm"
-                aria-label="Copiar link da sala"
-                title="Copiar link da sala"
-                data-testid="chat-copy-link"
-                onClick={copyRoomLink}
-              >
-                <Copy size={14} aria-hidden="true" />
-              </IconButton>
-              {linkStatus && (
-                <span
-                  data-testid="chat-link-status"
-                  className="whitespace-nowrap text-[10px] text-ink-tertiary"
-                >
-                  {linkStatus === 'copied' ? 'Link copiado' : 'Falha ao copiar o link'}
-                </span>
-              )}
-              <ChatOptionsMenu
-                disabled={clearingSession}
-                adBlockEnabled={adBlockEnabled}
-                adBlockBlocked={adBlockBlocked}
-                onToggleAdBlock={toggleAdBlock}
-                onOpenInBrowser={openInBrowser}
-                onClearSession={requestClearSession}
-              />
-            </div>
+                  <div
+                    className="flex items-center gap-0.5"
+                    role="group"
+                    aria-label="Zoom do Chat"
+                    data-testid="chat-zoom-controls"
+                  >
+                    <IconButton
+                      size="sm"
+                      aria-label="Diminuir zoom"
+                      title="Diminuir zoom"
+                      data-testid="chat-zoom-out"
+                      onClick={() => applyZoom(zoomRef.current - ZOOM_STEP)}
+                      disabled={zoom <= ZOOM_MIN}
+                    >
+                      <Minus size={14} aria-hidden="true" />
+                    </IconButton>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="min-w-[3.25rem] px-1.5 text-[11px] normal-case tracking-normal"
+                      aria-label={`Zoom atual: ${zoomPercent}%. Restaurar para 100%`}
+                      title={`Zoom atual: ${zoomPercent}%. Restaurar para 100%`}
+                      data-testid="chat-zoom-reset"
+                      onClick={() => applyZoom(1)}
+                    >
+                      {zoomPercent}%
+                    </Button>
+                    <IconButton
+                      size="sm"
+                      aria-label="Aumentar zoom"
+                      title="Aumentar zoom"
+                      data-testid="chat-zoom-in"
+                      onClick={() => applyZoom(zoomRef.current + ZOOM_STEP)}
+                      disabled={zoom >= ZOOM_MAX}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                  <IconButton
+                    size="sm"
+                    aria-label={muted ? 'Ativar o áudio do Chat' : 'Silenciar todo o áudio do Chat'}
+                    title={
+                      muted
+                        ? 'Ativar o áudio do Chat'
+                        : 'Silenciar todo o áudio do Chat (não é o microfone do site)'
+                    }
+                    aria-pressed={muted}
+                    data-testid="chat-mute"
+                    onClick={toggleMute}
+                  >
+                    {muted ? (
+                      <VolumeX size={14} aria-hidden="true" />
+                    ) : (
+                      <Volume2 size={14} aria-hidden="true" />
+                    )}
+                  </IconButton>
+                  <IconButton
+                    size="sm"
+                    aria-label="Copiar link da sala"
+                    title="Copiar link da sala"
+                    data-testid="chat-copy-link"
+                    onClick={copyRoomLink}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                  </IconButton>
+                  {linkStatus && (
+                    <span
+                      data-testid="chat-link-status"
+                      className="whitespace-nowrap text-[10px] text-ink-tertiary"
+                    >
+                      {linkStatus === 'copied' ? 'Link copiado' : 'Falha ao copiar o link'}
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+            <ChatOptionsMenu
+              disabled={clearingSession}
+              adBlockEnabled={adBlockEnabled}
+              adBlockBlocked={adBlockBlocked}
+              whatsAppEnabled={whatsAppEnabled}
+              whatsAppSound={whatsAppPrefs.sound}
+              whatsAppMuted={whatsAppPrefs.muted}
+              onToggleAdBlock={toggleAdBlock}
+              onToggleWhatsApp={toggleWhatsApp}
+              onToggleWhatsAppSound={toggleWhatsAppSound}
+              onToggleWhatsAppMuted={toggleWhatsAppMuted}
+              onOpenInBrowser={openInBrowser}
+              onClearSession={requestClearSession}
+            />
           </div>
         </div>
+      )}
+
+      {whatsAppEnabled && !fullscreenActive && (
+        <ChatTabBar activeTab={activeTab} onSelect={selectTab} whatsAppUnread={whatsAppUnread} />
       )}
 
       {/* Região viva única e curta: anuncia só transições de zoom, mudo e
@@ -1216,7 +1430,7 @@ export function Chat({ active }: ChatProps): JSX.Element {
         {announcement?.text ?? ''}
       </span>
 
-      {!htmlFullscreen && offline && (
+      {!fullscreenActive && offline && (
         <div
           role="status"
           aria-live="polite"
@@ -1228,7 +1442,7 @@ export function Chat({ active }: ChatProps): JSX.Element {
         </div>
       )}
 
-      {!htmlFullscreen && unresponsive && !failure && (
+      {!fullscreenActive && unresponsive && !failure && (
         <div
           role="status"
           aria-live="polite"
@@ -1242,68 +1456,98 @@ export function Chat({ active }: ChatProps): JSX.Element {
         </div>
       )}
 
-      <div
-        ref={hostRef}
-        role="region"
-        aria-labelledby={htmlFullscreen ? undefined : titleId}
-        aria-label={htmlFullscreen ? 'Chat do Go Live' : undefined}
-        data-testid="chat-guest-host"
-        className="relative flex-1 min-h-0 w-full h-full"
-      >
-        {failure && (
+      <div className="relative flex-1 min-h-0 w-full h-full">
+        <div
+          ref={golivePanelRef}
+          id="chat-golive-panel"
+          role={whatsAppEnabled ? 'tabpanel' : 'region'}
+          aria-labelledby={whatsAppEnabled ? 'chat-tab-golive' : titleId}
+          aria-hidden={!active || activeTab !== 'golive'}
+          data-testid="chat-golive-panel"
+          className={guestPanelClassName('golive')}
+        >
           <div
-            role="alert"
-            data-testid="chat-error"
-            className="absolute inset-0 z-10 flex items-center justify-center bg-surface-1 p-6"
+            ref={hostRef}
+            role="region"
+            aria-labelledby={fullscreenActive ? undefined : titleId}
+            aria-label={fullscreenActive ? 'Chat do Go Live' : undefined}
+            data-testid="chat-guest-host"
+            className="relative h-full w-full"
           >
-            <Card className="flex w-full max-w-xl flex-col items-center gap-3 border-danger-border p-10 text-center">
-              <AlertTriangle size={32} aria-hidden="true" className="text-danger" />
-              <h3 className="text-sm font-semibold text-ink-primary">{failure.title}</h3>
-              <p className="max-w-lg text-xs leading-relaxed text-ink-secondary">
-                {failure.message}
-              </p>
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-                {failure.kind === 'crash' ? (
-                  <Button
-                    ref={errorActionRef}
-                    variant="secondary"
-                    data-testid="chat-restart"
-                    onClick={restartChat}
-                  >
-                    Reiniciar Chat
-                  </Button>
-                ) : (
-                  <Button
-                    ref={errorActionRef}
-                    variant="secondary"
-                    data-testid="chat-retry"
-                    onClick={retryLoad}
-                  >
-                    Tentar novamente
-                  </Button>
-                )}
-                <Button variant="ghost" data-testid="chat-open-browser" onClick={openInBrowser}>
-                  <ExternalLink size={14} aria-hidden="true" />
-                  Abrir no navegador
-                </Button>
+            {failure && (
+              <div
+                role="alert"
+                data-testid="chat-error"
+                className="absolute inset-0 z-10 flex items-center justify-center bg-surface-1 p-6"
+              >
+                <Card className="flex w-full max-w-xl flex-col items-center gap-3 border-danger-border p-10 text-center">
+                  <AlertTriangle size={32} aria-hidden="true" className="text-danger" />
+                  <h3 className="text-sm font-semibold text-ink-primary">{failure.title}</h3>
+                  <p className="max-w-lg text-xs leading-relaxed text-ink-secondary">
+                    {failure.message}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                    {failure.kind === 'crash' ? (
+                      <Button
+                        ref={errorActionRef}
+                        variant="secondary"
+                        data-testid="chat-restart"
+                        onClick={restartChat}
+                      >
+                        Reiniciar Chat
+                      </Button>
+                    ) : (
+                      <Button
+                        ref={errorActionRef}
+                        variant="secondary"
+                        data-testid="chat-retry"
+                        onClick={retryLoad}
+                      >
+                        Tentar novamente
+                      </Button>
+                    )}
+                    <Button variant="ghost" data-testid="chat-open-browser" onClick={openInBrowser}>
+                      <ExternalLink size={14} aria-hidden="true" />
+                      Abrir no navegador
+                    </Button>
+                  </div>
+                </Card>
               </div>
-            </Card>
-          </div>
-        )}
+            )}
 
-        {loading && !failure && (
+            {loading && !failure && (
+              <div
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="chat-loading"
+                className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-surface-1"
+              >
+                {/* O status externo anuncia o texto; o spinner não duplica o anúncio. */}
+                <span aria-hidden="true">
+                  <Spinner size={28} label="Carregando o Go Live" />
+                </span>
+                <p className="text-sm text-ink-secondary">Carregando o Go Live…</p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {whatsAppEnabled && (
           <div
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            data-testid="chat-loading"
-            className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-surface-1"
+            ref={whatsappPanelRef}
+            id="chat-whatsapp-panel"
+            role="tabpanel"
+            aria-labelledby="chat-tab-whatsapp"
+            aria-hidden={!active || activeTab !== 'whatsapp'}
+            data-testid="chat-whatsapp-panel"
+            className={guestPanelClassName('whatsapp')}
           >
-            {/* O status externo anuncia o texto; o spinner não duplica o anúncio. */}
-            <span aria-hidden="true">
-              <Spinner size={28} label="Carregando o Go Live" />
-            </span>
-            <p className="text-sm text-ink-secondary">Carregando o Go Live…</p>
+            <ChatWhatsAppGuest
+              active={active && activeTab === 'whatsapp'}
+              muted={whatsAppPrefs.muted}
+              onFullscreenChange={handleWhatsAppFullscreenChange}
+            />
           </div>
         )}
       </div>

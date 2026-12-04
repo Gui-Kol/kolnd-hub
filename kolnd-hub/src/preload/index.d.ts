@@ -57,7 +57,9 @@ import type {
 import type {
   ChatDisplayRequestPayload,
   ChatDisplayResponsePayload,
-  ChatUnread
+  ChatUnread,
+  WhatsAppPrefs,
+  WhatsAppUnreadEvent
 } from '../shared/chat'
 import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
 import type { BenchmarkProfileId, BenchmarkProfiles } from '../shared/benchmarkProfiles'
@@ -173,12 +175,22 @@ declare global {
       respondChatDisplayRequest: (payload: ChatDisplayResponsePayload) => Promise<{ ok: boolean }>
       /** Assina o contador de não lidas do Chat (só contagem/indicador, sem título). */
       onChatUnread: (callback: (unread: ChatUnread) => void) => () => void
-      /** Última sala persistida e toggle do bloqueador (validados no main). */
-      getChatPreferences: () => Promise<{ lastPath: string; adBlock: boolean }>
+      /** Assina o contador de não lidas do WhatsApp (contagem + increased/focused). */
+      onWhatsAppUnread: (callback: (event: WhatsAppUnreadEvent) => void) => () => void
+      /** Última sala, toggle do bloqueador e preferências do WhatsApp (validados no main). */
+      getChatPreferences: () => Promise<{
+        lastPath: string
+        adBlock: boolean
+        whatsapp: WhatsAppPrefs
+      }>
       /** Liga/desliga o bloqueador só na sessão do Chat (persistido). */
       setChatAdBlock: (payload: {
         enabled: boolean
       }) => Promise<{ success: boolean; error?: string }>
+      /** Patch parcial de `chatPrefs.whatsapp` (só booleanos, validado no main). */
+      setChatWhatsAppPrefs: (
+        payload: Partial<WhatsAppPrefs>
+      ) => Promise<{ success: boolean; error?: string }>
       /** Contador agregado de bloqueios desta execução (só memória). */
       getChatAdBlockStats: () => Promise<{ blocked: number }>
       /** Limpa só a sessão/cache da partição do Chat e zera a última sala. */

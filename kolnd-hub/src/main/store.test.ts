@@ -100,6 +100,7 @@ let normalizePowerPrefs: typeof import('./store').normalizePowerPrefs
 let getChatPrefs: typeof import('./store').getChatPrefs
 let setChatLastPath: typeof import('./store').setChatLastPath
 let setChatAdBlock: typeof import('./store').setChatAdBlock
+let setChatWhatsAppPrefs: typeof import('./store').setChatWhatsAppPrefs
 
 beforeAll(async () => {
   storeMod = await import('./store')
@@ -160,6 +161,7 @@ beforeAll(async () => {
   getChatPrefs = storeMod.getChatPrefs
   setChatLastPath = storeMod.setChatLastPath
   setChatAdBlock = storeMod.setChatAdBlock
+  setChatWhatsAppPrefs = storeMod.setChatWhatsAppPrefs
 })
 
 const holder = (): StoreMock => (globalThis as any).__kolndStore
@@ -902,7 +904,11 @@ describe('preferências do Chat (chatPrefs)', () => {
     h.get.mockImplementation((key: string, def: unknown) =>
       key === 'chatPrefs' ? { lastPath: '/groups' } : def
     )
-    expect(getChatPrefs()).toEqual({ lastPath: '/groups', adBlock: true })
+    expect(getChatPrefs()).toEqual({
+      lastPath: '/groups',
+      adBlock: true,
+      whatsapp: { enabled: false, sound: true, muted: false }
+    })
   })
 
   it('adBlock só desliga com false explícito; lixo mantém ligado', () => {
@@ -926,8 +932,16 @@ describe('preferências do Chat (chatPrefs)', () => {
         }
       }
     ).__kolndStoreOptions?.schema
-    expect(schema?.chatPrefs?.default).toEqual({ lastPath: '', adBlock: true })
+    expect(schema?.chatPrefs?.default).toEqual({
+      lastPath: '',
+      adBlock: true,
+      whatsapp: { enabled: false, sound: true, muted: false }
+    })
     expect(schema?.chatPrefs?.properties?.adBlock).toEqual({ type: 'boolean' })
+    expect(
+      (schema?.chatPrefs?.properties as { whatsapp?: { default?: unknown } } | undefined)?.whatsapp
+        ?.default
+    ).toEqual({ enabled: false, sound: true, muted: false })
   })
 
   it('setChatAdBlock preserva o lastPath e grava só o booleano', () => {
@@ -939,8 +953,16 @@ describe('preferências do Chat (chatPrefs)', () => {
     })
 
     expect(setChatAdBlock(false)).toEqual({ success: true })
-    expect(h.set).toHaveBeenLastCalledWith('chatPrefs', { lastPath: '/rooms/42', adBlock: false })
-    expect(getChatPrefs()).toEqual({ lastPath: '/rooms/42', adBlock: false })
+    expect(h.set).toHaveBeenLastCalledWith('chatPrefs', {
+      lastPath: '/rooms/42',
+      adBlock: false,
+      whatsapp: { enabled: false, sound: true, muted: false }
+    })
+    expect(getChatPrefs()).toEqual({
+      lastPath: '/rooms/42',
+      adBlock: false,
+      whatsapp: { enabled: false, sound: true, muted: false }
+    })
 
     expect(setChatAdBlock('sim')).toEqual({
       success: false,
@@ -957,7 +979,57 @@ describe('preferências do Chat (chatPrefs)', () => {
     })
 
     expect(setChatLastPath('/rooms/7?token=abc#x')).toEqual({ success: true })
-    expect(h.set).toHaveBeenLastCalledWith('chatPrefs', { lastPath: '/rooms/7', adBlock: false })
+    expect(h.set).toHaveBeenLastCalledWith('chatPrefs', {
+      lastPath: '/rooms/7',
+      adBlock: false,
+      whatsapp: { enabled: false, sound: true, muted: false }
+    })
+  })
+
+  it('setChatWhatsAppPrefs grava patch parcial preservando lastPath/adBlock', () => {
+    const h = holder()
+    let saved: unknown = { lastPath: '/rooms/9', adBlock: false }
+    h.get.mockImplementation((key: string, def: unknown) => (key === 'chatPrefs' ? saved : def))
+    h.set.mockImplementation((key: string, value: unknown) => {
+      if (key === 'chatPrefs') saved = value
+    })
+
+    expect(setChatWhatsAppPrefs({ enabled: true })).toEqual({ success: true })
+    expect(getChatPrefs().whatsapp).toEqual({ enabled: true, sound: true, muted: false })
+    expect(getChatPrefs().lastPath).toBe('/rooms/9')
+    expect(getChatPrefs().adBlock).toBe(false)
+
+    expect(setChatWhatsAppPrefs({ sound: false, muted: true })).toEqual({ success: true })
+    expect(getChatPrefs().whatsapp).toEqual({ enabled: true, sound: false, muted: true })
+  })
+
+  it('setChatWhatsAppPrefs recusa vazio, chave extra, tipo errado e store nulo', () => {
+    const h = holder()
+    h.set.mockClear()
+    const invalid = { success: false, error: 'Preferências do WhatsApp inválidas.' }
+    expect(setChatWhatsAppPrefs({})).toEqual(invalid)
+    expect(setChatWhatsAppPrefs({ enabled: true, extra: true })).toEqual(invalid)
+    expect(setChatWhatsAppPrefs({ sound: 'não' })).toEqual(invalid)
+    expect(setChatWhatsAppPrefs(null)).toEqual(invalid)
+    expect(setChatWhatsAppPrefs([])).toEqual(invalid)
+    expect(h.set).not.toHaveBeenCalled()
+  })
+
+  it('normaliza whatsapp corrompido na leitura sem derrubar o app', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'chatPrefs'
+        ? { lastPath: '/groups', adBlock: true, whatsapp: { enabled: 'sim', muted: 1 } }
+        : def
+    )
+    expect(getChatPrefs().whatsapp).toEqual({ enabled: false, sound: true, muted: false })
+
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'chatPrefs'
+        ? { lastPath: '/groups', adBlock: true, whatsapp: { sound: false, extra: 1 } }
+        : def
+    )
+    expect(getChatPrefs().whatsapp).toEqual({ enabled: false, sound: false, muted: false })
   })
 })
 

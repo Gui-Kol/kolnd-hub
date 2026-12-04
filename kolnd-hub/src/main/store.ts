@@ -41,7 +41,7 @@ import {
 } from '../shared/bigPicture'
 import { HWMON_INTERVAL_DEFAULT_MS, normalizeHwmonIntervalMs } from '../shared/hwmon'
 import { defaultUsageLogPrefs, isUsageRetentionDays, type UsageLogPrefs } from '../shared/usage'
-import { normalizeChatLastPath } from '../shared/chat'
+import { normalizeChatLastPath, normalizeWhatsAppPrefs, type WhatsAppPrefs } from '../shared/chat'
 import { parseAdBlockToggle } from '../shared/chatAdBlock'
 import {
   defaultRedeDnsPrefs,
@@ -334,12 +334,14 @@ export interface PowerPrefs {
   shutdownAt: number | null
 }
 
-/** Preferências do Chat (Go Live) persistidas localmente. */
+/** Preferências do Chat (Go Live + WhatsApp Web) persistidas localmente. */
 export interface ChatPrefs {
   /** Só o pathname da última sala, sem query/hash; `''` = nenhum. */
   lastPath: string
   /** Bloqueador de anúncios só na sessão do Chat; ligado por padrão. */
   adBlock: boolean
+  /** Preferências do guest do WhatsApp Web (default + normalizador). */
+  whatsapp: WhatsAppPrefs
 }
 
 /**
@@ -1204,10 +1206,26 @@ const schema: Store.Schema<HubStoreSchema> = {
   // schema para um valor editado à mão nunca derrubar a criação do config.json.
   chatPrefs: {
     type: 'object',
-    default: { lastPath: '', adBlock: true },
+    default: {
+      lastPath: '',
+      adBlock: true,
+      whatsapp: { enabled: false, sound: true, muted: false }
+    },
     properties: {
       lastPath: { type: 'string' },
-      adBlock: { type: 'boolean' }
+      adBlock: { type: 'boolean' },
+      // Preferências do WhatsApp Web. Default no schema (sem migração) e sem
+      // enum/min: valor editado à mão é corrigido por normalizeWhatsAppPrefs.
+      whatsapp: {
+        type: 'object',
+        default: { enabled: false, sound: true, muted: false },
+        properties: {
+          enabled: { type: 'boolean' },
+          sound: { type: 'boolean' },
+          muted: { type: 'boolean' }
+        },
+        additionalProperties: false
+      }
     },
     additionalProperties: false
   },
@@ -1749,33 +1767,39 @@ export function setNotifyOnCrash(value: unknown): { success: boolean; error?: st
  * nunca é logado (pode identificar uma sala privada).
  */
 export function getChatPrefs(): ChatPrefs {
-  if (!store) return { lastPath: '', adBlock: true }
+  const fallback: ChatPrefs = {
+    lastPath: '',
+    adBlock: true,
+    whatsapp: normalizeWhatsAppPrefs(undefined)
+  }
+  if (!store) return fallback
   try {
-    const raw: unknown = store.get('chatPrefs', { lastPath: '', adBlock: true })
+    const raw: unknown = store.get('chatPrefs', fallback)
     const record =
       raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
     return {
       lastPath: normalizeChatLastPath(record.lastPath),
-      adBlock: parseAdBlockToggle(record.adBlock)
+      adBlock: parseAdBlockToggle(record.adBlock),
+      whatsapp: normalizeWhatsAppPrefs(record.whatsapp)
     }
   } catch (err) {
     logger.error('store', 'Falha ao ler chatPrefs:', err)
-    return { lastPath: '', adBlock: true }
+    return fallback
   }
 }
 
 /**
  * Persiste o caminho da última sala do Chat. Sempre normaliza antes de gravar:
  * entrada inválida (host errado, login/OAuth, query/hash) vira `''` — o store
- * nunca guarda um fluxo sensível nem caminho acima de 300 caracteres. O valor
- * atual de `adBlock` é preservado para o toggle não voltar ao padrão.
+ * nunca guarda um fluxo sensível nem caminho acima de 300 caracteres. As
+ * preferências atuais de `adBlock` e `whatsapp` são preservadas.
  */
 export function setChatLastPath(raw: unknown): { success: boolean; error?: string } {
   if (!store) return { success: false, error: 'Store persistente indisponível' }
   try {
     const lastPath = normalizeChatLastPath(raw)
-    const { adBlock } = getChatPrefs()
-    store.set('chatPrefs', { lastPath, adBlock })
+    const { adBlock, whatsapp } = getChatPrefs()
+    store.set('chatPrefs', { lastPath, adBlock, whatsapp })
     logger.info('chat', lastPath ? 'última sala do Chat salva' : 'última sala do Chat limpa')
     return { success: true }
   } catch (err) {
@@ -1787,8 +1811,8 @@ export function setChatLastPath(raw: unknown): { success: boolean; error?: strin
 
 /**
  * Persiste o toggle do bloqueador de anúncios do Chat. Só booleano é aceito;
- * o caminho da última sala é preservado. Não persiste URL/domínio nenhum —
- * apenas a preferência ligado/desligado.
+ * o caminho da última sala e as preferências do WhatsApp são preservados. Não
+ * persiste URL/domínio nenhum — apenas a preferência ligado/desligado.
  */
 export function setChatAdBlock(enabled: unknown): { success: boolean; error?: string } {
   if (typeof enabled !== 'boolean') {
@@ -1796,13 +1820,52 @@ export function setChatAdBlock(enabled: unknown): { success: boolean; error?: st
   }
   if (!store) return { success: false, error: 'Store persistente indisponível' }
   try {
-    const { lastPath } = getChatPrefs()
-    store.set('chatPrefs', { lastPath, adBlock: enabled })
+    const { lastPath, whatsapp } = getChatPrefs()
+    store.set('chatPrefs', { lastPath, adBlock: enabled, whatsapp })
     logger.info('chat', `bloqueador de anúncios ${enabled ? 'ligado' : 'desligado'}`)
     return { success: true }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar o bloqueador de anúncios:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Persiste um patch parcial de `chatPrefs.whatsapp`. Aceita só subconjunto de
+ * `enabled`/`sound`/`muted` (todos booleanos) e exige ao menos uma chave; chave
+ * desconhecida ou tipo errado rejeita sem gravar. O restante das preferências
+ * do Chat é preservado. Nunca guarda título/mensagem/contato.
+ */
+export function setChatWhatsAppPrefs(patch: unknown): { success: boolean; error?: string } {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return { success: false, error: 'Preferências do WhatsApp inválidas.' }
+  }
+  const record = patch as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (keys.length === 0) {
+    return { success: false, error: 'Preferências do WhatsApp inválidas.' }
+  }
+  const allowed = new Set(['enabled', 'sound', 'muted'])
+  for (const key of keys) {
+    if (!allowed.has(key) || typeof record[key] !== 'boolean') {
+      return { success: false, error: 'Preferências do WhatsApp inválidas.' }
+    }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getChatPrefs()
+    const whatsapp = normalizeWhatsAppPrefs({ ...current.whatsapp, ...record })
+    store.set('chatPrefs', {
+      lastPath: current.lastPath,
+      adBlock: current.adBlock,
+      whatsapp
+    })
+    logger.info('chat', 'preferências do WhatsApp atualizadas')
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar as preferências do WhatsApp:', message)
     return { success: false, error: message }
   }
 }

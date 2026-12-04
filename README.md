@@ -39,7 +39,7 @@ Este repositório é um **monorepo** e contém o Hub, os programas que ele geren
 - [Funcionalidades](#funcionalidades)
   - [Ferramentas e dashboard](#ferramentas-e-dashboard)
   - [Biblioteca de jogos](#biblioteca-de-jogos)
-  - [Chat (Go Live)](#chat-go-live)
+  - [Chat (Go Live + WhatsApp Web)](#chat-go-live--whatsapp-web)
   - [Meu PC](#meu-pc)
   - [Acesso remoto](#acesso-remoto)
   - [Atualizações do Hub](#atualizações-do-hub)
@@ -132,7 +132,7 @@ flowchart LR
 - **Escolha do monitor** e captura do **atalho de HUD** (padrão R3, tecla `H` sem controle) em **Configurações → Big Picture**; os efeitos sonoros podem ser desligados.
 - Ao sair, a janela volta ao tamanho, posição e estado anteriores. Controles fora do mapeamento **standard** da Gamepad API podem não responder.
 
-### Chat (Go Live)
+### Chat (Go Live + WhatsApp Web)
 
 > Documento central — arquitetura do guest, permissões, matriz E2E × manual,
 > limitações conhecidas e checklist de validação: [`docs/chat.md`](docs/chat.md).
@@ -142,6 +142,9 @@ flowchart LR
 - **Notificações nativas** do Go Live usam o suporte do Chromium/Windows no próprio guest. O Hub não intercepta o clique: se o Windows não trouxer a janela para frente, use a barra de tarefas ou Alt+Tab.
 - Login pelo Discord concluído dentro do próprio Chat.
 - A sessão, o login e a posição do site continuam intactos ao trocar de aba. A página inativa fica com opacidade ~0, `pointer-events: none` e `inert` (sem `visibility: hidden`): o site continua vendo o guest visível, com áudio, Page Visibility e timers ativos. Com o Hub oculto na bandeja ou minimizado, o guest usa `backgroundThrottling: false` e a chamada não é estrangulada.
+- **WhatsApp Web** no menu **Mais opções**: liga um segundo guest oficial (`https://web.whatsapp.com`) em partição **separada** (`persist:whatsapp`, sem compartilhar cookies com `persist:golive`). Depois da primeira ativação aparece a barra de abas **Go Live | WhatsApp**; as duas `<webview>` ficam montadas e vivas, e trocar de aba não recarrega nem perde login. O WhatsApp é **lazy** (nada carrega enquanto desativado) e desligá-lo remove só o guest dele.
+- **Não lidas do WhatsApp**: o main lê apenas o **contador do título** (`(N) WhatsApp`) e emite `{ count, hasUnread, increased, focused }`. O badge fica **na aba** (`N`, `9+` ou ponto); o primeiro título é baseline e o som curto só toca quando o contador **aumenta**, respeitando **Som de notificação** e **Silenciar WhatsApp** e sem tocar com a aba visível e o guest focado. O contador do WhatsApp não entra no badge do Go Live, e o Hub não cria notificação nativa própria (o site já notifica).
+- Permissões do WhatsApp: **só** `https://web.whatsapp.com`, com `media`, `fullscreen`, `clipboard-sanitized-write` e `notifications` (sem captura de tela). Navegação interna só no host do WhatsApp; links externos abrem no navegador padrão e nenhum popup cria janela. Downloads aceitam `blob:` apenas da origem exata do WhatsApp, com confirmação e teto de **200 MB**; o nome do arquivo não é logado.
 - Custo medido no guest ocioso por 30 s com a aba inativa: ~0% de CPU e ~155 MB RSS, praticamente igual à técnica anterior de `visibility: hidden` (156,7 MB → 154,7 MB, dentro da variação de GC); o custo real aparece só quando há vídeo/tela sendo transmitidos, que é o comportamento desejado.
 - Links internos do site e do login/OAuth — incluindo `target="_blank"` e `window.open` — navegam o próprio Chat; links externos abrem no navegador padrão e esquemas perigosos são bloqueados. Nenhum popup é criado dentro do Hub.
 - **Bloqueador de anúncios** no menu **Mais opções**: bloqueia domínios de anúncio/rastreamento **só na sessão do Chat** (lista curada embutida), com allowlist para Go Live, Discord, OAuth e captcha. O contador fica apenas em memória; o toggle persiste (padrão ligado) e nunca bloqueia a página principal ou o websocket.

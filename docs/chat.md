@@ -1,33 +1,43 @@
-# Chat (Go Live)
+# Chat (Go Live + WhatsApp Web)
 
 Este é o documento central da página **Chat** do Kolnd Hub: o
-[Go Live](https://golive.nemtudo.me/groups) embutido em um `<webview>`. Ele
-descreve o contrato atual (tasks 01–13 da frente *chat-golive-melhorias*), as
-invariantes de segurança e o que é — e o que **não é** — coberto por teste
-automatizado.
+[Go Live](https://golive.nemtudo.me/groups) e o
+[WhatsApp Web](https://web.whatsapp.com/) embutidos em `<webview>` separados,
+cada um na sua partição. Ele descreve o contrato atual (tasks 01–13 da frente
+*chat-golive-melhorias* + feature *WhatsApp Web no Chat*), as invariantes de
+segurança e o que é — e o que **não é** — coberto por teste automatizado.
 
-- Código principal: `kolnd-hub/src/main/chat.ts` (guardas, sessão, downloads,
-  compartilhamento de tela), `kolnd-hub/src/main/ipc/chat.ts` (IPC da sessão),
-  `kolnd-hub/src/shared/chat.ts` (políticas puras), `kolnd-hub/src/renderer/src/components/Chat.tsx`
-  e os componentes `Chat*Modal`/`ChatOptionsMenu`.
-- E2E: `kolnd-hub/tests/e2e/chat.spec.ts` (16 testes).
+- Código principal: `kolnd-hub/src/main/chat.ts` (guardas, sessões, downloads,
+  compartilhamento de tela, não lidas), `kolnd-hub/src/main/ipc/chat.ts` (IPC da
+  sessão), `kolnd-hub/src/shared/chat.ts` (políticas puras),
+  `kolnd-hub/src/renderer/src/components/Chat.tsx` e os componentes
+  `Chat*`/`ChatTabBar`/`ChatWhatsAppGuest`.
+- E2E: `kolnd-hub/tests/e2e/chat.spec.ts` (17 testes).
 - Histórico da frente: pasta local `gerente/tasks/chat-golive-melhorias/`
-  (arquivos de trabalho do gerente, ignorados pelo Git).
+  (arquivos de trabalho do gerente, ignorados pelo Git) e
+  `gerente/tasks/gamer-wave-2026-12-04/10-chat-whatsapp-web/`.
 
 ## Resumo
 
-- O site roda em um **guest isolado**: partição fixa `persist:golive`, sem
-  preload do Hub, `sandbox: true`, `contextIsolation: true`,
-  `nodeIntegration: false`, `webviewTag: false` e nenhum popup.
-- Só a origem exata `https://golive.nemtudo.me` recebe permissões. Login/OAuth
-  (`apigolive.nemtudo.me` e `discord.com`) navegam dentro do guest, mas não
-  ganham permissão de mídia, tela, tela cheia, clipboard ou notificações.
-- A página continua **montada** ao trocar de aba; o guest não é destruído e a
-  chamada continua com a janela oculta/minimizada (`backgroundThrottling:
-  false`).
+- Cada site roda em um **guest isolado**: Go Live em `persist:golive`; WhatsApp
+  Web em `persist:whatsapp`. Nenhum cookie é compartilhado; sem preload do Hub,
+  `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`,
+  `webviewTag: false` e nenhum popup.
+- Só as origens exatas `https://golive.nemtudo.me` e
+  `https://web.whatsapp.com` recebem permissões, cada uma com sua allowlist.
+  Login/OAuth do Go Live (`apigolive.nemtudo.me` e `discord.com`) navega dentro
+  do guest, mas não ganha permissão.
+- O **WhatsApp Web é lazy**: nada carrega enquanto `chatPrefs.whatsapp.enabled`
+  for `false`. Depois da primeira ativação (menu **Mais opções**), as duas
+  `<webview>` ficam montadas e vivas; trocar de aba não recarrega nem perde
+  login. Desativar no menu desmonta só o guest do WhatsApp (cookies continuam
+  na partição).
+- A página continua **montada** ao trocar de aba; os guests seguem com
+  `backgroundThrottling: false`, e o Go Live continua tocando mesmo com a aba
+  ativa do WhatsApp.
 - **Nada é baixado, capturado ou aberto sem ação explícita** do usuário.
-- **Nenhum log do Chat carrega query/hash, título de página, nome de janela ou
-  caminho completo**; URLs passam por `redactChatUrl`.
+- **Nenhum log do Chat carrega query/hash, título de página, contato, número,
+  QR, nome de janela ou caminho completo**; URLs passam por `redactChatUrl`.
 
 ## Arquitetura do guest
 
@@ -38,44 +48,57 @@ automatizado.
    transições animadas (`AnimatePresence`), porque `transform`/`filter` em um
    ancestral quebram a composição do `<webview>`.
 2. Na primeira visita, `Chat.tsx` lê `chat:get-preferences` **antes** de criar o
-   guest, revalida o caminho com `normalizeChatLastPath` e usa
+   guest do Go Live, revalida o caminho com `normalizeChatLastPath` e usa
    `https://golive.nemtudo.me<lastPath>` como `src`. Qualquer valor inválido cai
    em `CHAT_URL` (`/groups`).
-3. O `<webview>` é criado imperativamente (não via JSX) para que `partition` e
-   `src` estejam definidos antes de anexar ao DOM.
-4. Ao trocar de aba, o root recebe opacidade ~0, `pointer-events: none`,
-   `inert` e `aria-hidden`; **nunca** `visibility: hidden`/`display: none`. O
-   guest mantém o tamanho real e o scroll.
-5. Ao voltar, o foco vai ao `<h1>` do Chat, nunca ao site.
+3. O `<webview>` de cada site é criado imperativamente (não via JSX) para que
+   `partition` e `src` estejam definidos antes de anexar ao DOM. Cada um tem um
+   **host próprio**: ao recriar o guest do Go Live o componente remove só as
+   webviews dele, sem apagar o WhatsApp.
+4. O WhatsApp só é montado quando `chatPrefs.whatsapp.enabled` é `true`
+   (menu **Mais opções → WhatsApp Web**). Ele nasce na aba do WhatsApp; dali em
+   diante as abas `Go Live | WhatsApp` alternam visibilidade sem recriar guest.
+5. O painel inativo (página ou aba) recebe opacidade ~0, `pointer-events: none`,
+   `inert` e `aria-hidden`; **nunca** `visibility: hidden`/`display: none`. Cada
+   guest mantém o tamanho real e o scroll. Trocar de aba não muda o
+   `viewVersion` nem o `src`.
+6. Ao voltar ao Chat pelo menu, o foco vai ao `<h1>`; ao alternar abas, o foco
+   vai para a aba selecionada. O guest nunca é focado automaticamente.
 
 ### Invariantes de segurança
 
-| Item | Valor fixo |
-| --- | --- |
-| Partição | `persist:golive` (definida em `will-attach-webview`; o `<webview>` não escolhe) |
-| Preload | removido (`delete webPreferences.preload`) |
-| Sandbox | `true` |
-| Isolamento de contexto | `true` |
-| Node no guest | `nodeIntegration: false`, `nodeIntegrationInSubFrames: false` |
-| Webviews aninhados | `webviewTag: false` |
-| Conteúdo inseguro | `allowRunningInsecureContent: false` |
-| Popups/janelas | `setWindowOpenHandler` sempre devolve `{ action: 'deny' }` |
-| `window.api` no guest | não existe (outro WebContents, sem preload do Hub) |
-| `src` inicial | https no host exato `golive.nemtudo.me` (`isChatUrl`) |
+| Item | Go Live | WhatsApp Web |
+| --- | --- | --- |
+| Partição | `persist:golive` | `persist:whatsapp` |
+| Origem permitida | `https://golive.nemtudo.me` | `https://web.whatsapp.com` |
+| Permissões | mídia, tela, fullscreen, clipboard, notificações | mídia, fullscreen, clipboard, notificações (sem captura de tela) |
+| Preload | removido (`delete webPreferences.preload`) | removido |
+| Sandbox | `true` | `true` |
+| Isolamento de contexto | `true` | `true` |
+| Node no guest | `nodeIntegration: false`, `nodeIntegrationInSubFrames: false` | igual |
+| Webviews aninhados | `webviewTag: false` | igual |
+| Conteúdo inseguro | `allowRunningInsecureContent: false` | igual |
+| Popups/janelas | `setWindowOpenHandler` sempre devolve `{ action: 'deny' }` | igual |
+| `window.api` no guest | não existe | não existe |
+| `src` inicial | https em `golive.nemtudo.me` (`isChatUrl`) | https em `web.whatsapp.com` (`isWhatsAppUrl`) |
 
-O E2E confere essas flags em `getLastWebPreferences()` e garante que nenhuma
-janela nova aparece em `webContents.getAllWebContents()`.
+O `will-attach-webview` decide o kind por `chatGuestKindForUrl` e **força** a
+partição correspondente — o renderer nunca escolhe a sessão. O E2E confere
+essas flags em `getLastWebPreferences()` e garante que nenhuma janela nova
+aparece em `webContents.getAllWebContents()`.
 
 ### Arquivos e IPC
 
 | Arquivo | Papel |
 | --- | --- |
-| `src/shared/chat.ts` | Constantes, allowlists e políticas puras (permissão, popup, sala, não lidas, erro, download, tela, redação) |
-| `src/main/chat.ts` | `configureChatSession`, `installChatGuards`, display media, downloads, menu de contexto, tela cheia, última sala e não lidas |
-| `src/main/ipc/chat.ts` | `chat:respond-display-request`, `chat:get-preferences`, `chat:clear-session` (só a janela principal) |
-| `src/preload/index.ts` | `onChatDisplayRequest`, `respondChatDisplayRequest`, `onChatUnread`, `getChatPreferences`, `clearChatSession` |
-| `src/renderer/src/components/Chat.tsx` | Guest, cabeçalho, estados de carga/erro/offline/crash, confirmação de saída |
-| `ChatOptionsMenu.tsx` | **Abrir no navegador** e **Limpar sessão do Chat** |
+| `src/shared/chat.ts` | Constantes, allowlists e políticas puras (permissão, popup, sala, não lidas, erro, download, tela, preferências e redação), para os dois guests |
+| `src/main/chat.ts` | `configureChatSession`, `configureWhatsAppSession`, `installChatGuards`, display media, downloads, menu de contexto, tela cheia, última sala e não lidas por guest |
+| `src/main/ipc/chat.ts` | `chat:respond-display-request`, `chat:get-preferences`, `chat:set-adblock`, `chat:set-whatsapp-prefs`, `chat:clear-session` (só a janela principal) |
+| `src/preload/index.ts` | `onChatDisplayRequest`, `respondChatDisplayRequest`, `onChatUnread`, `onWhatsAppUnread`, `getChatPreferences`, `setChatWhatsAppPrefs`, `clearChatSession` |
+| `src/renderer/src/components/Chat.tsx` | Abas, hosts dos dois guests, cabeçalho, estados de carga/erro/offline/crash, confirmação de saída, som/badge do WhatsApp |
+| `ChatTabBar.tsx` | Abas acessíveis `Go Live`/`WhatsApp`, badge de não lidas e teclado |
+| `ChatWhatsAppGuest.tsx` | Guest do WhatsApp: carga/erro/crash, mudo e fullscreen HTML |
+| `ChatOptionsMenu.tsx` | Bloqueador, **WhatsApp Web**, **Som de notificação**, **Silenciar WhatsApp**, **Abrir no navegador** e **Limpar sessão do Chat** |
 | `ChatExitConfirmModal.tsx` | Confirmação de Recarregar/Início/Voltar/Avançar |
 | `ChatScreenShareModal.tsx` | Seletor de telas/janelas e áudio do sistema |
 | `ChatClearSessionModal.tsx` | Confirmação destrutiva da limpeza de sessão |
@@ -104,6 +127,23 @@ Hosts de **navegação** (`isChatNavigationUrl`/`classifyChatNavigation`):
 | Outro host http/https/mailto | não; abre no navegador padrão | não |
 | `javascript:`, `data:`, `file:`, vazio, `about:blank` | não; bloqueado | não |
 
+### WhatsApp Web
+
+A política é `isWhatsAppPermissionAllowed(permission, origin)`:
+
+- **Permissões aceitas**: `media`, `fullscreen`, `clipboard-sanitized-write`,
+  `notifications`. **Sem `display-capture`** — o WhatsApp não compartilha tela
+  pelo Hub.
+- **Origem exigida**: https no host **exato** `web.whatsapp.com`, sem
+  subdomínio ou porta alternativa.
+- **Negado sempre**: `static.whatsapp.net`, `mmg.whatsapp.net`, qualquer outro
+  host, `http:`, `javascript:`, `data:`, `file:` e origem ausente.
+- `isWhatsAppUrl` valida o `src`; `classifyWhatsAppNavigation` libera só
+  `web.whatsapp.com` e manda http/https/mailto de outro host para o navegador
+  padrão; `resolveWhatsAppPopup` nunca cria janela (`deny` em todos os casos).
+- Permissão negada é registrada com `redactChatUrl(origem)`, nunca a origem
+  crua com query.
+
 ## Login e OAuth
 
 O fluxo “Continuar com Discord” começa em `apigolive.nemtudo.me`, passa pelo
@@ -115,6 +155,11 @@ allowlist; o resto é tratado como link externo ou bloqueado.
 Se o login quebrar, use **Mais opções → Limpar sessão do Chat** e tente de
 novo. O Hub não guarda credenciais do Go Live/Discord; apenas os cookies do
 próprio site na partição.
+
+**WhatsApp Web**: o login é o QR oficial exibido dentro do guest; o Hub não lê
+o QR, não guarda credenciais e não automatiza nada. Cookies/sessão ficam só em
+`persist:whatsapp`. Para sair, use a própria interface do WhatsApp (o Hub não
+oferece “Limpar sessão do WhatsApp” nesta versão).
 
 ## Links e popups
 
@@ -131,19 +176,28 @@ Nenhuma janela do Hub é criada em nenhum caminho. O elemento tem
 nega a janela. Link simples (`<a href>` sem `_blank`) para outro host também
 abre no navegador, via `will-navigate`.
 
+No WhatsApp, `resolveWhatsAppPopup`/`classifyWhatsAppNavigation` usam a mesma
+regra com allowlist só `web.whatsapp.com`: link interno (inclusive o que o menu
+de contexto do Chat classificaria como externo) fica no guest; o resto abre
+fora ou é bloqueado.
+
 ## Segundo plano
 
-- Com a aba inativa, o guest continua **visível para o site**: opacidade ~0,
+- As **duas** webviews ficam montadas e vivas depois da ativação do WhatsApp.
+  A aba/painel inativo continua **visível para o site**: opacidade ~0,
   `pointer-events: none` e `inert`. O site continua recebendo Page Visibility
   `visible`, timers, áudio e vídeo; o scroll é preservado.
 - Com a **janela oculta na bandeja ou minimizada**, o Chromium reporta
-  `document.visibilityState === 'hidden'` ao guest, mas
+  `document.visibilityState === 'hidden'` aos guests, mas
   `backgroundThrottling: false` mantém timers e mídia ativos. O E2E mede um
-  timer de 100 ms avançando nesses estados.
+  timer de 100 ms avançando nesses estados no Go Live.
 - O site pode interpretar `hidden` como “usuário ausente” em alguma heurística
   própria; isso é limitação do Chromium/Electron, documentada abaixo.
-- O guest é recriado apenas em **Reiniciar Chat** (crash), **Limpar sessão** ou
-  troca explícita de fonte; trocar de aba nunca o recria.
+- O guest do Go Live é recriado apenas em **Reiniciar Chat** (crash), **Limpar
+  sessão** ou troca explícita de fonte; o do WhatsApp, em **Reiniciar WhatsApp**
+  ou ao desligar/ligar o recurso no menu. Trocar de aba nunca recria guest.
+- Com a aba ativa do WhatsApp, o Go Live **continua tocando** (chamada/áudio);
+  o mudo do WhatsApp (`muted`) afeta só o guest do WhatsApp.
 
 ## Falhas, offline e crash
 
@@ -215,6 +269,9 @@ Nada é salvo automaticamente. No `will-download`:
    - URL que não seja http/https (`blob:`, `data:`, `file:` cancelam);
    - nome vazio/inválido ou reservado do Windows (`CON`, `COM1`, `LPT1`…);
    - tamanho acima de **200 MB** (desconhecido `-1` é aceito).
+   No WhatsApp, `validateWhatsAppDownload` aceita também `blob:` cuja origem
+   seja **exatamente** `https://web.whatsapp.com`; blob de outra origem,
+   `data:` e `file:` continuam cancelados.
 3. `sanitizeChatDownloadName` usa só o último segmento (sem `../` nem
    `C:\`), remove caracteres de controle e `<>:"|?*`, tira espaços/pontos do
    fim e limita a 120 caracteres preservando a extensão.
@@ -225,7 +282,8 @@ Nada é salvo automaticamente. No `will-download`:
    automaticamente e nunca abre o arquivo.
 6. Cancelar, fechar a janela, erro ou timeout de **2 min** cancelam o item.
 7. O log carrega só o nome sanitizado e o tamanho — nunca URL ou caminho
-   completo.
+   completo. No WhatsApp o nome do arquivo **não** é logado (pode conter dado
+   pessoal): só tamanho e resultado.
 
 ## Notificações e não lidas
 
@@ -242,6 +300,23 @@ Nada é salvo automaticamente. No `will-download`:
 - Abrir o Chat limpa o indicador; com o Chat ativo ele não aparece. O estado é
   só de sessão (não vai para o store) e um título comum como
   `Grupos | Go Live` não conta como não lida.
+
+### WhatsApp
+
+- O main escuta `page-title-updated` **só do guest do WhatsApp** e passa o
+  título pelo mesmo `parseChatUnread` (ex.: `(3) WhatsApp` → `{ count: 3 }`).
+  O primeiro título depois do attach é **baseline** e nunca toca som.
+- A partir daí, o evento `chat:whatsapp-unread` leva só
+  `{ count, hasUnread, increased, focused }`; o som curto toca no renderer
+  quando `count` **aumenta**, respeitando `enabled`, `sound`, `muted` e a regra
+  “não tocar com a aba do WhatsApp visível **e** o guest focado”.
+- O badge fica **na aba do WhatsApp** (`N`, `9+` ou ponto quando não há
+  número). O contador do WhatsApp **não** entra no badge do item Chat da
+  topbar; os estados de não lidas são separados.
+- Nenhuma notificação nativa própria do Hub: o site já notifica. O Hub adiciona
+  só o som curto e o badge.
+- O som do WhatsApp é independente do flag de sons do Big Picture e é gerado
+  por Web Audio, sem asset/dependência.
 
 ## Confirmação de saída
 
@@ -275,7 +350,8 @@ a navegação do próprio site e pode falhar em uma sala muda/silenciosa
   `clearCache()`, zera `chatPrefs.lastPath` e recria o guest em `/groups`.
   Nenhuma outra partição/sessão do Hub é tocada. Durante a limpeza a UI mostra
   **Limpando…** e não aceita duplo clique. O contador do bloqueador de
-  anúncios é só em memória e zera junto com a limpeza.
+  anúncios é só em memória e zera junto com a limpeza. `persist:whatsapp`
+  **não** é limpo por essa ação.
 
 ## Controles do cabeçalho
 
@@ -288,7 +364,12 @@ a navegação do próprio site e pode falhar em uma sala muda/silenciosa
 | Mudo | `setAudioMuted`/`isAudioMuted` silencia **todo o áudio do guest** — não é o microfone do site |
 | Copiar link | lê a URL atual do guest, valida e copia pelo main (`clipboard:write`, até 8 KB); log só com o tamanho |
 | Título | título do site sem `\| Go Live`, até 80 caracteres, fallback **Grupos e salas do Go Live** |
-| Mais opções | **Bloqueador de anúncios** (só no Chat: lista curada + allowlist de login/Discord/OAuth), **Abrir no navegador** (URL fixa `/groups`) e **Limpar sessão do Chat** |
+| Mais opções | **Bloqueador de anúncios** (só no Chat: lista curada + allowlist de login/Discord/OAuth), **WhatsApp Web** (ativa/desativa o segundo guest), **Som de notificação** e **Silenciar WhatsApp** (só visíveis com o WhatsApp ligado), **Abrir no navegador** (URL fixa `/groups`) e **Limpar sessão do Chat** |
+
+Com o WhatsApp habilitado, a barra de abas `Go Live | WhatsApp` aparece abaixo
+do cabeçalho. Nela, os controles de navegação/zoom/mudo/copiar link do Go Live
+só aparecem na aba Go Live; em **Mais opções** ficam as ações dos dois guests.
+A barra some em tela cheia HTML; trocar de aba não recria guest.
 
 Em larguras estreitas os textos somem e o `aria-label` permanece; em 1280 px
 mostram texto. O cabeçalho não quebra linha nem cria overflow horizontal
@@ -314,7 +395,12 @@ baixado em runtime).
 ## Acessibilidade e atalhos
 
 - O `<webview>` tem nome acessível **Chat do Go Live** (`title` + `aria-label`,
-  sem `role="application"`); o `<h1>` nomeia a região do guest.
+  sem `role="application"`); o do WhatsApp usa **WhatsApp Web**. O `<h1>`
+  nomeia a região do guest ativo.
+- A barra de abas usa `role="tablist"`, `role="tab"`/`aria-selected`/
+  `aria-controls`; setas/Home/End movem o foco e ativam, e o badge tem
+  `aria-hidden` com o nome acessível **“WhatsApp, N não lidas”** na própria aba.
+  O painel inativo fica `aria-hidden`/`inert` — o Tab nunca entra nele.
 - Estados usam regiões vivas: carregamento `role="status"`/`aria-live="polite"`,
   erro `role="alert"` com foco na ação de recuperação, offline/travamento
   `role="status"` e uma região curta para “Link copiado”, zoom e mudo.
@@ -344,13 +430,36 @@ Nunca vão para o log:
 
 - query/hash de convite, OAuth (`state`) ou sala;
 - título de página, nome de grupo/canal ou conteúdo de notificação;
+- título/contagem do WhatsApp, contato, número de telefone ou QR;
 - nome/título de janela no seletor de tela;
+- nome de arquivo baixado pelo WhatsApp (só tamanho/resultado);
 - caminho completo de download ou caminho da última sala.
 
 Podem ir para o log: permissão negada com origem redigida, contagem de
 telas/janelas, nome sanitizado + tamanho do download, motivo/código de crash e
 o resultado da limpeza de sessão. O `openExternal` bloqueado no IPC do shell
 registra só o esquema recusado, nunca a URL.
+
+## Consumo de memória
+
+Duas webviews custam memória; por isso o WhatsApp só carrega depois da
+ativação explícita e pode ser desligado no menu (o guest é desmontado, os
+cookies ficam).
+
+**Procedimento** (mesma máquina, app em produção/dev com rede):
+
+1. Abrir o Hub, entrar em **Chat** e esperar o Go Live carregar.
+2. Medir em três estados com
+   `electronApp.evaluate(({ app }) => app.getAppMetrics())`, somando
+   `memory.workingSetSize` dos processos `type === 'Tab'`:
+   (a) só Go Live; (b) Go Live + WhatsApp Web (menu → WhatsApp Web, esperar
+   carregar); (c) WhatsApp desativado no menu.
+3. Registrar data, totais e o delta `b − a` como custo do WhatsApp.
+
+**Status**: **não medido nesta execução** — a medição exige abrir o app real
+com rede e o WhatsApp Web carregado, o que não foi possível no ambiente
+automatizado desta task. Os números variam por máquina/perfil e não devem ser
+inventados; repetir o procedimento ao validar em máquina alvo.
 
 ## Matriz de testes
 
@@ -378,6 +487,7 @@ Hub**, não a interface do Go Live.
 | Controles | `zoom, mudo e link do cabeçalho...` | zoom/mudo/copiar link/título, ordem de Tab, 900/1280 px, log sem query |
 | Última sala | `reabre na última sala (sem query/hash)...` | `config.json` só com pathname, relançamento restaura o `src` |
 | Limpar sessão | `limpar sessão apaga só a partição do Chat...` | cookies/storage do Chat apagados, os do Hub intactos, último caminho zerado, guest recriado |
+| WhatsApp Web | `WhatsApp Web abre em aba própria...` | abas visíveis, partição/src oficiais, dois WebContents sem recriação na troca, badge só na aba (topbar intacta) e desativação remove o guest |
 
 Rodar:
 
@@ -412,6 +522,14 @@ máquina real.
 - [ ] **Mais opções → Limpar sessão do Chat**, confirmar que o login cai e que
       as outras páginas do Hub continuam com a sessão normal.
 - [ ] Testar em DPI 100% e 150%, com dois monitores se possível.
+- [ ] **WhatsApp Web**: menu → WhatsApp Web, conferir o QR oficial, trocar de
+      aba sem recarregar e confirmar que o login do WhatsApp e a chamada do Go
+      Live continuam vivos.
+- [ ] Receber uma mensagem com o Hub em outra página/aba: badge sobe e o som
+      curto toca; com a aba do WhatsApp visível e focada, não toca.
+- [ ] Testar **Som de notificação** desligado, **Silenciar WhatsApp** e
+      desativar o WhatsApp no menu (guest some e volta ao Go Live).
+- [ ] Medir a memória nos três estados do procedimento acima e registrar.
 - [ ] Com leitor de tela (NVDA/Narrator): nome “Chat do Go Live”, anúncios de
       carregando/erro/offline, “Link copiado”, zoom e “Áudio
       silenciado/ativado”, além de “Chat, N não lidas” na topbar.
@@ -443,3 +561,10 @@ máquina real.
 - **Última sala**: o pathname pode identificar uma sala privada no
   `config.json` local (por isso nunca inclui query/hash e fica só na máquina).
 - **Notificações/áudio/tela** não são provados pelo E2E; ver checklist manual.
+- **WhatsApp Web**: o badge fica **só na aba** (não na topbar); o som só toca
+  depois da primeira visita ao Chat na execução (o guest é lazy) e depende de
+  o WhatsApp Web carregar no Chromium embutido do Electron 28. Sem número no
+  título, aparece um ponto; se o formato do título mudar, o pior caso é não
+  tocar/notificar — nunca quebra. Download de mídia segue o teto de 200 MB.
+  O Hub não oferece “limpar sessão do WhatsApp” (use a interface do site) e não
+  cria notificação nativa própria.
