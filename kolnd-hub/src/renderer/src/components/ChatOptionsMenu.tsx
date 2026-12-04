@@ -1,22 +1,31 @@
 // Menu "Mais opções" do cabeçalho do Chat.
 //
-// Duas ações seguras: abrir o Go Live no navegador padrão (sem query/hash) e
-// limpar a sessão/cache da partição do Chat. O menu não executa nada no guest —
-// quem age é o main pelos IPCs já validados. Fecha com Esc/clique fora e
-// devolve o foco ao botão que o abriu.
+// Três ações seguras: ligar/desligar o bloqueador de anúncios (só na sessão do
+// Chat), abrir o Go Live no navegador padrão (sem query/hash) e limpar a
+// sessão/cache da partição do Chat. O menu não executa nada no guest — quem age
+// é o main pelos IPCs já validados. Fecha com Esc/clique fora e devolve o foco
+// ao botão que o abriu.
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, LogOut, MoreHorizontal } from 'lucide-react'
+import { ExternalLink, LogOut, MoreHorizontal, ShieldCheck, ShieldOff } from 'lucide-react'
 import { IconButton } from './ui'
 
 interface ChatOptionsMenuProps {
   /** `true` enquanto a sessão está sendo limpa: evita abrir outra operação. */
   disabled?: boolean
+  /** Estado persistido do bloqueador (só o Chat). */
+  adBlockEnabled: boolean
+  /** Contador agregado desta execução; `0` esconde o número. */
+  adBlockBlocked: number
+  onToggleAdBlock: (enabled: boolean) => void
   onOpenInBrowser: () => void
   onClearSession: () => void
 }
 
 export function ChatOptionsMenu({
   disabled = false,
+  adBlockEnabled,
+  adBlockBlocked,
+  onToggleAdBlock,
   onOpenInBrowser,
   onClearSession
 }: ChatOptionsMenuProps): JSX.Element {
@@ -69,6 +78,41 @@ export function ChatOptionsMenu({
             data-testid="chat-options-menu"
             className="absolute right-0 z-dropdown mt-2 w-60 overflow-hidden rounded-card border border-[var(--border-subtle)] bg-surface-1 shadow-elevation-3"
           >
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={adBlockEnabled}
+              data-testid="chat-options-adblock"
+              onClick={() => onToggleAdBlock(!adBlockEnabled)}
+              className="flex w-full items-start gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
+            >
+              {adBlockEnabled ? (
+                <ShieldCheck
+                  size={16}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0 text-success"
+                />
+              ) : (
+                <ShieldOff
+                  size={16}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0 text-ink-secondary"
+                />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block">Bloqueador de anúncios</span>
+                <span className="block text-[11px] text-ink-tertiary">
+                  Só no Chat
+                  {adBlockBlocked > 0
+                    ? ` · ${adBlockBlocked} bloqueado${adBlockBlocked === 1 ? '' : 's'}`
+                    : ''}
+                </span>
+              </span>
+              <span aria-hidden="true" className="mt-0.5 text-[11px] text-ink-tertiary">
+                {adBlockEnabled ? 'Ligado' : 'Desligado'}
+              </span>
+            </button>
+            <div aria-hidden="true" className="h-px bg-[var(--border-subtle)]" />
             <button
               type="button"
               role="menuitem"

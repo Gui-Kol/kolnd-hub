@@ -93,6 +93,9 @@ let normalizeRamAutoPrefs: typeof import('./store').normalizeRamAutoPrefs
 let getPowerShutdownAt: typeof import('./store').getPowerShutdownAt
 let setPowerShutdownAt: typeof import('./store').setPowerShutdownAt
 let normalizePowerPrefs: typeof import('./store').normalizePowerPrefs
+let getChatPrefs: typeof import('./store').getChatPrefs
+let setChatLastPath: typeof import('./store').setChatLastPath
+let setChatAdBlock: typeof import('./store').setChatAdBlock
 
 beforeAll(async () => {
   storeMod = await import('./store')
@@ -146,6 +149,9 @@ beforeAll(async () => {
   getPowerShutdownAt = storeMod.getPowerShutdownAt
   setPowerShutdownAt = storeMod.setPowerShutdownAt
   normalizePowerPrefs = storeMod.normalizePowerPrefs
+  getChatPrefs = storeMod.getChatPrefs
+  setChatLastPath = storeMod.setChatLastPath
+  setChatAdBlock = storeMod.setChatAdBlock
 })
 
 const holder = (): StoreMock => (globalThis as any).__kolndStore
@@ -877,6 +883,73 @@ describe('desligamento programado (power)', () => {
     expect(setPowerShutdownAt(1.5)).toEqual(invalid)
     expect(setPowerShutdownAt(Number.NaN)).toEqual(invalid)
     expect(setPowerShutdownAt(undefined)).toEqual(invalid)
+  })
+})
+
+// ── Chat (chatPrefs) ────────────────────────────────────────────
+
+describe('preferências do Chat (chatPrefs)', () => {
+  it('instalação antiga (sem adBlock) abre com adBlock ligado', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'chatPrefs' ? { lastPath: '/groups' } : def
+    )
+    expect(getChatPrefs()).toEqual({ lastPath: '/groups', adBlock: true })
+  })
+
+  it('adBlock só desliga com false explícito; lixo mantém ligado', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'chatPrefs' ? { lastPath: '', adBlock: false } : def
+    )
+    expect(getChatPrefs().adBlock).toBe(false)
+
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'chatPrefs' ? { lastPath: '', adBlock: 'não' } : def
+    )
+    expect(getChatPrefs().adBlock).toBe(true)
+  })
+
+  it('schema tem adBlock booleano e default ligado', () => {
+    const schema = (
+      globalThis as {
+        __kolndStoreOptions?: {
+          schema?: { chatPrefs?: { default?: unknown; properties?: { adBlock?: unknown } } }
+        }
+      }
+    ).__kolndStoreOptions?.schema
+    expect(schema?.chatPrefs?.default).toEqual({ lastPath: '', adBlock: true })
+    expect(schema?.chatPrefs?.properties?.adBlock).toEqual({ type: 'boolean' })
+  })
+
+  it('setChatAdBlock preserva o lastPath e grava só o booleano', () => {
+    const h = holder()
+    let saved: unknown = { lastPath: '/rooms/42', adBlock: true }
+    h.get.mockImplementation((key: string, def: unknown) => (key === 'chatPrefs' ? saved : def))
+    h.set.mockImplementation((key: string, value: unknown) => {
+      if (key === 'chatPrefs') saved = value
+    })
+
+    expect(setChatAdBlock(false)).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('chatPrefs', { lastPath: '/rooms/42', adBlock: false })
+    expect(getChatPrefs()).toEqual({ lastPath: '/rooms/42', adBlock: false })
+
+    expect(setChatAdBlock('sim')).toEqual({
+      success: false,
+      error: 'Valor inválido para o bloqueador de anúncios.'
+    })
+  })
+
+  it('setChatLastPath preserva o adBlock já desligado', () => {
+    const h = holder()
+    let saved: unknown = { lastPath: '', adBlock: false }
+    h.get.mockImplementation((key: string, def: unknown) => (key === 'chatPrefs' ? saved : def))
+    h.set.mockImplementation((key: string, value: unknown) => {
+      if (key === 'chatPrefs') saved = value
+    })
+
+    expect(setChatLastPath('/rooms/7?token=abc#x')).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('chatPrefs', { lastPath: '/rooms/7', adBlock: false })
   })
 })
 

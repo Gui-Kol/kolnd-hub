@@ -258,9 +258,15 @@ const api = {
     return () => ipcRenderer.removeListener('chat:unread', handler)
   },
 
-  // Última sala persistida: só o pathname validado pelo main (sem query/hash).
-  getChatPreferences: (): Promise<{ lastPath: string }> =>
+  // Última sala persistida e toggle do bloqueador (ambos validados no main).
+  getChatPreferences: (): Promise<{ lastPath: string; adBlock: boolean }> =>
     ipcRenderer.invoke('chat:get-preferences'),
+
+  // Bloqueador de anúncios só na sessão do Chat; contador só em memória.
+  setChatAdBlock: (payload: { enabled: boolean }): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('chat:set-adblock', payload),
+
+  getChatAdBlockStats: (): Promise<{ blocked: number }> => ipcRenderer.invoke('chat:adblock-stats'),
 
   // Limpa APENAS a partição `persist:golive` (cookies, cache e storage local).
   clearChatSession: (): Promise<{ ok: boolean; error?: string }> =>

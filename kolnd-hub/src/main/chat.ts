@@ -48,11 +48,41 @@ import {
   type ChatDownloadRejection,
   type ChatUnread
 } from '../shared/chat'
+import { shouldBlockChatRequest } from '../shared/chatAdBlock'
 import { isAllowedExternalUrl } from './ipc/shell'
 import { logger } from './logger'
-import { setChatLastPath } from './store'
+import { getChatPrefs, setChatAdBlock as setChatAdBlockPreference, setChatLastPath } from './store'
 
 let chatSessionConfigured = false
+
+/**
+ * Estado vivo do bloqueador de anúncios do Chat. Lido de `chatPrefs` ao
+ * configurar a sessão; o handler consulta a cada requisição. O contador é só
+ * agregado e em memória: nunca vai ao disco nem guarda URL/domínio visitado.
+ */
+let chatAdBlockEnabled = true
+let chatAdBlockBlocked = 0
+
+/** Contador agregado de requisições bloqueadas nesta execução do Hub. */
+export function getChatAdBlockStats(): { blocked: number } {
+  return { blocked: chatAdBlockBlocked }
+}
+
+/** Zera o contador (limpeza da sessão/recriação do guest não acumula lixo). */
+export function resetChatAdBlockStats(): void {
+  chatAdBlockBlocked = 0
+}
+
+/**
+ * Persiste o toggle e atualiza o estado lido pelo `webRequest`. Em caso de
+ * falha do store o estado em memória não muda: o que a UI mostra continua
+ * sendo o que o bloqueador realmente aplica.
+ */
+export function setChatAdBlock(enabled: boolean): { success: boolean; error?: string } {
+  const result = setChatAdBlockPreference(enabled)
+  if (result.success) chatAdBlockEnabled = enabled
+  return result
+}
 
 /**
  * Pedidos de compartilhamento de tela aguardando resposta do renderer. O
@@ -263,6 +293,33 @@ export function configureChatSession(getMainWindow: () => BrowserWindow | null):
   chatSessionConfigured = true
 
   const chatSession = session.fromPartition(CHAT_PARTITION)
+
+  // Bloqueador de anúncios: registrado SÓ nesta sessão (`persist:golive`), então
+  // nenhuma outra aba/sessão do Hub é afetada. A allowlist do matcher protege
+  // site/login/Discord/OAuth; `mainFrame` e `webSocket` nunca são cancelados.
+  chatAdBlockEnabled = getChatPrefs().adBlock
+  chatSession.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*'] },
+    (details, callback) => {
+      let cancel = false
+      try {
+        cancel = shouldBlockChatRequest({
+          url: details.url,
+          resourceType: details.resourceType,
+          enabled: chatAdBlockEnabled
+        })
+      } catch {
+        // Qualquer falha inesperada libera a requisição: o bloqueador nunca
+        // pode derrubar o Chat (`cancel` continua `false`).
+      }
+      if (cancel) chatAdBlockBlocked += 1
+      callback(cancel ? { cancel: true } : {})
+    }
+  )
+  logger.info(
+    'chat',
+    `bloqueador de anúncios ${chatAdBlockEnabled ? 'ligado' : 'desligado'} na sessão do Chat`
+  )
 
   chatSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     const origin = details.securityOrigin ?? details.requestingUrl

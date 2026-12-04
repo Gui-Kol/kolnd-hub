@@ -163,8 +163,14 @@ declare global {
       respondChatDisplayRequest: (payload: ChatDisplayResponsePayload) => Promise<{ ok: boolean }>
       /** Assina o contador de não lidas do Chat (só contagem/indicador, sem título). */
       onChatUnread: (callback: (unread: ChatUnread) => void) => () => void
-      /** Última sala persistida: só o pathname validado (sem query/hash). */
-      getChatPreferences: () => Promise<{ lastPath: string }>
+      /** Última sala persistida e toggle do bloqueador (validados no main). */
+      getChatPreferences: () => Promise<{ lastPath: string; adBlock: boolean }>
+      /** Liga/desliga o bloqueador só na sessão do Chat (persistido). */
+      setChatAdBlock: (payload: {
+        enabled: boolean
+      }) => Promise<{ success: boolean; error?: string }>
+      /** Contador agregado de bloqueios desta execução (só memória). */
+      getChatAdBlockStats: () => Promise<{ blocked: number }>
       /** Limpa só a sessão/cache da partição do Chat e zera a última sala. */
       clearChatSession: () => Promise<{ ok: boolean; error?: string }>
 

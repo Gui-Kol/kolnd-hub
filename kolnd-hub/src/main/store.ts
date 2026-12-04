@@ -42,6 +42,7 @@ import {
 import { HWMON_INTERVAL_DEFAULT_MS, normalizeHwmonIntervalMs } from '../shared/hwmon'
 import { defaultUsageLogPrefs, isUsageRetentionDays, type UsageLogPrefs } from '../shared/usage'
 import { normalizeChatLastPath } from '../shared/chat'
+import { parseAdBlockToggle } from '../shared/chatAdBlock'
 import {
   defaultRedeDnsPrefs,
   normalizeRedeDnsBackup,
@@ -333,6 +334,8 @@ export interface PowerPrefs {
 export interface ChatPrefs {
   /** Só o pathname da última sala, sem query/hash; `''` = nenhum. */
   lastPath: string
+  /** Bloqueador de anúncios só na sessão do Chat; ligado por padrão. */
+  adBlock: boolean
 }
 
 /**
@@ -1078,9 +1081,10 @@ const schema: Store.Schema<HubStoreSchema> = {
   // schema para um valor editado à mão nunca derrubar a criação do config.json.
   chatPrefs: {
     type: 'object',
-    default: { lastPath: '' },
+    default: { lastPath: '', adBlock: true },
     properties: {
-      lastPath: { type: 'string' }
+      lastPath: { type: 'string' },
+      adBlock: { type: 'boolean' }
     },
     additionalProperties: false
   },
@@ -1617,39 +1621,65 @@ export function setNotifyOnCrash(value: unknown): { success: boolean; error?: st
 /**
  * Preferências do Chat (Go Live). `lastPath` é sempre normalizado na leitura:
  * só o pathname do site, sem query/hash nem fluxos de login/OAuth; `''` quando
- * o valor salvo é inválido/ausente. O caminho nunca é logado (pode identificar
- * uma sala privada).
+ * o valor salvo é inválido/ausente. `adBlock` é ligado por padrão: instalações
+ * antigas (sem a chave) e valores corrompidos continuam protegidas. O caminho
+ * nunca é logado (pode identificar uma sala privada).
  */
 export function getChatPrefs(): ChatPrefs {
-  if (!store) return { lastPath: '' }
+  if (!store) return { lastPath: '', adBlock: true }
   try {
-    const raw: unknown = store.get('chatPrefs', { lastPath: '' })
-    const lastPath =
-      raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>).lastPath
-        : ''
-    return { lastPath: normalizeChatLastPath(lastPath) }
+    const raw: unknown = store.get('chatPrefs', { lastPath: '', adBlock: true })
+    const record =
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+    return {
+      lastPath: normalizeChatLastPath(record.lastPath),
+      adBlock: parseAdBlockToggle(record.adBlock)
+    }
   } catch (err) {
     logger.error('store', 'Falha ao ler chatPrefs:', err)
-    return { lastPath: '' }
+    return { lastPath: '', adBlock: true }
   }
 }
 
 /**
  * Persiste o caminho da última sala do Chat. Sempre normaliza antes de gravar:
  * entrada inválida (host errado, login/OAuth, query/hash) vira `''` — o store
- * nunca guarda um fluxo sensível nem caminho acima de 300 caracteres.
+ * nunca guarda um fluxo sensível nem caminho acima de 300 caracteres. O valor
+ * atual de `adBlock` é preservado para o toggle não voltar ao padrão.
  */
 export function setChatLastPath(raw: unknown): { success: boolean; error?: string } {
   if (!store) return { success: false, error: 'Store persistente indisponível' }
   try {
     const lastPath = normalizeChatLastPath(raw)
-    store.set('chatPrefs', { lastPath })
+    const { adBlock } = getChatPrefs()
+    store.set('chatPrefs', { lastPath, adBlock })
     logger.info('chat', lastPath ? 'última sala do Chat salva' : 'última sala do Chat limpa')
     return { success: true }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar chatPrefs:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Persiste o toggle do bloqueador de anúncios do Chat. Só booleano é aceito;
+ * o caminho da última sala é preservado. Não persiste URL/domínio nenhum —
+ * apenas a preferência ligado/desligado.
+ */
+export function setChatAdBlock(enabled: unknown): { success: boolean; error?: string } {
+  if (typeof enabled !== 'boolean') {
+    return { success: false, error: 'Valor inválido para o bloqueador de anúncios.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const { lastPath } = getChatPrefs()
+    store.set('chatPrefs', { lastPath, adBlock: enabled })
+    logger.info('chat', `bloqueador de anúncios ${enabled ? 'ligado' : 'desligado'}`)
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar o bloqueador de anúncios:', message)
     return { success: false, error: message }
   }
 }

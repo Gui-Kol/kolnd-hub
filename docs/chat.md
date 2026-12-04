@@ -274,7 +274,8 @@ a navegação do próprio site e pode falhar em uma sala muda/silenciosa
   `session.fromPartition('persist:golive')` com `clearStorageData()` +
   `clearCache()`, zera `chatPrefs.lastPath` e recria o guest em `/groups`.
   Nenhuma outra partição/sessão do Hub é tocada. Durante a limpeza a UI mostra
-  **Limpando…** e não aceita duplo clique.
+  **Limpando…** e não aceita duplo clique. O contador do bloqueador de
+  anúncios é só em memória e zera junto com a limpeza.
 
 ## Controles do cabeçalho
 
@@ -287,7 +288,7 @@ a navegação do próprio site e pode falhar em uma sala muda/silenciosa
 | Mudo | `setAudioMuted`/`isAudioMuted` silencia **todo o áudio do guest** — não é o microfone do site |
 | Copiar link | lê a URL atual do guest, valida e copia pelo main (`clipboard:write`, até 8 KB); log só com o tamanho |
 | Título | título do site sem `\| Go Live`, até 80 caracteres, fallback **Grupos e salas do Go Live** |
-| Mais opções | **Abrir no navegador** (URL fixa `/groups`) e **Limpar sessão do Chat** |
+| Mais opções | **Bloqueador de anúncios** (só no Chat: lista curada + allowlist de login/Discord/OAuth), **Abrir no navegador** (URL fixa `/groups`) e **Limpar sessão do Chat** |
 
 Em larguras estreitas os textos somem e o `aria-label` permanece; em 1280 px
 mostram texto. O cabeçalho não quebra linha nem cria overflow horizontal

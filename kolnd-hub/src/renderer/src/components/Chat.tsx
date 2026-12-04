@@ -62,6 +62,12 @@ function normalizeZoom(value: number): number {
 const CHAT_TITLE_FALLBACK = 'Grupos e salas do Go Live'
 const CHAT_TITLE_MAX_LENGTH = 80
 
+/** Sanitiza o contador agregado vindo do main: inteiro >= 0, senão 0. */
+function normalizeAdBlockBlocked(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0
+  return Math.floor(raw)
+}
+
 /**
  * Limpa o título do guest para o subtítulo: remove o sufixo `| Go Live`,
  * normaliza espaços e limita a 80 caracteres (com reticências). O título é
@@ -170,6 +176,10 @@ export function Chat({ active }: ChatProps): JSX.Element {
   const [clearingSession, setClearingSession] = useState(false)
   const [clearSessionError, setClearSessionError] = useState<string | null>(null)
   const clearingSessionRef = useRef(false)
+  // Bloqueador de anúncios: preferência persistida e contador agregado em
+  // memória. A UI nunca recebe URL/domínio — só o número de bloqueios.
+  const [adBlockEnabled, setAdBlockEnabled] = useState(true)
+  const [adBlockBlocked, setAdBlockBlocked] = useState(0)
 
   const syncHistory = useCallback((): void => {
     try {
@@ -410,7 +420,8 @@ export function Chat({ active }: ChatProps): JSX.Element {
 
   // Última sala: o main devolve só o pathname já normalizado. Revalidamos no
   // renderer (defesa em profundidade) e montamos o `src` ANTES de criar o
-  // <webview>; qualquer valor inválido/ausente cai na URL inicial do site.
+  // <webview>; qualquer valor inválido/ausente cai na URL inicial do site. O
+  // mesmo retorno traz o toggle do bloqueador (ligado por padrão).
   useEffect(() => {
     let cancelled = false
     void window.api
@@ -420,9 +431,28 @@ export function Chat({ active }: ChatProps): JSX.Element {
         const lastPath = normalizeChatLastPath(prefs?.lastPath)
         const restored = lastPath ? `https://${CHAT_HOST}${lastPath}` : CHAT_URL
         setInitialSrc(isChatUrl(restored) ? restored : CHAT_URL)
+        setAdBlockEnabled(prefs?.adBlock !== false)
       })
       .catch(() => {
         if (!cancelled) setInitialSrc(CHAT_URL)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Contador de bloqueios é só desta execução do Hub (memória do main). Falha
+  // ou valor estranho viram 0; o menu esconde o número nesse caso.
+  useEffect(() => {
+    let cancelled = false
+    void window.api
+      .getChatAdBlockStats()
+      .then((stats) => {
+        if (cancelled) return
+        setAdBlockBlocked(normalizeAdBlockBlocked(stats?.blocked))
+      })
+      .catch(() => {
+        // Contador acessório: não impede o Chat de abrir.
       })
     return () => {
       cancelled = true
@@ -969,6 +999,38 @@ export function Chat({ active }: ChatProps): JSX.Element {
     }
   }
 
+  /**
+   * Liga/desliga o bloqueador só na sessão do Chat. O main persiste a
+   * preferência e mantém o contador em memória; em caso de falha a UI volta ao
+   * estado anterior para não mostrar um valor que o bloqueador não aplica.
+   */
+  const toggleAdBlock = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      setAdBlockEnabled(enabled)
+      try {
+        const result = await window.api.setChatAdBlock({ enabled })
+        if (!result?.success) {
+          setAdBlockEnabled(!enabled)
+          announce('Não foi possível alterar o bloqueador de anúncios')
+          return
+        }
+        announce(enabled ? 'Bloqueador de anúncios ligado' : 'Bloqueador de anúncios desligado')
+      } catch {
+        setAdBlockEnabled(!enabled)
+        announce('Não foi possível alterar o bloqueador de anúncios')
+        return
+      }
+
+      try {
+        const stats = await window.api.getChatAdBlockStats()
+        setAdBlockBlocked(normalizeAdBlockBlocked(stats?.blocked))
+      } catch {
+        // O toggle já foi aplicado; o contador se atualiza na próxima abertura.
+      }
+    },
+    [announce]
+  )
+
   // Inativo continua no DOM com tamanho real e opacidade quase zero (nunca
   // `display:none`/`visibility:hidden`/`content-visibility:hidden` nem fora do
   // DOM): o guest não é redimensionado a 0×0 nem deixa de compor, e o site
@@ -1131,6 +1193,9 @@ export function Chat({ active }: ChatProps): JSX.Element {
               )}
               <ChatOptionsMenu
                 disabled={clearingSession}
+                adBlockEnabled={adBlockEnabled}
+                adBlockBlocked={adBlockBlocked}
+                onToggleAdBlock={toggleAdBlock}
                 onOpenInBrowser={openInBrowser}
                 onClearSession={requestClearSession}
               />
