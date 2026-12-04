@@ -50,6 +50,7 @@ import type {
   ChatDisplayResponsePayload,
   ChatUnread
 } from '../shared/chat'
+import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
 
 declare global {
   interface Window {
@@ -237,7 +238,8 @@ declare global {
       setRamAutoPrefs: (prefs: RamAutoPrefs) => Promise<{ success: boolean; error?: string }>
 
       // ── Benchmark de CPU (Meu PC) ────────────────────
-      runBenchmark: () => Promise<
+      // `gpu` é o payload medido no renderer; ausente = roda só a CPU.
+      runBenchmark: (gpu?: GpuBenchmarkInput) => Promise<
         | {
             ok: true
             cancelled?: boolean
@@ -251,6 +253,8 @@ declare global {
             tests: Array<{ id: string; label: string; single: number; multi: number }>
             /** Alguma carga continuou com spread > 25 % mesmo após a repetição. */
             unstable: boolean
+            /** Resultado da GPU medido no renderer; `null` quando não enviado. */
+            gpu: GpuBenchmarkResult | null
           }
         | { ok: false; cancelled?: boolean; error: string }
       >
@@ -266,6 +270,7 @@ declare global {
           cores: number
           model: string
           tests: Array<{ id: string; label: string; single: number; multi: number }>
+          gpu?: GpuBenchmarkResult
         }>
       >
       clearBenchmarkHistory: () => Promise<{ success: boolean }>

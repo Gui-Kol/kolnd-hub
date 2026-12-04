@@ -52,6 +52,7 @@ import type {
   ChatDisplayResponsePayload,
   ChatUnread
 } from '../shared/chat'
+import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
 
 // Handler único do seletor de tela do Chat. O renderer chama `off` ao
 // desmontar; trocar de assinatura remove a anterior para nunca duplicar.
@@ -376,7 +377,11 @@ const api = {
 
   // ── Benchmark de CPU (Meu PC) ────────────────────
   // Tipos duplicados de propósito (main/preload/renderer não se importam).
-  runBenchmark: (): Promise<
+  // A GPU medida no renderer vai como payload validado; sem ela, o argumento
+  // nem é enviado (o main roda só a CPU).
+  runBenchmark: (
+    gpu?: GpuBenchmarkInput
+  ): Promise<
     | {
         ok: true
         cancelled?: boolean
@@ -390,9 +395,14 @@ const api = {
         tests: Array<{ id: string; label: string; single: number; multi: number }>
         /** Alguma carga continuou com spread > 25 % mesmo após a repetição. */
         unstable: boolean
+        /** Resultado da GPU medido no renderer; `null` quando não enviado. */
+        gpu: GpuBenchmarkResult | null
       }
     | { ok: false; cancelled?: boolean; error: string }
-  > => ipcRenderer.invoke('benchmark:run'),
+  > =>
+    gpu === undefined
+      ? ipcRenderer.invoke('benchmark:run')
+      : ipcRenderer.invoke('benchmark:run', gpu),
 
   cancelBenchmark: (): Promise<{ ok: boolean; cancelled: boolean }> =>
     ipcRenderer.invoke('benchmark:cancel'),
@@ -410,6 +420,7 @@ const api = {
       cores: number
       model: string
       tests: Array<{ id: string; label: string; single: number; multi: number }>
+      gpu?: GpuBenchmarkResult
     }>
   > => ipcRenderer.invoke('benchmark:history'),
 

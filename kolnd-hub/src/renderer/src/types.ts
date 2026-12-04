@@ -1,3 +1,12 @@
+import type { GpuBenchmarkResult } from '../../shared/benchmarkGpu'
+
+// Benchmark de GPU (medido no renderer) — fonte única em `src/shared/benchmarkGpu.ts`.
+export type {
+  GpuBenchmarkInput,
+  GpuBenchmarkMetrics,
+  GpuBenchmarkResult
+} from '../../shared/benchmarkGpu'
+
 export interface AppConfig {
   id: string
   name: string
@@ -299,6 +308,8 @@ export type BenchmarkResult =
       tests: BenchmarkTestScore[]
       /** Alguma carga continuou com spread > 25 % mesmo após a repetição. */
       unstable: boolean
+      /** Resultado da GPU medido no renderer; `null` quando não enviado. */
+      gpu: GpuBenchmarkResult | null
     }
   | { ok: false; cancelled?: boolean; error: string }
 
@@ -322,6 +333,8 @@ export interface BenchmarkHistoryEntry {
   cores: number
   model: string
   tests: BenchmarkTestScore[]
+  /** Nota de GPU (separada da CPU); ausente nas execuções antigas ou sem GPU. */
+  gpu?: GpuBenchmarkResult
 }
 
 /** Progresso do teste de estresse (evento `benchmark:stress-progress`). */

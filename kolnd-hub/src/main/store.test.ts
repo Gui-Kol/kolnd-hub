@@ -65,6 +65,7 @@ let normalizePlaytimeDays: typeof import('./store').normalizePlaytimeDays
 let getGameCollections: typeof import('./store').getGameCollections
 let setGameCollections: typeof import('./store').setGameCollections
 let normalizeBenchmarkEntry: typeof import('./store').normalizeBenchmarkEntry
+let normalizeBenchmarkGpuResult: typeof import('./store').normalizeBenchmarkGpuResult
 let normalizeBenchmarkHistory: typeof import('./store').normalizeBenchmarkHistory
 let getBenchmarkHistory: typeof import('./store').getBenchmarkHistory
 let addBenchmarkEntry: typeof import('./store').addBenchmarkEntry
@@ -117,6 +118,7 @@ beforeAll(async () => {
   getGameCollections = storeMod.getGameCollections
   setGameCollections = storeMod.setGameCollections
   normalizeBenchmarkEntry = storeMod.normalizeBenchmarkEntry
+  normalizeBenchmarkGpuResult = storeMod.normalizeBenchmarkGpuResult
   normalizeBenchmarkHistory = storeMod.normalizeBenchmarkHistory
   getBenchmarkHistory = storeMod.getBenchmarkHistory
   addBenchmarkEntry = storeMod.addBenchmarkEntry
@@ -1273,6 +1275,21 @@ describe('benchmarkHistory', () => {
     ]
   })
 
+  const makeGpu = (): Record<string, unknown> => ({
+    supported: true,
+    renderer: 'ANGLE (NVIDIA GeForce RTX 3060 Direct3D11)',
+    vendor: 'Google Inc. (NVIDIA)',
+    metrics: {
+      fillPixelsPerMs: 250_000,
+      texelsPerMs: 1_000_000,
+      trianglesPerMs: 1_500_000,
+      drawCallsPerMs: 8_000
+    },
+    score: 1_000,
+    samples: 3,
+    durationMs: 4_200
+  })
+
   it('normaliza uma execução válida (trim, cortes e testes)', () => {
     const entry = normalizeBenchmarkEntry({
       ...makeEntry('  bench-1  '),
@@ -1306,6 +1323,74 @@ describe('benchmarkHistory', () => {
   it('tests inválido vira [] sem derrubar a execução', () => {
     const entry = normalizeBenchmarkEntry({ ...makeEntry(), tests: 'nada' })
     expect(entry?.tests).toEqual([])
+  })
+
+  it('preserva o resultado de GPU válido (nota separada da CPU)', () => {
+    const entry = normalizeBenchmarkEntry({ ...makeEntry(), gpu: makeGpu() })
+    expect(entry).not.toBeNull()
+    expect(entry?.single).toBe(120.5)
+    expect(entry?.gpu?.supported).toBe(true)
+    expect(entry?.gpu?.score).toBe(1_000)
+    expect(entry?.gpu?.metrics.fillPixelsPerMs).toBe(250_000)
+    expect(entry?.gpu?.samples).toBe(3)
+  })
+
+  it('entrada antiga sem gpu continua válida (gpu ausente, CPU intacta)', () => {
+    const entry = normalizeBenchmarkEntry(makeEntry())
+    expect(entry).not.toBeNull()
+    expect(entry?.gpu).toBeUndefined()
+    expect(entry?.multi).toBe(800.25)
+  })
+
+  it('gpu inválida é descartada sozinha, preservando a execução de CPU', () => {
+    const invalidVariants: unknown[] = [
+      'gpu',
+      { ...makeGpu(), supported: 'sim' },
+      { ...makeGpu(), renderer: 123 },
+      { ...makeGpu(), reason: 123 },
+      { ...makeGpu(), metrics: null },
+      {
+        ...makeGpu(),
+        metrics: { ...(makeGpu().metrics as Record<string, unknown>), texelsPerMs: -1 }
+      },
+      { ...makeGpu(), score: 10_001 },
+      { ...makeGpu(), samples: 11 },
+      { ...makeGpu(), durationMs: 120_001 }
+    ]
+    for (const gpu of invalidVariants) {
+      const entry = normalizeBenchmarkEntry({ ...makeEntry(), gpu })
+      expect(entry).not.toBeNull()
+      expect(entry?.id).toBe('bench-1')
+      expect(entry?.gpu).toBeUndefined()
+    }
+  })
+
+  it('normalizeBenchmarkGpuResult normaliza limites e corta textos', () => {
+    const gpu = normalizeBenchmarkGpuResult({
+      ...makeGpu(),
+      renderer: 'r'.repeat(500),
+      score: 999.6,
+      samples: 3.9,
+      durationMs: 4200.7
+    })
+    expect(gpu?.renderer).toHaveLength(120)
+    expect(gpu?.score).toBe(1_000)
+    expect(gpu?.samples).toBe(3)
+    expect(gpu?.durationMs).toBe(4_201)
+    expect(normalizeBenchmarkGpuResult(null)).toBeNull()
+    expect(normalizeBenchmarkGpuResult({ ...makeGpu(), score: -1 })).toBeNull()
+  })
+
+  it('normalizeBenchmarkHistory mantém entradas com e sem gpu', () => {
+    const entries = normalizeBenchmarkHistory([
+      { ...makeEntry('com-gpu'), gpu: makeGpu() },
+      { ...makeEntry('sem-gpu'), gpu: 'inválido' },
+      'lixo'
+    ])
+    expect(entries).toHaveLength(2)
+    expect(entries[0].gpu?.score).toBe(1_000)
+    expect(entries[1].id).toBe('sem-gpu')
+    expect(entries[1].gpu).toBeUndefined()
   })
 
   it('normalizeBenchmarkHistory: não-array → [], deduplica e aplica cap 20', () => {

@@ -51,6 +51,7 @@ import {
   normalizeRamAutoIntervalMinutes,
   type RamAutoPrefs
 } from '../shared/ram'
+import type { GpuBenchmarkResult } from '../shared/benchmarkGpu'
 // Tabelas personalizadas da página Ferramentas: validação única no shared.
 import { isCustomSectionId, normalizeAppSections, type AppSection } from '../shared/sections'
 export type { HudConfig } from '../shared/hud'
@@ -356,6 +357,8 @@ export interface BenchmarkEntry {
   cores: number
   model: string
   tests: BenchmarkTestScore[]
+  /** Nota de GPU (separada da CPU); ausente nas execuções antigas ou sem GPU. */
+  gpu?: GpuBenchmarkResult
 }
 
 const APP_CATEGORIES = ['ai', 'gaming', 'streaming', 'dev'] as const
@@ -719,6 +722,11 @@ export function normalizeHudConfig(input: unknown): HudConfig {
 const MAX_BENCHMARK_HISTORY = 20
 const MAX_BENCHMARK_TEXT = 200
 const MAX_BENCHMARK_ID = 64
+/** Limites do resultado de GPU persistido (defesa contra config editado à mão). */
+const MAX_GPU_TEXT = 120
+const MAX_GPU_SCORE = 10_000
+const MAX_GPU_SAMPLES = 10
+const MAX_GPU_DURATION_MS = 120_000
 
 /** Número finito e não negativo; qualquer outro valor → null (entrada inválida). */
 function readBenchmarkNumber(value: unknown): number | null {
@@ -740,6 +748,65 @@ export function normalizeBenchmarkTestScore(input: unknown): BenchmarkTestScore 
   const multi = readBenchmarkNumber(raw.multi)
   if (single === null || multi === null) return null
   return { id, label, single, multi }
+}
+
+/** Métrica persistida: número finito e ≥ 0; qualquer outro valor → null. */
+function readGpuMetric(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
+  return value
+}
+
+/**
+ * Valida/normaliza o resultado de GPU de uma execução do histórico.
+ *
+ * Inválido → `null` — e o chamador descarta **só o gpu**, mantendo a execução
+ * de CPU. É o que preserva históricos antigos (sem gpu) e um config.json
+ * editado à mão sem perder a medição de CPU já válida.
+ */
+export function normalizeBenchmarkGpuResult(input: unknown): GpuBenchmarkResult | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const raw = input as Record<string, unknown>
+  if (typeof raw.supported !== 'boolean') return null
+  if (typeof raw.renderer !== 'string' || typeof raw.vendor !== 'string') return null
+  if (raw.reason !== undefined && raw.reason !== null && typeof raw.reason !== 'string') return null
+
+  const renderer = raw.renderer.trim().slice(0, MAX_GPU_TEXT)
+  const vendor = raw.vendor.trim().slice(0, MAX_GPU_TEXT)
+  const reason = typeof raw.reason === 'string' ? raw.reason.trim().slice(0, MAX_GPU_TEXT) : ''
+
+  if (!raw.metrics || typeof raw.metrics !== 'object' || Array.isArray(raw.metrics)) return null
+  const metricsRaw = raw.metrics as Record<string, unknown>
+  const fillPixelsPerMs = readGpuMetric(metricsRaw.fillPixelsPerMs)
+  const texelsPerMs = readGpuMetric(metricsRaw.texelsPerMs)
+  const trianglesPerMs = readGpuMetric(metricsRaw.trianglesPerMs)
+  const drawCallsPerMs = readGpuMetric(metricsRaw.drawCallsPerMs)
+  if (
+    fillPixelsPerMs === null ||
+    texelsPerMs === null ||
+    trianglesPerMs === null ||
+    drawCallsPerMs === null
+  ) {
+    return null
+  }
+
+  const score = readGpuMetric(raw.score)
+  const samples = readGpuMetric(raw.samples)
+  const durationMs = readGpuMetric(raw.durationMs)
+  if (score === null || score > MAX_GPU_SCORE) return null
+  if (samples === null || samples > MAX_GPU_SAMPLES) return null
+  if (durationMs === null || durationMs > MAX_GPU_DURATION_MS) return null
+
+  const result: GpuBenchmarkResult = {
+    supported: raw.supported,
+    renderer,
+    vendor,
+    metrics: { fillPixelsPerMs, texelsPerMs, trianglesPerMs, drawCallsPerMs },
+    score: Math.round(score),
+    samples: Math.trunc(samples),
+    durationMs: Math.round(durationMs)
+  }
+  if (reason) result.reason = reason
+  return result
 }
 
 /**
@@ -768,7 +835,20 @@ export function normalizeBenchmarkEntry(input: unknown): BenchmarkEntry | null {
         .filter((test): test is BenchmarkTestScore => test !== null)
     : []
 
-  return { id, at, single, multi, ratio, cores: Math.trunc(cores), model, tests }
+  // GPU inválida é descartada sozinha: a execução de CPU continua válida.
+  const gpu = raw.gpu === undefined ? null : normalizeBenchmarkGpuResult(raw.gpu)
+  const entry: BenchmarkEntry = {
+    id,
+    at,
+    single,
+    multi,
+    ratio,
+    cores: Math.trunc(cores),
+    model,
+    tests
+  }
+  if (gpu) entry.gpu = gpu
+  return entry
 }
 
 /** Normaliza a lista do histórico, deduplicando por id e aplicando o cap de 20. */
