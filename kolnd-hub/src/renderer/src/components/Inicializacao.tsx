@@ -585,10 +585,10 @@ export function Inicializacao({
       {/* ── Aba: Limpeza (temporários do sistema) ────────── */}
       {activeTab === 'limpeza' && <PcCleanup />}
 
-      {/* ── Aba: Saúde (Discos + Integridade do Windows) ── */}
+      {/* ── Aba: Saúde (Visão geral + Discos + Integridade do Windows) ── */}
       {activeTab === 'saude' && (
         <Suspense fallback={null}>
-          <PcSaude />
+          <PcSaude onNavigateTab={goToTab} />
         </Suspense>
       )}
 

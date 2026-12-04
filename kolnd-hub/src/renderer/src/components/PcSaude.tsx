@@ -1,12 +1,15 @@
 import { lazy, Suspense, useRef, useState, type KeyboardEvent } from 'react'
 import { motion } from 'framer-motion'
-import { HardDrive, HeartPulse, ShieldCheck } from 'lucide-react'
+import { Activity, HardDrive, HeartPulse, ShieldCheck } from 'lucide-react'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import { Card } from './ui'
 
 // Cada seção só baixa e monta quando fica ativa: abrir o menu Saúde não pode
 // disparar a leitura de discos (Get-PhysicalDisk/Get-Volume) nem o painel do
 // DISM/SFC antes do clique.
+const PcSaudeVisaoGeral = lazy(() =>
+  import('./PcSaudeVisaoGeral').then((m) => ({ default: m.PcSaudeVisaoGeral }))
+)
 const PcSaudeDiscos = lazy(() =>
   import('./PcSaudeDiscos').then((m) => ({ default: m.PcSaudeDiscos }))
 )
@@ -14,18 +17,31 @@ const PcSaudeWindows = lazy(() =>
   import('./PcSaudeWindows').then((m) => ({ default: m.PcSaudeWindows }))
 )
 
-type SaudeSectionId = 'discos' | 'integridade'
+type SaudeSectionId = 'visao' | 'discos' | 'integridade'
+
+export type PcSaudeTab = 'memoria' | 'monitor' | 'atualizacoes'
 
 interface SaudeSection {
   id: SaudeSectionId
   label: string
   icon: typeof HeartPulse
-  render: () => JSX.Element
+  render: (
+    onNavigateSection: (id: SaudeSectionId) => void,
+    onNavigateTab: (tab: PcSaudeTab) => void
+  ) => JSX.Element
 }
 
-// A "Visão geral" da feature 10 entra aqui como primeira seção, sem refatorar o
-// container: basta acrescentar o item na lista e o painel correspondente.
+// A "Visão geral" é a primeira seção e o padrão ao abrir Saúde. As seções
+// seguintes continuam montando só quando ativas.
 const SAUDE_SECTIONS: SaudeSection[] = [
+  {
+    id: 'visao',
+    label: 'Visão geral',
+    icon: Activity,
+    render: (onNavigateSection, onNavigateTab) => (
+      <PcSaudeVisaoGeral onNavigateSection={onNavigateSection} onNavigateTab={onNavigateTab} />
+    )
+  },
   {
     id: 'discos',
     label: 'Discos',
@@ -40,12 +56,14 @@ const SAUDE_SECTIONS: SaudeSection[] = [
   }
 ]
 
-export function PcSaude(): JSX.Element {
+interface PcSaudeProps {
+  /** Leva a uma aba de Meu PC (Memória, Monitor, Atualizações). */
+  onNavigateTab: (tab: PcSaudeTab) => void
+}
+
+export function PcSaude({ onNavigateTab }: PcSaudeProps): JSX.Element {
   const reduced = useReducedMotion()
-  // Começa na primeira seção visível ("Discos"): a leitura básica é sem UAC e
-  // cacheada, então abrir "Saúde" mostra o conteúdo esperado. Quando a "Visão
-  // geral" da feature 10 entrar como primeira seção, ela assume o padrão.
-  const [activeSection, setActiveSection] = useState<SaudeSectionId>('discos')
+  const [activeSection, setActiveSection] = useState<SaudeSectionId>('visao')
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const active = SAUDE_SECTIONS.find((section) => section.id === activeSection) ?? SAUDE_SECTIONS[0]
@@ -88,7 +106,9 @@ export function PcSaude(): JSX.Element {
             </div>
             <div className="space-y-0.5">
               <h3 className="text-lg font-semibold tracking-tight text-ink-primary">Saúde</h3>
-              <p className="text-[12px] text-ink-secondary">Discos e integridade do Windows</p>
+              <p className="text-[12px] text-ink-secondary">
+                Visão geral, discos e integridade do Windows
+              </p>
             </div>
           </div>
 
@@ -132,7 +152,7 @@ export function PcSaude(): JSX.Element {
         aria-labelledby={`saude-tab-${active.id}`}
         className="space-y-4"
       >
-        <Suspense fallback={null}>{active.render()}</Suspense>
+        <Suspense fallback={null}>{active.render(setActiveSection, onNavigateTab)}</Suspense>
       </section>
     </div>
   )
