@@ -38,6 +38,8 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 - **Fundo do Big Picture usa o banner/capa com blur leve**: com capa ou banner online, o fundo aparece com blur leve e opacidade maior (em vez do blur forte do ícone); sem capa e sem banner, o visual permanece exatamente o anterior. A prioridade é capa → banner → ícone
 
+- **Fundo do Big Picture com capa/banner mais visível**: o fundo com capa ou banner agora aparece com blur de 2 px e opacidade 85% (sem a ampliação 1,15×), em vez de blur 6,8 px/opacidade 60%; o ícone desfocado continua igual (34 px/opacidade 35%)
+
 - **Menu de opções do Big Picture data-driven**: os itens passaram a ser identificados por `id` (sem `ITEM_COUNT` fixo nem `switch` por índice), o que permite a lista crescer/encolher conforme o jogo em foco tem ou não capa
 
 - **Padrão dos itens do HUD**: a sobreposição agora nasce com **Consumo da CPU**, **Consumo da GPU**, **Consumo da plataforma**, **Ocupação da RAM**, **Clock da RAM**, **Tensão da RAM** e **Hora da atualização** desligados; as demais informações continuam ligadas. Vale para instalações novas, para o botão **Restaurar itens padrão** e para configurações antigas que ainda não tinham `hud.items` — escolhas já salvas pelo usuário são preservadas

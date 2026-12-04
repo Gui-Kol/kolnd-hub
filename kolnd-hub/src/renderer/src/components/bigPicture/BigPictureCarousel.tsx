@@ -188,11 +188,14 @@ export function BigPictureCarousel({
   // capa e sem banner o visual fica EXATAMENTE como antes (ícone desfocado).
   const artSrc = focused ? (covers[focused.id] ?? banners[focused.id] ?? null) : null
   const backgroundSrc = artSrc ?? (focused ? (icons[focused.id] ?? null) : null)
-  // Capa/banner são arte de tela cheia: merecem aparecer, então o blur é leve e
-  // a opacidade maior. O ícone (arte pequena) continua com o blur forte.
-  // Raio 15% menor que os 8 px/40 px anteriores (pedido do usuário).
+  // Capa/banner são arte de tela cheia: merecem aparecer de verdade, então o
+  // blur é leve (2 px) e a opacidade alta (85%). O ícone (arte pequena) continua
+  // com o blur forte (34 px). Sem capa e sem banner o visual fica EXATAMENTE
+  // como antes (ícone desfocado).
+  // Com apenas 2 px de blur não precisa da ampliação 1,15× que escondia a borda,
+  // então a imagem fica mais nítida (scale 1,02).
   const backgroundClass = artSrc
-    ? 'h-full w-full scale-[1.15] object-cover opacity-60 blur-[6.8px]'
+    ? 'h-full w-full scale-[1.02] object-cover opacity-85 blur-[2px]'
     : 'h-full w-full scale-[1.15] object-cover opacity-35 blur-[34px]'
   const announcement = focused ? `${focused.name}, jogo ${safeIndex + 1} de ${games.length}` : ''
 
