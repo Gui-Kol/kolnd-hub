@@ -31,6 +31,12 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type {
+  RedeDnsAcaoResultado,
+  RedeDnsApplyParams,
+  RedeDnsStatus,
+  RedeDnsTeste
+} from '../shared/redeDns'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -379,6 +385,18 @@ const api = {
 
   saudeDiscosRefresh: (): Promise<SaudeDiscosSnapshot> =>
     ipcRenderer.invoke('saude-discos:refresh'),
+
+  // ── Rede e DNS (Meu PC) ──────────────────────────
+  // Teste sem UAC em domínios neutros; aplicar/desfazer usam UM UAC. Tipos
+  // canônicos em `src/shared/redeDns.ts`.
+  redeDnsTest: (): Promise<RedeDnsTeste> => ipcRenderer.invoke('rede-dns:test'),
+
+  redeDnsApply: (params: RedeDnsApplyParams): Promise<RedeDnsAcaoResultado> =>
+    ipcRenderer.invoke('rede-dns:apply', params),
+
+  redeDnsUndo: (): Promise<RedeDnsAcaoResultado> => ipcRenderer.invoke('rede-dns:undo'),
+
+  redeDnsStatus: (): Promise<RedeDnsStatus> => ipcRenderer.invoke('rede-dns:status'),
 
   // ── Memória do PC (Meu PC) ───────────────────────
   ramInfo: (): Promise<RamSnapshot> => ipcRenderer.invoke('ram:info'),

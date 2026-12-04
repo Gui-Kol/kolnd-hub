@@ -13,6 +13,7 @@ import { isFirstRun } from './firstRun'
 import { registerSystemIpc } from './ipc/system'
 import { registerSaudeWindowsIpc } from './ipc/saude-windows'
 import { registerSaudeDiscosIpc } from './ipc/saude-discos'
+import { registerRedeDnsIpc } from './ipc/redeDns'
 import { registerStartupIpc } from './ipc/startup'
 import { registerLoginItemIpc } from './loginItem'
 import { registerFirstRunIpc as registerFirstRunStatusIpc } from './ipc/firstRun'
@@ -465,6 +466,9 @@ app.whenReady().then(() => {
 
   // Registra os canais IPC da Saúde dos discos (leitura básica + UAC opcional).
   registerSaudeDiscosIpc()
+
+  // Registra os canais IPC da Rede e DNS (teste neutro + aplicar/desfazer com UAC).
+  registerRedeDnsIpc()
 
   // Registra os canais IPC de inicialização do PC (startup).
   registerStartupIpc(ctx)

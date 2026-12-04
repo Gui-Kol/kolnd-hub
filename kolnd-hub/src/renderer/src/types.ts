@@ -120,6 +120,23 @@ export type {
   SaudeDiscosSnapshot
 } from '../../shared/saude-discos'
 
+// Rede e DNS (aba Meu PC) — `src/shared/redeDns.ts`.
+export type {
+  RedeDnsAcaoResultado,
+  RedeDnsAdaptador,
+  RedeDnsApplyParams,
+  RedeDnsBackup,
+  RedeDnsConexao,
+  RedeDnsDnsCard,
+  RedeDnsGateway,
+  RedeDnsInternet,
+  RedeDnsPrefs,
+  RedeDnsProvedorId,
+  RedeDnsResultado,
+  RedeDnsStatus,
+  RedeDnsTeste
+} from '../../shared/redeDns'
+
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'
 

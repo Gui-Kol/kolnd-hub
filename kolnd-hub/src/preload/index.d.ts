@@ -29,6 +29,12 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type {
+  RedeDnsAcaoResultado,
+  RedeDnsApplyParams,
+  RedeDnsStatus,
+  RedeDnsTeste
+} from '../shared/redeDns'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -233,6 +239,13 @@ declare global {
       // Tipos canônicos em `src/shared/saude-discos.ts`; UAC só com `elevated: true`.
       saudeDiscosGet: (params?: SaudeDiscosGetParams) => Promise<SaudeDiscosSnapshot>
       saudeDiscosRefresh: () => Promise<SaudeDiscosSnapshot>
+
+      // ── Rede e DNS (Meu PC) ─────────────────────────
+      // Tipos canônicos em `src/shared/redeDns.ts`; aplicar/desfazer usam UM UAC.
+      redeDnsTest: () => Promise<RedeDnsTeste>
+      redeDnsApply: (params: RedeDnsApplyParams) => Promise<RedeDnsAcaoResultado>
+      redeDnsUndo: () => Promise<RedeDnsAcaoResultado>
+      redeDnsStatus: () => Promise<RedeDnsStatus>
 
       // ── Memória do PC (Meu PC) ───────────────────────
       ramInfo: () => Promise<RamSnapshot>

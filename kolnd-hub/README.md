@@ -205,6 +205,14 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 - Ao sair, a janela volta ao tamanho, posição e estado maximizado/tela cheia anteriores. A entrada dura **~1,2 s**: uma coreografia em camadas (letterbox com fio accent, feixe, anéis e o jogo em foco) que termina na geometria exata do carrossel — um **match cut** sem pulo de tamanho nem título duplicado. Pode ser pulada por qualquer tecla e vira um **fade de 150 ms** com `prefers-reduced-motion`.
 - Controles são suportados pelo mapeamento **standard** da Gamepad API; controles fora desse mapeamento podem não responder. O botão Guide/PS não é usado.
 
+### Rede e DNS
+
+- Em **Meu PC → Rede e DNS**, clique em **Testar** para medir o gateway padrão (latência, perda e jitter), a conectividade TCP neutra (1.1.1.1 e 8.8.8.8 na porta 443) e o tempo de resolução DNS.
+- O ranking compara **Cloudflare**, **Google**, **Quad9**, **OpenDNS** e o **DNS atual do adaptador** em domínios neutros (`example.com`, `cloudflare.com` e `wikipedia.org`), com mediana, p95 e taxa de sucesso. Candidatos sem resposta aparecem por último, sem número inventado.
+- **Usar melhor DNS** aplica os servidores do primeiro colocado no adaptador escolhido com **um único UAC**. O DNS anterior é salvo localmente antes da alteração; **Desfazer** restaura a configuração anterior pelo mesmo caminho elevado e limpa o backup. Se você cancelar o UAC, nada muda.
+- Adaptadores **ZeroTier, Hyper-V, VPN, TAP e loopback** são listados como ignorados e nunca recebem DNS — o acesso remoto e o Kloud Games continuam funcionando. Com mais de um adaptador físico, um seletor define onde aplicar.
+- **Privacidade**: o teste consulta somente os domínios neutros acima; nenhum domínio seu, histórico ou URL é lido, logado ou enviado. Depois de aplicar, apenas as consultas normais do sistema passam pelo provedor escolhido. Não há speedtest de download nem DoH nesta versão.
+
 Caminhos aceitam:
 
 - caminhos relativos (resolvidos a partir do diretório do Hub), ex.: `../Absolem`

@@ -43,6 +43,13 @@ import { HWMON_INTERVAL_DEFAULT_MS, normalizeHwmonIntervalMs } from '../shared/h
 import { defaultUsageLogPrefs, isUsageRetentionDays, type UsageLogPrefs } from '../shared/usage'
 import { normalizeChatLastPath } from '../shared/chat'
 import {
+  defaultRedeDnsPrefs,
+  normalizeRedeDnsBackup,
+  normalizeRedeDnsPrefs,
+  type RedeDnsBackup,
+  type RedeDnsPrefs
+} from '../shared/redeDns'
+import {
   normalizeSaudeWindowsLastResult,
   type SaudeWindowsLastResult
 } from '../shared/saude-windows'
@@ -218,6 +225,12 @@ export interface HubStoreSchema {
    * Chave nova só pelo default do schema + normalizador — sem migração.
    */
   saudeWindows: SaudeWindowsLastResult | null
+  /**
+   * Rede e DNS: backup local da configuração anterior do adaptador. Chave
+   * nova com default no schema (sem migração); conteúdo sempre revalidado por
+   * `normalizeRedeDnsPrefs`. Nada de domínio consultado é persistido.
+   */
+  redeDns: RedeDnsPrefs
 }
 
 // ── Legado: controle (gamepad) / Big Picture ─────────────
@@ -1142,6 +1155,18 @@ const schema: Store.Schema<HubStoreSchema> = {
       at: { type: 'string' },
       summary: { type: 'string' }
     }
+  },
+  // Rede e DNS: chave nova com default `{ backup: null }` (o ajv preenche nas
+  // instalações antigas) e SEM migração. O conteúdo é revalidado por
+  // normalizeRedeDnsPrefs() na leitura/escrita; `additionalProperties` fica
+  // `true` no backup para um config.json editado à mão nunca derrubar o app.
+  redeDns: {
+    type: 'object',
+    default: { backup: null },
+    additionalProperties: false,
+    properties: {
+      backup: { type: ['object', 'null'] }
+    }
   }
 }
 
@@ -1694,6 +1719,42 @@ export function setSaudeWindowsLastResult(input: unknown): {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar saudeWindows:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Backup local da configuração de DNS anterior (chave `redeDns`). Sempre
+ * normalizado: um config.json editado à mão ou de versão anterior devolve
+ * `null` em vez de derrubar a leitura.
+ */
+export function getRedeDnsBackup(): RedeDnsBackup | null {
+  if (!store) return null
+  try {
+    return normalizeRedeDnsPrefs(store.get('redeDns', defaultRedeDnsPrefs())).backup
+  } catch (err) {
+    logger.error('store', 'Falha ao ler redeDns:', err)
+    return null
+  }
+}
+
+/**
+ * Persiste (ou limpa, com `null`) o backup do DNS anterior. Entrada inválida
+ * não grava nada — o chamador recebe o erro e nunca fica sem saber o estado.
+ */
+export function setRedeDnsBackup(input: unknown): { success: boolean; error?: string } {
+  let backup: RedeDnsBackup | null = null
+  if (input !== null && input !== undefined) {
+    backup = normalizeRedeDnsBackup(input)
+    if (!backup) return { success: false, error: 'Backup de DNS inválido.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('redeDns', { backup })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar redeDns:', message)
     return { success: false, error: message }
   }
 }
