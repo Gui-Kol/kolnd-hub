@@ -912,6 +912,21 @@ export function parseDisplayProbe(raw: string): DisplayInfo {
   }
 }
 
+/**
+ * Leitura read-only das configurações de tela. Caminho único usado por
+ * `display:get` e pelo checklist pré-jogo; nunca lança — falha vira
+ * `{ ok: false, error }` para o chamador decidir o que mostrar.
+ */
+export async function readDisplayInfo(): Promise<DisplayInfo> {
+  try {
+    const result = await runPowerShellCommand(buildDisplayCommand('Info'), TIMEOUT_MS)
+    return parseDisplayProbe(result.stdout)
+  } catch (err) {
+    logger.warn('display', `falha inesperada na leitura de tela: ${String(err)}`)
+    return { ok: false, displays: [], error: GENERIC_PROBE_ERROR }
+  }
+}
+
 interface SetOutcome {
   ok: boolean
   rc: number
@@ -1113,22 +1128,16 @@ export function registerDisplayIpc(ctx: IpcContext): void {
   ipcContext = ctx
 
   ipcMain.handle('display:get', async (): Promise<DisplayInfo> => {
-    try {
-      const result = await runPowerShellCommand(buildDisplayCommand('Info'), TIMEOUT_MS)
-      const info = parseDisplayProbe(result.stdout)
-      if (info.ok) {
-        const modes = info.displays
-          .map((display) => `${display.id} ${display.width}x${display.height}@${display.refreshHz}`)
-          .join(', ')
-        logger.info('display', `monitores: ${modes}`)
-      } else {
-        logger.warn('display', `leitura das configurações de tela falhou: ${info.error ?? '?'}`)
-      }
-      return info
-    } catch (err) {
-      logger.warn('display', `falha inesperada na leitura de tela: ${String(err)}`)
-      return { ok: false, displays: [], error: GENERIC_PROBE_ERROR }
+    const info = await readDisplayInfo()
+    if (info.ok) {
+      const modes = info.displays
+        .map((display) => `${display.id} ${display.width}x${display.height}@${display.refreshHz}`)
+        .join(', ')
+      logger.info('display', `monitores: ${modes}`)
+    } else {
+      logger.warn('display', `leitura das configurações de tela falhou: ${info.error ?? '?'}`)
     }
+    return info
   })
 
   ipcMain.handle(

@@ -19,6 +19,7 @@ import { AppCard } from './AppCard'
 import { AppDetailModal } from './AppDetailModal'
 import { AppHelpModal } from './AppHelpModal'
 import { RemoteHelpModal } from './RemoteHelpModal'
+import { PreJogoCard } from './PreJogoCard'
 import { SectionFormModal } from './sections/SectionFormModal'
 import { AddProgramModal } from './sections/AddProgramModal'
 import { SECTION_ICONS } from './sections/sectionIcons'
@@ -669,6 +670,8 @@ export function Dashboard({
           </div>
         </motion.section>
       )}
+
+      <PreJogoCard />
 
       {/* ── Estado vazio (apps não configurados) ────────── */}
       {apps.length === 0 && (

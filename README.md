@@ -107,6 +107,7 @@ flowchart LR
 - Cards redesenhados com nome, categoria, status, descrição e tags.
 - Botão **?** em cada card com o modal **Sobre a ferramenta**, incluindo dicas de uso e atalhos.
 - Busca global e página de detalhes com pasta, comando, logs e opção de remover programas personalizados.
+- **Checklist pré-jogo** no dashboard: confere taxa de atualização do monitor, plano de energia, Game Mode, agendamento de GPU (HAGS), idade do driver de vídeo, espaço no disco do jogo escolhido e reinício pendente. É **somente leitura** — o Hub não altera nada; quando existe tela nativa, o botão apenas abre as Configurações do Windows. VRR/G-Sync aparece como desconhecido nesta versão.
 
 ### Biblioteca de jogos
 

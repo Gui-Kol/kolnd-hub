@@ -32,6 +32,7 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type { PreJogoCheckParams, PreJogoSettingsKey, PreJogoSnapshot } from '../shared/pre-jogo'
 import type {
   RedeDnsAcaoResultado,
   RedeDnsApplyParams,
@@ -391,6 +392,18 @@ const api = {
 
   saudeDiscosRefresh: (): Promise<SaudeDiscosSnapshot> =>
     ipcRenderer.invoke('saude-discos:refresh'),
+
+  // ── Checklist pré-jogo (Dashboard) ───────────────
+  // Somente leitura: `check` pode usar cache de 30 s; `open-settings` recebe
+  // apenas uma chave fixa e o main resolve a tela nativa. Tipos canônicos em
+  // `src/shared/pre-jogo.ts`.
+  preJogoCheck: (params?: PreJogoCheckParams): Promise<PreJogoSnapshot> =>
+    params === undefined
+      ? ipcRenderer.invoke('pre-jogo:check')
+      : ipcRenderer.invoke('pre-jogo:check', params),
+
+  preJogoOpenSettings: (key: PreJogoSettingsKey): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('pre-jogo:open-settings', key),
 
   // ── Rede e DNS (Meu PC) ──────────────────────────
   // Teste sem UAC em domínios neutros; aplicar/desfazer usam UM UAC. Tipos

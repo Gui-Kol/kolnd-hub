@@ -30,6 +30,7 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type { PreJogoCheckParams, PreJogoSettingsKey, PreJogoSnapshot } from '../shared/pre-jogo'
 import type {
   RedeDnsAcaoResultado,
   RedeDnsApplyParams,
@@ -242,6 +243,11 @@ declare global {
       // Tipos canônicos em `src/shared/saude-discos.ts`; UAC só com `elevated: true`.
       saudeDiscosGet: (params?: SaudeDiscosGetParams) => Promise<SaudeDiscosSnapshot>
       saudeDiscosRefresh: () => Promise<SaudeDiscosSnapshot>
+
+      // ── Checklist pré-jogo (Dashboard) ───────────────
+      // Somente leitura; `openSettings` aceita só as chaves fixas do contrato.
+      preJogoCheck: (params?: PreJogoCheckParams) => Promise<PreJogoSnapshot>
+      preJogoOpenSettings: (key: PreJogoSettingsKey) => Promise<{ ok: boolean }>
 
       // ── Rede e DNS (Meu PC) ─────────────────────────
       // Tipos canônicos em `src/shared/redeDns.ts`; aplicar/desfazer usam UM UAC.

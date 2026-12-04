@@ -121,6 +121,15 @@ export type {
   SaudeDiscosSnapshot
 } from '../../shared/saude-discos'
 
+// Checklist pré-jogo (Dashboard) — `src/shared/pre-jogo.ts`.
+export type {
+  PreJogoCheckParams,
+  PreJogoItem,
+  PreJogoSettingsKey,
+  PreJogoSnapshot,
+  PreJogoStatus
+} from '../../shared/pre-jogo'
+
 // Rede e DNS (aba Meu PC) — `src/shared/redeDns.ts`.
 export type {
   RedeDnsAcaoResultado,
