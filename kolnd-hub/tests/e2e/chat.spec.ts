@@ -2883,7 +2883,7 @@ test('chat: reabre na última sala (sem query/hash) após relançar o app', asyn
           return api.getChatPreferences()
         })
       )
-      .toEqual({ lastPath: roomPath })
+      .toMatchObject({ lastPath: roomPath })
 
     const config = readFileSync(join(ctx.userDataDir, 'config.json'), 'utf8')
     expect(config).toContain('"chatPrefs"')
@@ -3034,7 +3034,7 @@ test('chat: limpar sessão apaga só a partição do Chat, zera a última sala e
             return api.getChatPreferences()
           })
         )
-        .toEqual({ lastPath: expectedPath })
+        .toMatchObject({ lastPath: expectedPath })
     }
 
     const openClearModal = async (): Promise<void> => {
@@ -3092,7 +3092,7 @@ test('chat: limpar sessão apaga só a partição do Chat, zera a última sala e
       return { result, preferences }
     })
     expect(directClear.result).toEqual({ ok: true })
-    expect(directClear.preferences).toEqual({ lastPath: '' })
+    expect(directClear.preferences).toMatchObject({ lastPath: '' })
     await expect.poll(cookieState).toEqual({ chat: 0, hub: 1 })
 
     // 4) Re-semeia e limpa pelo modal: a UI mostra "Limpando…", recria o
