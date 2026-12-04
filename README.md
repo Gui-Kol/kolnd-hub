@@ -171,7 +171,7 @@ flowchart LR
 - **Vídeo e energia**:
   - alteração de resolução e escala de tela, com confirmação e reversão automática;
   - **desligamento programado** de 1 minuto a 24 horas, com contagem regressiva e cancelamento. O timer é do Windows (`shutdown.exe`) e continua valendo com o Hub fechado.
-- **Atualizações**: lista de pacotes atualizáveis via `winget`, atualização individual e cache de 10 minutos para não consultar o winget a cada abertura da aba.
+- **Atualizações**: lista de pacotes atualizáveis via `winget`, atualização individual e cache de 10 minutos para não consultar o winget a cada abertura da aba. Durante a fila, uma barra por item mostra o percentual quando o winget informa (e fica indeterminada quando não), com barra geral X de Y e tempo decorrido.
 - **Limpeza**: remoção de arquivos temporários.
 - **Saúde**: um único menu com três seções, e só a ativa é carregada. **Visão geral** agrega discos, integridade do Windows, memória, temperaturas e atualizações pendentes em um status único (bom, atenção, crítico ou desconhecido), mostra o motivo de cada item e leva à seção/aba correspondente; usa a leitura básica dos discos (sem UAC) e o cache de 10 minutos das atualizações. **Discos** mostra, por disco/volume, saúde operacional, tipo (SSD/HDD/NVMe), desgaste, horas ligado, temperatura, erros e espaço livre, com leitura básica sem UAC e detalhes SMART com um UAC explícito; **Integridade do Windows** executa `DISM` (CheckHealth, ScanHealth e RestoreHealth somente quando há corrupção) e `sfc /scannow` na ordem recomendada pela Microsoft, com um único UAC, progresso em tempo real, cancelamento entre etapas e log em `%ProgramData%\Kolnd Hub\saude\ultimo.log`.
 - **Memória**:

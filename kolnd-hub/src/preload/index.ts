@@ -23,6 +23,7 @@ import type {
   UpdateProgress,
   WhatsNewResult
 } from '../shared/updates'
+import type { WingetUpgradeProgress } from '../shared/winget'
 import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type {
   SaudeWindowsCancelResult,
@@ -319,6 +320,21 @@ const api = {
 
   upgradeOneUpdate: (id: string): Promise<{ ok: boolean; exitCode: number | null; log: string }> =>
     ipcRenderer.invoke('winget:upgrade-one', { id }),
+
+  // Progresso do item em andamento. O unsubscribe é idempotente (chamar duas
+  // vezes não remove outro handler nem quebra o cleanup do React StrictMode).
+  onWingetUpgradeProgress: (callback: (progress: WingetUpgradeProgress) => void): (() => void) => {
+    let active = true
+    const handler = (_event: Electron.IpcRendererEvent, progress: WingetUpgradeProgress): void => {
+      if (active) callback(progress)
+    }
+    ipcRenderer.on('winget:upgrade-progress', handler)
+    return () => {
+      if (!active) return
+      active = false
+      ipcRenderer.removeListener('winget:upgrade-progress', handler)
+    }
+  },
 
   killUpgrade: (): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('winget:kill-upgrade'),

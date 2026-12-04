@@ -21,6 +21,7 @@ import type {
   UpdateProgress,
   WhatsNewResult
 } from '../shared/updates'
+import type { WingetUpgradeProgress } from '../shared/winget'
 import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type {
   SaudeWindowsCancelResult,
@@ -206,6 +207,8 @@ declare global {
       upgradeOneUpdate: (
         id: string
       ) => Promise<{ ok: boolean; exitCode: number | null; log: string }>
+      /** Assina o progresso do item em andamento; unsubscribe idempotente. */
+      onWingetUpgradeProgress: (callback: (progress: WingetUpgradeProgress) => void) => () => void
       killUpgrade: () => Promise<{ ok: boolean; error?: string }>
 
       // ── Limpeza do PC (Manutenção) ───────────────────
