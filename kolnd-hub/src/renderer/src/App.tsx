@@ -20,6 +20,7 @@ import {
   SystemProcess,
   ImportanceLevel,
   StartupItem,
+  StartupToggleResult,
   Game,
   IMPORTANCE_LABELS
 } from './types'
@@ -148,6 +149,9 @@ function App(): JSX.Element {
   const stoppingAppIdsRef = useRef<Set<string>>(new Set())
   const [startupItems, setStartupItems] = useState<StartupItem[]>([])
   const [startupImportance, setStartupImportance] = useState<Record<string, ImportanceLevel>>({})
+  // Primeira leitura da inicialização ainda em andamento (lista cheia de
+  // LoadingState em vez de "nenhum item").
+  const [startupLoading, setStartupLoading] = useState(true)
   const [isFirstRun, setIsFirstRun] = useState<boolean>(isFirstRunFromQuery())
   const [exitModalOpen, setExitModalOpen] = useState<boolean>(false)
   // Atualização do app: release nova no GitHub (uma consulta por abertura) e
@@ -508,24 +512,29 @@ function App(): JSX.Element {
   // `refresh: true` força uma releitura do main (ex.: após remover itens) e
   // também do mapa de importância; na montagem valem os snapshots do processo.
   const loadStartupItems = useCallback(async (refresh = false): Promise<void> => {
-    let items: StartupItem[] = []
+    setStartupLoading(true)
     try {
-      items = await (refresh ? window.api.startupList() : startupListOnce())
-    } catch (err) {
-      setNotice({
-        id: Date.now(),
-        text: `Não foi possível listar a inicialização: ${err instanceof Error ? err.message : String(err)}`
-      })
-    }
-    setStartupItems(items)
+      let items: StartupItem[] = []
+      try {
+        items = await (refresh ? window.api.startupList() : startupListOnce())
+      } catch (err) {
+        setNotice({
+          id: Date.now(),
+          text: `Não foi possível listar a inicialização: ${err instanceof Error ? err.message : String(err)}`
+        })
+      }
+      setStartupItems(items)
 
-    const map = await loadImportanceMap(refresh)
+      const map = await loadImportanceMap(refresh)
 
-    const next: Record<string, ImportanceLevel> = {}
-    for (const item of items) {
-      next[item.id] = map[item.id] ?? classifyImportance(item)
+      const next: Record<string, ImportanceLevel> = {}
+      for (const item of items) {
+        next[item.id] = map[item.id] ?? classifyImportance(item)
+      }
+      setStartupImportance(next)
+    } finally {
+      setStartupLoading(false)
     }
-    setStartupImportance(next)
   }, [])
 
   // ── Carregamento inicial (tela de loading) ────────────────────────
@@ -732,6 +741,24 @@ function App(): JSX.Element {
         return
       }
       await loadStartupItems(true)
+    },
+    [loadStartupItems]
+  )
+
+  // Ativa/desativa via StartupApproved no main; a lista é relida para o status
+  // exibido vir sempre da confirmação do Windows (nunca de UI otimista).
+  const handleToggleStartup = useCallback(
+    async (item: StartupItem, enabled: boolean): Promise<StartupToggleResult> => {
+      const result = await window.api.startupToggle({ id: item.id, enabled })
+      if (!result.success) {
+        setNotice({
+          id: Date.now(),
+          text: `Não foi possível ${enabled ? 'ativar' : 'desativar'} "${item.name}" na inicialização: ${result.error ?? 'erro desconhecido'}`
+        })
+        return result
+      }
+      await loadStartupItems(true)
+      return result
     },
     [loadStartupItems]
   )
@@ -1114,8 +1141,10 @@ function App(): JSX.Element {
                               onRemoveBatch={handleRemoveBatchStartup}
                               onAdd={handleAddStartup}
                               onAddBatch={handleAddBatchStartup}
+                              onToggle={handleToggleStartup}
                               onReload={() => loadStartupItems(true)}
                               appsNotInStartup={appsNotInStartup}
+                              loading={startupLoading}
                             />
                           </Suspense>
                         </ErrorBoundary>

@@ -1,5 +1,6 @@
 import type { GpuBenchmarkResult } from '../../shared/benchmarkGpu'
 import type { BenchmarkProfileId, BenchmarkProfiles } from '../../shared/benchmarkProfiles'
+import type { StartupItem } from '../../shared/startup'
 export type {
   BenchmarkComponentId,
   BenchmarkProfileId,
@@ -219,13 +220,18 @@ export interface SystemProcess {
 
 export type ImportanceLevel = 'critico' | 'recomendado' | 'opcional' | 'inutil'
 
-export interface StartupItem {
-  id: string
-  name: string
-  path: string
-  location: 'registro' | 'pasta-inicializacao'
-  scope: 'usuario' | 'sistema'
-}
+// Inicialização do PC — contrato canônico em `src/shared/startup.ts`.
+export type {
+  StartupApprovedEntry,
+  StartupArch,
+  StartupItem,
+  StartupLocation,
+  StartupOrigin,
+  StartupScope,
+  StartupStatus,
+  StartupToggleRequest,
+  StartupToggleResult
+} from '../../shared/startup'
 
 export interface WingetUpgradeItem {
   name: string
@@ -424,6 +430,18 @@ export const STARTUP_LOCATION_LABEL: Record<StartupItem['location'], string> = {
 export const STARTUP_SCOPE_LABEL: Record<StartupItem['scope'], string> = {
   usuario: 'Usuário',
   sistema: 'Sistema'
+}
+
+export const STARTUP_ORIGIN_LABEL: Record<StartupItem['origin'], string> = {
+  run: 'Registro (64 bits)',
+  run32: 'Registro (32 bits)',
+  'startup-folder': 'Pasta de inicialização',
+  uwp: 'App da Store'
+}
+
+export const STARTUP_STATUS_LABEL: Record<StartupItem['status'], string> = {
+  enabled: 'Ativado',
+  disabled: 'Desativado'
 }
 
 export const IMPORTANCE_LEVELS: ImportanceLevel[] = ['critico', 'recomendado', 'opcional', 'inutil']

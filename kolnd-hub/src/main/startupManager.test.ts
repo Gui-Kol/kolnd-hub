@@ -20,6 +20,8 @@ import {
   addStartupItem,
   removeStartupItemsBatch,
   addStartupItemsBatch,
+  toggleStartupItem,
+  buildStartupApprovedWriteScript,
   getPcName
 } from './startupManager'
 
@@ -50,10 +52,15 @@ afterEach(() => {
 })
 
 /**
- * `listStartupItems` roda as 2 consultas em paralelo via `execFile`: roteia a
- * saída pelo conteúdo do script (registro × pasta), sem depender da ordem.
+ * `listStartupItems` roda as 4 consultas em paralelo via `execFile`: roteia a
+ * saída pelo conteúdo do script, sem depender da ordem.
  */
-function mockExecFileOutputs(regOut: string, folderOut: string): void {
+function mockExecFileOutputs(
+  regOut: string,
+  folderOut: string,
+  approvedOut = '[]',
+  uwpOut = '[]'
+): void {
   execFileMock.mockImplementation(
     (
       _cmd: string,
@@ -62,11 +69,16 @@ function mockExecFileOutputs(regOut: string, folderOut: string): void {
       cb: (err: Error | null, stdout: string, stderr: string) => void
     ) => {
       const script = String(args[4] ?? '')
-      cb(null, script.includes('WScript.Shell') ? folderOut : regOut, '')
+      if (script.includes('StartupApproved')) cb(null, approvedOut, '')
+      else if (script.includes('WScript.Shell')) cb(null, folderOut, '')
+      else if (script.includes('AppModel')) cb(null, uwpOut, '')
+      else cb(null, regOut, '')
       return {}
     }
   )
 }
+
+const base64 = (bytes: number[]): string => Buffer.from(bytes).toString('base64')
 
 /** Faz o `execFile` responder sucesso/erro (callback) para add/remove. */
 function mockExecFileResult(options: { error?: Error; stdout?: string } = {}): void {
@@ -109,10 +121,13 @@ describe('listStartupItems', () => {
     expect(items[1].scope).toBe('sistema')
     expect(items[2]).toMatchObject({
       id: 'pasta:usuario:Atalho',
-      location: 'pasta-inicializacao'
+      location: 'pasta-inicializacao',
+      origin: 'startup-folder',
+      approvedName: 'Atalho'
     })
-    // Assíncrono: 2 execFile em paralelo, nenhum execFileSync bloqueando o main.
-    expect(execFileMock).toHaveBeenCalledTimes(2)
+    expect(items.every((entry) => entry.status === 'enabled')).toBe(true)
+    // Assíncrono: 4 execFile em paralelo, nenhum execFileSync bloqueando o main.
+    expect(execFileMock).toHaveBeenCalledTimes(4)
     expect(execFileSyncMock).not.toHaveBeenCalled()
   })
 
@@ -126,6 +141,84 @@ describe('listStartupItems', () => {
   it('saída vazia/JSON inválido → [] (não lança)', async () => {
     mockExecFileOutputs('', 'não é json')
     expect(await listStartupItems()).toEqual([])
+  })
+})
+
+describe('listStartupItems — Run32, StartupApproved e UWP', () => {
+  it('distingue Run32 e aplica o status do StartupApproved por origem/escopo', async () => {
+    mockExecFileOutputs(
+      JSON.stringify([
+        {
+          name: 'OneDrive',
+          path: 'C:\\OneDrive\\OneDrive.exe',
+          scope: 'usuario',
+          origin: 'run',
+          arch: '64',
+          approvedName: 'OneDrive'
+        },
+        {
+          name: 'App32',
+          path: 'C:\\App32\\app.exe',
+          scope: 'usuario',
+          origin: 'run32',
+          arch: '32',
+          approvedName: 'App32'
+        }
+      ]),
+      JSON.stringify([
+        {
+          name: 'Atalho',
+          path: 'C:\\Atalho\\atalho.exe',
+          scope: 'usuario',
+          origin: 'startup-folder',
+          approvedName: 'Atalho.lnk'
+        }
+      ]),
+      JSON.stringify([
+        { origin: 'run', scope: 'usuario', name: 'OneDrive', value: base64([0x03, 0, 0]) },
+        { origin: 'run32', scope: 'usuario', name: 'App32', value: base64([0x02, 0, 0]) },
+        {
+          origin: 'startup-folder',
+          scope: 'usuario',
+          name: 'Atalho.lnk',
+          value: base64([0x03, 0, 0])
+        }
+      ])
+    )
+
+    const items = await listStartupItems()
+    expect(items).toHaveLength(3)
+    expect(items[0]).toMatchObject({ id: 'registro:usuario:OneDrive', status: 'disabled' })
+    expect(items[1]).toMatchObject({
+      id: 'registro32:usuario:App32',
+      origin: 'run32',
+      arch: '32',
+      status: 'enabled'
+    })
+    expect(items[2]).toMatchObject({ origin: 'startup-folder', status: 'disabled' })
+  })
+
+  it('lista tarefas UWP como somente leitura com o State mapeado', async () => {
+    mockExecFileOutputs(
+      '[]',
+      '[]',
+      '[]',
+      JSON.stringify([
+        { packageFamily: 'Pacote_abc', taskId: 'TaskOn', state: 2 },
+        { packageFamily: 'Pacote_abc', taskId: 'TaskOff', state: 1 }
+      ])
+    )
+
+    const items = await listStartupItems()
+    expect(items).toHaveLength(2)
+    expect(items[0]).toMatchObject({
+      id: 'uwp:Pacote_abc:TaskOn',
+      origin: 'uwp',
+      editable: false,
+      status: 'enabled'
+    })
+    expect(items[1]).toMatchObject({ id: 'uwp:Pacote_abc:TaskOff', status: 'disabled' })
+    expect(items[0].detail).toContain('Configurações > Apps > Inicialização')
   })
 })
 
@@ -237,6 +330,36 @@ describe('removeStartupItem / addStartupItem', () => {
     expect(res.error).toContain('acesso negado')
   })
 
+  it('remove da Run32 usa a chave WOW6432Node', async () => {
+    mockExecFileResult()
+    const res = await removeStartupItem({
+      location: 'registro',
+      scope: 'usuario',
+      name: 'App32',
+      origin: 'run32'
+    })
+    expect(res.success).toBe(true)
+    const [, args] = execFileMock.mock.lastCall as [
+      string,
+      string[],
+      { env: Record<string, string> }
+    ]
+    expect(args[4]).toContain('WOW6432Node')
+    expect(args[4]).toContain('Remove-ItemProperty')
+  })
+
+  it('remove de item UWP é recusado sem tocar no PowerShell', async () => {
+    const res = await removeStartupItem({
+      location: 'registro',
+      scope: 'usuario',
+      name: 'Task',
+      origin: 'uwp'
+    })
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('somente leitura')
+    expect(execFileMock).not.toHaveBeenCalled()
+  })
+
   it('addStartupItem grava a chave Run do usuário', async () => {
     mockExecFileResult()
     const res = await addStartupItem({ name: 'App', path: 'C:\\App\\app.exe' })
@@ -286,6 +409,155 @@ describe('batch operations', () => {
     ])
     expect(res.success).toBe(true)
     expect(res.errors).toEqual([])
+  })
+})
+
+describe('toggleStartupItem', () => {
+  const RUN_APP = JSON.stringify([
+    {
+      name: 'App',
+      path: 'C:\\App\\app.exe',
+      scope: 'usuario',
+      origin: 'run',
+      arch: '64',
+      approvedName: 'App'
+    }
+  ])
+  const RUN_APP_SYSTEM = JSON.stringify([
+    {
+      name: 'App',
+      path: 'C:\\App\\app.exe',
+      scope: 'sistema',
+      origin: 'run',
+      arch: '64',
+      approvedName: 'App'
+    }
+  ])
+  const APPROVED_DISABLED = JSON.stringify([
+    { origin: 'run', scope: 'usuario', name: 'App', value: base64([0x03, 0, 0]) }
+  ])
+  const APPROVED_DISABLED_SYSTEM = JSON.stringify([
+    { origin: 'run', scope: 'sistema', name: 'App', value: base64([0x03, 0, 0]) }
+  ])
+
+  /** Lista + escrita no mesmo mock: depois do write a releitura já vê o novo status. */
+  function mockToggleWorld(options: {
+    run?: string
+    approvedBefore?: string
+    approvedAfter?: string
+    uwp?: string
+  }): void {
+    let written = false
+    execFileMock.mockImplementation(
+      (
+        _cmd: string,
+        args: string[],
+        _opts: unknown,
+        cb: (err: Error | null, stdout: string, stderr: string) => void
+      ) => {
+        const script = String(args[4] ?? '')
+        if (script.includes('Start-Process') && script.includes('RunAs')) {
+          written = true
+          cb(null, '', '')
+          return {}
+        }
+        if (script.includes('New-ItemProperty') && script.includes('StartupApproved')) {
+          written = true
+          cb(null, '', '')
+          return {}
+        }
+        if (script.includes('StartupApproved')) {
+          cb(null, written ? (options.approvedAfter ?? '[]') : (options.approvedBefore ?? '[]'), '')
+          return {}
+        }
+        if (script.includes('WScript.Shell')) {
+          cb(null, '[]', '')
+          return {}
+        }
+        if (script.includes('AppModel')) {
+          cb(null, options.uwp ?? '[]', '')
+          return {}
+        }
+        cb(null, options.run ?? '[]', '')
+        return {}
+      }
+    )
+  }
+
+  function writtenScripts(): string[] {
+    return execFileMock.mock.calls
+      .map((call) => String((call[1] as string[])[4] ?? ''))
+      .filter(
+        (script) =>
+          (script.includes('New-ItemProperty') && script.includes('StartupApproved')) ||
+          (script.includes('Start-Process') && script.includes('RunAs'))
+      )
+  }
+
+  it('recusa id desconhecido sem escrever no registro', async () => {
+    mockToggleWorld({ run: RUN_APP })
+    const res = await toggleStartupItem({ id: 'registro:usuario:NaoExiste', enabled: false })
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('não encontrado')
+    expect(writtenScripts()).toHaveLength(0)
+  })
+
+  it('recusa item UWP (somente leitura) e orienta Configurações', async () => {
+    mockToggleWorld({
+      uwp: JSON.stringify([{ packageFamily: 'Pacote_abc', taskId: 'Task', state: 2 }])
+    })
+    const res = await toggleStartupItem({ id: 'uwp:Pacote_abc:Task', enabled: false })
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('Configurações > Apps > Inicialização')
+    expect(writtenScripts()).toHaveLength(0)
+  })
+
+  it('HKCU: grava 0x03 em StartupApproved e confirma o novo status', async () => {
+    mockToggleWorld({ run: RUN_APP, approvedAfter: APPROVED_DISABLED })
+    const res = await toggleStartupItem({ id: 'registro:usuario:App', enabled: false })
+
+    expect(res).toEqual({ success: true, status: 'disabled' })
+    const [script] = writtenScripts()
+    expect(script).toContain('New-ItemProperty')
+    expect(script).toContain('[byte[]]@(3,0,0,0,0,0,0,0,0,0,0,0)')
+    expect(script).toContain("$name = 'App'")
+    expect(script).toContain('StartupApproved')
+    expect(script).not.toContain('Start-Process')
+  })
+
+  it('HKLM: usa um único UAC com -EncodedCommand e confirma o status', async () => {
+    mockToggleWorld({ run: RUN_APP_SYSTEM, approvedAfter: APPROVED_DISABLED_SYSTEM })
+    const res = await toggleStartupItem({ id: 'registro:sistema:App', enabled: false })
+
+    expect(res).toEqual({ success: true, status: 'disabled' })
+    const [launcher] = writtenScripts()
+    expect(launcher).toContain('Start-Process')
+    expect(launcher).toContain('-Verb RunAs')
+    expect(launcher).toContain('-EncodedCommand')
+    expect(launcher).not.toContain('New-ItemProperty')
+  })
+
+  it('payload inválido (chave extra) é recusado antes de listar', async () => {
+    mockToggleWorld({ run: RUN_APP })
+    const res = await toggleStartupItem({
+      id: 'registro:usuario:App',
+      enabled: true,
+      extra: 'x'
+    })
+    expect(res.success).toBe(false)
+    expect(execFileMock).not.toHaveBeenCalled()
+  })
+
+  it('script de escrita escapa o nome como literal single-quoted', () => {
+    const script = buildStartupApprovedWriteScript({
+      scope: 'usuario',
+      origin: 'run32',
+      name: "O'Brien",
+      enabled: true
+    })
+    expect(script).toContain("$name = 'O''Brien'")
+    expect(script).toContain('StartupApproved\\Run32')
+    expect(script).toContain('[byte[]]@(2,0,0,0,0,0,0,0,0,0,0,0)')
   })
 })
 

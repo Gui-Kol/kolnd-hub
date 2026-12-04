@@ -4,14 +4,24 @@ import {
   removeStartupItem,
   addStartupItem,
   removeStartupItemsBatch,
-  addStartupItemsBatch
+  addStartupItemsBatch,
+  toggleStartupItem
 } from '../startupManager'
+import { validateStartupToggle } from '../../shared/startup'
 import type { IpcContext } from './lifecycle'
 
 export function registerStartupIpc(_ctx: IpcContext): void {
   // ── Inicialização do PC (startup) ───────────────
   ipcMain.handle('startup:list', () => {
     return listStartupItems()
+  })
+
+  // Payload validado aqui E no main (defesa em profundidade); UWP é recusado.
+  ipcMain.handle('startup:toggle', (_event, payload: unknown, ...extra: unknown[]) => {
+    if (extra.length > 0) return { success: false, error: 'Payload de alternância inválido.' }
+    const parsed = validateStartupToggle(payload)
+    if (!parsed.ok) return { success: false, error: parsed.error }
+    return toggleStartupItem(parsed.value)
   })
 
   ipcMain.handle(

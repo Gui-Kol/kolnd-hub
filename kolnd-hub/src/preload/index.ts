@@ -8,6 +8,7 @@ import type {
   DisplaySetResult
 } from '../shared/display'
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
+import type { StartupItem, StartupToggleRequest, StartupToggleResult } from '../shared/startup'
 import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type {
   BigPictureEnterResult,
@@ -285,30 +286,21 @@ const api = {
     ipcRenderer.invoke('app:shutdown'),
 
   // ── Inicialização do PC (startup) ───────────────
-  startupList: (): Promise<
-    Array<{
-      id: string
-      name: string
-      path: string
-      location: 'registro' | 'pasta-inicializacao'
-      scope: 'usuario' | 'sistema'
-    }>
-  > => ipcRenderer.invoke('startup:list'),
+  // O status vem do `StartupApproved` (main); itens da Store são somente leitura.
+  startupList: (): Promise<StartupItem[]> => ipcRenderer.invoke('startup:list'),
 
-  startupRemove: (item: {
-    location: string
-    scope: string
-    name: string
-  }): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('startup:remove', item),
+  startupToggle: (payload: StartupToggleRequest): Promise<StartupToggleResult> =>
+    ipcRenderer.invoke('startup:toggle', payload),
+
+  startupRemove: (item: StartupItem): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('startup:remove', item),
 
   startupAdd: (item: {
     name: string
     path: string
   }): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('startup:add', item),
 
-  startupRemoveBatch: (
-    items: Array<{ location: string; scope: string; name: string }>
-  ): Promise<{ success: boolean; errors: string[] }> =>
+  startupRemoveBatch: (items: StartupItem[]): Promise<{ success: boolean; errors: string[] }> =>
     ipcRenderer.invoke('startup:removeBatch', items),
 
   startupAddBatch: (

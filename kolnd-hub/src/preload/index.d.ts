@@ -6,6 +6,7 @@ import type {
   DisplaySetResult
 } from '../shared/display'
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
+import type { StartupItem, StartupToggleRequest, StartupToggleResult } from '../shared/startup'
 import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type {
   BigPictureEnterResult,
@@ -183,27 +184,15 @@ declare global {
       clearChatSession: () => Promise<{ ok: boolean; error?: string }>
 
       // ── Inicialização do PC (startup) ───────────────
-      startupList: () => Promise<
-        Array<{
-          id: string
-          name: string
-          path: string
-          location: 'registro' | 'pasta-inicializacao'
-          scope: 'usuario' | 'sistema'
-        }>
-      >
-      startupRemove: (item: {
-        location: string
-        scope: string
-        name: string
-      }) => Promise<{ success: boolean; error?: string }>
+      startupList: () => Promise<StartupItem[]>
+      /** Ativa/desativa via `StartupApproved` (Run/pasta); UWP é somente leitura. */
+      startupToggle: (payload: StartupToggleRequest) => Promise<StartupToggleResult>
+      startupRemove: (item: StartupItem) => Promise<{ success: boolean; error?: string }>
       startupAdd: (item: {
         name: string
         path: string
       }) => Promise<{ success: boolean; error?: string }>
-      startupRemoveBatch: (
-        items: Array<{ location: string; scope: string; name: string }>
-      ) => Promise<{ success: boolean; errors: string[] }>
+      startupRemoveBatch: (items: StartupItem[]) => Promise<{ success: boolean; errors: string[] }>
       startupAddBatch: (
         items: Array<{ name: string; path: string }>
       ) => Promise<{ success: boolean; errors: string[] }>

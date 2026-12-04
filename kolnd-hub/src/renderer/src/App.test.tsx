@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   getAllStatus: vi.fn(async () => ({})),
   systemPcName: vi.fn(async () => 'PC-TESTE'),
   startupList: vi.fn(async () => []),
+  startupToggle: vi.fn(async () => ({ success: true, status: 'enabled' })),
   getLaunchKloudOnStart: vi.fn(async () => false),
   previewAppIcon: vi.fn(async () => ({ success: false })),
   bigPictureEnter: vi.fn(
@@ -152,6 +153,7 @@ beforeEach(() => {
     getAllStatus: mocks.getAllStatus,
     systemPcName: mocks.systemPcName,
     startupList: mocks.startupList,
+    startupToggle: mocks.startupToggle,
     getLaunchKloudOnStart: mocks.getLaunchKloudOnStart,
     previewAppIcon: mocks.previewAppIcon,
     bigPictureEnter: mocks.bigPictureEnter,

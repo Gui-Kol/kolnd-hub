@@ -169,7 +169,7 @@ flowchart LR
 
 ### Meu PC
 
-- **Inicialização**: lista de programas que iniciam com o Windows, classificação de importância (crítico, recomendado, opcional, inútil) e remoção.
+- **Inicialização**: lista **todos** os itens que o Gerenciador de Tarefas mostra — Run de 64 e 32 bits (HKCU/HKLM), pastas de Inicialização do usuário e do sistema, inclusive os **desativados** —, com origem, escopo, comando/caminho, classificação de importância (crítico, recomendado, opcional, inútil) e um interruptor para **ativar/desativar** de forma reversível. O status vem do `StartupApproved` (nada é apagado do Run ou da pasta); ao desativar, itens de sistema ou críticos pedem confirmação, e a gravação em HKLM usa um único UAC. Apps da Store aparecem como **somente leitura**, com a orientação de usar Configurações > Apps > Inicialização. Adicionar e remover continuam disponíveis.
 - **Vídeo e energia**:
   - alteração de resolução e escala de tela, com confirmação e reversão automática;
   - **desligamento programado** de 1 minuto a 24 horas, com contagem regressiva e cancelamento. O timer é do Windows (`shutdown.exe`) e continua valendo com o Hub fechado.
