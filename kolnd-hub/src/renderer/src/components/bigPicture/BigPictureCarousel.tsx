@@ -13,14 +13,21 @@ import type { KeyboardEvent as ReactKeyboardEvent, WheelEvent as ReactWheelEvent
 import { AnimatePresence, motion } from 'framer-motion'
 import { Gamepad2, Play } from 'lucide-react'
 import type { Game } from '../../types'
-import { clampIndex, formatGameMeta, gameInitials, stepIndex } from '../../lib/bigPicture'
+import {
+  BIG_PICTURE_FAR_SCALE,
+  BIG_PICTURE_FAR_Y,
+  BIG_PICTURE_FOCUS_SIZE,
+  BIG_PICTURE_NEIGHBOR_SCALE,
+  BIG_PICTURE_NEIGHBOR_Y,
+  BIG_PICTURE_SLOT_WIDTH,
+  clampIndex,
+  formatGameMeta,
+  gameInitials,
+  stepIndex
+} from '../../lib/bigPicture'
 import { useReducedMotion } from '../../lib/motion'
 import { Badge, Button, EmptyState, ErrorState, Skeleton } from '../ui'
 
-/** Lado do item em foco em 1080p (os vizinhos são 62,5% disso = 165 px). */
-const FOCUS_SIZE = 264
-/** Distância entre centros: ~1,35× o foco, como no plano visual. */
-const SLOT_WIDTH = 356
 /** Quantos itens de cada lado ficam montados (prefetch/foco ±2). */
 const WINDOW_RADIUS = 2
 /** Debounce da roda horizontal para não pular vários itens por gesto. */
@@ -183,9 +190,10 @@ export function BigPictureCarousel({
   const backgroundSrc = artSrc ?? (focused ? (icons[focused.id] ?? null) : null)
   // Capa/banner são arte de tela cheia: merecem aparecer, então o blur é leve e
   // a opacidade maior. O ícone (arte pequena) continua com o blur forte.
+  // Raio 15% menor que os 8 px/40 px anteriores (pedido do usuário).
   const backgroundClass = artSrc
-    ? 'h-full w-full scale-[1.15] object-cover opacity-60 blur-[8px]'
-    : 'h-full w-full scale-[1.15] object-cover opacity-35 blur-2xl'
+    ? 'h-full w-full scale-[1.15] object-cover opacity-60 blur-[6.8px]'
+    : 'h-full w-full scale-[1.15] object-cover opacity-35 blur-[34px]'
   const announcement = focused ? `${focused.name}, jogo ${safeIndex + 1} de ${games.length}` : ''
 
   return (
@@ -307,22 +315,31 @@ export function BigPictureCarousel({
               const distance = Math.abs(gameIndex - safeIndex)
               const isFocused = distance === 0
               const isNeighbor = distance === 1
-              const scale = isFocused ? 1 : isNeighbor ? 0.625 : 0.5
-              const y = isFocused ? 0 : isNeighbor ? 18 : 24
+              const scale = isFocused
+                ? 1
+                : isNeighbor
+                  ? BIG_PICTURE_NEIGHBOR_SCALE
+                  : BIG_PICTURE_FAR_SCALE
+              const y = isFocused ? 0 : isNeighbor ? BIG_PICTURE_NEIGHBOR_Y : BIG_PICTURE_FAR_Y
               const opacity = isFocused ? 1 : isNeighbor ? 0.55 : 0.2
 
               return (
                 <motion.div
                   key={game.id}
                   initial={false}
-                  animate={{ x: (gameIndex - safeIndex) * SLOT_WIDTH, y, scale, opacity }}
+                  animate={{
+                    x: (gameIndex - safeIndex) * BIG_PICTURE_SLOT_WIDTH,
+                    y,
+                    scale,
+                    opacity
+                  }}
                   transition={reduced ? { duration: 0 } : SPRING}
                   className="absolute left-1/2 top-1/2"
                   style={{
-                    width: FOCUS_SIZE,
-                    height: FOCUS_SIZE,
-                    marginLeft: -FOCUS_SIZE / 2,
-                    marginTop: -FOCUS_SIZE / 2,
+                    width: BIG_PICTURE_FOCUS_SIZE,
+                    height: BIG_PICTURE_FOCUS_SIZE,
+                    marginLeft: -BIG_PICTURE_FOCUS_SIZE / 2,
+                    marginTop: -BIG_PICTURE_FOCUS_SIZE / 2,
                     zIndex: 10 - distance
                   }}
                 >

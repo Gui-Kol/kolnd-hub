@@ -331,7 +331,7 @@ describe('BigPictureCarousel', () => {
       '[data-testid="big-picture-background"]'
     )
     expect(background?.getAttribute('src')).toBe('data:image/png;base64,capa')
-    expect(background?.className).toContain('blur-[8px]')
+    expect(background?.className).toContain('blur-[6.8px]')
     expect(background?.className).toContain('opacity-60')
     expect(background?.className).not.toContain('blur-2xl')
   })
@@ -344,7 +344,7 @@ describe('BigPictureCarousel', () => {
     )
     expect(background?.getAttribute('src')).toBe('data:image/png;base64,icone')
     expect(background?.className).toBe(
-      'h-full w-full scale-[1.15] object-cover opacity-35 blur-2xl'
+      'h-full w-full scale-[1.15] object-cover opacity-35 blur-[34px]'
     )
   })
 
@@ -379,7 +379,7 @@ describe('BigPictureCarousel', () => {
       '[data-testid="big-picture-background"]'
     )
     expect(background?.getAttribute('src')).toBe('data:image/jpeg;base64,banner')
-    expect(background?.className).toContain('blur-[8px]')
+    expect(background?.className).toContain('blur-[6.8px]')
     expect(background?.className).not.toContain('blur-2xl')
   })
 })

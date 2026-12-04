@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { Game } from '../types'
-import { clampIndex, formatGameMeta, gameInitials, prefetchRange, stepIndex } from './bigPicture'
+import {
+  BIG_PICTURE_FAR_SCALE,
+  BIG_PICTURE_FAR_Y,
+  BIG_PICTURE_FOCUS_SIZE,
+  BIG_PICTURE_NEIGHBOR_SCALE,
+  BIG_PICTURE_NEIGHBOR_Y,
+  BIG_PICTURE_SLOT_WIDTH,
+  clampIndex,
+  formatGameMeta,
+  gameInitials,
+  prefetchRange,
+  stepIndex
+} from './bigPicture'
 
 function game(overrides: Partial<Game> = {}): Game {
   return {
@@ -13,6 +25,26 @@ function game(overrides: Partial<Game> = {}): Game {
     ...overrides
   }
 }
+
+describe('geometria compartilhada do Big Picture', () => {
+  it('mantém os valores que o carrossel e a transição dividem', () => {
+    expect(BIG_PICTURE_FOCUS_SIZE).toBe(264)
+    expect(BIG_PICTURE_SLOT_WIDTH).toBe(356)
+    expect(BIG_PICTURE_NEIGHBOR_SCALE).toBe(0.625)
+    expect(BIG_PICTURE_NEIGHBOR_Y).toBe(18)
+    expect(BIG_PICTURE_FAR_SCALE).toBe(0.5)
+    expect(BIG_PICTURE_FAR_Y).toBe(24)
+  })
+
+  it('mantém a distância entre centros em ~1,35× o foco', () => {
+    const ratio = BIG_PICTURE_SLOT_WIDTH / BIG_PICTURE_FOCUS_SIZE
+    expect(ratio).toBeGreaterThan(1.34)
+    expect(ratio).toBeLessThan(1.36)
+    // O vizinho em 62,5% do foco continua sem encostar no item central.
+    const gap = BIG_PICTURE_SLOT_WIDTH - BIG_PICTURE_FOCUS_SIZE / 2
+    expect(gap - (BIG_PICTURE_FOCUS_SIZE * BIG_PICTURE_NEIGHBOR_SCALE) / 2).toBeGreaterThan(0)
+  })
+})
 
 describe('clampIndex', () => {
   it('devolve 0 para lista vazia', () => {

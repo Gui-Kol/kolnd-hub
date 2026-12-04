@@ -5,6 +5,21 @@
 import type { Game } from '../types'
 import { formatPlaytime } from './gameStats'
 
+// Geometria compartilhada do carrossel do Big Picture. A transição de entrada
+// tem de terminar EXATAMENTE nestes números: é o match cut que entrega o item
+// para o carrossel já montado atrás, sem pulo de tamanho/posição no reveal.
+
+/** Lado do item em foco em 1080p (os vizinhos são 62,5% disso = 165 px). */
+export const BIG_PICTURE_FOCUS_SIZE = 264
+/** Distância entre centros: ~1,35× o foco, como no plano visual. */
+export const BIG_PICTURE_SLOT_WIDTH = 356
+/** Vizinhos (±1): escala e deslocamento vertical do carrossel. */
+export const BIG_PICTURE_NEIGHBOR_SCALE = 0.625
+export const BIG_PICTURE_NEIGHBOR_Y = 18
+/** Segunda fileira (±2): escala e deslocamento vertical do carrossel. */
+export const BIG_PICTURE_FAR_SCALE = 0.5
+export const BIG_PICTURE_FAR_Y = 24
+
 const ORIGIN_LABELS: Record<Game['origin'], string> = {
   steam: 'Steam',
   epic: 'Epic Games',

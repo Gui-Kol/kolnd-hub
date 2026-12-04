@@ -304,7 +304,7 @@ describe('BigPicture', () => {
     render({ phase: 'entering', onEntered })
 
     expect(onEntered).not.toHaveBeenCalled()
-    act(() => vi.advanceTimersByTime(1100))
+    act(() => vi.advanceTimersByTime(1180))
     expect(onEntered).toHaveBeenCalledTimes(1)
   })
 
@@ -408,14 +408,12 @@ describe('BigPicture', () => {
     library.icons = { a: 'data:image/png;base64,a' }
     render({ phase: 'entering' })
 
-    const transition = container.querySelector<HTMLElement>(
-      '[data-testid="big-picture-transition"]'
-    )
-    expect(transition).not.toBeNull()
-    const box = Array.from(transition?.querySelectorAll<HTMLElement>('div') ?? []).find(
-      (node) => node.className.includes('h-[264px]') && node.className.includes('w-[264px]')
-    )
-    expect(box).toBeDefined()
+    const focus = container.querySelector<HTMLElement>('[data-testid="bp-transition-focus"]')
+    expect(focus).not.toBeNull()
+    expect(focus?.style.width).toBe('264px')
+    expect(focus?.style.height).toBe('264px')
+    expect(focus?.style.marginLeft).toBe('-132px')
+    expect(focus?.style.marginTop).toBe('-132px')
   })
 
   it('Definir banner usa o pipeline de capa e atualiza o fundo na hora', async () => {

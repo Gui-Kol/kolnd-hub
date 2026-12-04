@@ -28,6 +28,8 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ### Alterado
 
+- **Nova animação de entrada do Big Picture e fundo 15% menos desfocado**: a entrada virou uma coreografia em camadas (~1,18 s, pulável por qualquer tecla) — backdrop, letterbox com fio accent, feixe, dois anéis, foco e vizinhos — que termina na geometria exata do carrossel (264 px, vizinhos a ±356 px em 62,5%) e revela o item por baixo sem pulo de tamanho nem título duplicado. Com `prefers-reduced-motion` continua um fade de 150 ms. O fundo do carrossel ficou 15% menos desfocado: arte 8 → 6,8 px e ícone 40 → 34 px, mantendo a opacidade e a escala
+
 - **Esc abre o menu de opções do Big Picture**: com o menu fechado, **Esc** (ou o Start/Menu do controle) abre as opções em vez de sair direto; com o menu aberto, **Esc/B** voltam um nível (cancelam a confirmação ou fecham o menu). **B** com o menu fechado continua saindo do modo, e durante a transição de entrada o Esc apenas a pula
 
 - **Navegação do menu de opções do Big Picture**: além de ↑/↓, agora ←/→, as teclas **A**/**D** do teclado e o D-pad/analógico do controle movem entre os itens; **Enter/Espaço/A** confirmam. Com o menu fechado, A/D não fazem nada

@@ -238,8 +238,11 @@ montado atrás do overlay — o shell recebe `inert`/`aria-hidden`/`pointer-even
 (nunca `display: none`, que redimensionaria o guest) e o main coloca a janela em
 tela cheia no monitor escolhido, guardando bounds/maximizado/tela cheia para
 restaurar na saída. A máquina de estados `entering → active → exiting` fica no
-`App.tsx`; o shell do modo desenha o carrossel, a transição (≈1,1 s, pulável por
-qualquer tecla; fade de 150 ms com `prefers-reduced-motion`), as opções
+`App.tsx`; o shell do modo desenha o carrossel, a transição (≈1,2 s, coreografia
+em camadas — backdrop, letterbox com fio accent, feixe, anéis, foco e vizinhos —
+que termina na geometria exata do carrossel para um match cut sem pulo de
+tamanho nem título duplicado; pulável por qualquer tecla e fade de 150 ms com
+`prefers-reduced-motion`), as opções
 (Menu/Start **ou Esc**), as dicas e o aviso de controle desconectado. A biblioteca chega por
 `useBigPictureLibrary` (jogos, ícones, capas e banners do foco ±2 e "em execução"); o
 controle é lido pela Gamepad API em `hooks/useGamepad.ts` + `lib/gamepad/`
@@ -257,8 +260,8 @@ modo. O menu é data-driven por `id` (`BigPictureOptions.tsx`) e navega por
 
 **Fundo do carrossel:** prioridade **capa** (`games:get-cover`) → **banner
 online** (`games:get-banner`) → **ícone** (`games:get-icon`). Com capa/banner o
-blur é leve e a opacidade maior; sem os dois, o visual é exatamente o anterior
-(ícone com `blur-2xl` + `opacity-35` + `scale-[1.15]`). O banner personalizado
+blur é leve (6,8 px) e a opacidade maior; sem os dois, o visual é o anterior com
+**15% menos blur** (ícone com `blur-[34px]` + `opacity-35` + `scale-[1.15]`). O banner personalizado
 por jogo é a **mesma capa da Biblioteca**: o menu chama `games:pick-cover` →
 `games:set-cover` → `games:update({ coverPath })` e invalida a entrada do
 `useBigPictureLibrary` (`refreshCover`) para o fundo trocar na hora.
