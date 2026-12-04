@@ -118,6 +118,7 @@ flowchart LR
 - **Continuar jogando** no dashboard com os jogos mais recentes.
 - Inicia o jogo ou foca a janela se ele já estiver aberto; **encerra a árvore de processos** ao parar.
 - Remoção em lote com confirmação destrutiva (os arquivos do jogo não são apagados).
+- **Compatibilidade de jogos**: o botão **Compatibilidade** abre um modal para digitar o nome de um jogo e ver se o PC roda, em qual preset (não roda / mínimo / recomendado / ultra), a comparação requisitos × hardware (CPU, GPU, VRAM, RAM e armazenamento) e o gargalo provável. A base é local, versionada e aproximada (~22 jogos populares): nada é consultado na internet e o nome digitado não é enviado nem persistido. Hardware não identificado aparece como **desconhecido** em vez de virar palpite.
 
 ### Big Picture
 

@@ -9,7 +9,8 @@ import {
   FilePlus2,
   AlertTriangle,
   ListChecks,
-  Trash2
+  Trash2,
+  Gauge
 } from 'lucide-react'
 import { Game, AddCustomGameResult } from '../types'
 import { useGamesRunning } from '../hooks/useGamesRunning'
@@ -41,6 +42,7 @@ import {
 } from './ui'
 import { BibliotecaGrid } from './biblioteca/BibliotecaGrid'
 import { BuscarJogosModal, BuscarJogosState } from './biblioteca/BuscarJogosModal'
+import { CompatibilidadeJogoModal } from './biblioteca/CompatibilidadeJogoModal'
 import { EditGameModal } from './biblioteca/EditGameModal'
 import { RemoveGamesModal } from './biblioteca/RemoveGamesModal'
 
@@ -94,6 +96,8 @@ export function Biblioteca(): JSX.Element {
   const { runningIds, refresh: refreshRunning } = useGamesRunning(games)
   // T9 — jogo aberto no modal "Editar Game" (null = fechado).
   const [editing, setEditing] = useState<Game | null>(null)
+  // Compatibilidade (feature 12): modal de consulta local, sem persistência.
+  const [compatibilidadeOpen, setCompatibilidadeOpen] = useState(false)
   // Remoção em lote: modo de seleção, ids marcados e confirmação destrutiva.
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -599,6 +603,16 @@ export function Biblioteca(): JSX.Element {
             </span>
           </Badge>
 
+          {/* ── Compatibilidade de jogos (feature 12) ── */}
+          <Button
+            variant="secondary"
+            onClick={() => setCompatibilidadeOpen(true)}
+            data-testid="biblioteca-compatibilidade"
+          >
+            <Gauge size={16} aria-hidden="true" />
+            Compatibilidade
+          </Button>
+
           {/* ── Modo de seleção em lote ──────────────── */}
           <Button
             variant="secondary"
@@ -934,6 +948,11 @@ export function Biblioteca(): JSX.Element {
 
       {/* ── Modal "Buscar jogos" (Steam + Epic Games + Minecraft Launcher) ── */}
       <BuscarJogosModal state={buscarJogos} onClose={closeFindGames} />
+
+      {/* ── Modal "Compatibilidade de jogos" (base local) ──────────────── */}
+      {compatibilidadeOpen && (
+        <CompatibilidadeJogoModal onClose={() => setCompatibilidadeOpen(false)} />
+      )}
 
       {/* ── Modal "Editar Game" (T9) ────────────────────── */}
       <AnimatePresence>
