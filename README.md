@@ -173,6 +173,7 @@ flowchart LR
   - **desligamento programado** de 1 minuto a 24 horas, com contagem regressiva e cancelamento. O timer é do Windows (`shutdown.exe`) e continua valendo com o Hub fechado.
 - **Atualizações**: lista de pacotes atualizáveis via `winget`, atualização individual e cache de 10 minutos para não consultar o winget a cada abertura da aba.
 - **Limpeza**: remoção de arquivos temporários.
+- **Saúde do Windows**: executa `DISM` (CheckHealth, ScanHealth e RestoreHealth somente quando há corrupção) e `sfc /scannow` na ordem recomendada pela Microsoft, com um único UAC, progresso em tempo real, cancelamento entre etapas e log em `%ProgramData%\Kolnd Hub\saude\ultimo.log`.
 - **Memória**:
   - uso, total, disponível, cache/standby, commit e os 10 processos que mais consomem RAM;
   - **Liberar memória dos programas** (devolve working sets sem UAC, sem fechar nada);

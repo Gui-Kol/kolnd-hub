@@ -10,6 +10,8 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ### Adicionado
 
+- **Saúde do Windows (SFC + DISM)**: a nova aba **Saúde do Windows** em Meu PC executa, com **um único pedido de administrador**, a sequência recomendada pela Microsoft — `DISM /CheckHealth`, `DISM /ScanHealth`, `DISM /RestoreHealth` (só quando há corrupção) e `sfc /scannow` — com progresso em tempo real, duração típica de 15–45 min, cancelamento entre etapas e último resultado guardado no Hub. O log completo fica em `%ProgramData%\Kolnd Hub\saude\ultimo.log`; nada é enviado para fora da máquina
+
 - **Itens configuráveis no HUD**: o card **Sobreposição (HUD)** da aba Monitor ganhou o bloco **Itens exibidos**, com switches para as 24 informações (FPS, CPU, GPU, RAM, energia e hora da atualização) e o botão **Restaurar itens padrão**. A escolha é aplicada na hora no overlay e persiste em `hud.items` no electron-store, sem migração — configurações antigas abrem com o padrão atual da aba Monitor. É permitido desligar tudo (a janela fica vazia, respeitando o mínimo de 120 px)
 
 - **Chave mestra por grupo no HUD**: cada grupo do bloco **Itens exibidos** (FPS, CPU, GPU, RAM, Energia e Rodapé) ganhou um switch que liga ou desliga todos os itens daquele grupo de uma só vez, com estado misto (`aria-checked="mixed"`) quando apenas parte está ligada. A alteração é enviada em um único patch ao backend já existente

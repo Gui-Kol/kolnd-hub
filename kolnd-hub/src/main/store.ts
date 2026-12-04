@@ -43,6 +43,10 @@ import { HWMON_INTERVAL_DEFAULT_MS, normalizeHwmonIntervalMs } from '../shared/h
 import { defaultUsageLogPrefs, isUsageRetentionDays, type UsageLogPrefs } from '../shared/usage'
 import { normalizeChatLastPath } from '../shared/chat'
 import {
+  normalizeSaudeWindowsLastResult,
+  type SaudeWindowsLastResult
+} from '../shared/saude-windows'
+import {
   defaultRamAutoPrefs,
   normalizeRamAutoIntervalMinutes,
   type RamAutoPrefs
@@ -202,6 +206,11 @@ export interface HubStoreSchema {
    * anterior à existência da chave).
    */
   whatsNewSeenVersion: string | null
+  /**
+   * Último resultado da verificação DISM + SFC (aba Saúde do Windows).
+   * Chave nova só pelo default do schema + normalizador — sem migração.
+   */
+  saudeWindows: SaudeWindowsLastResult | null
 }
 
 // ── Legado: controle (gamepad) / Big Picture ─────────────
@@ -1023,6 +1032,21 @@ const schema: Store.Schema<HubStoreSchema> = {
   whatsNewSeenVersion: {
     type: ['string', 'null'],
     default: null
+  },
+  // Saúde do Windows (DISM + SFC): chave nova com default null (o ajv preenche
+  // nas instalações antigas) e SEM migração. O conteúdo é revalidado por
+  // normalizeSaudeWindowsLastResult() na leitura e na escrita; sem `enum` para
+  // um config.json editado à mão nunca derrubar a criação do arquivo inteiro.
+  saudeWindows: {
+    type: ['object', 'null'],
+    default: null,
+    additionalProperties: true,
+    properties: {
+      status: { type: 'string' },
+      stage: { type: 'string' },
+      at: { type: 'string' },
+      summary: { type: 'string' }
+    }
   }
 }
 
@@ -1538,6 +1562,43 @@ export function setWhatsNewSeenVersion(value: unknown): { success: boolean; erro
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar whatsNewSeenVersion:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Último resultado da verificação DISM + SFC (chave `saudeWindows`).
+ *
+ * Lido sempre normalizado: um config.json editado à mão ou de uma versão
+ * anterior (chave ausente) devolve `null` em vez de derrubar a leitura.
+ */
+export function getSaudeWindowsLastResult(): SaudeWindowsLastResult | null {
+  if (!store) return null
+  try {
+    return normalizeSaudeWindowsLastResult(store.get('saudeWindows', null))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler saudeWindows:', err)
+    return null
+  }
+}
+
+/**
+ * Persiste o último resultado da verificação. Só entra um objeto completo e
+ * normalizado — o resumo é curto e nunca contém a saída bruta do sistema.
+ */
+export function setSaudeWindowsLastResult(input: unknown): {
+  success: boolean
+  error?: string
+} {
+  const normalized = normalizeSaudeWindowsLastResult(input)
+  if (!normalized) return { success: false, error: 'Resultado da verificação inválido.' }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('saudeWindows', normalized)
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar saudeWindows:', message)
     return { success: false, error: message }
   }
 }

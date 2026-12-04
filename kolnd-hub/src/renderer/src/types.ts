@@ -83,6 +83,16 @@ export type {
 // Desligamento programado (aba Vídeo e energia em Meu PC) — `src/shared/power.ts`.
 export type { PowerActionResult, PowerScheduleStatus } from '../../shared/power'
 
+// Saúde do Windows (aba Meu PC) — `src/shared/saude-windows.ts`.
+export type {
+  SaudeWindowsCancelResult,
+  SaudeWindowsLastResult,
+  SaudeWindowsProgress,
+  SaudeWindowsResultStatus,
+  SaudeWindowsStage,
+  SaudeWindowsStartResult
+} from '../../shared/saude-windows'
+
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'
 

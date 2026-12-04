@@ -22,6 +22,11 @@ import type {
   WhatsNewResult
 } from '../shared/updates'
 import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type {
+  SaudeWindowsCancelResult,
+  SaudeWindowsProgress,
+  SaudeWindowsStartResult
+} from '../shared/saude-windows'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -210,6 +215,13 @@ declare global {
         paths?: string[]
         error?: string
       }>
+
+      // ── Saúde do Windows (Meu PC) ────────────────────
+      // Tipos canônicos em `src/shared/saude-windows.ts`.
+      saudeWindowsStart: () => Promise<SaudeWindowsStartResult>
+      saudeWindowsStatus: () => Promise<SaudeWindowsProgress>
+      saudeWindowsCancel: () => Promise<SaudeWindowsCancelResult>
+      onSaudeWindowsProgress: (callback: (progress: SaudeWindowsProgress) => void) => () => void
 
       // ── Memória do PC (Meu PC) ───────────────────────
       ramInfo: () => Promise<RamSnapshot>

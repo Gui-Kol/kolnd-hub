@@ -11,6 +11,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { ProcessManager, setBaseDir } from './processManager'
 import { isFirstRun } from './firstRun'
 import { registerSystemIpc } from './ipc/system'
+import { registerSaudeWindowsIpc } from './ipc/saude-windows'
 import { registerStartupIpc } from './ipc/startup'
 import { registerLoginItemIpc } from './loginItem'
 import { registerFirstRunIpc as registerFirstRunStatusIpc } from './ipc/firstRun'
@@ -457,6 +458,9 @@ app.whenReady().then(() => {
 
   // Registra os canais IPC de sistema (nome do PC, processos em execução).
   registerSystemIpc(ctx)
+
+  // Registra os canais IPC da Saúde do Windows (DISM + SFC, UAC único).
+  registerSaudeWindowsIpc(ctx)
 
   // Registra os canais IPC de inicialização do PC (startup).
   registerStartupIpc(ctx)

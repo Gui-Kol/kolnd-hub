@@ -24,6 +24,11 @@ import type {
   WhatsNewResult
 } from '../shared/updates'
 import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type {
+  SaudeWindowsCancelResult,
+  SaudeWindowsProgress,
+  SaudeWindowsStartResult
+} from '../shared/saude-windows'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -325,6 +330,25 @@ const api = {
     paths?: string[]
     error?: string
   }> => ipcRenderer.invoke('system:clean-temp'),
+
+  // ── Saúde do Windows (Meu PC) ────────────────────
+  // DISM (CheckHealth → ScanHealth → RestoreHealth) + `sfc /scannow`, com UAC
+  // único e progresso por evento. Tipos canônicos em `src/shared/saude-windows.ts`.
+  saudeWindowsStart: (): Promise<SaudeWindowsStartResult> =>
+    ipcRenderer.invoke('saude-windows:start'),
+
+  saudeWindowsStatus: (): Promise<SaudeWindowsProgress> =>
+    ipcRenderer.invoke('saude-windows:status'),
+
+  saudeWindowsCancel: (): Promise<SaudeWindowsCancelResult> =>
+    ipcRenderer.invoke('saude-windows:cancel'),
+
+  onSaudeWindowsProgress: (callback: (progress: SaudeWindowsProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: SaudeWindowsProgress): void =>
+      callback(progress)
+    ipcRenderer.on('saude-windows:progress', handler)
+    return () => ipcRenderer.removeListener('saude-windows:progress', handler)
+  },
 
   // ── Memória do PC (Meu PC) ───────────────────────
   ramInfo: (): Promise<RamSnapshot> => ipcRenderer.invoke('ram:info'),
