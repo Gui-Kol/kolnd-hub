@@ -52,6 +52,12 @@ import {
   type RamAutoPrefs
 } from '../shared/ram'
 import type { GpuBenchmarkResult } from '../shared/benchmarkGpu'
+import {
+  isBenchmarkProfileId,
+  normalizeBenchmarkProfiles,
+  type BenchmarkProfileId,
+  type BenchmarkProfiles
+} from '../shared/benchmarkProfiles'
 // Tabelas personalizadas da página Ferramentas: validação única no shared.
 import { isCustomSectionId, normalizeAppSections, type AppSection } from '../shared/sections'
 export type { HudConfig } from '../shared/hud'
@@ -359,6 +365,10 @@ export interface BenchmarkEntry {
   tests: BenchmarkTestScore[]
   /** Nota de GPU (separada da CPU); ausente nas execuções antigas ou sem GPU. */
   gpu?: GpuBenchmarkResult
+  /** Perfis Games/IA/Geral derivados da execução; ausente nas antigas. */
+  profiles?: BenchmarkProfiles
+  /** Perfil exibido quando a execução foi salva; ausente nas antigas. */
+  profile?: BenchmarkProfileId
 }
 
 const APP_CATEGORIES = ['ai', 'gaming', 'streaming', 'dev'] as const
@@ -848,6 +858,11 @@ export function normalizeBenchmarkEntry(input: unknown): BenchmarkEntry | null {
     tests
   }
   if (gpu) entry.gpu = gpu
+  // Perfis/perfil inválidos também caem sozinhos; a medição de CPU não muda.
+  const profiles = raw.profiles === undefined ? null : normalizeBenchmarkProfiles(raw.profiles)
+  if (profiles) entry.profiles = profiles
+  const profile = isBenchmarkProfileId(raw.profile) ? raw.profile : undefined
+  if (profile) entry.profile = profile
   return entry
 }
 

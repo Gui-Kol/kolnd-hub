@@ -1,4 +1,10 @@
 import type { GpuBenchmarkResult } from '../../shared/benchmarkGpu'
+import type { BenchmarkProfileId, BenchmarkProfiles } from '../../shared/benchmarkProfiles'
+export type {
+  BenchmarkComponentId,
+  BenchmarkProfileId,
+  BenchmarkProfiles
+} from '../../shared/benchmarkProfiles'
 
 // Benchmark de GPU (medido no renderer) — fonte única em `src/shared/benchmarkGpu.ts`.
 export type {
@@ -310,6 +316,8 @@ export type BenchmarkResult =
       unstable: boolean
       /** Resultado da GPU medido no renderer; `null` quando não enviado. */
       gpu: GpuBenchmarkResult | null
+      /** Pontuação final indicativa por perfil (Games/IA/Geral), 0–1000. */
+      profiles: BenchmarkProfiles
     }
   | { ok: false; cancelled?: boolean; error: string }
 
@@ -335,6 +343,10 @@ export interface BenchmarkHistoryEntry {
   tests: BenchmarkTestScore[]
   /** Nota de GPU (separada da CPU); ausente nas execuções antigas ou sem GPU. */
   gpu?: GpuBenchmarkResult
+  /** Perfis derivados da execução; ausente nas entradas antigas. */
+  profiles?: BenchmarkProfiles
+  /** Perfil exibido ao salvar; ausente nas entradas antigas. */
+  profile?: BenchmarkProfileId
 }
 
 /** Progresso do teste de estresse (evento `benchmark:stress-progress`). */

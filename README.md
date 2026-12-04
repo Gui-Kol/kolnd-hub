@@ -179,7 +179,7 @@ flowchart LR
   - **Liberar memória dos programas** (devolve working sets sem UAC, sem fechar nada);
   - **Otimização avançada** (limpa memória standby com um UAC explícito);
   - otimização automática opcional a cada 1–60 minutos, sem UAC, desligada por padrão e só enquanto o Hub está aberto.
-- **Benchmark de CPU e teste de estresse**, com cargas separadas por processo e prioridade abaixo da normal para a interface continuar respondendo.
+- **Benchmark de CPU e teste de estresse**, com cargas separadas por processo e prioridade abaixo da normal para a interface continuar respondendo. Os perfis **Games**, **IA local** e **Geral** derivam da mesma execução uma pontuação final indicativa de 0 a 1000; componentes ausentes (como GPU não medida) renormalizam a nota sem zerá-la.
 - **Benchmark de GPU (indicativo)**: mede fill rate, texturas, triângulos e draw calls com WebGL2 e mostra uma nota separada da CPU. Renderizador de software (SwiftShader) ou janela oculta são recusados com motivo; a nota não é FPS de jogo.
 - **Monitor de hardware**: CPU/GPU, temperaturas, potência, tensão do núcleo (Vcore), ventoinhas e plataforma.
 - **HUD sobreposto ao jogo** com métricas do sistema e **FPS do app em primeiro plano**, medido pelo PresentMon 2.6.0 embarcado.

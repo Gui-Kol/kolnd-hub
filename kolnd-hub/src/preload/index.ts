@@ -53,6 +53,7 @@ import type {
   ChatUnread
 } from '../shared/chat'
 import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
+import type { BenchmarkProfileId, BenchmarkProfiles } from '../shared/benchmarkProfiles'
 
 // Handler único do seletor de tela do Chat. O renderer chama `off` ao
 // desmontar; trocar de assinatura remove a anterior para nunca duplicar.
@@ -380,7 +381,8 @@ const api = {
   // A GPU medida no renderer vai como payload validado; sem ela, o argumento
   // nem é enviado (o main roda só a CPU).
   runBenchmark: (
-    gpu?: GpuBenchmarkInput
+    gpu?: GpuBenchmarkInput,
+    profile?: BenchmarkProfileId
   ): Promise<
     | {
         ok: true
@@ -397,12 +399,16 @@ const api = {
         unstable: boolean
         /** Resultado da GPU medido no renderer; `null` quando não enviado. */
         gpu: GpuBenchmarkResult | null
+        /** Pontuação final indicativa por perfil (Games/IA/Geral), 0–1000. */
+        profiles: BenchmarkProfiles
       }
     | { ok: false; cancelled?: boolean; error: string }
   > =>
-    gpu === undefined
-      ? ipcRenderer.invoke('benchmark:run')
-      : ipcRenderer.invoke('benchmark:run', gpu),
+    profile === undefined
+      ? gpu === undefined
+        ? ipcRenderer.invoke('benchmark:run')
+        : ipcRenderer.invoke('benchmark:run', gpu)
+      : ipcRenderer.invoke('benchmark:run', gpu, profile),
 
   cancelBenchmark: (): Promise<{ ok: boolean; cancelled: boolean }> =>
     ipcRenderer.invoke('benchmark:cancel'),
@@ -421,6 +427,10 @@ const api = {
       model: string
       tests: Array<{ id: string; label: string; single: number; multi: number }>
       gpu?: GpuBenchmarkResult
+      /** Perfis derivados da execução; ausente nas entradas antigas. */
+      profiles?: BenchmarkProfiles
+      /** Perfil exibido ao salvar; ausente nas entradas antigas. */
+      profile?: BenchmarkProfileId
     }>
   > => ipcRenderer.invoke('benchmark:history'),
 

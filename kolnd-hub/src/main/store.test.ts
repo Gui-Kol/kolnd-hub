@@ -1290,6 +1290,14 @@ describe('benchmarkHistory', () => {
     durationMs: 4_200
   })
 
+  const makeProfiles = (): Record<string, unknown> => ({
+    games: 842,
+    ia: 613,
+    geral: 728,
+    components: { single: 900.5, multi: 1000, memory: null, crypto: 54.2, gpu: 700 },
+    missing: ['memory']
+  })
+
   it('normaliza uma execução válida (trim, cortes e testes)', () => {
     const entry = normalizeBenchmarkEntry({
       ...makeEntry('  bench-1  '),
@@ -1363,6 +1371,64 @@ describe('benchmarkHistory', () => {
       expect(entry?.id).toBe('bench-1')
       expect(entry?.gpu).toBeUndefined()
     }
+  })
+
+  it('preserva perfis e o perfil exibido quando válidos', () => {
+    const entry = normalizeBenchmarkEntry({
+      ...makeEntry(),
+      profiles: makeProfiles(),
+      profile: 'games'
+    })
+    expect(entry).not.toBeNull()
+    expect(entry?.profiles?.games).toBe(842)
+    expect(entry?.profiles?.ia).toBe(613)
+    expect(entry?.profiles?.geral).toBe(728)
+    expect(entry?.profiles?.components.memory).toBeNull()
+    expect(entry?.profiles?.components.crypto).toBe(54.2)
+    expect(entry?.profiles?.missing).toEqual(['memory'])
+    expect(entry?.profile).toBe('games')
+    expect(entry?.single).toBe(120.5)
+  })
+
+  it('entrada antiga sem profiles/profile continua válida', () => {
+    const entry = normalizeBenchmarkEntry(makeEntry())
+    expect(entry).not.toBeNull()
+    expect(entry?.profiles).toBeUndefined()
+    expect(entry?.profile).toBeUndefined()
+    expect(entry?.multi).toBe(800.25)
+  })
+
+  it('profiles inválidos são descartados sozinhos, preservando a CPU', () => {
+    const invalidVariants: unknown[] = [
+      'perfis',
+      { ...makeProfiles(), games: 1_001 },
+      { ...makeProfiles(), ia: 613.5 },
+      { ...makeProfiles(), geral: -1 },
+      { ...makeProfiles(), components: null },
+      {
+        ...makeProfiles(),
+        components: { ...(makeProfiles().components as Record<string, unknown>), gpu: 'x' }
+      },
+      { ...makeProfiles(), missing: 'gpu' }
+    ]
+    for (const profiles of invalidVariants) {
+      const entry = normalizeBenchmarkEntry({ ...makeEntry(), profiles })
+      expect(entry).not.toBeNull()
+      expect(entry?.id).toBe('bench-1')
+      expect(entry?.single).toBe(120.5)
+      expect(entry?.profiles).toBeUndefined()
+    }
+  })
+
+  it('perfil inválido é descartado sem perder os perfis válidos', () => {
+    const entry = normalizeBenchmarkEntry({
+      ...makeEntry(),
+      profiles: makeProfiles(),
+      profile: 'cpu'
+    })
+    expect(entry).not.toBeNull()
+    expect(entry?.profile).toBeUndefined()
+    expect(entry?.profiles?.ia).toBe(613)
   })
 
   it('normalizeBenchmarkGpuResult normaliza limites e corta textos', () => {

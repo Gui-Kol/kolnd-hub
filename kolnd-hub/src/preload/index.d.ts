@@ -51,6 +51,7 @@ import type {
   ChatUnread
 } from '../shared/chat'
 import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
+import type { BenchmarkProfileId, BenchmarkProfiles } from '../shared/benchmarkProfiles'
 
 declare global {
   interface Window {
@@ -239,7 +240,11 @@ declare global {
 
       // ── Benchmark de CPU (Meu PC) ────────────────────
       // `gpu` é o payload medido no renderer; ausente = roda só a CPU.
-      runBenchmark: (gpu?: GpuBenchmarkInput) => Promise<
+      // `profile` só rotula o histórico (todos os perfis saem da mesma execução).
+      runBenchmark: (
+        gpu?: GpuBenchmarkInput,
+        profile?: BenchmarkProfileId
+      ) => Promise<
         | {
             ok: true
             cancelled?: boolean
@@ -255,6 +260,8 @@ declare global {
             unstable: boolean
             /** Resultado da GPU medido no renderer; `null` quando não enviado. */
             gpu: GpuBenchmarkResult | null
+            /** Pontuação final indicativa por perfil (Games/IA/Geral), 0–1000. */
+            profiles: BenchmarkProfiles
           }
         | { ok: false; cancelled?: boolean; error: string }
       >
@@ -271,6 +278,10 @@ declare global {
           model: string
           tests: Array<{ id: string; label: string; single: number; multi: number }>
           gpu?: GpuBenchmarkResult
+          /** Perfis derivados da execução; ausente nas entradas antigas. */
+          profiles?: BenchmarkProfiles
+          /** Perfil exibido ao salvar; ausente nas entradas antigas. */
+          profile?: BenchmarkProfileId
         }>
       >
       clearBenchmarkHistory: () => Promise<{ success: boolean }>

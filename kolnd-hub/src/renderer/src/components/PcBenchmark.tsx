@@ -13,7 +13,9 @@ import {
   Trash2
 } from 'lucide-react'
 import {
+  BenchmarkComponentId,
   BenchmarkHistoryEntry,
+  BenchmarkProfileId,
   BenchmarkProgress,
   BenchmarkResult,
   GpuBenchmarkResult,
@@ -21,6 +23,38 @@ import {
 } from '../types'
 import { runGpuBenchmark } from '../lib/benchmarkGpu'
 import { Badge, Button, Card, Modal } from './ui'
+
+/** Opções do seletor de perfil, na ordem exibida. */
+const PROFILE_IDS: readonly BenchmarkProfileId[] = ['games', 'ia', 'geral']
+
+const PROFILE_LABELS: Record<BenchmarkProfileId, string> = {
+  games: 'Games',
+  ia: 'IA local',
+  geral: 'Geral'
+}
+
+/** Componentes da pontuação final, na ordem das barras. */
+const COMPONENT_IDS: readonly BenchmarkComponentId[] = [
+  'single',
+  'multi',
+  'memory',
+  'crypto',
+  'gpu'
+]
+
+const COMPONENT_LABELS: Record<BenchmarkComponentId, string> = {
+  single: 'CPU single',
+  multi: 'CPU multi',
+  memory: 'Memória',
+  crypto: 'Cripto (AES/SHA)',
+  gpu: 'GPU'
+}
+
+/** Nomes legíveis dos componentes faltantes (o módulo devolve os ids). */
+function missingComponentsText(missing: readonly string[]): string {
+  const labels = missing.map((id) => COMPONENT_LABELS[id as BenchmarkComponentId] ?? id)
+  return labels.join(', ')
+}
 
 /** Nota em pontos, com 2 casas (mesma resolução da escala exibida). */
 function formatPoints(value: number): string {
@@ -101,6 +135,9 @@ export function PcBenchmark(): JSX.Element {
   const [info, setInfo] = useState<{ cores: number; model: string } | null>(null)
   const [history, setHistory] = useState<BenchmarkHistoryEntry[]>([])
   const [result, setResult] = useState<BenchmarkResult | null>(null)
+  // Perfil só muda o que é exibido e o rótulo do histórico: uma execução
+  // produz as três notas (não há medição extra ao trocar de perfil).
+  const [profile, setProfile] = useState<BenchmarkProfileId>('games')
   const [progress, setProgress] = useState<BenchmarkProgress | null>(null)
   const [previous, setPrevious] = useState<BenchmarkHistoryEntry | null>(null)
   const [running, setRunning] = useState(false)
@@ -201,7 +238,10 @@ export function PcBenchmark(): JSX.Element {
       if (!mountedRef.current) return
       setGpu(gpuResult)
       setGpuRunning(false)
-      const response = await window.api.runBenchmark(gpuResult.supported ? gpuResult : undefined)
+      const response = await window.api.runBenchmark(
+        gpuResult.supported ? gpuResult : undefined,
+        profile
+      )
       if (!mountedRef.current) return
       if (!response.ok) {
         // Cancelamento é uma ação do usuário, não uma falha técnica.
@@ -346,6 +386,37 @@ export function PcBenchmark(): JSX.Element {
           </code>
         </div>
 
+        <div className="space-y-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary">
+            Perfil da pontuação final
+          </p>
+          <div
+            role="group"
+            aria-label="Perfil da pontuação final"
+            className="mx-auto flex w-fit items-center gap-1 rounded-control border border-[var(--border-subtle)] bg-surface-sunken p-1"
+          >
+            {PROFILE_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={profile === id}
+                onClick={() => setProfile(id)}
+                className={`rounded-sm px-3 py-1.5 text-xs font-semibold transition-colors duration-1 ease-standard ${
+                  profile === id
+                    ? 'bg-surface-3 text-ink-primary'
+                    : 'text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                {PROFILE_LABELS[id]}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] leading-relaxed text-ink-tertiary">
+            A escolha só muda a nota exibida: uma única execução gera as três pontuações e não
+            dispara medições extras.
+          </p>
+        </div>
+
         <div className="space-y-3">
           {running ? (
             <>
@@ -440,6 +511,80 @@ export function PcBenchmark(): JSX.Element {
               <Badge tone="accent">Multi/Single {formatRatio(result.ratio)}×</Badge>
             </div>
           </div>
+
+          <Card className="space-y-4 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                  Pontuação final
+                </p>
+                <p className="flex flex-wrap items-baseline gap-1.5">
+                  <span className="text-[30px] font-bold leading-none tracking-tight text-ink-primary">
+                    {result.profiles[profile]}
+                  </span>
+                  <span className="text-[11px] text-ink-tertiary">
+                    /1000 · perfil {PROFILE_LABELS[profile]}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                {PROFILE_IDS.map((id) => (
+                  <span
+                    key={id}
+                    className={`rounded-control border px-2 py-1 ${
+                      id === profile
+                        ? 'border-accent-border bg-accent-muted text-ink-primary'
+                        : 'border-[var(--border-subtle)] bg-surface-2 text-ink-secondary'
+                    }`}
+                  >
+                    {PROFILE_LABELS[id]} <span className="font-mono">{result.profiles[id]}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+              {COMPONENT_IDS.map((id) => {
+                const value = result.profiles.components[id]
+                return (
+                  <div key={id} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="truncate text-ink-tertiary">{COMPONENT_LABELS[id]}</span>
+                      <span className="font-mono text-ink-secondary">
+                        {value === null ? '—' : Math.round(value)}
+                      </span>
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="h-1.5 w-full overflow-hidden rounded-pill bg-surface-2"
+                    >
+                      <div
+                        className={`h-full rounded-pill ${
+                          value === null ? 'bg-surface-3' : 'bg-accent'
+                        }`}
+                        style={{ width: `${(value ?? 0) / 10}%` }}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            {result.profiles.missing.length > 0 && (
+              <p className="flex items-start gap-2 rounded-control border border-warn-border bg-warn-bg p-3 text-[11px] leading-relaxed text-ink-secondary">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
+                <span>
+                  Sem medição de {missingComponentsText(result.profiles.missing)} — nota
+                  renormalizada pelos componentes presentes.
+                </span>
+              </p>
+            )}
+
+            <p className="text-[10px] leading-relaxed text-ink-tertiary">
+              Pontuação indicativa (0–1000), derivada da mesma execução do benchmark. A escolha do
+              perfil só muda a exibição; não é FPS de jogo nem o score oficial do CPU-Z.
+            </p>
+          </Card>
 
           <div className="grid gap-4 md:grid-cols-2">
             <Card className="space-y-3 p-5">
@@ -742,6 +887,14 @@ export function PcBenchmark(): JSX.Element {
               >
                 <span className="text-ink-primary">{formatDate(entry.at)}</span>
                 <div className="flex flex-wrap items-center gap-3">
+                  {entry.profile && entry.profiles ? (
+                    <span className="rounded-sm border border-accent-border bg-accent-muted px-2 py-0.5 text-ink-primary">
+                      {PROFILE_LABELS[entry.profile]}{' '}
+                      <span className="font-mono">{entry.profiles[entry.profile]}/1000</span>
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-ink-tertiary">Perfil —</span>
+                  )}
                   <span>
                     Single{' '}
                     <span className="font-mono text-ink-primary">{formatPoints(entry.single)}</span>
