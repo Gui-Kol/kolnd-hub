@@ -491,6 +491,9 @@ const api = {
 
   cancelShutdown: (): Promise<PowerActionResult> => ipcRenderer.invoke('power:cancel-shutdown'),
 
+  // Desligamento imediato (item "Desligar o PC" do Big Picture): sem argumentos.
+  shutdownPcNow: (): Promise<PowerActionResult> => ipcRenderer.invoke('power:shutdown-now'),
+
   // ── Sobreposição (HUD) ────────────────────────────
   // Tipos canônicos em `src/shared/hud.ts`.
   hudGet: (): Promise<HudStatus> => ipcRenderer.invoke('hud:get'),
@@ -689,6 +692,9 @@ const api = {
     ipcRenderer.invoke('games:set-cover', id, dataUrl),
 
   getGameCover: (id: string): Promise<string | null> => ipcRenderer.invoke('games:get-cover', id),
+
+  // Banner online do jogo (fundo do Big Picture): data URL ou null.
+  getGameBanner: (id: string): Promise<string | null> => ipcRenderer.invoke('games:get-banner', id),
 
   addCustomGame: (
     exePath: string

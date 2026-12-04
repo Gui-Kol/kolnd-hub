@@ -48,6 +48,9 @@ describe('preload — contrato de window.api', () => {
       'pickGameCover',
       'setGameCover',
       'getGameCover',
+      'getGameBanner',
+      'shutdownPcNow',
+      'shutdownHub',
       'launchApp',
       'onStatusChanged',
       'firstRunCheck',
@@ -116,6 +119,16 @@ describe('preload — contrato de window.api', () => {
 
     await api.getGameCover('g1')
     expect(mocks.invoke).toHaveBeenLastCalledWith('games:get-cover', 'g1')
+
+    await api.getGameBanner('g1')
+    expect(mocks.invoke).toHaveBeenLastCalledWith('games:get-banner', 'g1')
+
+    // Desligamento imediato: canal sem argumentos.
+    await api.shutdownPcNow()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('power:shutdown-now')
+
+    await api.shutdownHub()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('app:shutdown')
 
     await api.listUpgradableUpdates()
     expect(mocks.invoke).toHaveBeenLastCalledWith('winget:list-upgrades')

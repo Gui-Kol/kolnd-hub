@@ -304,6 +304,8 @@ declare global {
       getPowerSchedule: () => Promise<PowerScheduleStatus>
       scheduleShutdown: (minutes: number) => Promise<PowerActionResult>
       cancelShutdown: () => Promise<PowerActionResult>
+      /** Desligamento imediato (Big Picture): sem argumentos. */
+      shutdownPcNow: () => Promise<PowerActionResult>
 
       // ── Sobreposição (HUD) ───────────────────────────
       // Tipos canônicos em `src/shared/hud.ts`.
@@ -432,6 +434,8 @@ declare global {
         dataUrl: string
       ) => Promise<{ success: boolean; coverPath?: string | null; error?: string }>
       getGameCover: (id: string) => Promise<string | null>
+      /** Banner online do jogo (fundo do Big Picture): data URL ou null. */
+      getGameBanner: (id: string) => Promise<string | null>
       addCustomGame: (
         exePath: string
       ) => Promise<{ success: boolean; id?: string; name?: string; error?: string }>

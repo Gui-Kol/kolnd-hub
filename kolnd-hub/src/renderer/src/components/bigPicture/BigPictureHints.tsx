@@ -104,8 +104,8 @@ export function BigPictureHints({
       <footer className="pointer-events-none absolute inset-x-0 bottom-6 z-30 flex justify-center px-4">
         <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 rounded-pill border border-[var(--border-subtle)] bg-surface-sunken px-5 py-2 text-[11px] text-ink-secondary backdrop-blur-sm">
           <Hint keyLabel="A" label="Jogar" />
+          <Hint keyLabel="Esc / Menu" label="Opções" />
           <Hint keyLabel="B" label="Sair" />
-          <Hint keyLabel="Menu" label="Opções" />
           {hudLabel ? (
             <Hint keyLabel={hudLabel} label="HUD" />
           ) : (

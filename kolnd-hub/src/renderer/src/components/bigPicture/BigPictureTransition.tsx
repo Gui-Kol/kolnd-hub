@@ -153,9 +153,11 @@ export function BigPictureTransition({
               ease: 'easeOut',
               delay: reduced ? 0 : entering ? 0.2 + index * 0.08 : 0
             }}
-            className="absolute top-1/2 z-20 h-[150px] w-[150px] -translate-y-1/2"
+            className="absolute top-1/2 z-20 h-[165px] w-[165px] -translate-y-1/2"
             style={{
-              left: side < 0 ? 'calc(50% - 300px)' : 'calc(50% + 150px)'
+              // 30 px de folga para a caixa do foco (264 px) — mesma folga de antes
+              // do aumento de 10%, então os vizinhos nunca encostam no ícone central.
+              left: side < 0 ? 'calc(50% - 327px)' : 'calc(50% + 162px)'
             }}
           >
             <NeighborArt icon={neighborIcon} />
@@ -176,7 +178,7 @@ export function BigPictureTransition({
         transition={iconTransition}
         className="absolute left-1/2 top-1/2 z-20 flex w-[320px] max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center"
       >
-        <div className="h-[240px] w-[240px] overflow-hidden rounded-card border border-accent-border bg-surface-2 shadow-elevation-3">
+        <div className="h-[264px] w-[264px] overflow-hidden rounded-card border border-accent-border bg-surface-2 shadow-elevation-3">
           {icon ? (
             <img src={icon} alt="" draggable={false} className="h-full w-full object-contain p-5" />
           ) : (

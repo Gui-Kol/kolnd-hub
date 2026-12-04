@@ -25,6 +25,12 @@ function render(overrides: Partial<Parameters<typeof BigPictureOptions>[0]> = {}
   })
 }
 
+function optionIds(): Array<string | null> {
+  return Array.from(container.querySelectorAll<HTMLElement>('[data-option-id]')).map((node) =>
+    node.getAttribute('data-option-id')
+  )
+}
+
 function buttonByText(text: string): HTMLButtonElement {
   const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((item) =>
     item.textContent?.includes(text)
@@ -57,7 +63,7 @@ afterEach(() => {
 })
 
 describe('BigPictureOptions', () => {
-  it('mostra os quatro itens e o estado atual do HUD', () => {
+  it('mostra os itens base e o estado atual do HUD', () => {
     render()
 
     expect(container.querySelector('[role="dialog"]')).not.toBeNull()
@@ -65,6 +71,54 @@ describe('BigPictureOptions', () => {
     expect(container.textContent).toContain('HUD: desligado')
     expect(container.textContent).toContain('Configurações do Big Picture')
     expect(container.textContent).toContain('Sair do Big Picture')
+    expect(optionIds()).toEqual([
+      'continue',
+      'hud',
+      'settings',
+      'define-banner',
+      'exit',
+      'shutdown-pc',
+      'close-hub'
+    ])
+  })
+
+  it('documenta que o banner é a mesma capa da Biblioteca', () => {
+    render()
+
+    expect(container.textContent).toContain('Definir banner…')
+    expect(container.textContent).toContain('É a mesma capa da Biblioteca')
+  })
+
+  it('só oferece Remover banner quando o jogo em foco tem capa', () => {
+    render({ hasCover: true })
+    expect(optionIds()).toContain('remove-banner')
+    expect(container.textContent).toContain('Remover banner')
+
+    render({ hasCover: false })
+    expect(optionIds()).not.toContain('remove-banner')
+    expect(container.textContent).not.toContain('Remover banner')
+  })
+
+  it('clique em Definir banner chama o callback e mantém o overlay aberto', () => {
+    const onClose = vi.fn()
+    const onDefineBanner = vi.fn()
+    render({ onClose, onDefineBanner })
+
+    click(buttonByText('Definir banner…'))
+
+    expect(onDefineBanner).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('clique em Remover banner chama o callback e mantém o overlay aberto', () => {
+    const onClose = vi.fn()
+    const onRemoveBanner = vi.fn()
+    render({ hasCover: true, onClose, onRemoveBanner })
+
+    click(buttonByText('Remover banner'))
+
+    expect(onRemoveBanner).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('reflete o HUD ligado quando a prop muda', () => {
@@ -127,5 +181,68 @@ describe('BigPictureOptions', () => {
 
     press(document.activeElement as HTMLElement, 'ArrowUp')
     expect(document.activeElement).toBe(first)
+  })
+
+  it('←/→ e A/D também movem o foco entre os itens', () => {
+    render()
+
+    press(buttonByText('Continuar'), 'ArrowRight')
+    expect(document.activeElement).toBe(buttonByText('HUD: desligado'))
+
+    press(document.activeElement as HTMLElement, 'd')
+    expect(document.activeElement).toBe(buttonByText('Configurações do Big Picture'))
+
+    press(document.activeElement as HTMLElement, 'ArrowLeft')
+    expect(document.activeElement).toBe(buttonByText('HUD: desligado'))
+
+    press(document.activeElement as HTMLElement, 'a')
+    expect(document.activeElement).toBe(buttonByText('Continuar'))
+  })
+
+  it('Desligar o PC confirma dentro do menu antes de chamar o callback', () => {
+    const onShutdownPc = vi.fn()
+    const onClose = vi.fn()
+    render({ onShutdownPc, onClose })
+
+    click(buttonByText('Desligar o PC'))
+
+    expect(onShutdownPc).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Desligar o PC agora?')
+    expect(optionIds()).toEqual(['confirm', 'cancel'])
+    // A confirmação nasce no "Não, voltar" (opção segura).
+    expect(document.activeElement).toBe(buttonByText('Não, voltar'))
+
+    click(buttonByText('Sim, desligar o PC'))
+    expect(onShutdownPc).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('Esc na confirmação cancela sem fechar o overlay', () => {
+    const onShutdownPc = vi.fn()
+    const onClose = vi.fn()
+    render({ onShutdownPc, onClose })
+
+    click(buttonByText('Desligar o PC'))
+    press(document.activeElement as Element, 'Escape')
+
+    expect(onClose).not.toHaveBeenCalled()
+    expect(onShutdownPc).not.toHaveBeenCalled()
+    expect(optionIds()).toContain('continue')
+  })
+
+  it('Fechar o Kolnd Hub confirma dentro do menu antes de chamar o callback', () => {
+    const onCloseHub = vi.fn()
+    render({ onCloseHub })
+
+    click(buttonByText('Fechar o Kolnd Hub'))
+    expect(onCloseHub).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Fechar o Kolnd Hub?')
+
+    click(buttonByText('Não, voltar'))
+    expect(onCloseHub).not.toHaveBeenCalled()
+
+    click(buttonByText('Fechar o Kolnd Hub'))
+    click(buttonByText('Sim, fechar o Kolnd Hub'))
+    expect(onCloseHub).toHaveBeenCalledTimes(1)
   })
 })

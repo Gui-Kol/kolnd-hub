@@ -194,7 +194,12 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 - Abra pelo botão **Big Picture** da topbar, pelo item do mega menu **Mais** ou pelo card **Big Picture** em Configurações → **Abrir Big Picture**.
 - A janela principal vai para **tela cheia** no monitor escolhido e o Hub fica coberto por um carrossel com um jogo em foco por vez. O `Layout` e o Chat continuam montados atrás do overlay — login e sala são preservados.
 - Navegue com **D-pad ←/→**, analógico esquerdo, teclado **←/→**, roda do mouse ou clique em um vizinho; **LB/RB** pulam 5 jogos.
-- **A/Enter/clique no centro** abre o jogo; **B/Esc** sai. **Menu/Start** abre as opções (Continuar, HUD ligado/desligado, Configurações do Big Picture e Sair).
+- O ícone em foco é 10% maior que antes (264 px) e os vizinhos continuam em 62,5%/50% do tamanho, sem sobrepor o foco nem serem cortados.
+- **A/Enter/clique no centro** abre o jogo. **Esc** ou **Menu/Start** abrem o **menu de opções**; **B** (com o menu fechado) sai do modo.
+- O menu de opções tem **Continuar**, **HUD ligado/desligado**, **Configurações do Big Picture**, **Definir banner…**, **Remover banner** (só quando o jogo em foco tem capa), **Sair do Big Picture**, **Desligar o PC** e **Fechar o Kolnd Hub**. As duas últimas pedem confirmação dentro do próprio menu.
+- No menu, navegue com **↑/↓**, **←/→** ou as teclas **A**/**D** (e D-pad/analógico no controle); **Enter/Espaço/A** confirmam e **Esc/B** voltam um nível (cancelam a confirmação ou fecham o menu).
+- **Desligar o PC** chama `shutdown.exe /s /t 0` sem shell e **sem `/f`** — o Windows avisa os aplicativos e o Hub não encerra a si mesmo. Durante uma desinstalação em andamento o pedido é recusado.
+- O **fundo** usa a capa do jogo em foco com **blur leve**; sem capa e sem banner online, mantém o ícone desfocado de sempre. **O banner é a mesma capa da Biblioteca**: "Definir banner…" reaproveita o pipeline de capa (`pick-cover` → `set-cover` → `games:update`) e o fundo troca na hora. Quando o jogo tem `steamAppId` e nenhuma capa escolhida, o fundo usa a arte horizontal da Steam por appid (`library_hero.jpg`, com plano B em `header.jpg`), entregue como `data:` URL pelo main — a CSP não muda.
 - O botão configurado (padrão **R3**) alterna o HUD de desempenho; a tecla **H** faz o mesmo sem controle.
 - Em **Configurações → Big Picture**, escolha o monitor (com **Atualizar**), capture o botão do HUD e ligue/desligue os efeitos sonoros. Sem monitor configurado/conectado, o modo abre no principal.
 - Ao sair, a janela volta ao tamanho, posição e estado maximizado/tela cheia anteriores. A transição dura ~1,1 s, pode ser pulada por qualquer tecla e vira um fade curto com `prefers-reduced-motion`.

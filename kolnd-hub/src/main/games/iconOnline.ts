@@ -204,6 +204,8 @@ function defaultSleep(ms: number): Promise<void> {
 
 const steamArtCache = new Map<string, OnlineArt | null>()
 const steamArtInflight = new Map<string, Promise<OnlineArt | null>>()
+const steamBannerCache = new Map<string, OnlineArt | null>()
+const steamBannerInflight = new Map<string, Promise<OnlineArt | null>>()
 const wikipediaCache = new Map<string, OnlineArt | null>()
 const wikipediaInflight = new Map<string, Promise<OnlineArt | null>>()
 const searchCache = new Map<string, number | null>()
@@ -216,6 +218,8 @@ let lastSearchFinishedAt = 0
 export function clearIconOnlineCache(): void {
   steamArtCache.clear()
   steamArtInflight.clear()
+  steamBannerCache.clear()
+  steamBannerInflight.clear()
   wikipediaCache.clear()
   wikipediaInflight.clear()
   searchCache.clear()
@@ -351,6 +355,60 @@ interface SteamSearchItem {
   id: number
   name: string
   score: number
+}
+async function fetchSteamBannerOnce(
+  appid: number,
+  options: OnlineRequestOptions
+): Promise<OnlineArt | null> {
+  const base = `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}`
+  // Só o appid numérico sai na URL; o herói da biblioteca é a arte horizontal
+  // ideal para fundo, e o header é o plano B quando o herói não existe.
+  for (const [file, accept] of [
+    ['library_hero.jpg', 'image/jpeg,image/*'],
+    ['header.jpg', 'image/jpeg,image/*']
+  ] as const) {
+    const url = `${base}/${file}`
+    const response = await request(url, options, accept)
+    if (!response) continue
+    const art = await readImage(response, 'steam-cdn', url)
+    if (art) return art
+  }
+  return null
+}
+
+/**
+ * Banner horizontal da Steam por appid (`library_hero.jpg` → `header.jpg`).
+ *
+ * Reaproveita toda a validação já existente (allowlist de hosts, redirect
+ * conferido, timeout de 6 s, teto de 4 MB, content-type de imagem) e tem cache
+ * em memória próprio — inclusive negativo — com deduplicação de chamadas
+ * simultâneas. Nada é gravado em disco nem no store.
+ */
+export async function fetchSteamBanner(
+  appid: number,
+  options: OnlineRequestOptions = {}
+): Promise<OnlineArt | null> {
+  if (!Number.isInteger(appid) || appid <= 0) return null
+  const key = String(appid)
+  if (steamBannerCache.has(key)) return steamBannerCache.get(key) ?? null
+  const inflight = steamBannerInflight.get(key)
+  if (inflight) return inflight
+
+  const task = fetchSteamBannerOnce(appid, options)
+    .then((art) => {
+      steamBannerCache.set(key, art)
+      return art
+    })
+    .catch(() => {
+      steamBannerCache.set(key, null)
+      return null
+    })
+  steamBannerInflight.set(key, task)
+  try {
+    return await task
+  } finally {
+    steamBannerInflight.delete(key)
+  }
 }
 
 /** Extrai o melhor appid de uma resposta do `storesearch`. */

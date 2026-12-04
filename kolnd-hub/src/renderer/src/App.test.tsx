@@ -115,12 +115,15 @@ vi.mock('./hooks/useBigPictureLibrary', () => ({
     games: [],
     icons: {},
     covers: {},
+    banners: {},
     runningIds: new Set<string>(),
     loading: false,
     error: null,
     reload: vi.fn(async () => undefined),
     ensureIcons: vi.fn(),
-    ensureCovers: vi.fn()
+    ensureCovers: vi.fn(),
+    ensureBanners: vi.fn(),
+    refreshCover: vi.fn()
   })
 }))
 
@@ -248,14 +251,30 @@ describe('App — Big Picture', () => {
     expect(container.querySelector('[data-testid="big-picture"]')).not.toBeNull()
   })
 
-  it('Escape inicia a saída e chama bigPictureExit depois da animação', async () => {
+  it('Esc abre o menu de opções e sair pelo item chama bigPictureExit depois da animação', async () => {
     await act(async () => {
       root.render(<App />)
     })
     await clickEnter()
 
+    // Esc durante a entrada só pula a transição (não sai, não abre o menu).
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect(container.querySelector('[data-testid="big-picture-options"]')).toBeNull()
+    expect(mocks.bigPictureExit).not.toHaveBeenCalled()
+
+    // Com o modo ativo, Esc abre o menu de opções.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+    expect(mocks.bigPictureExit).not.toHaveBeenCalled()
+
+    const exitItem = container.querySelector<HTMLElement>('[data-option-id="exit"]')
+    expect(exitItem).not.toBeNull()
+    await act(async () => {
+      exitItem?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 300))

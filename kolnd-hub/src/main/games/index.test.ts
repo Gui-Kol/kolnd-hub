@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   setGameCover: vi.fn(),
   getGameCover: vi.fn(),
   getGameCoverAsync: vi.fn(),
+  getGameBannerAsync: vi.fn(),
   launchGame: vi.fn(),
   stopGame: vi.fn(),
   runningGamesMap: vi.fn()
@@ -62,6 +63,9 @@ vi.mock('./covers', () => ({
   getGameCover: mocks.getGameCover,
   getGameCoverAsync: mocks.getGameCoverAsync
 }))
+vi.mock('./banners', () => ({
+  getGameBannerAsync: mocks.getGameBannerAsync
+}))
 vi.mock('./launch', () => ({
   launchGame: mocks.launchGame,
   stopGame: mocks.stopGame,
@@ -92,6 +96,7 @@ describe('registerGamesIpc', () => {
       'games:collection-create',
       'games:collections',
       'games:get',
+      'games:get-banner',
       'games:get-cover',
       'games:get-icon',
       'games:launch',
@@ -200,5 +205,15 @@ describe('registerGamesIpc', () => {
     })
     expect(mocks.setGameCover).toHaveBeenCalledWith('g1', 'data:cover')
     await expect(call('games:get-cover', 'g1')).resolves.toBe('data:image/png;base64,cover')
+  })
+
+  it('encaminha o canal de banner online', async () => {
+    mocks.getGameBannerAsync.mockResolvedValue('data:image/jpeg;base64,banner')
+
+    await expect(call('games:get-banner', 'g1')).resolves.toBe('data:image/jpeg;base64,banner')
+    expect(mocks.getGameBannerAsync).toHaveBeenCalledWith('g1')
+
+    mocks.getGameBannerAsync.mockResolvedValue(null)
+    await expect(call('games:get-banner', 'sem-appid')).resolves.toBeNull()
   })
 })

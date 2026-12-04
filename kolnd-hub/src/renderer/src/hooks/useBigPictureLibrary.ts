@@ -24,10 +24,20 @@ const COVER_RETRY_MAX = 1
 
 const LOAD_ERROR_MESSAGE = 'Não foi possível carregar sua biblioteca.'
 
+/**
+ * O renderer valida o que vem do main: só um `data:` URL de imagem entra no
+ * `<img>` do fundo (nenhuma URL remota chega ao renderer → CSP não muda).
+ */
+function isBannerDataUrl(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('data:image/')
+}
+
 export interface BigPictureLibrary {
   games: Game[]
   icons: Record<string, string | null>
   covers: Record<string, string | null>
+  /** Banner online do jogo (arte da Steam por appid), quando houver. */
+  banners: Record<string, string | null>
   runningIds: ReadonlySet<string>
   loading: boolean
   error: string | null
@@ -36,12 +46,20 @@ export interface BigPictureLibrary {
   ensureIcons: (ids: ReadonlyArray<string>) => void
   /** Garante (uma vez por id) o pedido da capa. Idempotente. */
   ensureCovers: (ids: ReadonlyArray<string>) => void
+  /** Garante (uma vez por id) o pedido do banner online. Idempotente. */
+  ensureBanners: (ids: ReadonlyArray<string>) => void
+  /**
+   * Invalida a capa de um id e refaz o pedido. Usado depois de trocar/remover o
+   * banner: `ensureCovers` é idempotente e ignoraria o id já cacheado.
+   */
+  refreshCover: (id: string) => void
 }
 
 export function useBigPictureLibrary(): BigPictureLibrary {
   const [games, setGames] = useState<Game[]>([])
   const [icons, setIcons] = useState<Record<string, string | null>>({})
   const [covers, setCovers] = useState<Record<string, string | null>>({})
+  const [banners, setBanners] = useState<Record<string, string | null>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -49,6 +67,7 @@ export function useBigPictureLibrary(): BigPictureLibrary {
   // estado do render (que pode estar defasado dentro de um callback estável).
   const iconsRef = useRef<Record<string, string | null>>({})
   const coversRef = useRef<Record<string, string | null>>({})
+  const bannersRef = useRef<Record<string, string | null>>({})
 
   // Pedidos em voo, tentativas e timers — por id, para nunca duplicar.
   const iconRequests = useRef<Set<string>>(new Set())
@@ -57,6 +76,20 @@ export function useBigPictureLibrary(): BigPictureLibrary {
   const coverRequests = useRef<Set<string>>(new Set())
   const coverAttempts = useRef<Map<string, number>>(new Map())
   const coverTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const bannerRequests = useRef<Set<string>>(new Set())
+  const bannerAttempts = useRef<Map<string, number>>(new Map())
+  const bannerTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+
+  // Época por id: `refreshCover` invalida as respostas de capa que já estavam
+  // em voo (elas podem ter lido o arquivo ANTIGO). Sem isto, uma resposta velha
+  // chegando por último devolveria o fundo para a capa anterior.
+  const coverEpoch = useRef<Map<string, number>>(new Map())
+
+  const bumpCoverEpoch = useCallback((id: string): number => {
+    const next = (coverEpoch.current.get(id) ?? 0) + 1
+    coverEpoch.current.set(id, next)
+    return next
+  }, [])
 
   // `true` enquanto o hook está montado. Respostas assíncronas antigas são
   // ignoradas no unmount, mas NUNCA descartadas por re-render (era a corrida
@@ -68,12 +101,15 @@ export function useBigPictureLibrary(): BigPictureLibrary {
     // Captura os maps na montagem: os refs não são reatribuídos, só mutados.
     const iconTimerMap = iconTimers.current
     const coverTimerMap = coverTimers.current
+    const bannerTimerMap = bannerTimers.current
     return (): void => {
       mountedRef.current = false
       for (const timer of iconTimerMap.values()) clearTimeout(timer)
       iconTimerMap.clear()
       for (const timer of coverTimerMap.values()) clearTimeout(timer)
       coverTimerMap.clear()
+      for (const timer of bannerTimerMap.values()) clearTimeout(timer)
+      bannerTimerMap.clear()
     }
   }, [])
 
@@ -91,6 +127,17 @@ export function useBigPictureLibrary(): BigPictureLibrary {
     const next = { ...coversRef.current, [id]: value }
     coversRef.current = next
     setCovers(next)
+  }, [])
+
+  // O banner só entra no estado se for um `data:` URL de imagem — o renderer
+  // nunca confia no que o main devolveu sem conferir.
+  const applyBanner = useCallback((id: string, value: string | null): void => {
+    if (!mountedRef.current) return
+    const safe = isBannerDataUrl(value) ? value : null
+    if (safe) bannerAttempts.current.delete(id)
+    const next = { ...bannersRef.current, [id]: safe }
+    bannersRef.current = next
+    setBanners(next)
   }, [])
 
   const scheduleIconRetry = useCallback(
@@ -157,22 +204,35 @@ export function useBigPictureLibrary(): BigPictureLibrary {
   const fetchCovers = useCallback(
     (ids: ReadonlyArray<string>, retryAllowed: boolean): void => {
       if (!mountedRef.current || ids.length === 0) return
-      for (const id of ids) coverRequests.current.add(id)
+      const epochs = new Map<string, number>()
+      for (const id of ids) {
+        epochs.set(id, bumpCoverEpoch(id))
+        coverRequests.current.add(id)
+      }
+      const isCurrent = (id: string): boolean => epochs.get(id) === coverEpoch.current.get(id)
       void requestIconsForIds(ids, {
         fetchIcon: (id) => window.api.getGameCover(id),
-        apply: applyCover,
+        apply: (id, value) => {
+          if (isCurrent(id)) applyCover(id, value)
+        },
         onSettled: (id, value) => {
+          if (!isCurrent(id)) return
           coverRequests.current.delete(id)
           if (value || !retryAllowed || !mountedRef.current) return
           if ((coverAttempts.current.get(id) ?? 0) >= COVER_RETRY_MAX) return
           coverAttempts.current.set(id, 1)
           const timer = setTimeout(() => {
             coverTimers.current.delete(id)
-            if (!mountedRef.current) return
+            if (!mountedRef.current || !isCurrent(id)) return
+            const retryEpoch = bumpCoverEpoch(id)
             coverRequests.current.add(id)
             void requestIconsForIds([id], {
               fetchIcon: (gameId) => window.api.getGameCover(gameId),
-              apply: applyCover,
+              apply: (gameId, retryValue) => {
+                if (retryEpoch === coverEpoch.current.get(gameId)) {
+                  applyCover(gameId, retryValue)
+                }
+              },
               onSettled: (gameId) => {
                 coverRequests.current.delete(gameId)
               },
@@ -184,7 +244,7 @@ export function useBigPictureLibrary(): BigPictureLibrary {
         isMounted: () => mountedRef.current
       })
     },
-    [applyCover]
+    [applyCover, bumpCoverEpoch]
   )
 
   /** Idempotente: um id já cacheado, em voo ou com retentativa agendada é ignorado. */
@@ -202,6 +262,85 @@ export function useBigPictureLibrary(): BigPictureLibrary {
       fetchCovers(pending, true)
     },
     [fetchCovers]
+  )
+
+  /**
+   * Descarta o que o hook sabe sobre a capa de um id (cache, tentativa e timer)
+   * e refaz o pedido. A época nova faz a resposta que já estava em voo — e que
+   * pode ter lido o arquivo antigo — ser ignorada, então o fundo troca na hora.
+   */
+  const refreshCover = useCallback(
+    (id: string): void => {
+      if (!mountedRef.current || !id) return
+      const timer = coverTimers.current.get(id)
+      if (timer) {
+        clearTimeout(timer)
+        coverTimers.current.delete(id)
+      }
+      coverAttempts.current.delete(id)
+      bumpCoverEpoch(id)
+      coverRequests.current.delete(id)
+      const next = { ...coversRef.current }
+      delete next[id]
+      coversRef.current = next
+      setCovers(next)
+      fetchCovers([id], true)
+    },
+    [bumpCoverEpoch, fetchCovers]
+  )
+
+  /**
+   * Pede os banners online em voo. Mesma política das capas: no máximo 1
+   * retentativa e depois o `null` é definitivo (o fundo cai no ícone).
+   */
+  const fetchBanners = useCallback(
+    (ids: ReadonlyArray<string>, retryAllowed: boolean): void => {
+      if (!mountedRef.current || ids.length === 0) return
+      for (const id of ids) bannerRequests.current.add(id)
+      void requestIconsForIds(ids, {
+        fetchIcon: (id) => window.api.getGameBanner(id),
+        apply: applyBanner,
+        onSettled: (id, value) => {
+          bannerRequests.current.delete(id)
+          if (value || !retryAllowed || !mountedRef.current) return
+          if ((bannerAttempts.current.get(id) ?? 0) >= COVER_RETRY_MAX) return
+          bannerAttempts.current.set(id, 1)
+          const timer = setTimeout(() => {
+            bannerTimers.current.delete(id)
+            if (!mountedRef.current) return
+            bannerRequests.current.add(id)
+            void requestIconsForIds([id], {
+              fetchIcon: (gameId) => window.api.getGameBanner(gameId),
+              apply: applyBanner,
+              onSettled: (gameId) => {
+                bannerRequests.current.delete(gameId)
+              },
+              isMounted: () => mountedRef.current
+            })
+          }, COVER_RETRY_DELAY_MS)
+          bannerTimers.current.set(id, timer)
+        },
+        isMounted: () => mountedRef.current
+      })
+    },
+    [applyBanner]
+  )
+
+  /** Idempotente: um id já cacheado, em voo ou com retentativa agendada é ignorado. */
+  const ensureBanners = useCallback(
+    (ids: ReadonlyArray<string>): void => {
+      if (!mountedRef.current) return
+      const seen = new Set<string>()
+      const pending = ids.filter((id) => {
+        if (!id || seen.has(id)) return false
+        seen.add(id)
+        if (id in bannersRef.current) return false
+        if (bannerRequests.current.has(id) || bannerTimers.current.has(id)) return false
+        return true
+      })
+      fetchBanners(pending, true)
+    },
+    [fetchBanners]
   )
 
   const loadGames = useCallback(async (): Promise<void> => {
@@ -250,11 +389,14 @@ export function useBigPictureLibrary(): BigPictureLibrary {
     games,
     icons,
     covers,
+    banners,
     runningIds,
     loading,
     error,
     reload: loadGames,
     ensureIcons,
-    ensureCovers
+    ensureCovers,
+    ensureBanners,
+    refreshCover
   }
 }

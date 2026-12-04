@@ -16,9 +16,10 @@ describe('actionToIntent', () => {
     expect(actionToIntent('tab_next', closed)).toEqual({ type: 'move', delta: 5 })
   })
 
-  it('não move o carrossel com as opções abertas', () => {
-    expect(actionToIntent('left', open)).toEqual({ type: 'none' })
-    expect(actionToIntent('right', open)).toEqual({ type: 'none' })
+  it('com as opções abertas o D-pad navega os itens em qualquer eixo', () => {
+    expect(actionToIntent('left', open)).toEqual({ type: 'move-option', delta: -1 })
+    expect(actionToIntent('right', open)).toEqual({ type: 'move-option', delta: 1 })
+    // tab_prev/tab_next continuam sendo atalho do carrossel, não do menu.
     expect(actionToIntent('tab_prev', open)).toEqual({ type: 'none' })
     expect(actionToIntent('tab_next', open)).toEqual({ type: 'none' })
   })
@@ -55,8 +56,8 @@ describe('actionToIntent', () => {
     expect(actionToIntent('confirm', open)).toEqual({ type: 'confirm-option' })
   })
 
-  it('back fecha as opções abertas antes de sair', () => {
-    expect(actionToIntent('back', open)).toEqual({ type: 'close-options' })
+  it('back volta um nível nas opções abertas antes de sair', () => {
+    expect(actionToIntent('back', open)).toEqual({ type: 'back-options' })
     expect(actionToIntent('back', closed)).toEqual({ type: 'exit' })
   })
 

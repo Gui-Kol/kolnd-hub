@@ -18,13 +18,33 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 - **Modo Big Picture em tela cheia**: carrossel da Biblioteca com um jogo em foco por vez, transição cinematográfica de entrada/saída, navegação por controle (mapeamento padrão) ou teclado/mouse, escolha do monitor em Configurações e atalho de controle para o HUD (padrão R3, com `H` no teclado). Ao sair, a janela volta ao tamanho, posição e estado anteriores; o Chat continua montado atrás do overlay, preservando login e sala
 
+- **Banner personalizado por jogo no Big Picture**: o menu de opções ganhou **Definir banner…** e **Remover banner** (este só quando o jogo em foco tem capa), usando o mesmo pipeline de capa da Biblioteca (`pick-cover` → `set-cover` → `games:update`). O fundo troca na hora e o menu documenta que o banner é a mesma capa da Biblioteca
+
+- **Banner online por appid no fundo do Big Picture**: o novo canal `games:get-banner` devolve a arte horizontal da Steam (`library_hero.jpg`, com plano B em `header.jpg`) apenas para jogos com `steamAppId` inteiro > 0, reaproveitando a allowlist de hosts, o timeout de 6 s, o teto de 4 MB e o cache em memória já validados. Só o appid numérico sai na URL e o main entrega sempre um `data:` URL, então a CSP não muda
+
+- **Desligar o PC pelo menu do Big Picture**: novo canal `power:shutdown-now`, sem argumentos, que chama `shutdown.exe /s /t 0` sem shell e **sem `/f`**, descarta best-effort um agendamento anterior (`/a`) e limpa `power.shutdownAt`. O item confirma dentro do próprio menu antes de chamar, recusa durante uma desinstalação em andamento e o Hub não encerra a si mesmo (o SO fecha tudo)
+
+- **Fechar o Kolnd Hub pelo menu do Big Picture**: item com confirmação na própria UI do menu que reaproveita o `app:shutdown` existente; erro (ex.: desinstalação em andamento) vira toast pt-BR
+
 ### Alterado
+
+- **Esc abre o menu de opções do Big Picture**: com o menu fechado, **Esc** (ou o Start/Menu do controle) abre as opções em vez de sair direto; com o menu aberto, **Esc/B** voltam um nível (cancelam a confirmação ou fecham o menu). **B** com o menu fechado continua saindo do modo, e durante a transição de entrada o Esc apenas a pula
+
+- **Navegação do menu de opções do Big Picture**: além de ↑/↓, agora ←/→, as teclas **A**/**D** do teclado e o D-pad/analógico do controle movem entre os itens; **Enter/Espaço/A** confirmam. Com o menu fechado, A/D não fazem nada
+
+- **Ícone em foco 10% maior no carrossel do Big Picture**: 240 → 264 px, com a distância entre centros (324 → 356 px), a altura da faixa (300 → 330 px), os esqueletos de carregamento e a caixa do ícone da transição sincronizados; os vizinhos continuam em 62,5%/50% e não sobrepõem o foco nem são cortados
+
+- **Fundo do Big Picture usa o banner/capa com blur leve**: com capa ou banner online, o fundo aparece com blur leve e opacidade maior (em vez do blur forte do ícone); sem capa e sem banner, o visual permanece exatamente o anterior. A prioridade é capa → banner → ícone
+
+- **Menu de opções do Big Picture data-driven**: os itens passaram a ser identificados por `id` (sem `ITEM_COUNT` fixo nem `switch` por índice), o que permite a lista crescer/encolher conforme o jogo em foco tem ou não capa
 
 - **Padrão dos itens do HUD**: a sobreposição agora nasce com **Consumo da CPU**, **Consumo da GPU**, **Consumo da plataforma**, **Ocupação da RAM**, **Clock da RAM**, **Tensão da RAM** e **Hora da atualização** desligados; as demais informações continuam ligadas. Vale para instalações novas, para o botão **Restaurar itens padrão** e para configurações antigas que ainda não tinham `hud.items` — escolhas já salvas pelo usuário são preservadas
 
 - **HUD translúcido, colorido e com fonte maior**: a sobreposição usa um único fundo `rgba(8, 12, 17)` com a opacidade configurável, sem borda nem cartões internos. Rótulos, valores, unidades e rodapé têm contorno escuro (`text-shadow` nas 8 direções), com opacidades ajustadas para leitura sobre jogos claros ou escuros. A fonte foi ampliada (valores de 15/17/20 px nas escalas compacta/normal/grande) e cada seção ganhou cor própria — FPS verde, CPU laranja, GPU amarelo, RAM verde e energia ciano; a VRAM passou a ser exibida em GB (`2,2/8,0 GB`) para caber no layout de 300 px. Layout, posição fixa, largura/escala, atalho, click-through e always-on-top continuam iguais
 
 ### Corrigido
+
+- **Fantasma de arrasto no Big Picture**: clicar e arrastar no overlay/carrossel não mostra mais a imagem sendo arrastada. Todas as `<img>` do modo têm `draggable={false}`, o `dragstart` é cancelado no overlay e no carrossel, e uma regra CSS (`-webkit-user-drag: none` + `user-select: none`) cobre o overlay e suas imagens
 
 - **Configurações não travam mais o mouse**: o status de desinstalação do Kloud Games (zona de perigo) deixou de executar `powershell.exe`/`sc` de forma síncrona no main. A detecção agora é assíncrona, as três hives do registro rodam em paralelo, e o resultado é cacheado por 5 s com deduplicação de chamadas simultâneas. O status do desinstalador do Hub, a validação de comando, os ícones/capas da Biblioteca e o resumo/exportação do registro de uso também passaram a ler com `execFile`/`fs/promises`, sem congelar a janela. Um watchdog de event loop (ativo em dev ou com `KOLND_HUB_LOG_LEVEL=debug`) registra stalls futuros em `perf`
 

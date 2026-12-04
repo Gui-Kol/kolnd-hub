@@ -41,6 +41,12 @@ vi.mock('framer-motion', async () => {
       for (const [key, value] of Object.entries(props)) {
         if (!motionOnly.has(key)) cleaned[key] = value
       }
+      // O `animate` vira atributo de dados: o teste de layout precisa ler a
+      // escala/deslocamento REAIS que o carrossel pede ao framer-motion (o mock
+      // não aplica transform, então o valor não chega ao DOM de outro jeito).
+      if (props.animate && typeof props.animate === 'object') {
+        cleaned['data-animate'] = JSON.stringify(props.animate)
+      }
       return React.createElement(tag, cleaned as HTMLAttributes<HTMLElement>, children)
     }
   }
@@ -106,6 +112,20 @@ function listbox(): HTMLElement | null {
 
 function options(): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'))
+}
+
+/** Wrapper animado de um item (o `motion.div` que recebe x/y/escala). */
+function slotOf(option: HTMLElement): HTMLElement {
+  return option.parentElement as HTMLElement
+}
+
+function animateOf(option: HTMLElement): { x: number; y: number; scale: number; opacity: number } {
+  return JSON.parse(slotOf(option).getAttribute('data-animate') ?? '{}') as {
+    x: number
+    y: number
+    scale: number
+    opacity: number
+  }
 }
 
 function press(key: string): void {
@@ -226,5 +246,140 @@ describe('BigPictureCarousel', () => {
     render(props({ index: 1 }))
     expect(options()).toHaveLength(3)
     expect(container.textContent).toContain('Celeste')
+  })
+
+  it('cancela o dragstart na raiz e na faixa (nada de fantasma de arrasto)', () => {
+    render(props({ icons: { a: 'data:image/png;base64,a' } }))
+
+    const rootEvent = new Event('dragstart', { bubbles: true, cancelable: true })
+    act(() => {
+      container.firstElementChild?.dispatchEvent(rootEvent)
+    })
+    expect(rootEvent.defaultPrevented).toBe(true)
+
+    const stripEvent = new Event('dragstart', { bubbles: true, cancelable: true })
+    act(() => {
+      listbox()?.dispatchEvent(stripEvent)
+    })
+    expect(stripEvent.defaultPrevented).toBe(true)
+  })
+
+  it('toda <img> do carrossel tem draggable="false"', () => {
+    render(
+      props({
+        icons: { a: 'data:image/png;base64,a', b: 'data:image/png;base64,b' },
+        covers: { a: 'data:image/png;base64,capa' }
+      })
+    )
+
+    const images = Array.from(container.querySelectorAll('img'))
+    expect(images.length).toBeGreaterThan(0)
+    for (const image of images) {
+      expect(image.getAttribute('draggable')).toBe('false')
+    }
+  })
+
+  it('ícone em foco tem 264 px e a faixa 330 px', () => {
+    render(props({ index: 1 }))
+
+    const focusedSlot = slotOf(options()[1])
+    expect(focusedSlot.style.width).toBe('264px')
+    expect(focusedSlot.style.height).toBe('264px')
+    expect(focusedSlot.style.marginLeft).toBe('-132px')
+    expect(focusedSlot.style.marginTop).toBe('-132px')
+    expect(listbox()?.className).toContain('h-[330px]')
+  })
+
+  it('vizinhos ficam em 62,5% / 50% e não sobrepõem o foco nem são cortados', () => {
+    render(props({ index: 1 }))
+
+    const left = animateOf(options()[0])
+    const right = animateOf(options()[2])
+    expect(left.scale).toBe(0.625)
+    expect(right.scale).toBe(0.625)
+    expect(left.x).toBe(-356)
+    expect(right.x).toBe(356)
+
+    // Geometria: distância entre centros 356 px, foco 264 px, vizinho 165 px.
+    const focusHalf = 264 / 2
+    const neighborHalf = (264 * 0.625) / 2
+    expect(356 - focusHalf - neighborHalf).toBeGreaterThan(0)
+    // Altura: vizinho (165 px) deslocado 18 px cabe nos 330 px da faixa.
+    expect(330 / 2 + 18 + neighborHalf).toBeLessThan(330)
+  })
+
+  it('skeletons de carregamento acompanham o foco (264) e os vizinhos (165)', () => {
+    render(props({ loading: true }))
+
+    const skeletons = Array.from(container.querySelectorAll<HTMLElement>('.skeleton-shimmer'))
+    expect(skeletons).toHaveLength(5)
+    expect(skeletons[2].className).toContain('h-[264px]')
+    expect(skeletons[2].className).toContain('w-[264px]')
+    expect(skeletons[0].className).toContain('h-[165px]')
+    expect(skeletons[0].className).toContain('w-[165px]')
+  })
+
+  it('com capa o fundo usa blur leve e opacidade maior (sem blur-2xl)', () => {
+    render(
+      props({
+        icons: { a: 'data:image/png;base64,icone' },
+        covers: { a: 'data:image/png;base64,capa' }
+      })
+    )
+
+    const background = container.querySelector<HTMLElement>(
+      '[data-testid="big-picture-background"]'
+    )
+    expect(background?.getAttribute('src')).toBe('data:image/png;base64,capa')
+    expect(background?.className).toContain('blur-[8px]')
+    expect(background?.className).toContain('opacity-60')
+    expect(background?.className).not.toContain('blur-2xl')
+  })
+
+  it('sem capa o fundo mantém exatamente o blur forte do ícone', () => {
+    render(props({ icons: { a: 'data:image/png;base64,icone' } }))
+
+    const background = container.querySelector<HTMLElement>(
+      '[data-testid="big-picture-background"]'
+    )
+    expect(background?.getAttribute('src')).toBe('data:image/png;base64,icone')
+    expect(background?.className).toBe(
+      'h-full w-full scale-[1.15] object-cover opacity-35 blur-2xl'
+    )
+  })
+
+  it('sem arte nenhuma o fundo vira o gradiente (nenhuma imagem)', () => {
+    render(props())
+
+    expect(container.querySelector('[data-testid="big-picture-background"]')).toBeNull()
+  })
+
+  it('o banner entra depois da capa e antes do ícone', () => {
+    render(
+      props({
+        icons: { a: 'data:image/png;base64,icone' },
+        covers: { a: 'data:image/png;base64,capa' },
+        banners: { a: 'data:image/jpeg;base64,banner' }
+      })
+    )
+    expect(
+      container
+        .querySelector<HTMLElement>('[data-testid="big-picture-background"]')
+        ?.getAttribute('src')
+    ).toBe('data:image/png;base64,capa')
+
+    render(
+      props({
+        icons: { a: 'data:image/png;base64,icone' },
+        covers: {},
+        banners: { a: 'data:image/jpeg;base64,banner' }
+      })
+    )
+    const background = container.querySelector<HTMLElement>(
+      '[data-testid="big-picture-background"]'
+    )
+    expect(background?.getAttribute('src')).toBe('data:image/jpeg;base64,banner')
+    expect(background?.className).toContain('blur-[8px]')
+    expect(background?.className).not.toContain('blur-2xl')
   })
 })

@@ -459,6 +459,20 @@
   }
 }
 
+/* ─── Big Picture: nada pode ser arrastado nem selecionado ───
+   O overlay é uma superfície de navegação por controle/teclado; o arrasto nativo
+   de imagem (o "fantasma" do Windows) e a seleção de texto não fazem sentido
+   ali. `draggable={false}` em cada <img> + `preventDefault()` no `dragstart` do
+   overlay/carrossel já cobrem o Chromium; estas regras são a rede de segurança
+   para qualquer imagem nova que entre na árvore sem o atributo. Fora de @layer
+   de propósito: CSS solto ganha das camadas do Tailwind. */
+#big-picture-overlay,
+#big-picture-overlay img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* ─── 13.6 — Skeleton shimmer (components/ui/Skeleton.tsx) ───
    Shimmer SUTIL para o primitivo <Skeleton/>: gradiente frio superfície 2 → 3,
    1.6s. NÃO usar animate-pulse chapado. Desligado com prefers-reduced-motion

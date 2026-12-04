@@ -23,7 +23,8 @@ export type BigPictureIntent =
   | { type: 'launch'; index: number }
   | { type: 'move-option'; delta: -1 | 1 }
   | { type: 'confirm-option' }
-  | { type: 'close-options' }
+  /** Volta um nível no menu: cancela a confirmação pendente ou fecha o overlay. */
+  | { type: 'back-options' }
   | { type: 'toggle-options' }
   | { type: 'toggle-hud' }
   | { type: 'exit' }
@@ -35,12 +36,13 @@ const NONE: BigPictureIntent = { type: 'none' }
  * Converte a ação do controle na intenção do shell.
  *
  * Regras fixas:
- * - `back` fecha o overlay aberto antes de sair (B/Esc nunca pula um nível);
+ * - `back` volta um nível no overlay aberto (cancelar confirmação ou fechar)
+ *   antes de sair — B nunca pula um nível;
  * - `menu` alterna o overlay em qualquer estado;
  * - `options` (View/Share) alterna o HUD como cortesia (o atalho configurável
  *   continua sendo o principal);
- * - `up`/`down` só fazem algo com o overlay aberto;
- * - `left`/`right`/`tab_*` só movem o carrossel com o overlay fechado.
+ * - com o overlay aberto, D-pad/analógico em qualquer eixo navega os itens;
+ * - com o overlay fechado, `left`/`right`/`tab_*` movem o carrossel.
  */
 export function actionToIntent(action: GamepadAction, context: ControlsContext): BigPictureIntent {
   const { optionsOpen, index, length } = context
@@ -48,9 +50,11 @@ export function actionToIntent(action: GamepadAction, context: ControlsContext):
 
   switch (action) {
     case 'left':
-      return !optionsOpen && hasGames ? { type: 'move', delta: -1 } : NONE
+      if (optionsOpen) return { type: 'move-option', delta: -1 }
+      return hasGames ? { type: 'move', delta: -1 } : NONE
     case 'right':
-      return !optionsOpen && hasGames ? { type: 'move', delta: 1 } : NONE
+      if (optionsOpen) return { type: 'move-option', delta: 1 }
+      return hasGames ? { type: 'move', delta: 1 } : NONE
     case 'tab_prev':
       return !optionsOpen && hasGames ? { type: 'move', delta: -5 } : NONE
     case 'tab_next':
@@ -63,7 +67,7 @@ export function actionToIntent(action: GamepadAction, context: ControlsContext):
       if (optionsOpen) return { type: 'confirm-option' }
       return hasGames ? { type: 'launch', index: clampIndex(index, length) } : NONE
     case 'back':
-      return optionsOpen ? { type: 'close-options' } : { type: 'exit' }
+      return optionsOpen ? { type: 'back-options' } : { type: 'exit' }
     case 'menu':
       return { type: 'toggle-options' }
     case 'options':

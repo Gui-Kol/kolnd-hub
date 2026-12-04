@@ -240,12 +240,45 @@ tela cheia no monitor escolhido, guardando bounds/maximizado/tela cheia para
 restaurar na saída. A máquina de estados `entering → active → exiting` fica no
 `App.tsx`; o shell do modo desenha o carrossel, a transição (≈1,1 s, pulável por
 qualquer tecla; fade de 150 ms com `prefers-reduced-motion`), as opções
-(Menu/Start), as dicas e o aviso de controle desconectado. A biblioteca chega por
-`useBigPictureLibrary` (jogos, ícones, capas do foco ±2 e "em execução"); o
+(Menu/Start **ou Esc**), as dicas e o aviso de controle desconectado. A biblioteca chega por
+`useBigPictureLibrary` (jogos, ícones, capas e banners do foco ±2 e "em execução"); o
 controle é lido pela Gamepad API em `hooks/useGamepad.ts` + `lib/gamepad/`
 (mapeamento `standard`) e traduzido em intenções puras por
 `lib/bigPictureControls.ts`. O atalho do HUD (padrão R3, configurável) chama o
 IPC existente `hud:toggle`; `H` faz o mesmo pelo teclado.
+
+**Menu de opções e energia:** Esc com o menu fechado **abre** o menu (Start do
+controle faz o mesmo); Esc/B com o menu aberto voltam um nível — cancelam a
+confirmação pendente ou fecham o menu. `B` com o menu fechado continua saindo do
+modo. O menu é data-driven por `id` (`BigPictureOptions.tsx`) e navega por
+↑/↓, ←/→, `A`/`D` (teclado) e D-pad/analógico (controle). "Desligar o PC" e
+"Fechar o Kolnd Hub" confirmam dentro do próprio menu antes de chamar o IPC:
+`power:shutdown-now` (novo, sem argumentos) e `app:shutdown` (existente).
+
+**Fundo do carrossel:** prioridade **capa** (`games:get-cover`) → **banner
+online** (`games:get-banner`) → **ícone** (`games:get-icon`). Com capa/banner o
+blur é leve e a opacidade maior; sem os dois, o visual é exatamente o anterior
+(ícone com `blur-2xl` + `opacity-35` + `scale-[1.15]`). O banner personalizado
+por jogo é a **mesma capa da Biblioteca**: o menu chama `games:pick-cover` →
+`games:set-cover` → `games:update({ coverPath })` e invalida a entrada do
+`useBigPictureLibrary` (`refreshCover`) para o fundo trocar na hora.
+
+**Banner online por appid:** `games/get-banner` (`main/games/banners.ts`) valida
+o id, confere que o jogo existe e tem `steamAppId` inteiro > 0 — sem appid
+devolve `null` **sem tocar na rede** — e delega a `fetchSteamBanner` em
+`main/games/iconOnline.ts`, que reaproveita a allowlist de hosts
+(`cdn.cloudflare.steamstatic.com`), o redirect validado, o timeout de 6 s, o teto
+de 4 MB e a validação de content-type, tentando `library_hero.jpg` e caindo para
+`header.jpg`. Só o appid numérico sai na URL; não há busca por nome, Wikipédia,
+host novo, escrita em disco nem chave de store. O cache é em memória por sessão
+(inclusive negativo) com deduplicação de chamadas simultâneas. O main devolve
+sempre um `data:` URL e o renderer confere o prefixo `data:image/` antes de usar
+— por isso a CSP (`img-src 'self' data:`) não muda.
+
+**Arrasto e seleção:** nenhuma imagem do overlay pode ser arrastada nem
+selecionada: `draggable={false}` em todas as `<img>`, `preventDefault()` no
+`dragstart` do overlay e do carrossel, e uma regra CSS em `index.css`
+(`-webkit-user-drag: none` + `user-select: none`) como rede de segurança.
 
 A página **Ferramentas** agrupa os
 programas por categoria e permite criar tabelas personalizadas (`shared/sections.ts`,
@@ -274,7 +307,8 @@ mais handlers inline em `index.ts`:
 | `registerRamAutoIpc`                     | `ramAutoOptimizer.ts`                                                          | `ram:auto-get`, `ram:auto-set`                                                                                                                                                                                                                       |
 | `registerDisplayIpc`                     | `displaySettings.ts`                                                           | `display:get`, `display:set-resolution`, `display:set-scale`, `display:confirm-change`, `display:revert-change` + evento `display:change-reverted`                                                                                                   |
 | `registerBigPictureIpc`                  | `bigPicture.ts`                                                                | `bigPicture:get-prefs`/`set-prefs`/`get-monitors`/`enter`/`exit`/`status` + evento `bigPicture:fullscreen-changed`                                                                                                                                   |
-| `registerGamesIpc`                       | `games.ts`                                                                     | `games:get`/`add`/`update`/`remove`/`launch`/`stop`/…                                                                                                                                                                                                |
+| `registerGamesIpc`                       | `games.ts`                                                                     | `games:get`/`add`/`update`/`remove`/`launch`/`stop`/`get-cover`/`get-banner`/…                                                                                                                                                                       |
+| `registerPowerScheduleIpc`               | `powerSchedule.ts`                                                             | `power:get-schedule`, `power:schedule-shutdown`, `power:cancel-shutdown`, `power:shutdown-now` (desligamento imediato, sem argumentos)                                                                                                               |
 | `registerGameImportIpc`                  | `gameImport.ts` (+ `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`) | `games:import-all`                                                                                                                                                                                                                                   |
 | `registerRemoteAccessIpc`                | `ipc/remoteAccess.ts`                                                          | `remote:status`/`get-mode`/`set-mode`/`public-ip`/`install-zerotier`/`open-zerotier`/`set-zerotier-open`/`open-kloud-web`/`copy`                                                                                                                     |
 | `registerUpdatesIpc`                     | `ipc/updates.ts`                                                               | `updates:check`, `updates:install`, `updates:cancel` + evento `update:progress`                                                                                                                                                                      |

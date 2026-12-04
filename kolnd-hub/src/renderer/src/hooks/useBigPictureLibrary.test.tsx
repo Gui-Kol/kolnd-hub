@@ -13,6 +13,7 @@ import type { Game } from '../types'
 const getGames = vi.fn()
 const getGameIcon = vi.fn()
 const getGameCover = vi.fn()
+const getGameBanner = vi.fn()
 const getRunningGames = vi.fn()
 const onProcessWatchUpdate = vi.fn(() => vi.fn())
 const startProcessWatch = vi.fn(async () => ({ ok: true }))
@@ -37,6 +38,7 @@ function Harness({ onResult }: { onResult: (library: BigPictureLibrary) => void 
       <output data-testid="games">{library.games.map((item) => item.id).join(',')}</output>
       <output data-testid="icons">{JSON.stringify(library.icons)}</output>
       <output data-testid="covers">{JSON.stringify(library.covers)}</output>
+      <output data-testid="banners">{JSON.stringify(library.banners)}</output>
       <output data-testid="loading">{String(library.loading)}</output>
       <output data-testid="error">{library.error ?? ''}</output>
     </div>
@@ -72,6 +74,10 @@ function parseCovers(): Record<string, string | null> {
   return JSON.parse(text('covers')) as Record<string, string | null>
 }
 
+function parseBanners(): Record<string, string | null> {
+  return JSON.parse(text('banners')) as Record<string, string | null>
+}
+
 async function flush(ms = 0): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms)
@@ -84,10 +90,12 @@ beforeEach(() => {
   getGames.mockReset()
   getGameIcon.mockReset()
   getGameCover.mockReset()
+  getGameBanner.mockReset()
   getRunningGames.mockReset()
   getRunningGames.mockResolvedValue({ ok: true, running: {} })
   getGameIcon.mockResolvedValue(null)
   getGameCover.mockResolvedValue(null)
+  getGameBanner.mockResolvedValue(null)
   onProcessWatchUpdate.mockReset()
   onProcessWatchUpdate.mockImplementation(() => vi.fn())
   startProcessWatch.mockClear()
@@ -96,6 +104,7 @@ beforeEach(() => {
     getGames,
     getGameIcon,
     getGameCover,
+    getGameBanner,
     getRunningGames,
     onProcessWatchUpdate,
     startProcessWatch,
@@ -241,6 +250,130 @@ describe('useBigPictureLibrary', () => {
 
     expect(text('error')).toBe('')
     expect(text('games')).toBe('a')
+  })
+
+  it('ensureBanners busca o banner sob demanda e faz no máximo 1 retentativa', async () => {
+    getGames.mockResolvedValue([game('a')])
+    const banner = 'data:image/jpeg;base64,banner'
+    getGameBanner.mockResolvedValueOnce(null).mockResolvedValueOnce(banner)
+    render()
+    await flush()
+    expect(getGameBanner).not.toHaveBeenCalled()
+
+    await act(async () => {
+      latest.ensureBanners(['a'])
+    })
+    await flush()
+    expect(getGameBanner).toHaveBeenCalledTimes(1)
+
+    await flush(1200)
+    expect(getGameBanner).toHaveBeenCalledTimes(2)
+    expect(parseBanners().a).toBe(banner)
+  })
+
+  it('ensureBanners é idempotente e para depois de uma retentativa', async () => {
+    getGames.mockResolvedValue([game('a')])
+    getGameBanner.mockResolvedValue(null)
+    render()
+    await flush()
+
+    await act(async () => {
+      latest.ensureBanners(['a'])
+    })
+    await flush()
+    expect(getGameBanner).toHaveBeenCalledTimes(1)
+    await flush(1200)
+    expect(getGameBanner).toHaveBeenCalledTimes(2)
+
+    await flush(20000)
+    expect(getGameBanner).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      latest.ensureBanners(['a'])
+    })
+    await flush()
+    expect(getGameBanner).toHaveBeenCalledTimes(2)
+    expect(parseBanners().a).toBeNull()
+  })
+
+  it('descarta banner que não seja data:image/ (o renderer valida o main)', async () => {
+    getGames.mockResolvedValue([game('a')])
+    getGameBanner.mockResolvedValue('https://evil.example/banner.jpg')
+    render()
+    await flush()
+
+    await act(async () => {
+      latest.ensureBanners(['a'])
+    })
+    await flush()
+
+    expect(parseBanners().a).toBeNull()
+  })
+
+  it('refreshCover invalida o cache e rebusca a capa do id', async () => {
+    getGames.mockResolvedValue([game('a')])
+    getGameCover.mockResolvedValueOnce('data:image/png;base64,antiga')
+    render()
+    await flush()
+
+    await act(async () => {
+      latest.ensureCovers(['a'])
+    })
+    await flush()
+    expect(getGameCover).toHaveBeenCalledTimes(1)
+    expect(parseCovers().a).toBe('data:image/png;base64,antiga')
+
+    // `ensureCovers` é idempotente: sem invalidar, nada muda.
+    await act(async () => {
+      latest.ensureCovers(['a'])
+    })
+    await flush()
+    expect(getGameCover).toHaveBeenCalledTimes(1)
+
+    getGameCover.mockResolvedValueOnce('data:image/png;base64,nova')
+    await act(async () => {
+      latest.refreshCover('a')
+    })
+    await flush()
+
+    expect(getGameCover).toHaveBeenCalledTimes(2)
+    expect(parseCovers().a).toBe('data:image/png;base64,nova')
+  })
+
+  it('refreshCover descarta a resposta de capa que já estava em voo', async () => {
+    getGames.mockResolvedValue([game('a')])
+    let resolveStale: (value: string | null) => void = () => undefined
+    getGameCover.mockReturnValueOnce(
+      new Promise<string | null>((resolve) => {
+        resolveStale = resolve
+      })
+    )
+    render()
+    await flush()
+
+    await act(async () => {
+      latest.ensureCovers(['a'])
+    })
+    await flush()
+    expect(getGameCover).toHaveBeenCalledTimes(1)
+
+    getGameCover.mockResolvedValueOnce('data:image/png;base64,nova')
+    await act(async () => {
+      latest.refreshCover('a')
+    })
+    await flush()
+    expect(parseCovers().a).toBe('data:image/png;base64,nova')
+
+    // A resposta velha chega por último: não pode devolver o fundo para a capa
+    // anterior, nem agendar retentativa.
+    await act(async () => {
+      resolveStale('data:image/png;base64,antiga')
+      await Promise.resolve()
+    })
+    await flush()
+
+    expect(parseCovers().a).toBe('data:image/png;base64,nova')
+    expect(getGameCover).toHaveBeenCalledTimes(2)
   })
 
   it('ignora a resposta da lista depois de desmontar', async () => {

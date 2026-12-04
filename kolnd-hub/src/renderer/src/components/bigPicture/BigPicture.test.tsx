@@ -29,8 +29,14 @@ const library = vi.hoisted(() => ({
       addedAt: '2026-01-01T00:00:00.000Z'
     }
   ],
+  // Arte configurável: os testes de arrasto precisam de <img> reais na árvore.
+  icons: {} as Record<string, string | null>,
+  covers: {} as Record<string, string | null>,
+  banners: {} as Record<string, string | null>,
   ensureIcons: vi.fn(),
   ensureCovers: vi.fn(),
+  ensureBanners: vi.fn(),
+  refreshCover: vi.fn(),
   reload: vi.fn(async () => undefined)
 }))
 
@@ -93,14 +99,17 @@ vi.mock('../../lib/motion', () => ({
 vi.mock('../../hooks/useBigPictureLibrary', () => ({
   useBigPictureLibrary: () => ({
     games: library.games,
-    icons: {},
-    covers: {},
+    icons: library.icons,
+    covers: library.covers,
+    banners: library.banners,
     runningIds: new Set<string>(),
     loading: false,
     error: null,
     reload: library.reload,
     ensureIcons: library.ensureIcons,
-    ensureCovers: library.ensureCovers
+    ensureCovers: library.ensureCovers,
+    ensureBanners: library.ensureBanners,
+    refreshCover: library.refreshCover
   })
 }))
 
@@ -146,10 +155,32 @@ function pressOn(element: Element, key: string): void {
   })
 }
 
+/** Clica num item do menu de opções pelo texto do rótulo. */
+function clickOption(label: string): void {
+  const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((item) =>
+    item.textContent?.includes(label)
+  )
+  if (!button) throw new Error(`Item "${label}" não encontrado`)
+  act(() => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+}
+
+/** Id do item que está com o foco do menu de opções. */
+function activeOptionId(): string | null {
+  const active = container.querySelector<HTMLElement>('[data-option-id]:focus')
+  return active?.getAttribute('data-option-id') ?? null
+}
+
 beforeEach(() => {
   reducedMotion.value = false
   library.ensureIcons.mockClear()
   library.ensureCovers.mockClear()
+  library.ensureBanners.mockClear()
+  library.refreshCover.mockClear()
+  library.icons = {}
+  library.covers = {}
+  library.banners = {}
   launchGame.mockClear()
   ;(window as unknown as { api: Record<string, unknown> }).api = { launchGame }
   container = document.createElement('div')
@@ -176,6 +207,7 @@ describe('BigPicture', () => {
     expect(container.textContent).toContain('R3')
     expect(library.ensureIcons).toHaveBeenCalled()
     expect(library.ensureCovers).toHaveBeenCalled()
+    expect(library.ensureBanners).toHaveBeenCalled()
   })
 
   it('M abre as opções e Esc fecha o overlay antes de sair, devolvendo o foco', () => {
@@ -220,13 +252,41 @@ describe('BigPicture', () => {
     expect(container.textContent).toContain('Sobreposição ativada')
   })
 
-  it('Escape chama onRequestExit', () => {
+  it('Escape abre o menu de opções e não pede a saída', () => {
     const onRequestExit = vi.fn()
     render({ onRequestExit })
 
     press('Escape')
 
-    expect(onRequestExit).toHaveBeenCalledTimes(1)
+    expect(onRequestExit).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+  })
+
+  it('Esc com o menu aberto fecha; o segundo Esc abre de novo', () => {
+    const onRequestExit = vi.fn()
+    render({ onRequestExit })
+
+    press('Escape')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+
+    press('Escape')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).toBeNull()
+    expect(onRequestExit).not.toHaveBeenCalled()
+
+    press('Escape')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+  })
+
+  it('Esc durante a entrada só pula a transição (não abre menu, não sai)', () => {
+    const onEntered = vi.fn()
+    const onRequestExit = vi.fn()
+    render({ phase: 'entering', onEntered, onRequestExit })
+
+    press('Escape')
+
+    expect(onEntered).toHaveBeenCalledTimes(1)
+    expect(onRequestExit).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="big-picture-options"]')).toBeNull()
   })
 
   it('B também pede para sair', () => {
@@ -314,5 +374,276 @@ describe('BigPicture', () => {
 
     expect(container.textContent).toContain('Não foi possível iniciar Hades')
     expect(container.querySelector('[data-testid="big-picture"]')).not.toBeNull()
+  })
+
+  it('cancela o dragstart no overlay (nada de fantasma de arrasto)', () => {
+    render()
+    const overlay = container.querySelector<HTMLElement>('[data-testid="big-picture"]')
+    expect(overlay).not.toBeNull()
+
+    const event = new Event('dragstart', { bubbles: true, cancelable: true })
+    act(() => {
+      overlay?.dispatchEvent(event)
+    })
+
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('toda <img> do overlay tem draggable="false" e o overlay nega seleção', () => {
+    library.icons = { a: 'data:image/png;base64,a', b: 'data:image/png;base64,b' }
+    library.covers = { a: 'data:image/png;base64,capa' }
+    render()
+
+    const images = Array.from(container.querySelectorAll('img'))
+    expect(images.length).toBeGreaterThan(0)
+    for (const image of images) {
+      expect(image.getAttribute('draggable')).toBe('false')
+    }
+
+    const overlay = container.querySelector<HTMLElement>('[data-testid="big-picture"]')
+    expect(overlay?.className).toContain('select-none')
+  })
+
+  it('a caixa do ícone da transição acompanha o foco (264 px)', () => {
+    library.icons = { a: 'data:image/png;base64,a' }
+    render({ phase: 'entering' })
+
+    const transition = container.querySelector<HTMLElement>(
+      '[data-testid="big-picture-transition"]'
+    )
+    expect(transition).not.toBeNull()
+    const box = Array.from(transition?.querySelectorAll<HTMLElement>('div') ?? []).find(
+      (node) => node.className.includes('h-[264px]') && node.className.includes('w-[264px]')
+    )
+    expect(box).toBeDefined()
+  })
+
+  it('Definir banner usa o pipeline de capa e atualiza o fundo na hora', async () => {
+    const pickGameCover = vi.fn(async () => ({
+      success: true,
+      dataUrl: 'data:image/png;base64,nova'
+    }))
+    const setGameCover = vi.fn(async () => ({
+      success: true,
+      coverPath: 'C:\\capas\\a.png'
+    }))
+    const updateGame = vi.fn(async () => ({ success: true }))
+    ;(window as unknown as { api: Record<string, unknown> }).api = {
+      launchGame,
+      pickGameCover,
+      setGameCover,
+      updateGame
+    }
+    render()
+    press('m')
+
+    await act(async () => {
+      clickOption('Definir banner…')
+    })
+
+    expect(pickGameCover).toHaveBeenCalledTimes(1)
+    expect(setGameCover).toHaveBeenCalledWith('a', 'data:image/png;base64,nova')
+    expect(updateGame).toHaveBeenCalledWith('a', { coverPath: 'C:\\capas\\a.png' })
+    expect(library.refreshCover).toHaveBeenCalledWith('a')
+    expect(container.textContent).toContain('Banner de Hades atualizado')
+    // O menu continua aberto para o usuário ver o novo item "Remover banner".
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+  })
+
+  it('cancelar o seletor de imagem não muda nada', async () => {
+    const pickGameCover = vi.fn(async () => ({ success: false, canceled: true }))
+    const setGameCover = vi.fn()
+    const updateGame = vi.fn()
+    ;(window as unknown as { api: Record<string, unknown> }).api = {
+      launchGame,
+      pickGameCover,
+      setGameCover,
+      updateGame
+    }
+    render()
+    press('m')
+
+    await act(async () => {
+      clickOption('Definir banner…')
+    })
+
+    expect(pickGameCover).toHaveBeenCalledTimes(1)
+    expect(setGameCover).not.toHaveBeenCalled()
+    expect(updateGame).not.toHaveBeenCalled()
+    expect(library.refreshCover).not.toHaveBeenCalled()
+  })
+
+  it('falha ao salvar o banner vira toast de erro e o menu continua aberto', async () => {
+    const pickGameCover = vi.fn(async () => ({
+      success: true,
+      dataUrl: 'data:image/png;base64,nova'
+    }))
+    const setGameCover = vi.fn(async () => ({ success: false, error: 'disco cheio' }))
+    const updateGame = vi.fn()
+    ;(window as unknown as { api: Record<string, unknown> }).api = {
+      launchGame,
+      pickGameCover,
+      setGameCover,
+      updateGame
+    }
+    render()
+    press('m')
+
+    await act(async () => {
+      clickOption('Definir banner…')
+    })
+
+    expect(updateGame).not.toHaveBeenCalled()
+    expect(library.refreshCover).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('disco cheio')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+  })
+
+  it('Remover banner só aparece depois de existir capa e limpa o coverPath', async () => {
+    const pickGameCover = vi.fn(async () => ({
+      success: true,
+      dataUrl: 'data:image/png;base64,nova'
+    }))
+    const setGameCover = vi.fn(async () => ({
+      success: true,
+      coverPath: 'C:\\capas\\a.png'
+    }))
+    const updateGame = vi.fn(async () => ({ success: true }))
+    ;(window as unknown as { api: Record<string, unknown> }).api = {
+      launchGame,
+      pickGameCover,
+      setGameCover,
+      updateGame
+    }
+    render()
+    press('m')
+
+    expect(container.textContent).not.toContain('Remover banner')
+
+    await act(async () => {
+      clickOption('Definir banner…')
+    })
+    expect(container.textContent).toContain('Remover banner')
+
+    library.refreshCover.mockClear()
+    await act(async () => {
+      clickOption('Remover banner')
+    })
+
+    expect(updateGame).toHaveBeenLastCalledWith('a', { coverPath: null })
+    expect(library.refreshCover).toHaveBeenCalledWith('a')
+    expect(container.textContent).toContain('Banner de Hades removido')
+  })
+
+  it('setas e A/D movem o item ativo do menu; com o menu fechado não fazem nada', () => {
+    render()
+
+    // Menu fechado: A/D não navegam o carrossel nem abrem nada.
+    press('a')
+    press('d')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).toBeNull()
+
+    press('Escape')
+    expect(activeOptionId()).toBe('continue')
+
+    // As teclas do menu chegam pelo painel (listener no próprio painel).
+    pressOn(document.activeElement as Element, 'd')
+    expect(activeOptionId()).toBe('hud')
+    pressOn(document.activeElement as Element, 'D')
+    expect(activeOptionId()).toBe('settings')
+    pressOn(document.activeElement as Element, 'a')
+    expect(activeOptionId()).toBe('hud')
+    pressOn(document.activeElement as Element, 'ArrowDown')
+    expect(activeOptionId()).toBe('settings')
+    pressOn(document.activeElement as Element, 'ArrowRight')
+    expect(activeOptionId()).toBe('define-banner')
+    pressOn(document.activeElement as Element, 'ArrowLeft')
+    expect(activeOptionId()).toBe('settings')
+    pressOn(document.activeElement as Element, 'ArrowUp')
+    expect(activeOptionId()).toBe('hud')
+  })
+
+  it('Desligar o PC só chama o IPC depois de confirmar; cancelar não chama', async () => {
+    const shutdownPcNow = vi.fn(async () => ({
+      ok: true,
+      status: { active: false, shutdownAt: null, secondsRemaining: null }
+    }))
+    ;(window as unknown as { api: Record<string, unknown> }).api = { launchGame, shutdownPcNow }
+    render()
+    press('Escape')
+
+    await act(async () => {
+      clickOption('Desligar o PC')
+    })
+    // Confirmação na própria UI do menu — nada de IPC ainda.
+    expect(shutdownPcNow).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Desligar o PC agora?')
+
+    // Esc cancela a confirmação e devolve a lista, sem chamar o IPC.
+    press('Escape')
+    expect(container.textContent).not.toContain('Desligar o PC agora?')
+    expect(shutdownPcNow).not.toHaveBeenCalled()
+
+    await act(async () => {
+      clickOption('Desligar o PC')
+    })
+    await act(async () => {
+      clickOption('Sim, desligar o PC')
+    })
+
+    expect(shutdownPcNow).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-testid="big-picture-options"]')).toBeNull()
+    expect(container.textContent).toContain('Desligando o PC…')
+  })
+
+  it('erro do desligamento vira toast e o menu continua aberto', async () => {
+    const shutdownPcNow = vi.fn(async () => ({
+      ok: false,
+      error: 'Uma desinstalação está em andamento — aguarde o término.',
+      status: { active: false, shutdownAt: null, secondsRemaining: null }
+    }))
+    ;(window as unknown as { api: Record<string, unknown> }).api = { launchGame, shutdownPcNow }
+    render()
+    press('Escape')
+
+    await act(async () => {
+      clickOption('Desligar o PC')
+    })
+    await act(async () => {
+      clickOption('Sim, desligar o PC')
+    })
+
+    expect(shutdownPcNow).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain('Uma desinstalação está em andamento')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+  })
+
+  it('Fechar o Kolnd Hub só chama o IPC depois de confirmar', async () => {
+    const shutdownHub = vi.fn(async () => ({ success: false, error: 'desinstalação em curso' }))
+    ;(window as unknown as { api: Record<string, unknown> }).api = { launchGame, shutdownHub }
+    render()
+    press('Escape')
+
+    await act(async () => {
+      clickOption('Fechar o Kolnd Hub')
+    })
+    expect(shutdownHub).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Fechar o Kolnd Hub?')
+
+    // B cancela a confirmação (um nível), sem fechar o menu.
+    press('b')
+    expect(container.textContent).not.toContain('Fechar o Kolnd Hub?')
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+    expect(shutdownHub).not.toHaveBeenCalled()
+
+    await act(async () => {
+      clickOption('Fechar o Kolnd Hub')
+    })
+    await act(async () => {
+      clickOption('Sim, fechar o Kolnd Hub')
+    })
+
+    expect(shutdownHub).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain('desinstalação em curso')
   })
 })

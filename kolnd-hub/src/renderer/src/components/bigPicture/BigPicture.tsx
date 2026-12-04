@@ -60,15 +60,29 @@ export function BigPicture({
   onRequestExit,
   onOpenSettings
 }: BigPictureProps): JSX.Element {
-  const { games, icons, covers, runningIds, loading, error, reload, ensureIcons, ensureCovers } =
-    useBigPictureLibrary()
-
+  const {
+    games,
+    icons,
+    covers,
+    banners,
+    runningIds,
+    loading,
+    error,
+    reload,
+    ensureIcons,
+    ensureCovers,
+    ensureBanners,
+    refreshCover
+  } = useBigPictureLibrary()
   const [index, setIndex] = useState(0)
   const [toast, setToast] = useState<LocalToast | null>(null)
   const [hudButton, setHudButton] = useState<number | null>(BIG_PICTURE_DEFAULT_HUD_BUTTON)
   const [sounds, setSounds] = useState(true)
   const [hudVisible, setHudVisible] = useState(false)
   const [optionsOpen, setOptionsOpen] = useState(false)
+  // Espelho local de "o jogo tem capa": a lista do hook não é recarregada a
+  // cada troca de banner, então o menu não pode depender só de `coverPath`.
+  const [coverOverride, setCoverOverride] = useState<Record<string, boolean>>({})
 
   // O overlay de opções expõe `move`/`activate` para o gamepad; o shell não
   // conhece a estrutura interna dos itens.
@@ -153,7 +167,8 @@ export function BigPicture({
     if (prefetchIds.length === 0) return
     ensureIcons(prefetchIds)
     ensureCovers(prefetchIds)
-  }, [prefetchIds, ensureIcons, ensureCovers])
+    ensureBanners(prefetchIds)
+  }, [prefetchIds, ensureIcons, ensureCovers, ensureBanners])
 
   // Ícones dos vizinhos para a cascata da transição.
   const neighborIcons = useMemo(() => {
@@ -259,6 +274,154 @@ export function BigPicture({
     playSfx('back')
   }, [])
 
+  // ── Banner do jogo em foco ───────────────────────────────────────────
+  // O banner do Big Picture é a MESMA capa da Biblioteca: reaproveita o
+  // pipeline `pick-cover` → `set-cover` → `games:update({ coverPath })` e só
+  // depois invalida o cache do hook para o fundo trocar na hora.
+  const focusedHasCover = focused
+    ? (coverOverride[focused.id] ?? Boolean(focused.coverPath))
+    : false
+
+  const bannerBusyRef = useRef(false)
+
+  const defineBanner = useCallback(async (): Promise<void> => {
+    const game = focused
+    const api = window.api
+    if (!game || bannerBusyRef.current) return
+    if (typeof api.pickGameCover !== 'function' || typeof api.setGameCover !== 'function') {
+      showToast('Não foi possível escolher a imagem neste momento.', 'error')
+      return
+    }
+    bannerBusyRef.current = true
+    try {
+      const picked = await api.pickGameCover()
+      // Cancelou o seletor: nada muda e o menu continua aberto.
+      if (picked.canceled) return
+      if (!picked.success || !picked.dataUrl) {
+        playSfx('error')
+        showToast(picked.error ?? 'Não foi possível abrir a imagem escolhida.', 'error')
+        return
+      }
+      const written = await api.setGameCover(game.id, picked.dataUrl)
+      if (!written.success || !written.coverPath) {
+        playSfx('error')
+        showToast(written.error ?? 'Não foi possível salvar a imagem.', 'error')
+        return
+      }
+      const updated = await api.updateGame(game.id, { coverPath: written.coverPath })
+      if (!updated.success) {
+        playSfx('error')
+        showToast(updated.error ?? 'Não foi possível salvar as alterações.', 'error')
+        return
+      }
+      setCoverOverride((current) => ({ ...current, [game.id]: true }))
+      refreshCover(game.id)
+      playSfx('confirm')
+      showToast(`Banner de ${game.name} atualizado`)
+    } catch (err) {
+      playSfx('error')
+      showToast(
+        `Não foi possível definir o banner: ${err instanceof Error ? err.message : String(err)}`,
+        'error'
+      )
+    } finally {
+      bannerBusyRef.current = false
+    }
+  }, [focused, refreshCover, showToast])
+
+  const removeBanner = useCallback(async (): Promise<void> => {
+    const game = focused
+    const api = window.api
+    if (!game || bannerBusyRef.current) return
+    if (typeof api.updateGame !== 'function') {
+      showToast('Não foi possível remover o banner neste momento.', 'error')
+      return
+    }
+    bannerBusyRef.current = true
+    try {
+      const updated = await api.updateGame(game.id, { coverPath: null })
+      if (!updated.success) {
+        playSfx('error')
+        showToast(updated.error ?? 'Não foi possível salvar as alterações.', 'error')
+        return
+      }
+      setCoverOverride((current) => ({ ...current, [game.id]: false }))
+      refreshCover(game.id)
+      playSfx('confirm')
+      showToast(`Banner de ${game.name} removido`)
+    } catch (err) {
+      playSfx('error')
+      showToast(
+        `Não foi possível remover o banner: ${err instanceof Error ? err.message : String(err)}`,
+        'error'
+      )
+    } finally {
+      bannerBusyRef.current = false
+    }
+  }, [focused, refreshCover, showToast])
+
+  // ── Energia (itens destrutivos do menu) ──────────────────────────────
+  // O menu confirma na própria UI antes de chamar; aqui só executamos o IPC e
+  // traduzimos a resposta em toast. O main não encerra o Hub por conta própria
+  // ao desligar o PC — o SO fecha tudo e o `session-end` marca a saída.
+  const shutdownPc = useCallback(async (): Promise<void> => {
+    const api = window.api
+    if (typeof api.shutdownPcNow !== 'function') {
+      playSfx('error')
+      showToast('Não foi possível desligar o PC neste momento.', 'error')
+      return
+    }
+    try {
+      const result = await api.shutdownPcNow()
+      if (!result?.ok) {
+        playSfx('error')
+        showToast(result?.error ?? 'Não foi possível desligar o PC.', 'error')
+        return
+      }
+      closeOptions()
+      playSfx('confirm')
+      showToast('Desligando o PC…')
+    } catch (err) {
+      playSfx('error')
+      showToast(
+        `Não foi possível desligar o PC: ${err instanceof Error ? err.message : String(err)}`,
+        'error'
+      )
+    }
+  }, [closeOptions, showToast])
+
+  const closeHub = useCallback(async (): Promise<void> => {
+    const api = window.api
+    if (typeof api.shutdownHub !== 'function') {
+      playSfx('error')
+      showToast('Não foi possível fechar o Kolnd Hub neste momento.', 'error')
+      return
+    }
+    try {
+      const result = await api.shutdownHub()
+      if (!result?.success) {
+        playSfx('error')
+        showToast(result?.error ?? 'Não foi possível fechar o Kolnd Hub.', 'error')
+      }
+      // Sucesso: o Hub está encerrando — não há mais nada para desenhar.
+    } catch (err) {
+      playSfx('error')
+      showToast(
+        `Não foi possível fechar o Kolnd Hub: ${err instanceof Error ? err.message : String(err)}`,
+        'error'
+      )
+    }
+  }, [showToast])
+
+  // Volta um nível no menu de opções: cancela a confirmação pendente ou fecha.
+  const backFromOptions = useCallback((): void => {
+    if (optionsRef.current) {
+      optionsRef.current.back()
+      return
+    }
+    closeOptions()
+  }, [closeOptions])
+
   // Executa a intenção do controle. O hook já resolve D-pad + analógico no
   // mesmo lado (um disparo só); aqui não há guarda duplicada.
   const handleGamepadAction = useCallback(
@@ -289,8 +452,8 @@ export function BigPicture({
         case 'confirm-option':
           optionsRef.current?.activate()
           break
-        case 'close-options':
-          closeOptions()
+        case 'back-options':
+          backFromOptions()
           break
         case 'toggle-options':
           playSfx(optionsOpen ? 'back' : 'confirm')
@@ -316,7 +479,7 @@ export function BigPicture({
       handleIndexChange,
       focused,
       handleLaunch,
-      closeOptions,
+      backFromOptions,
       toggleHud,
       requestExit
     ]
@@ -336,26 +499,20 @@ export function BigPicture({
     [padId]
   )
 
-  // Teclado: ←/→/Home/End/Enter/Esc/M/H. O carrossel já trata as teclas quando
+  // Teclado: ←/→/Home/End/Enter/Esc/M/H/B. O carrossel já trata as teclas quando
   // ele é o alvo; aqui cobrimos o resto do overlay sem disparar duas vezes.
+  //
+  // Esc mudou de papel: com o menu fechado ele ABRE as opções (o Start do
+  // controle faz o mesmo); com o menu aberto, Esc/B voltam um nível. Sair do Big
+  // Picture continua no B (menu fechado), no item do menu e no botão do canto.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        if (optionsOpen) {
-          closeOptions()
-          // Não deixa o overlay (que está desmontando) tratar Esc de novo.
-          event.stopPropagation()
-          return
-        }
-        playSfx('back')
-        requestExit()
-        return
-      }
+      // A entrada pertence só à transição: qualquer tecla — inclusive Esc —
+      // apenas a pula (não abre menu, não sai).
       if (phase === 'entering') {
         if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt') return
-        // A tecla pula a transição e pertence só a ela: sem isto, o Enter
-        // continuaria até o carrossel e lançaria o jogo focado durante a entrada.
+        // Sem isto, o Enter continuaria até o carrossel e lançaria o jogo
+        // focado durante a entrada.
         event.preventDefault()
         event.stopPropagation()
         completeEntering()
@@ -365,13 +522,18 @@ export function BigPicture({
 
       const key = event.key
 
-      // Com opções abertas, ↑/↓/Enter pertencem ao overlay. Só os atalhos
-      // globais (HUD e fechar) passam por aqui.
+      // Com opções abertas, setas/A/D/Enter pertencem ao painel. Só os atalhos
+      // globais (HUD, alternar e voltar um nível) passam por aqui.
       if (optionsOpen) {
-        if (key === 'h' || key === 'H') {
+        if (key === 'Escape' || key === 'b' || key === 'B') {
+          event.preventDefault()
+          // Não deixa o painel (que está voltando) tratar a mesma tecla de novo.
+          event.stopPropagation()
+          backFromOptions()
+        } else if (key === 'h' || key === 'H') {
           event.preventDefault()
           void toggleHud()
-        } else if (key === 'm' || key === 'M' || key === 'b' || key === 'B') {
+        } else if (key === 'm' || key === 'M') {
           event.preventDefault()
           closeOptions()
         }
@@ -418,6 +580,7 @@ export function BigPicture({
           event.preventDefault()
           void toggleHud()
           break
+        case 'Escape':
         case 'm':
         case 'M':
           event.preventDefault()
@@ -431,6 +594,8 @@ export function BigPicture({
           requestExit()
           break
         default:
+          // A/D só navegam o menu de opções (tratado pelo painel); com o menu
+          // fechado não fazem nada.
           break
       }
     }
@@ -443,6 +608,7 @@ export function BigPicture({
     requestExit,
     toggleHud,
     closeOptions,
+    backFromOptions,
     handleIndexChange,
     safeIndex,
     games.length,
@@ -470,7 +636,10 @@ export function BigPicture({
       tabIndex={-1}
       data-testid="big-picture"
       data-phase={phase}
-      className="fixed inset-0 z-[300] overflow-hidden bg-surface-base text-ink-primary focus:outline-none"
+      // O overlay inteiro nega o arrasto nativo: sem isto o Chromium desenha o
+      // "fantasma" da imagem sob o cursor (o CSS e o `draggable` são a 2ª/3ª camada).
+      onDragStart={(event) => event.preventDefault()}
+      className="fixed inset-0 z-[300] select-none overflow-hidden bg-surface-base text-ink-primary focus:outline-none"
     >
       {/* Carrossel montado nas três fases; clique só vale quando ativo. */}
       <div className={`h-full ${interactive ? '' : 'pointer-events-none'}`}>
@@ -478,6 +647,7 @@ export function BigPicture({
           games={games}
           icons={icons}
           covers={covers}
+          banners={banners}
           runningIds={runningIds}
           index={safeIndex}
           onIndexChange={handleIndexChange}
@@ -520,10 +690,15 @@ export function BigPicture({
         <BigPictureOptions
           ref={optionsRef}
           hudVisible={hudVisible}
+          hasCover={focusedHasCover}
           onClose={closeOptions}
           onToggleHud={() => void toggleHud()}
           onOpenSettings={onOpenSettings}
+          onDefineBanner={() => void defineBanner()}
+          onRemoveBanner={() => void removeBanner()}
           onRequestExit={requestExit}
+          onShutdownPc={() => void shutdownPc()}
+          onCloseHub={() => void closeHub()}
         />
       )}
 

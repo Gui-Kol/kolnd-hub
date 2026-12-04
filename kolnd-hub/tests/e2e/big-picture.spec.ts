@@ -6,10 +6,11 @@ import { delimiter, join } from 'path'
 import type { E2eContext } from './global-setup'
 
 /**
- * Big Picture E2E (task 07).
+ * Big Picture E2E (task 07, atualizado na task 08).
  *
  *   Abrir pela topbar → janela principal em tela cheia → overlay ativo →
- *   Esc → overlay desmonta → janela volta ao estado anterior.
+ *   Esc abre o menu de opções → item "Sair do Big Picture" → overlay desmonta
+ *   → janela volta ao estado anterior.
  *
  * Roda o Electron REAL (build em `out/`) com o mesmo isolamento do smoke:
  * `userData` temporário semeado no global setup e stubs no PATH. O contexto
@@ -19,7 +20,8 @@ import type { E2eContext } from './global-setup'
  *
  * Gamepad não é simulado: o Playwright não injeta eventos confiáveis da
  * Gamepad API no Electron, então a navegação por controle fica na checklist
- * manual (limitação documentada).
+ * manual (limitação documentada). O seletor nativo de arquivo ("Definir
+ * banner…") também fica fora do E2E.
  */
 const CONTEXT_FILE =
   process.env.KOLDND_HUB_E2E_CONTEXT ?? join(tmpdir(), 'kolnd-hub-e2e-context.json')
@@ -82,7 +84,20 @@ async function skipEnterTransition(window: Page): Promise<void> {
   await expect(overlay).toHaveAttribute('data-phase', 'active')
 }
 
-test('abre em tela cheia, mostra a biblioteca (ou o estado vazio) e Esc restaura', async () => {
+/**
+ * Sai pelo menu de opções: Esc (ou Start no controle) ABRE o menu; o item
+ * "Sair do Big Picture" conduz a saída. É o caminho oficial depois da task 08 —
+ * Esc com o menu fechado não sai mais do modo.
+ */
+async function exitThroughOptionsMenu(window: Page): Promise<void> {
+  const options = window.locator('[data-testid="big-picture-options"]')
+  await window.keyboard.press('Escape')
+  await expect(options).toBeVisible()
+  await options.getByRole('button', { name: 'Sair do Big Picture' }).click()
+  await expect(window.locator('[data-testid="big-picture"]')).toHaveCount(0)
+}
+
+test('abre em tela cheia, mostra a biblioteca (ou o estado vazio) e sair pelo menu restaura', async () => {
   const { electronApp, window } = await openHub()
 
   try {
@@ -105,10 +120,9 @@ test('abre em tela cheia, mostra a biblioteca (ou o estado vazio) e Esc restaura
         .or(window.getByText('Sua biblioteca está vazia'))
     ).toBeVisible()
 
-    // Esc (B equivalente no controle) inicia a saída; o overlay desmonta e o
+    // Esc abre o menu; o item "Sair do Big Picture" desmonta o overlay e o
     // main restaura o estado anterior da janela.
-    await window.keyboard.press('Escape')
-    await expect(window.locator('[data-testid="big-picture"]')).toHaveCount(0)
+    await exitThroughOptionsMenu(window)
     await expect.poll(() => isWindowFullScreen(electronApp), { timeout: 15_000 }).toBe(false)
 
     // O shell volta a existir e continua acessível (não ficou inert/oculto).
@@ -188,8 +202,7 @@ test('carrossel: ArrowRight muda o foco e Enter não derruba o modo', async () =
     await expect(overlay).toBeVisible()
     await expect(overlay).toHaveAttribute('data-phase', 'active')
 
-    await window.keyboard.press('Escape')
-    await expect(overlay).toHaveCount(0)
+    await exitThroughOptionsMenu(window)
     await expect.poll(() => isWindowFullScreen(electronApp), { timeout: 15_000 }).toBe(false)
   } finally {
     await closeApp(electronApp)

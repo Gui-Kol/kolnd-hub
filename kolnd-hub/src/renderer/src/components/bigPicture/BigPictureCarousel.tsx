@@ -17,10 +17,10 @@ import { clampIndex, formatGameMeta, gameInitials, stepIndex } from '../../lib/b
 import { useReducedMotion } from '../../lib/motion'
 import { Badge, Button, EmptyState, ErrorState, Skeleton } from '../ui'
 
-/** Lado do item em foco em 1080p (os vizinhos são 62,5% disso = ~150 px). */
-const FOCUS_SIZE = 240
-/** Distância entre centros: 1,35× o foco, como no plano visual. */
-const SLOT_WIDTH = 324
+/** Lado do item em foco em 1080p (os vizinhos são 62,5% disso = 165 px). */
+const FOCUS_SIZE = 264
+/** Distância entre centros: ~1,35× o foco, como no plano visual. */
+const SLOT_WIDTH = 356
 /** Quantos itens de cada lado ficam montados (prefetch/foco ±2). */
 const WINDOW_RADIUS = 2
 /** Debounce da roda horizontal para não pular vários itens por gesto. */
@@ -32,6 +32,11 @@ export interface BigPictureCarouselProps {
   games: Game[]
   icons: Record<string, string | null>
   covers: Record<string, string | null>
+  /**
+   * Banner online do jogo (hoje: arte da Steam por appid, T6). Entra na
+   * prioridade do fundo DEPOIS da capa escolhida à mão e ANTES do ícone.
+   */
+  banners?: Record<string, string | null>
   runningIds: ReadonlySet<string>
   index: number
   onIndexChange: (index: number) => void
@@ -79,6 +84,7 @@ export function BigPictureCarousel({
   games,
   icons,
   covers,
+  banners = {},
   runningIds,
   index,
   onIndexChange,
@@ -171,11 +177,25 @@ export function BigPictureCarousel({
   }))
 
   const meta = focused ? formatGameMeta(focused) : []
-  const backgroundSrc = focused ? (covers[focused.id] ?? icons[focused.id] ?? null) : null
+  // Prioridade do fundo: capa escolhida à mão → banner online → ícone. Sem
+  // capa e sem banner o visual fica EXATAMENTE como antes (ícone desfocado).
+  const artSrc = focused ? (covers[focused.id] ?? banners[focused.id] ?? null) : null
+  const backgroundSrc = artSrc ?? (focused ? (icons[focused.id] ?? null) : null)
+  // Capa/banner são arte de tela cheia: merecem aparecer, então o blur é leve e
+  // a opacidade maior. O ícone (arte pequena) continua com o blur forte.
+  const backgroundClass = artSrc
+    ? 'h-full w-full scale-[1.15] object-cover opacity-60 blur-[8px]'
+    : 'h-full w-full scale-[1.15] object-cover opacity-35 blur-2xl'
   const announcement = focused ? `${focused.name}, jogo ${safeIndex + 1} de ${games.length}` : ''
 
   return (
-    <div className="relative flex h-full min-h-[560px] w-full flex-col overflow-hidden bg-surface-base text-ink-primary">
+    <div
+      // O carrossel também nega o arrasto: o `dragstart` borbulha a partir de
+      // qualquer arte (fundo, ícones) e o preventDefault mata o fantasma antes
+      // de o Chromium desenhar qualquer coisa.
+      onDragStart={(event) => event.preventDefault()}
+      className="relative flex h-full min-h-[560px] w-full flex-col overflow-hidden bg-surface-base text-ink-primary"
+    >
       {/* ── Fundo: capa/ícone do foco desfocado + gradiente de leitura ── */}
       {focused && (
         <>
@@ -196,7 +216,8 @@ export function BigPictureCarousel({
                   draggable={false}
                   loading="lazy"
                   decoding="async"
-                  className="h-full w-full scale-[1.15] object-cover opacity-35 blur-2xl"
+                  data-testid="big-picture-background"
+                  className={backgroundClass}
                 />
               ) : (
                 <div className="h-full w-full bg-[linear-gradient(160deg,var(--surface-3),var(--bg-base))]" />
@@ -226,8 +247,8 @@ export function BigPictureCarousel({
                 rounded="card"
                 className={
                   item === 2
-                    ? 'h-[240px] w-[240px]'
-                    : 'h-[150px] w-[150px] opacity-60 sm:opacity-100'
+                    ? 'h-[264px] w-[264px]'
+                    : 'h-[165px] w-[165px] opacity-60 sm:opacity-100'
                 }
               />
             ))}
@@ -278,8 +299,9 @@ export function BigPictureCarousel({
             tabIndex={0}
             onKeyDown={handleKeyDown}
             onWheel={handleWheel}
+            onDragStart={(event) => event.preventDefault()}
             data-testid="big-picture-carousel"
-            className="relative h-[300px] w-full shrink-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            className="relative h-[330px] w-full shrink-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           >
             {windowed.map(({ game, gameIndex }) => {
               const distance = Math.abs(gameIndex - safeIndex)
