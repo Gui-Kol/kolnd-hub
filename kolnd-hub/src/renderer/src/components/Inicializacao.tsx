@@ -14,7 +14,8 @@ import {
   Gauge,
   MemoryStick,
   HeartPulse,
-  Globe
+  Globe,
+  Package
 } from 'lucide-react'
 import { PcCleanup } from './PcCleanup'
 import { Badge, Button, Card, EmptyState, AppIcon } from './ui'
@@ -38,6 +39,7 @@ const PcDisplay = lazy(() => import('./PcDisplay').then((m) => ({ default: m.PcD
 const PcMemory = lazy(() => import('./PcMemory').then((m) => ({ default: m.PcMemory })))
 const PcSaude = lazy(() => import('./PcSaude').then((m) => ({ default: m.PcSaude })))
 const PcRedeDns = lazy(() => import('./PcRedeDns').then((m) => ({ default: m.PcRedeDns })))
+const PcProgramas = lazy(() => import('./PcProgramas').then((m) => ({ default: m.PcProgramas })))
 
 type PcTab =
   | 'inicializacao'
@@ -45,6 +47,7 @@ type PcTab =
   | 'atualizacoes'
   | 'rede'
   | 'limpeza'
+  | 'programas'
   | 'memoria'
   | 'benchmark'
   | 'monitor'
@@ -56,6 +59,7 @@ const PC_TABS: Array<{ id: PcTab; label: string; icon: typeof Monitor }> = [
   { id: 'atualizacoes', label: 'Atualizações', icon: ArrowUpCircle },
   { id: 'rede', label: 'Rede e DNS', icon: Globe },
   { id: 'limpeza', label: 'Limpeza', icon: Trash2 },
+  { id: 'programas', label: 'Programas', icon: Package },
   { id: 'saude', label: 'Saúde', icon: HeartPulse },
   { id: 'memoria', label: 'Memória', icon: MemoryStick },
   { id: 'benchmark', label: 'Benchmark', icon: Gauge },
@@ -588,6 +592,13 @@ export function Inicializacao({
 
       {/* ── Aba: Limpeza (temporários do sistema) ────────── */}
       {activeTab === 'limpeza' && <PcCleanup />}
+
+      {/* ── Aba: Programas (registro Uninstall + lote + resíduos) ── */}
+      {activeTab === 'programas' && (
+        <Suspense fallback={null}>
+          <PcProgramas />
+        </Suspense>
+      )}
 
       {/* ── Aba: Rede e DNS (teste + melhor DNS com UAC) ── */}
       {activeTab === 'rede' && (

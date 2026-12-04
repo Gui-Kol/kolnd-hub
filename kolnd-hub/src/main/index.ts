@@ -49,6 +49,7 @@ import { registerKloudGamesIpc } from './ipc/kloudGames'
 import { registerRemoteAccessIpc } from './ipc/remoteAccess'
 import { registerUpdatesIpc } from './ipc/updates'
 import { registerUninstallHubIpc } from './ipc/uninstall'
+import { registerProgramasIpc } from './ipc/programas'
 import { registerProcessEvents } from './ipc/processEvents'
 import { registerProcessWatchIpc } from './ipc/processWatch'
 import { stopProcessWatch } from './processWatch'
@@ -503,6 +504,10 @@ app.whenReady().then(() => {
 
   // Registra o canal IPC de desinstalação do próprio Hub (uninstall:hub).
   registerUninstallHubIpc(ctx)
+
+  // Registra os canais da aba Programas (listar, desinstalar em lote/resíduos)
+  // em Meu PC. Enumeram só o registro Uninstall e nunca aceitam comandos livres.
+  registerProgramasIpc()
 
   // Reencaminha os eventos do ProcessManager para o renderer (status/output).
   registerProcessEvents(ctx)

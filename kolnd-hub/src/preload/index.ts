@@ -61,6 +61,14 @@ import type {
 } from '../shared/chat'
 import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
 import type { BenchmarkProfileId, BenchmarkProfiles } from '../shared/benchmarkProfiles'
+import type {
+  ProgramaDeleteResiduesResult,
+  ProgramaProgress,
+  ProgramaUninstallResult,
+  ProgramasListResult,
+  ProgramasResiduesResult,
+  ProgramasUninstallResult
+} from '../shared/programas'
 
 // Handler único do seletor de tela do Chat. O renderer chama `off` ao
 // desmontar; trocar de assinatura remove a anterior para nunca duplicar.
@@ -964,6 +972,31 @@ const api = {
       }
     | { success: false; error: string }
   > => ipcRenderer.invoke('config:import', { mode: 'apply' }),
+
+  // ── Programas (Meu PC → Programas) ──────────────
+  // O renderer só envia o id opaco; comando/argumentos nunca atravessam o IPC.
+  programasList: (): Promise<ProgramasListResult> => ipcRenderer.invoke('programas:list'),
+
+  programasUninstall: (payload: { ids: string[] }): Promise<ProgramasUninstallResult> =>
+    ipcRenderer.invoke('programas:uninstall', payload),
+
+  programasUninstallOne: (payload: {
+    id: string
+    elevated: boolean
+  }): Promise<ProgramaUninstallResult> => ipcRenderer.invoke('programas:uninstall-one', payload),
+
+  programasResidues: (payload: { id: string }): Promise<ProgramasResiduesResult> =>
+    ipcRenderer.invoke('programas:residues', payload),
+
+  programasDeleteResidues: (payload: { paths: string[] }): Promise<ProgramaDeleteResiduesResult> =>
+    ipcRenderer.invoke('programas:delete-residues', payload),
+
+  onProgramasProgress: (callback: (progress: ProgramaProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: ProgramaProgress): void =>
+      callback(progress)
+    ipcRenderer.on('programas:progress', handler)
+    return () => ipcRenderer.removeListener('programas:progress', handler)
+  },
 
   // ── Desinstalação (Kloud Games e Hub) ────────────────────────
   getKloudGamesUninstallStatus: (): Promise<{

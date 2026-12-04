@@ -140,6 +140,21 @@ export type {
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'
 
+// Programas (aba Meu PC → Programas) — `src/shared/programas.ts`.
+export type {
+  ProgramaDeleteResiduesResult,
+  ProgramaItem,
+  ProgramaProgress,
+  ProgramaProgressPhase,
+  ProgramaResidue,
+  ProgramaScope,
+  ProgramaStatus,
+  ProgramaUninstallResult,
+  ProgramasListResult,
+  ProgramasResiduesResult,
+  ProgramasUninstallResult
+} from '../../shared/programas'
+
 // Faixa de FPS do HUD — fonte única em `src/shared/fps.ts`.
 export type {
   FpsActivationResult,

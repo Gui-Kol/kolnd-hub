@@ -59,6 +59,14 @@ import type {
 } from '../shared/chat'
 import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
 import type { BenchmarkProfileId, BenchmarkProfiles } from '../shared/benchmarkProfiles'
+import type {
+  ProgramaDeleteResiduesResult,
+  ProgramaProgress,
+  ProgramaUninstallResult,
+  ProgramasListResult,
+  ProgramasResiduesResult,
+  ProgramasUninstallResult
+} from '../shared/programas'
 
 declare global {
   interface Window {
@@ -595,6 +603,20 @@ declare global {
           }
         | { success: false; error: string }
       >
+
+      // ── Programas (Meu PC → Programas) ──────────────
+      // O renderer só envia o id opaco; comando/argumentos nunca atravessam o IPC.
+      programasList: () => Promise<ProgramasListResult>
+      programasUninstall: (payload: { ids: string[] }) => Promise<ProgramasUninstallResult>
+      programasUninstallOne: (payload: {
+        id: string
+        elevated: boolean
+      }) => Promise<ProgramaUninstallResult>
+      programasResidues: (payload: { id: string }) => Promise<ProgramasResiduesResult>
+      programasDeleteResidues: (payload: {
+        paths: string[]
+      }) => Promise<ProgramaDeleteResiduesResult>
+      onProgramasProgress: (callback: (progress: ProgramaProgress) => void) => () => void
 
       // ── Desinstalação (Kloud Games e Hub) ────────────────────────
       getKloudGamesUninstallStatus: () => Promise<{
