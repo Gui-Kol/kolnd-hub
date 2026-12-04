@@ -106,6 +106,7 @@ test('Atualizações: cache na reativação em < 10 min e força no botão', asy
       })
     }
     const openUpdates = async (): Promise<void> => {
+      await window.getByRole('tab', { name: 'Saúde' }).click()
       await window.getByRole('tab', { name: 'Atualizações' }).click()
       await expect(window.getByRole('tab', { name: 'Atualizações' })).toHaveAttribute(
         'aria-selected',

@@ -35,12 +35,13 @@ async function launchApp(): Promise<ElectronApplication> {
   })
 }
 
-/** Abre Meu PC → aba Benchmark. */
+/** Abre Meu PC → Saúde → Benchmark. */
 async function openBenchmarkTab(window: Page): Promise<void> {
   await window.getByRole('button', { name: 'Meu PC' }).click()
   await expect(window.getByText('Manutenção e inicialização do seu PC')).toBeVisible({
     timeout: 15_000
   })
+  await window.getByRole('tab', { name: 'Saúde' }).click()
   await window.getByRole('tab', { name: 'Benchmark' }).click()
   await expect(window.getByRole('heading', { name: 'Benchmark de CPU' })).toBeVisible()
 }

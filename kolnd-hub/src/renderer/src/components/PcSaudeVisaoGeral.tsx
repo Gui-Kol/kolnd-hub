@@ -125,8 +125,8 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 }
 
 export interface PcSaudeVisaoGeralProps {
-  onNavigateSection: (id: 'discos' | 'integridade') => void
-  onNavigateTab: (tab: 'memoria' | 'monitor' | 'atualizacoes') => void
+  onNavigateSection: (id: 'discos' | 'integridade' | 'memoria' | 'atualizacoes') => void
+  onNavigateTab: (tab: 'monitor') => void
 }
 
 export function PcSaudeVisaoGeral({

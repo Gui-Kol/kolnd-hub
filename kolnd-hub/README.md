@@ -207,7 +207,7 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 
 ### Rede e DNS
 
-- Em **Meu PC → Rede e DNS**, clique em **Testar** para medir o gateway padrão (latência, perda e jitter), a conectividade TCP neutra (1.1.1.1 e 8.8.8.8 na porta 443) e o tempo de resolução DNS.
+- Em **Meu PC → Saúde → Rede e DNS**, clique em **Testar** para medir o gateway padrão (latência, perda e jitter), a conectividade TCP neutra (1.1.1.1 e 8.8.8.8 na porta 443) e o tempo de resolução DNS.
 - O ranking compara **Cloudflare**, **Google**, **Quad9**, **OpenDNS** e o **DNS atual do adaptador** em domínios neutros (`example.com`, `cloudflare.com` e `wikipedia.org`), com mediana, p95 e taxa de sucesso. Candidatos sem resposta aparecem por último, sem número inventado.
 - **Usar melhor DNS** aplica os servidores do primeiro colocado no adaptador escolhido com **um único UAC**. O DNS anterior é salvo localmente antes da alteração; **Desfazer** restaura a configuração anterior pelo mesmo caminho elevado e limpa o backup. Se você cancelar o UAC, nada muda.
 - Adaptadores **ZeroTier, Hyper-V, VPN, TAP e loopback** são listados como ignorados e nunca recebem DNS — o acesso remoto e o Kloud Games continuam funcionando. Com mais de um adaptador físico, um seletor define onde aplicar.

@@ -311,7 +311,7 @@ describe('ações por item', () => {
       target: 'integridade'
     })
     expect(overview.itens.find((entry) => entry.id === 'ram')?.acao).toEqual({
-      type: 'tab',
+      type: 'section',
       target: 'memoria'
     })
     expect(overview.itens.find((entry) => entry.id === 'temperaturas')?.acao).toEqual({
@@ -319,7 +319,7 @@ describe('ações por item', () => {
       target: 'monitor'
     })
     expect(overview.itens.find((entry) => entry.id === 'atualizacoes')?.acao).toEqual({
-      type: 'tab',
+      type: 'section',
       target: 'atualizacoes'
     })
   })

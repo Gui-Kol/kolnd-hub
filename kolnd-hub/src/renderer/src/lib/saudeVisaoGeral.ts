@@ -19,8 +19,8 @@ export type SaudeOverviewStatus = 'bom' | 'atencao' | 'critico' | 'desconhecido'
 export type SaudeOverviewItemId = 'discos' | 'integridade' | 'ram' | 'temperaturas' | 'atualizacoes'
 
 export type SaudeOverviewAction =
-  | { type: 'section'; target: 'discos' | 'integridade' }
-  | { type: 'tab'; target: 'memoria' | 'monitor' | 'atualizacoes' }
+  | { type: 'section'; target: 'discos' | 'integridade' | 'memoria' | 'atualizacoes' }
+  | { type: 'tab'; target: 'monitor' }
 
 export interface SaudeOverviewItem {
   id: SaudeOverviewItemId
@@ -177,7 +177,7 @@ function itemIntegridade(windows: SaudeWindowsProgress | null | undefined): Saud
 }
 
 function itemRam(ram: RamSnapshot | null | undefined): SaudeOverviewItem {
-  const acao: SaudeOverviewAction = { type: 'tab', target: 'memoria' }
+  const acao: SaudeOverviewAction = { type: 'section', target: 'memoria' }
 
   if (!ram || !ram.ok || !Number.isFinite(ram.usedPercent)) {
     return {
@@ -236,7 +236,7 @@ function itemTemperaturas(hwmon: HwSnapshot | null | undefined): SaudeOverviewIt
 }
 
 function itemAtualizacoes(updates: WingetListResult | null | undefined): SaudeOverviewItem {
-  const acao: SaudeOverviewAction = { type: 'tab', target: 'atualizacoes' }
+  const acao: SaudeOverviewAction = { type: 'section', target: 'atualizacoes' }
 
   if (!updates || !updates.ok || updates.wingetMissing) {
     const detalhe = !updates

@@ -9,15 +9,10 @@ import {
   RefreshCw,
   Plus,
   Play,
-  ArrowUpCircle,
   Trash,
-  Gauge,
-  MemoryStick,
   HeartPulse,
-  Globe,
   Package
 } from 'lucide-react'
-import { PcCleanup } from './PcCleanup'
 import { Badge, Button, Card, EmptyState, AppIcon, Switch, LoadingState, Modal } from './ui'
 import {
   StartupItem,
@@ -32,39 +27,22 @@ import {
 import { AppConfig } from '../types'
 import { classifyImportance } from '../lib/startup'
 
-// Painéis pesados (Monitor, Benchmark, Atualizações, Vídeo e energia) só baixam
-// ao abrir a aba correspondente. Fallback null: sem spinner/texto novo.
-const PcUpdates = lazy(() => import('./PcUpdates').then((m) => ({ default: m.PcUpdates })))
-const PcBenchmark = lazy(() => import('./PcBenchmark').then((m) => ({ default: m.PcBenchmark })))
+// Painéis pesados (Monitor, Saúde, Vídeo e energia) só baixam ao abrir a aba
+// correspondente. Fallback null: sem spinner/texto novo. As ferramentas de
+// manutenção (Rede, Benchmark, Atualizações, Memória e Limpeza) vivem dentro de
+// Saúde e são carregadas lá, seção a seção.
 const PcMonitor = lazy(() => import('./PcMonitor').then((m) => ({ default: m.PcMonitor })))
 const PcDisplay = lazy(() => import('./PcDisplay').then((m) => ({ default: m.PcDisplay })))
-const PcMemory = lazy(() => import('./PcMemory').then((m) => ({ default: m.PcMemory })))
 const PcSaude = lazy(() => import('./PcSaude').then((m) => ({ default: m.PcSaude })))
-const PcRedeDns = lazy(() => import('./PcRedeDns').then((m) => ({ default: m.PcRedeDns })))
 const PcProgramas = lazy(() => import('./PcProgramas').then((m) => ({ default: m.PcProgramas })))
 
-type PcTab =
-  | 'inicializacao'
-  | 'tela'
-  | 'atualizacoes'
-  | 'rede'
-  | 'limpeza'
-  | 'programas'
-  | 'memoria'
-  | 'benchmark'
-  | 'monitor'
-  | 'saude'
+type PcTab = 'inicializacao' | 'tela' | 'programas' | 'saude' | 'monitor'
 
 const PC_TABS: Array<{ id: PcTab; label: string; icon: typeof Monitor }> = [
   { id: 'inicializacao', label: 'Inicialização', icon: Monitor },
   { id: 'tela', label: 'Vídeo e energia', icon: MonitorCog },
-  { id: 'atualizacoes', label: 'Atualizações', icon: ArrowUpCircle },
-  { id: 'rede', label: 'Rede e DNS', icon: Globe },
-  { id: 'limpeza', label: 'Limpeza', icon: Trash2 },
   { id: 'programas', label: 'Programas', icon: Package },
   { id: 'saude', label: 'Saúde', icon: HeartPulse },
-  { id: 'memoria', label: 'Memória', icon: MemoryStick },
-  { id: 'benchmark', label: 'Benchmark', icon: Gauge },
   { id: 'monitor', label: 'Monitor', icon: Activity }
 ]
 
@@ -132,9 +110,6 @@ export function Inicializacao({
   } | null>(null)
 
   const [activeTab, setActiveTab] = useState<PcTab>('inicializacao')
-  // A aba Atualizações só é montada na primeira visita — e fica montada (oculta)
-  // depois disso, para não desmontar a fila de atualizações em andamento.
-  const [atualizacoesMounted, setAtualizacoesMounted] = useState(false)
   // Vídeo e energia: montar uma vez evita recompilar o C# do script a cada troca de aba.
   const [telaMounted, setTelaMounted] = useState(false)
 
@@ -234,7 +209,6 @@ export function Inicializacao({
 
   const goToTab = (tab: PcTab): void => {
     setActiveTab(tab)
-    if (tab === 'atualizacoes') setAtualizacoesMounted(true)
     if (tab === 'tela') setTelaMounted(true)
   }
 
@@ -704,18 +678,6 @@ export function Inicializacao({
         </div>
       )}
 
-      {/* ── Aba: Atualizações (winget) — montada na 1ª visita e mantida montada ── */}
-      {atualizacoesMounted && (
-        <div className={activeTab === 'atualizacoes' ? '' : 'hidden'}>
-          <Suspense fallback={null}>
-            <PcUpdates />
-          </Suspense>
-        </div>
-      )}
-
-      {/* ── Aba: Limpeza (temporários do sistema) ────────── */}
-      {activeTab === 'limpeza' && <PcCleanup />}
-
       {/* ── Aba: Programas (registro Uninstall + lote + resíduos) ── */}
       {activeTab === 'programas' && (
         <Suspense fallback={null}>
@@ -723,31 +685,10 @@ export function Inicializacao({
         </Suspense>
       )}
 
-      {/* ── Aba: Rede e DNS (teste + melhor DNS com UAC) ── */}
-      {activeTab === 'rede' && (
-        <Suspense fallback={null}>
-          <PcRedeDns />
-        </Suspense>
-      )}
-
-      {/* ── Aba: Saúde (Visão geral + Discos + Integridade do Windows) ── */}
+      {/* ── Aba: Saúde — visão geral, discos, integridade e manutenção ── */}
       {activeTab === 'saude' && (
         <Suspense fallback={null}>
           <PcSaude onNavigateTab={goToTab} />
-        </Suspense>
-      )}
-
-      {/* ── Aba: Memória (uso e otimizações por clique) ──── */}
-      {activeTab === 'memoria' && (
-        <Suspense fallback={null}>
-          <PcMemory />
-        </Suspense>
-      )}
-
-      {/* ── Aba: Benchmark de CPU ────────────────────────── */}
-      {activeTab === 'benchmark' && (
-        <Suspense fallback={null}>
-          <PcBenchmark />
         </Suspense>
       )}
 

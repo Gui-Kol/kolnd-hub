@@ -48,6 +48,8 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ### Alterado
 
+- **Saúde reúne as ferramentas de manutenção**: **Rede e DNS**, **Benchmark**, **Atualizações**, **Memória** e **Limpeza** deixaram de ser abas soltas de Meu PC e agora vivem como seções do menu **Saúde**, ao lado de **Visão geral**, **Discos** e **Integridade do Windows**. Só a seção ativa é montada; **Atualizações** continua montada depois da primeira visita para não interromper uma fila de upgrades em andamento, e os atalhos da Visão geral levam às novas seções
+
 - **Nova animação de entrada do Big Picture e fundo 15% menos desfocado**: a entrada virou uma coreografia em camadas (~1,18 s, pulável por qualquer tecla) — backdrop, letterbox com fio accent, feixe, dois anéis, foco e vizinhos — que termina na geometria exata do carrossel (264 px, vizinhos a ±356 px em 62,5%) e revela o item por baixo sem pulo de tamanho nem título duplicado. Com `prefers-reduced-motion` continua um fade de 150 ms. O fundo do carrossel ficou 15% menos desfocado: arte 8 → 6,8 px e ícone 40 → 34 px, mantendo a opacidade e a escala
 
 - **Esc abre o menu de opções do Big Picture**: com o menu fechado, **Esc** (ou o Start/Menu do controle) abre as opções em vez de sair direto; com o menu aberto, **Esc/B** voltam um nível (cancelam a confirmação ou fecham o menu). **B** com o menu fechado continua saindo do modo, e durante a transição de entrada o Esc apenas a pula
