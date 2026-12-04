@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   getRamAutoPrefs: vi.fn(),
   setRamAutoPrefs: vi.fn(),
-  trimWorkingSets: vi.fn()
+  trimWorkingSets: vi.fn(),
+  recordRamCleanup: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -23,6 +24,9 @@ vi.mock('./store', () => ({
 }))
 vi.mock('./ramOptimizer', () => ({
   trimWorkingSets: mocks.trimWorkingSets
+}))
+vi.mock('./ramHistory', () => ({
+  recordRamCleanup: mocks.recordRamCleanup
 }))
 
 import {
@@ -42,6 +46,8 @@ function trimOk(): RamOptimizeResult {
     ok: true,
     mode: 'trim',
     freedBytes: 1024,
+    beforeAvailableBytes: null,
+    afterAvailableBytes: null,
     trimmedProcesses: 3,
     skipped: 2,
     errors: 0
@@ -54,6 +60,7 @@ beforeEach(() => {
   mocks.getRamAutoPrefs.mockReset()
   mocks.setRamAutoPrefs.mockReset()
   mocks.trimWorkingSets.mockReset()
+  mocks.recordRamCleanup.mockReset()
   mocks.getRamAutoPrefs.mockReturnValue(prefs(false))
   mocks.setRamAutoPrefs.mockReturnValue({ success: true })
   mocks.trimWorkingSets.mockResolvedValue(trimOk())
@@ -169,6 +176,31 @@ describe('applyRamAutoPrefs', () => {
 
     await vi.advanceTimersByTimeAsync(10 * MINUTE_MS)
     expect(mocks.trimWorkingSets).not.toHaveBeenCalled()
+  })
+
+  it('registra cada execução automática no histórico (dep injetada)', async () => {
+    mocks.getRamAutoPrefs.mockReturnValue(prefs(true, 1))
+    const record = vi.fn()
+    applyRamAutoPrefs({
+      getPrefs: mocks.getRamAutoPrefs,
+      trim: mocks.trimWorkingSets,
+      record
+    })
+
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+
+    expect(record).toHaveBeenCalledTimes(1)
+    expect(record).toHaveBeenCalledWith(trimOk())
+  })
+
+  it('usa recordRamCleanup como registro padrão da origem automática', async () => {
+    mocks.getRamAutoPrefs.mockReturnValue(prefs(true, 1))
+    applyRamAutoPrefs()
+
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+
+    expect(mocks.recordRamCleanup).toHaveBeenCalledTimes(1)
+    expect(mocks.recordRamCleanup).toHaveBeenCalledWith(trimOk(), 'auto')
   })
 })
 

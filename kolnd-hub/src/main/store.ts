@@ -55,9 +55,11 @@ import {
   type SaudeWindowsLastResult
 } from '../shared/saude-windows'
 import {
+  RAM_CLEANUP_HISTORY_LIMIT,
   defaultRamAutoPrefs,
   normalizeRamAutoIntervalMinutes,
-  type RamAutoPrefs
+  type RamAutoPrefs,
+  type RamCleanupEntry
 } from '../shared/ram'
 import type { GpuBenchmarkResult } from '../shared/benchmarkGpu'
 import {
@@ -174,6 +176,8 @@ export interface HubStoreSchema {
   notifyOnCrash: boolean
   /** Últimas execuções do benchmark de CPU (mais recente primeiro, cap 20). */
   benchmarkHistory: BenchmarkEntry[]
+  /** Últimas limpezas de RAM, automáticas e manuais (mais recente primeiro, cap 5). */
+  ramCleanupHistory: RamCleanupEntry[]
   /** Sobreposição (HUD): atalho global e visibilidade persistida. */
   hud: HudConfig
   /**
@@ -897,6 +901,98 @@ export function normalizeBenchmarkHistory(input: unknown): BenchmarkEntry[] {
   return out
 }
 
+/** Limites do histórico de limpezas de RAM (defesa contra config editado à mão). */
+const MAX_RAM_CLEANUP_TEXT = 120
+const MAX_RAM_CLEANUP_TRIGGER = 80
+const MAX_RAM_CLEANUP_ID = 64
+const MAX_RAM_CLEANUP_AT = 40
+
+/** Número finito e não negativo; qualquer outro valor → null. */
+function readRamCleanupNumber(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
+  return value
+}
+
+/**
+ * Número opcional finito/≥ 0. `null`/`undefined` viram `null`; um valor de
+ * outro tipo ou inválido vira `NaN` para o chamador descartar a entrada.
+ */
+function readRamCleanupNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null
+  return readRamCleanupNumber(value) ?? Number.NaN
+}
+
+/**
+ * Valida/normaliza uma limpeza de RAM vinda do disco ou do IPC.
+ *
+ * Entrada inválida → `null` (é descartada da lista, nunca derruba o store).
+ * Só métricas agregadas: qualquer texto livre é cortado e o erro fica ≤ 120.
+ */
+export function normalizeRamCleanupEntry(input: unknown): RamCleanupEntry | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const raw = input as Record<string, unknown>
+
+  const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, MAX_RAM_CLEANUP_ID) : ''
+  const at = typeof raw.at === 'string' ? raw.at.trim().slice(0, MAX_RAM_CLEANUP_AT) : ''
+  const trigger =
+    typeof raw.trigger === 'string' ? raw.trigger.trim().slice(0, MAX_RAM_CLEANUP_TRIGGER) : ''
+  if (!id || !at || !trigger) return null
+  if (raw.origin !== 'auto' && raw.origin !== 'manual') return null
+  if (raw.mode !== 'trim' && raw.mode !== 'purge') return null
+  if (typeof raw.ok !== 'boolean') return null
+
+  const freedBytes = readRamCleanupNumber(raw.freedBytes)
+  const beforeAvailableBytes = readRamCleanupNullableNumber(raw.beforeAvailableBytes)
+  const afterAvailableBytes = readRamCleanupNullableNumber(raw.afterAvailableBytes)
+  const freedPercent = readRamCleanupNullableNumber(raw.freedPercent)
+  if (
+    freedBytes === null ||
+    Number.isNaN(beforeAvailableBytes) ||
+    Number.isNaN(afterAvailableBytes) ||
+    Number.isNaN(freedPercent)
+  ) {
+    return null
+  }
+
+  const entry: RamCleanupEntry = {
+    id,
+    at,
+    origin: raw.origin,
+    mode: raw.mode,
+    trigger,
+    ok: raw.ok,
+    freedBytes,
+    beforeAvailableBytes,
+    afterAvailableBytes,
+    freedPercent
+  }
+
+  if (raw.cancelled === true) entry.cancelled = true
+  if (typeof raw.error === 'string') {
+    const error = raw.error.trim().slice(0, MAX_RAM_CLEANUP_TEXT)
+    if (error) entry.error = error
+  }
+  return entry
+}
+
+/**
+ * Normaliza a lista do histórico de limpezas: descarta inválidas, deduplica
+ * por id, ordena da mais recente para a mais antiga e aplica o cap de 5.
+ */
+export function normalizeRamCleanupHistory(input: unknown): RamCleanupEntry[] {
+  if (!Array.isArray(input)) return []
+  const seen = new Set<string>()
+  const out: RamCleanupEntry[] = []
+  for (const item of input) {
+    const entry = normalizeRamCleanupEntry(item)
+    if (!entry || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    out.push(entry)
+  }
+  out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+  return out.slice(0, RAM_CLEANUP_HISTORY_LIMIT)
+}
+
 const schema: Store.Schema<HubStoreSchema> = {
   apps: {
     type: 'array',
@@ -1012,6 +1108,33 @@ const schema: Store.Schema<HubStoreSchema> = {
         cores: { type: 'number' },
         model: { type: 'string' },
         tests: { type: 'array' }
+      }
+    }
+  },
+  // Histórico das últimas limpezas de RAM (automáticas e manuais). Chave nova
+  // com default [] — sem migração; o conteúdo é revalidado por
+  // normalizeRamCleanupHistory() na leitura/escrita. Sem `enum` de propósito:
+  // um config.json editado à mão nunca pode derrubar a criação do arquivo.
+  ramCleanupHistory: {
+    type: 'array',
+    default: [],
+    items: {
+      type: 'object',
+      required: ['id', 'at', 'origin', 'mode', 'trigger', 'ok', 'freedBytes'],
+      additionalProperties: true,
+      properties: {
+        id: { type: 'string', minLength: 1 },
+        at: { type: 'string' },
+        origin: { type: 'string' },
+        mode: { type: 'string' },
+        trigger: { type: 'string' },
+        ok: { type: 'boolean' },
+        cancelled: { type: 'boolean' },
+        freedBytes: { type: 'number' },
+        beforeAvailableBytes: { type: ['number', 'null'] },
+        afterAvailableBytes: { type: ['number', 'null'] },
+        freedPercent: { type: ['number', 'null'] },
+        error: { type: 'string' }
       }
     }
   },
@@ -1944,6 +2067,32 @@ export function clearBenchmarkHistory(): boolean {
     return true
   } catch (err) {
     logger.error('store', 'Falha ao apagar benchmarkHistory:', err)
+    return false
+  }
+}
+
+/** Lê o histórico de limpezas de RAM (sempre normalizado; [] se indisponível). */
+export function getRamCleanupHistory(): RamCleanupEntry[] {
+  if (!store) return []
+  try {
+    return normalizeRamCleanupHistory(store.get('ramCleanupHistory', []))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler ramCleanupHistory:', err)
+    return []
+  }
+}
+
+/**
+ * Persiste o histórico de limpezas já normalizado (cap 5, mais recente
+ * primeiro). Entradas inválidas são descartadas sem derrubar o store.
+ */
+export function setRamCleanupHistory(input: unknown): boolean {
+  if (!store) return false
+  try {
+    store.set('ramCleanupHistory', normalizeRamCleanupHistory(input))
+    return true
+  } catch (err) {
+    logger.error('store', 'Falha ao salvar ramCleanupHistory:', err)
     return false
   }
 }

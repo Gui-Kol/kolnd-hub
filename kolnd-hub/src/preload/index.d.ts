@@ -22,7 +22,7 @@ import type {
   WhatsNewResult
 } from '../shared/updates'
 import type { WingetUpgradeProgress } from '../shared/winget'
-import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type {
   SaudeWindowsCancelResult,
   SaudeWindowsProgress,
@@ -259,6 +259,7 @@ declare global {
       purgeStandbyMemory: () => Promise<RamOptimizeResult>
       getRamAutoPrefs: () => Promise<RamAutoPrefs>
       setRamAutoPrefs: (prefs: RamAutoPrefs) => Promise<{ success: boolean; error?: string }>
+      ramCleanupHistory: () => Promise<RamCleanupEntry[]>
 
       // ── Benchmark de CPU (Meu PC) ────────────────────
       // `gpu` é o payload medido no renderer; ausente = roda só a CPU.

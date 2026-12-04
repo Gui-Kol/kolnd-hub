@@ -2,6 +2,7 @@ import { ipcMain } from 'electron'
 import type { RamAutoPrefs, RamOptimizeResult } from '../shared/ram'
 import { getRamAutoPrefs, setRamAutoPrefs } from './store'
 import { trimWorkingSets } from './ramOptimizer'
+import { recordRamCleanup } from './ramHistory'
 import { logger } from './logger'
 
 const MINUTE_MS = 60_000
@@ -10,6 +11,8 @@ const MINUTE_MS = 60_000
 export interface RamAutoOptimizerDeps {
   getPrefs?: () => RamAutoPrefs
   trim?: () => Promise<RamOptimizeResult>
+  /** Registro do histórico; default grava no store como limpeza automática. */
+  record?: (result: RamOptimizeResult) => void
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -66,6 +69,8 @@ async function runOnce(deps: RamAutoOptimizerDeps, token: number): Promise<void>
   try {
     const trim = deps.trim ?? trimWorkingSets
     const result = await trim()
+    const record = deps.record ?? ((r: RamOptimizeResult) => recordRamCleanup(r, 'auto'))
+    record(result)
     logTrimResult(result)
   } catch (err) {
     logger.warn('ram', 'Falha na otimização automática de memória:', err)

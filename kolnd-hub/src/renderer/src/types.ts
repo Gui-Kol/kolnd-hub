@@ -295,9 +295,29 @@ export interface RamOptimizeResult {
   cancelled?: boolean
   mode: 'trim' | 'purge'
   freedBytes: number
+  /** Memória disponível antes da limpeza; null se não foi lida. */
+  beforeAvailableBytes: number | null
+  /** Memória disponível depois da limpeza; null quando não houve leitura final. */
+  afterAvailableBytes: number | null
   trimmedProcesses?: number
   skipped: number
   errors: number
+  error?: string
+}
+
+/** Entrada do histórico das últimas limpezas de RAM (só métricas agregadas). */
+export interface RamCleanupEntry {
+  id: string
+  at: string
+  origin: 'auto' | 'manual'
+  mode: 'trim' | 'purge'
+  trigger: string
+  ok: boolean
+  cancelled?: boolean
+  freedBytes: number
+  beforeAvailableBytes: number | null
+  afterAvailableBytes: number | null
+  freedPercent: number | null
   error?: string
 }
 

@@ -24,7 +24,7 @@ import type {
   WhatsNewResult
 } from '../shared/updates'
 import type { WingetUpgradeProgress } from '../shared/winget'
-import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type {
   SaudeWindowsCancelResult,
   SaudeWindowsProgress,
@@ -415,6 +415,8 @@ const api = {
 
   setRamAutoPrefs: (prefs: RamAutoPrefs): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('ram:auto-set', prefs),
+
+  ramCleanupHistory: (): Promise<RamCleanupEntry[]> => ipcRenderer.invoke('ram:cleanup-history'),
 
   // ── Benchmark de CPU (Meu PC) ────────────────────
   // Tipos duplicados de propósito (main/preload/renderer não se importam).

@@ -23,6 +23,7 @@ import { registerWingetIpc } from './wingetUpdater'
 import { registerTempCleanerIpc } from './tempCleaner'
 import { registerRamMonitorIpc } from './ramMonitor'
 import { registerRamOptimizerIpc } from './ramOptimizer'
+import { registerRamHistoryIpc } from './ramHistory'
 import { registerRamAutoIpc, startRamAutoOptimizer, stopRamAutoOptimizer } from './ramAutoOptimizer'
 import { registerBenchmarkIpc } from './benchmark'
 import {
@@ -411,6 +412,9 @@ app.whenReady().then(() => {
   // Registra os canais IPC das otimizações de memória por clique (working sets
   // sem UAC e standby list com UAC).
   registerRamOptimizerIpc()
+
+  // Leitura do histórico das últimas limpezas de RAM (automáticas e manuais).
+  registerRamHistoryIpc()
 
   // Registra a otimização automática de RAM (somente trim, sem UAC) e aplica
   // a preferência persistida — desligada por padrão.

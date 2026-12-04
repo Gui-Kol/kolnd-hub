@@ -70,6 +70,10 @@ let normalizeBenchmarkHistory: typeof import('./store').normalizeBenchmarkHistor
 let getBenchmarkHistory: typeof import('./store').getBenchmarkHistory
 let addBenchmarkEntry: typeof import('./store').addBenchmarkEntry
 let clearBenchmarkHistory: typeof import('./store').clearBenchmarkHistory
+let normalizeRamCleanupEntry: typeof import('./store').normalizeRamCleanupEntry
+let normalizeRamCleanupHistory: typeof import('./store').normalizeRamCleanupHistory
+let getRamCleanupHistory: typeof import('./store').getRamCleanupHistory
+let setRamCleanupHistory: typeof import('./store').setRamCleanupHistory
 let normalizeHudConfig: typeof import('./store').normalizeHudConfig
 let getHudConfig: typeof import('./store').getHudConfig
 let setHudShortcut: typeof import('./store').setHudShortcut
@@ -126,6 +130,10 @@ beforeAll(async () => {
   getBenchmarkHistory = storeMod.getBenchmarkHistory
   addBenchmarkEntry = storeMod.addBenchmarkEntry
   clearBenchmarkHistory = storeMod.clearBenchmarkHistory
+  normalizeRamCleanupEntry = storeMod.normalizeRamCleanupEntry
+  normalizeRamCleanupHistory = storeMod.normalizeRamCleanupHistory
+  getRamCleanupHistory = storeMod.getRamCleanupHistory
+  setRamCleanupHistory = storeMod.setRamCleanupHistory
   normalizeHudConfig = storeMod.normalizeHudConfig
   getHudConfig = storeMod.getHudConfig
   setHudShortcut = storeMod.setHudShortcut
@@ -1587,6 +1595,111 @@ describe('benchmarkHistory', () => {
     const h = holder()
     expect(clearBenchmarkHistory()).toBe(true)
     expect(h.set).toHaveBeenCalledWith('benchmarkHistory', [])
+  })
+})
+
+// ── ramCleanupHistory (últimas limpezas de RAM) ────────────────
+
+describe('ramCleanupHistory', () => {
+  const makeEntry = (id = 'ram-1', at = '2026-12-01T10:00:00.000Z'): Record<string, unknown> => ({
+    id,
+    at,
+    origin: 'manual',
+    mode: 'trim',
+    trigger: 'manual',
+    ok: true,
+    freedBytes: 200,
+    beforeAvailableBytes: 1_000,
+    afterAvailableBytes: 1_200,
+    freedPercent: 20
+  })
+
+  it('normaliza uma entrada válida e corta o erro em 120', () => {
+    const entry = normalizeRamCleanupEntry({
+      ...makeEntry('  ram-1  '),
+      error: `  ${'x'.repeat(500)}  `
+    })
+
+    expect(entry).toMatchObject({
+      id: 'ram-1',
+      origin: 'manual',
+      mode: 'trim',
+      trigger: 'manual',
+      ok: true,
+      freedBytes: 200,
+      beforeAvailableBytes: 1_000,
+      afterAvailableBytes: 1_200,
+      freedPercent: 20
+    })
+    expect(entry?.error).toHaveLength(120)
+  })
+
+  it('aceita leituras nulas e cancelamento', () => {
+    const entry = normalizeRamCleanupEntry({
+      ...makeEntry(),
+      beforeAvailableBytes: null,
+      afterAvailableBytes: null,
+      freedPercent: null,
+      cancelled: true
+    })
+
+    expect(entry).not.toBeNull()
+    expect(entry?.beforeAvailableBytes).toBeNull()
+    expect(entry?.afterAvailableBytes).toBeNull()
+    expect(entry?.freedPercent).toBeNull()
+    expect(entry?.cancelled).toBe(true)
+  })
+
+  it('descarta entradas inválidas sem derrubar a lista', () => {
+    expect(normalizeRamCleanupEntry(null)).toBeNull()
+    expect(normalizeRamCleanupEntry('texto')).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), id: '' })).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), at: '' })).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), trigger: '' })).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), origin: 'outra' })).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), mode: 'outro' })).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), ok: 'sim' })).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), freedBytes: -1 })).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), freedBytes: Infinity })).toBeNull()
+    expect(normalizeRamCleanupEntry({ ...makeEntry(), beforeAvailableBytes: 'muito' })).toBeNull()
+  })
+
+  it('normalizeRamCleanupHistory: não-array → [], deduplica, ordena desc e cap 5', () => {
+    expect(normalizeRamCleanupHistory(null)).toEqual([])
+    const entries = normalizeRamCleanupHistory([
+      makeEntry('ram-1', '2026-12-01T10:00:00.000Z'),
+      makeEntry('ram-2', '2026-12-02T10:00:00.000Z'),
+      makeEntry('ram-3', '2026-12-03T10:00:00.000Z'),
+      makeEntry('ram-4', '2026-12-04T10:00:00.000Z'),
+      makeEntry('ram-5', '2026-12-05T10:00:00.000Z'),
+      makeEntry('ram-6', '2026-12-06T10:00:00.000Z'),
+      makeEntry('ram-2', '2026-12-02T10:00:00.000Z'),
+      'lixo'
+    ])
+
+    expect(entries).toHaveLength(5)
+    expect(entries.map((entry) => entry.id)).toEqual(['ram-6', 'ram-5', 'ram-4', 'ram-3', 'ram-2'])
+  })
+
+  it('getRamCleanupHistory normaliza o disco e tolera falha de leitura', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'ramCleanupHistory' ? [makeEntry('ram-1'), 'lixo'] : def
+    )
+    expect(getRamCleanupHistory()).toHaveLength(1)
+
+    h.get.mockImplementation(() => {
+      throw new Error('corrompido')
+    })
+    expect(getRamCleanupHistory()).toEqual([])
+  })
+
+  it('setRamCleanupHistory grava a lista normalizada', () => {
+    const h = holder()
+    expect(setRamCleanupHistory([makeEntry('ram-1'), 'lixo'])).toBe(true)
+    expect(h.set).toHaveBeenCalledTimes(1)
+    expect(h.set.mock.calls[0][0]).toBe('ramCleanupHistory')
+    expect(h.set.mock.calls[0][1]).toHaveLength(1)
   })
 })
 
