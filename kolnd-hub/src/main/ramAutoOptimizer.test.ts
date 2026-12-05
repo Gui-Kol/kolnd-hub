@@ -8,7 +8,8 @@ const mocks = vi.hoisted(() => ({
   getRamAutoPrefs: vi.fn(),
   setRamAutoPrefs: vi.fn(),
   trimWorkingSets: vi.fn(),
-  recordRamCleanup: vi.fn()
+  recordRamCleanup: vi.fn(),
+  recordSkippedWork: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -28,11 +29,15 @@ vi.mock('./ramOptimizer', () => ({
 vi.mock('./ramHistory', () => ({
   recordRamCleanup: mocks.recordRamCleanup
 }))
+vi.mock('./gameSuspension', () => ({
+  recordSkippedWork: mocks.recordSkippedWork
+}))
 
 import {
   applyRamAutoPrefs,
   registerRamAutoIpc,
   resetRamAutoOptimizerForTests,
+  setRamAutoGamePaused,
   startRamAutoOptimizer,
   stopRamAutoOptimizer
 } from './ramAutoOptimizer'
@@ -61,6 +66,7 @@ beforeEach(() => {
   mocks.setRamAutoPrefs.mockReset()
   mocks.trimWorkingSets.mockReset()
   mocks.recordRamCleanup.mockReset()
+  mocks.recordSkippedWork.mockReset()
   mocks.getRamAutoPrefs.mockReturnValue(prefs(false))
   mocks.setRamAutoPrefs.mockReturnValue({ success: true })
   mocks.trimWorkingSets.mockResolvedValue(trimOk())
@@ -201,6 +207,73 @@ describe('applyRamAutoPrefs', () => {
 
     expect(mocks.recordRamCleanup).toHaveBeenCalledTimes(1)
     expect(mocks.recordRamCleanup).toHaveBeenCalledWith(trimOk(), 'auto')
+  })
+})
+
+describe('pausa durante o jogo', () => {
+  it('pausado: timer que dispara não executa trim, conta e não reagenda', async () => {
+    mocks.getRamAutoPrefs.mockReturnValue(prefs(true, 1))
+    // Agenda com a feature ativa, depois pausa: o timer pendente dispara e vira no-op.
+    applyRamAutoPrefs()
+    setRamAutoGamePaused(true)
+
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+    expect(mocks.trimWorkingSets).not.toHaveBeenCalled()
+    expect(mocks.recordSkippedWork).toHaveBeenCalledWith('ram-auto')
+
+    await vi.advanceTimersByTimeAsync(10 * MINUTE_MS)
+    expect(mocks.trimWorkingSets).not.toHaveBeenCalled()
+  })
+
+  it('retomar agenda um intervalo cheio novo (sem trim imediato)', async () => {
+    mocks.getRamAutoPrefs.mockReturnValue(prefs(true, 1))
+    setRamAutoGamePaused(true)
+    applyRamAutoPrefs()
+
+    setRamAutoGamePaused(false)
+    await vi.advanceTimersByTimeAsync(MINUTE_MS - 1_000)
+    expect(mocks.trimWorkingSets).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(mocks.trimWorkingSets).toHaveBeenCalledTimes(1)
+  })
+
+  it('trim em voo termina e grava; pausado não reagenda', async () => {
+    mocks.getRamAutoPrefs.mockReturnValue(prefs(true, 1))
+    let finishTrim!: (result: RamOptimizeResult) => void
+    mocks.trimWorkingSets.mockReturnValueOnce(
+      new Promise<RamOptimizeResult>((resolve) => {
+        finishTrim = resolve
+      })
+    )
+    applyRamAutoPrefs()
+
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+    expect(mocks.trimWorkingSets).toHaveBeenCalledTimes(1)
+
+    // Pausa no meio do trim: ele continua e grava o histórico normalmente.
+    setRamAutoGamePaused(true)
+    finishTrim(trimOk())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.recordRamCleanup).toHaveBeenCalledTimes(1)
+
+    // Sem reagendamento enquanto pausado.
+    await vi.advanceTimersByTimeAsync(10 * MINUTE_MS)
+    expect(mocks.trimWorkingSets).toHaveBeenCalledTimes(1)
+
+    // Retomada agenda o intervalo cheio; o próximo trim só no fim dele.
+    setRamAutoGamePaused(false)
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+    expect(mocks.trimWorkingSets).toHaveBeenCalledTimes(2)
+  })
+
+  it('pausado com a preferência desligada não agenda nada ao retomar', async () => {
+    mocks.getRamAutoPrefs.mockReturnValue(prefs(false))
+    setRamAutoGamePaused(true)
+    setRamAutoGamePaused(false)
+
+    await vi.advanceTimersByTimeAsync(10 * MINUTE_MS)
+    expect(mocks.trimWorkingSets).not.toHaveBeenCalled()
   })
 })
 

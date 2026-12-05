@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
+import type { GameSuspensionStatus } from '../../shared/gameSuspension'
 import App from './App'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -43,7 +44,20 @@ const mocks = vi.hoisted(() => ({
   ),
   bigPictureExit: vi.fn(async () => ({ ok: true })),
   bigPictureStatus: vi.fn(async () => ({ active: false })),
-  onBigPictureFullscreenChanged: vi.fn(() => vi.fn())
+  onBigPictureFullscreenChanged: vi.fn(() => vi.fn()),
+  gameSuspensionChange: null as null | ((status: unknown) => void),
+  getGameSuspension: vi.fn(async (): Promise<GameSuspensionStatus> => ({
+    prefs: { enabled: false, notifyOnEnter: false },
+    suspended: false,
+    since: null,
+    gameCount: 0,
+    skipped: { 'ram-auto': 0, saude: 0 },
+    lastSession: null
+  })),
+  onGameSuspensionChange: vi.fn((callback: (status: unknown) => void) => {
+    mocks.gameSuspensionChange = callback
+    return vi.fn()
+  })
 }))
 
 vi.mock('./components/Layout', async () => {
@@ -159,7 +173,9 @@ beforeEach(() => {
     bigPictureEnter: mocks.bigPictureEnter,
     bigPictureExit: mocks.bigPictureExit,
     bigPictureStatus: mocks.bigPictureStatus,
-    onBigPictureFullscreenChanged: mocks.onBigPictureFullscreenChanged
+    onBigPictureFullscreenChanged: mocks.onBigPictureFullscreenChanged,
+    getGameSuspension: mocks.getGameSuspension,
+    onGameSuspensionChange: mocks.onGameSuspensionChange
   }
   visibility = 'visible'
   Object.defineProperty(document, 'visibilityState', {
@@ -176,6 +192,60 @@ afterEach(() => {
   if (mounted) act(() => root.unmount())
   container.remove()
   delete (window as unknown as { api?: unknown }).api
+})
+
+describe('App — checagem de atualização adiada pela suspensão', () => {
+  it('suspenso no mount não checa; retomada checa uma única vez', async () => {
+    mocks.getGameSuspension.mockResolvedValue({
+      prefs: { enabled: true, notifyOnEnter: false },
+      suspended: true,
+      since: '2026-12-04T12:00:00.000Z',
+      gameCount: 1,
+      skipped: { 'ram-auto': 0, saude: 0 },
+      lastSession: null
+    })
+
+    await act(async () => {
+      root.render(<App />)
+      await Promise.resolve()
+    })
+    expect(mocks.checkForUpdates).not.toHaveBeenCalled()
+
+    await act(async () => {
+      mocks.gameSuspensionChange?.({
+        prefs: { enabled: true, notifyOnEnter: false },
+        suspended: false,
+        since: null,
+        gameCount: 0,
+        skipped: { 'ram-auto': 0, saude: 0 },
+        lastSession: null
+      })
+      await Promise.resolve()
+    })
+    expect(mocks.checkForUpdates).toHaveBeenCalledTimes(1)
+
+    // Nova transição (outra sessão) não repete: é 1× por abertura.
+    await act(async () => {
+      mocks.gameSuspensionChange?.({
+        prefs: { enabled: true, notifyOnEnter: false },
+        suspended: true,
+        since: '2026-12-04T13:00:00.000Z',
+        gameCount: 1,
+        skipped: { 'ram-auto': 0, saude: 0 },
+        lastSession: null
+      })
+      mocks.gameSuspensionChange?.({
+        prefs: { enabled: true, notifyOnEnter: false },
+        suspended: false,
+        since: null,
+        gameCount: 0,
+        skipped: { 'ram-auto': 0, saude: 0 },
+        lastSession: null
+      })
+      await Promise.resolve()
+    })
+    expect(mocks.checkForUpdates).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('App — consumidor do agendador de processos', () => {

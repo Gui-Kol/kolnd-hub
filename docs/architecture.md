@@ -309,10 +309,11 @@ mais handlers inline em `index.ts`:
 | `registerRamMonitorIpc`                  | `ramMonitor.ts`                                                                | `ram:info`                                                                                                                                                                                                                                           |
 | `registerRamOptimizerIpc`                | `ramOptimizer.ts`                                                              | `ram:optimize`, `ram:purge-standby`                                                                                                                                                                                                                  |
 | `registerRamAutoIpc`                     | `ramAutoOptimizer.ts`                                                          | `ram:auto-get`, `ram:auto-set`                                                                                                                                                                                                                       |
+| `registerGameSuspensionIpc`              | `ipc/gameSuspension.ts`                                                        | `game-suspension:get`/`set` + evento `game-suspension:change`                                                                                                                                                                                        |
 | `registerDisplayIpc`                     | `displaySettings.ts`                                                           | `display:get`, `display:set-resolution`, `display:set-scale`, `display:confirm-change`, `display:revert-change` + evento `display:change-reverted`                                                                                                   |
 | `registerPreJogoIpc`                     | `ipc/pre-jogo.ts`                                                              | `pre-jogo:check`, `pre-jogo:open-settings` (somente leitura; sem chave no store)                                                                                                                                                                     |
-| `registerHudIpc`                         | `hud/index.ts`                                                                 | `hud:get`/`set-shortcut`/`set-visible`/`toggle`/`set-size`/`set-background`/`set-items`/`report-size` + `hud:status`/`hud:update`; `shortcuts:get`/`shortcuts:set` (HUD, Big Picture e foco)                                                          |
-| `registerBigPictureIpc`                  | `bigPicture.ts`                                                                | `bigPicture:get-prefs`/`set-prefs`/`get-monitors`/`enter`/`exit`/`status` + eventos `bigPicture:fullscreen-changed` e `bigPicture:enter-requested`                                                                                                    |
+| `registerHudIpc`                         | `hud/index.ts`                                                                 | `hud:get`/`set-shortcut`/`set-visible`/`toggle`/`set-size`/`set-background`/`set-items`/`report-size` + `hud:status`/`hud:update`; `shortcuts:get`/`shortcuts:set` (HUD, Big Picture e foco)                                                         |
+| `registerBigPictureIpc`                  | `bigPicture.ts`                                                                | `bigPicture:get-prefs`/`set-prefs`/`get-monitors`/`enter`/`exit`/`status` + eventos `bigPicture:fullscreen-changed` e `bigPicture:enter-requested`                                                                                                   |
 | `registerFocusModeIpc`                   | `focusMode.ts`                                                                 | `focus:get`/`set-active`/`set-auto-exit` + evento `focus:changed`                                                                                                                                                                                    |
 | `registerGamesIpc`                       | `games.ts`                                                                     | `games:get`/`add`/`update`/`remove`/`launch`/`stop`/`get-cover`/`get-banner`/…                                                                                                                                                                       |
 | `registerPowerScheduleIpc`               | `powerSchedule.ts`                                                             | `power:get-schedule`, `power:schedule-shutdown`, `power:cancel-shutdown`, `power:shutdown-now` (desligamento imediato, sem argumentos)                                                                                                               |
@@ -419,6 +420,7 @@ Chaves do schema (`HubStoreSchema`):
 | `modoFoco`           | `{ ativo, sairNoFimDoJogo }` do modo foco                                  |
 | `chatPrefs`          | `{ lastPath, adBlock, whatsapp }` do Chat (Go Live + WhatsApp Web)         |
 | `bigPicture`         | `{ monitorId, hudButton, sounds }` do Big Picture (monitor, atalho do HUD) |
+| `gameSuspension`     | `{ enabled, notifyOnEnter }` da suspensão durante o jogo (opt-in)          |
 
 Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.15.0'`**:
 
@@ -442,6 +444,13 @@ na leitura/escrita — **sem migração**: o app está na versão 1.3.3 e o
 electron-store ignora migrações acima da versão do projeto. O default de
 `whatsapp` é `{ enabled: false, sound: true, muted: false }`; os setters
 existentes preservam a chave ao gravar `lastPath`/`adBlock`.
+
+A chave **`gameSuspension`** também entra só pelo default do schema
+(`{ enabled: false, notifyOnEnter: false }`) + `normalizeGameSuspensionPrefs` na
+leitura/escrita, **sem migração**. É preferência de comportamento (não de
+energia/desligamento); o estado da sessão — suspenso, início, contadores de
+trabalho evitado e última sessão — fica só em memória no main. Um `config.json`
+editado à mão com lixo nessa chave continua abrindo e cai no default.
 
 A chave **`bigPicture`** segue a mesma regra: `{ monitorId: string | null,
 hudButton: 0–15 | null, sounds: boolean }`, default do schema + normalizador
@@ -700,6 +709,21 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   60 s na bandeja; Biblioteca com 10 s. Os dois caminhos dividem o cache
   de 5 s, então o custo real é uma consulta por ciclo, não uma por consumidor.
   `stopProcessWatch()` no `will-quit` encerra o timer.
+- **Suspensão de tarefas durante o jogo** (`gameSuspension.ts`): consome o **mesmo
+  snapshot** do `processWatch` (assinatura `subscribe`/`subscribeErrors` no main,
+  **sem segundo timer**) e decide por borda se há jogo da Biblioteca aberto. O
+  casamento é a função pura `buildRunningGamesMap` (`games/running.ts`), a mesma
+  usada por `runningGamesMap`. Com a preferência ligada, o main registra um
+  consumidor próprio de 30 s (janela oculta 60 s → 30 s; visível continua 15 s);
+  desligada, não registra e nem calcula o mapa. Durante a suspensão **continuam**
+  FPS/PresentMon, HUD, hwmon/sensores e tempo de jogo (flush nas transições);
+  pausam a limpeza automática de RAM e a coleta de saúde, e a verificação
+  automática de atualização é adiada. O gate único é **`isGameSuspended()`**: o
+  amostrador de histórico de saúde (feature 4, ainda não implementado) **deve**
+  consultá-lo antes de coletar/notificar e, ao retomar, fazer uma amostra
+  imediata. `isAnyUninstallInProgress()` bloqueia a entrada e encerra uma
+  suspensão ativa; nenhum passo do fluxo de desinstalação é tocado e nenhum
+  trabalho em andamento é abortado.
 - **Shell externo**: `shell:openExternal` com allowlist de esquemas; `shell:openPath`
   com caminho validado (≤1024, `resolvePath` para `%VAR%`/relativos).
 - **Artefato elevado**: nunca em diretório gravável pelo usuário. O agente de sensores

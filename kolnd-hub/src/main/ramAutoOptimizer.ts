@@ -4,6 +4,7 @@ import { getRamAutoPrefs, setRamAutoPrefs } from './store'
 import { trimWorkingSets } from './ramOptimizer'
 import { recordRamCleanup } from './ramHistory'
 import { logger } from './logger'
+import { recordSkippedWork } from './gameSuspension'
 
 const MINUTE_MS = 60_000
 
@@ -23,6 +24,10 @@ let generation = 0
 // Fila curta apenas para impedir que dois agendamentos se sobreponham: o
 // otimizador reagenda sempre a partir da preferência relida após o trim.
 let scheduledIntervalMinutes = 0
+// Pausa por jogo: o timer pode disparar, mas `runOnce` vira no-op e não
+// reagenda. Um trim em voo termina normalmente (nunca é abortado).
+let pausedForGame = false
+let pausedLogSent = false
 
 function clearTimer(): void {
   if (timer !== null) {
@@ -57,6 +62,16 @@ function schedule(deps: RamAutoOptimizerDeps, intervalMinutes: number): void {
 async function runOnce(deps: RamAutoOptimizerDeps, token: number): Promise<void> {
   if (token !== generation) return
 
+  if (pausedForGame) {
+    // Trabalho de baixa prioridade: não inicia um novo trim e não reagenda.
+    recordSkippedWork('ram-auto')
+    if (!pausedLogSent) {
+      pausedLogSent = true
+      logger.info('ram', 'Limpeza automática de RAM adiada durante o jogo')
+    }
+    return
+  }
+
   // Nunca duas execuções simultâneas: um tick que chegue durante um trim
   // apenas reagenda, sem chamar o PowerShell de novo.
   if (running) {
@@ -78,7 +93,7 @@ async function runOnce(deps: RamAutoOptimizerDeps, token: number): Promise<void>
     running = false
     // Reagenda sempre com a preferência atual (pode ter mudado durante o trim).
     // Se o agendamento foi cancelado/reconfigurado nesse meio-tempo, não age.
-    if (token === generation) {
+    if (token === generation && !pausedForGame) {
       const prefs = (deps.getPrefs ?? getRamAutoPrefs)()
       if (prefs.enabled) schedule(deps, prefs.intervalMinutes)
     }
@@ -93,9 +108,25 @@ async function runOnce(deps: RamAutoOptimizerDeps, token: number): Promise<void>
 export function applyRamAutoPrefs(deps: RamAutoOptimizerDeps = {}): void {
   generation += 1
   clearTimer()
+  if (pausedForGame) return
   const prefs = (deps.getPrefs ?? getRamAutoPrefs)()
   if (!prefs.enabled) return
   schedule(deps, prefs.intervalMinutes)
+}
+
+/**
+ * Pausa/retoma a limpeza automática durante o jogo.
+ *
+ * Pausado: o timer pendente pode disparar e virar no-op; não há novo
+ * agendamento. Retomando: limpa a flag ANTES de reaplicar a preferência, que
+ * agenda um intervalo cheio novo (sem trim imediato).
+ */
+export function setRamAutoGamePaused(paused: boolean): void {
+  const next = paused === true
+  if (next === pausedForGame) return
+  pausedForGame = next
+  pausedLogSent = false
+  if (!pausedForGame) applyRamAutoPrefs()
 }
 
 /** Aplica a preferência na inicialização e registra o estado no log. */
@@ -121,6 +152,8 @@ export function resetRamAutoOptimizerForTests(): void {
   generation += 1
   running = false
   scheduledIntervalMinutes = 0
+  pausedForGame = false
+  pausedLogSent = false
   clearTimer()
 }
 

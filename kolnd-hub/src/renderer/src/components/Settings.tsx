@@ -34,6 +34,7 @@ import {
 } from 'lucide-react'
 import { AppConfig } from '../types'
 import { BigPictureSettingsCard } from './bigPicture/BigPictureSettingsCard'
+import { GameSuspensionSettingsCard } from './GameSuspensionSettingsCard'
 import { ShortcutsSettings } from './ShortcutsSettings'
 import { RemoteAccessSettings } from './RemoteAccessSettings'
 import { UninstallDangerZone } from './UninstallDangerZone'
@@ -736,6 +737,13 @@ export function Settings({
           </Card>
         </motion.div>
       </div>
+
+      {/* ── Desempenho ───────────────────────────────── */}
+      <SectionTitle>Desempenho</SectionTitle>
+
+      <motion.div {...entranceProps(reduced, { y: 20 })}>
+        <GameSuspensionSettingsCard />
+      </motion.div>
 
       {/* ── Notificações ─────────────────────────────── */}
       <SectionTitle>Notificações</SectionTitle>

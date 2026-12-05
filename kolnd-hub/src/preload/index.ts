@@ -32,6 +32,7 @@ import type {
 } from '../shared/updates'
 import type { WingetUpgradeProgress } from '../shared/winget'
 import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type { GameSuspensionPrefs, GameSuspensionStatus } from '../shared/gameSuspension'
 import type {
   SaudeWindowsCancelResult,
   SaudeWindowsProgress,
@@ -737,6 +738,21 @@ const api = {
       callback(config)
     ipcRenderer.on('focus:changed', handler)
     return () => ipcRenderer.removeListener('focus:changed', handler)
+  },
+
+  // ── Suspensão de tarefas durante o jogo ──────────
+  getGameSuspension: (): Promise<GameSuspensionStatus> => ipcRenderer.invoke('game-suspension:get'),
+
+  setGameSuspension: (
+    prefs: GameSuspensionPrefs
+  ): Promise<{ success: boolean; error?: string; status: GameSuspensionStatus }> =>
+    ipcRenderer.invoke('game-suspension:set', prefs),
+
+  onGameSuspensionChange: (callback: (status: GameSuspensionStatus) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, status: GameSuspensionStatus): void =>
+      callback(status)
+    ipcRenderer.on('game-suspension:change', handler)
+    return () => ipcRenderer.removeListener('game-suspension:change', handler)
   },
 
   // ── Big Picture (tela cheia no monitor escolhido) ─

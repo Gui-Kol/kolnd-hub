@@ -27,7 +27,12 @@ import { registerGameCachesIpc } from './ipc/gameCaches'
 import { registerRamMonitorIpc } from './ramMonitor'
 import { registerRamOptimizerIpc } from './ramOptimizer'
 import { registerRamHistoryIpc } from './ramHistory'
-import { registerRamAutoIpc, startRamAutoOptimizer, stopRamAutoOptimizer } from './ramAutoOptimizer'
+import {
+  registerRamAutoIpc,
+  setRamAutoGamePaused,
+  startRamAutoOptimizer,
+  stopRamAutoOptimizer
+} from './ramAutoOptimizer'
 import { registerBenchmarkIpc } from './benchmark'
 import {
   registerHwMonitorIpc,
@@ -56,6 +61,8 @@ import { registerUninstallHubIpc } from './ipc/uninstall'
 import { registerProgramasIpc } from './ipc/programas'
 import { registerProcessEvents } from './ipc/processEvents'
 import { registerProcessWatchIpc } from './ipc/processWatch'
+import { registerGameSuspensionIpc } from './ipc/gameSuspension'
+import { onGameSuspensionChange, startGameSuspension, stopGameSuspension } from './gameSuspension'
 import { stopProcessWatch } from './processWatch'
 import { registerDiagnosticIpc } from './ipc/diagnostic'
 import { registerHardwareReportIpc } from './ipc/hardwareReport'
@@ -87,6 +94,7 @@ if (testUserData) {
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let stopEventLoopWatchdog: (() => void) | null = null
+let stopGameSuspensionChange: (() => void) | null = null
 
 // Registro de uso local (task logs-uso-detalhados): uma sessão por execução do
 // Hub. O id é aleatório e nenhum dado sensível entra no arquivo.
@@ -534,6 +542,22 @@ app.whenReady().then(() => {
   // Agendador único das consultas de processos (Dashboard/Biblioteca assinam).
   registerProcessWatchIpc(ctx)
 
+  // Suspensão de tarefas durante o jogo: assina o MESMO snapshot do agendador
+  // (sem segundo timer), respeita a preferência e expõe get/set no IPC.
+  startGameSuspension(ctx)
+  registerGameSuspensionIpc()
+  // Nas transições: pausa/retoma a limpeza automática de RAM e flusha o tempo
+  // de jogo (nunca deixar segundos pendentes por causa da suspensão). FPS,
+  // HUD, hwmon e playtime continuam; só o trabalho automático é evitado.
+  stopGameSuspensionChange = onGameSuspensionChange((status) => {
+    setRamAutoGamePaused(status.suspended)
+    try {
+      flushPlaytimeTracking()
+    } catch (error) {
+      logger.warn('games', 'Falha ao salvar tempo de jogo na transição de suspensão:', error)
+    }
+  })
+
   // Registra o canal IPC de exportação de diagnóstico (diagnostic:export).
   registerDiagnosticIpc(ctx)
 
@@ -583,6 +607,11 @@ if (gotSingleInstanceLock) {
   app.on('before-quit', () => {
     // Cancela o timer da otimização automática antes de qualquer limpeza.
     stopRamAutoOptimizer()
+    // Desmonta a suspensão por jogo (consumidor/assinaturas) sem emitir
+    // retomada — o app está saindo.
+    stopGameSuspensionChange?.()
+    stopGameSuspensionChange = null
+    stopGameSuspension()
     // Qualquer app.quit() (Sair, OS, Playwright) libera o close real da janela.
     markQuitting()
     // Tempo de jogo pendente: flush síncrono no store. Durante a desinstalação

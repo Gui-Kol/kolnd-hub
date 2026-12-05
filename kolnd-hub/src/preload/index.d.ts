@@ -30,6 +30,7 @@ import type {
 } from '../shared/updates'
 import type { WingetUpgradeProgress } from '../shared/winget'
 import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type { GameSuspensionPrefs, GameSuspensionStatus } from '../shared/gameSuspension'
 import type {
   SaudeWindowsCancelResult,
   SaudeWindowsProgress,
@@ -442,6 +443,15 @@ declare global {
       focusSetActive: (active: boolean) => Promise<FocusModeConfig>
       focusSetAutoExit: (value: boolean) => Promise<FocusModeConfig>
       onFocusChanged: (callback: (config: FocusModeConfig) => void) => () => void
+
+      // ── Suspensão de tarefas durante o jogo ──────────
+      // Tipos canônicos em `src/shared/gameSuspension.ts`; o main valida e o
+      // renderer revalida o status recebido.
+      getGameSuspension: () => Promise<GameSuspensionStatus>
+      setGameSuspension: (
+        prefs: GameSuspensionPrefs
+      ) => Promise<{ success: boolean; error?: string; status: GameSuspensionStatus }>
+      onGameSuspensionChange: (callback: (status: GameSuspensionStatus) => void) => () => void
 
       // ── Big Picture (tela cheia no monitor escolhido) ─
       // Tipos canônicos em `src/shared/bigPicture.ts`; o main valida tudo.

@@ -56,6 +56,13 @@ npm run verify:build # verify + build (gate completo antes de empacotar)
 - O **modo foco** silencia **somente** as notificações nativas do próprio Hub, entrega o badge de não lidas do Chat como zero, esconde os toasts do app e reduz as animações decorativas para o caminho de movimento reduzido. O **Focus Assist do Windows não é alterado** nesta versão e as notificações do site do Chat continuam sob controle do próprio site.
 - O foco pode ser ligado/desligado pela UI ou pelo atalho e **continua ativo depois de reiniciar o Hub**. Com **Sair do modo foco quando o jogo terminar** ligado (padrão), o Hub só encerra o foco depois de ter visto um jogo em execução, espera um ciclo de 10 s e reconfere a lista; se outro jogo aparecer, a saída é cancelada. Sem jogo visto, a saída é manual.
 
+### Suspender o Hub durante o jogo
+
+- Em **Configurações → Desempenho**, o switch **Suspender tarefas do Hub durante o jogo** (padrão **desligado**) reduz o trabalho automático enquanto um jogo **cadastrado na Biblioteca** está aberto — não importa se foi aberto pelo Hub, Steam, Epic ou outro launcher.
+- **Pausa:** limpeza automática de RAM, coleta do histórico de saúde e a verificação automática de atualização feita na abertura (a checagem **manual** continua). **Continua:** FPS/PresentMon, HUD, sensores do Monitor, tempo de jogo (com flush nas transições), ações iniciadas por você (winget, Saúde, Limpeza, Benchmark, Rede/DNS) e **toda** desinstalação — que também bloqueia a entrada em suspensão. Nada de prioridade/afinidade agressiva: o Hub só deixa de iniciar trabalho novo.
+- Ao fechar o jogo, tudo retoma automaticamente; a checagem automática de atualização roda **uma vez** por abertura. O aviso por notificação é opt-in separado e silencioso (no máximo uma vez por sessão).
+- A detecção reaproveita o **mesmo agendador de processos** do Hub, sem polling novo; com a feature ligada, a janela oculta sobe de 60 s para 30 s (visível continua 15 s), então a latência é de até 30 s. A preferência fica em `gameSuspension` no electron-store, com default + normalizador e **sem migração**. Só jogos da Biblioteca são detectados e **nada sai deste PC**; desligue no mesmo card a qualquer momento.
+
 ## Qualidade e CI
 
 - **Vitest** cobre a lógica pura (`lib/startup.ts`, `lib/appsConfig.ts`, `main/commandLine.ts`, `main/steamScanner.ts`, `main/wingetUpdater.ts`) — sem Electron, sem DOM.

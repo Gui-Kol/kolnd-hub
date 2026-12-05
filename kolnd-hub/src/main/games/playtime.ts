@@ -103,7 +103,7 @@ interface Session {
 }
 
 /** Nome-base do executável (sem extensão, minúsculo) — mesma regra de `launch.ts`. */
-function exeBaseName(exePath: string): string {
+export function exeBaseName(exePath: string): string {
   return basename(exePath, extname(exePath)).trim().toLowerCase()
 }
 

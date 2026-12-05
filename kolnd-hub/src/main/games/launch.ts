@@ -8,6 +8,7 @@ import { listRunningProcesses, type RunningProcess } from '../startupManager'
 import { logger } from '../logger'
 import { appendUsageEvent, buildUsageEvent } from '../usageLog'
 import { createPlaytimeTracker, PLAYTIME_TICK_MS } from './playtime'
+import { buildRunningGamesMap } from './running'
 
 /**
  * Descoberta, lançamento e parada de processos de jogos.
@@ -322,28 +323,13 @@ export async function runningGamesMap(idsInput: unknown): Promise<{
   const running: Record<string, boolean> = {}
   if (ids.size === 0) return { ok: true, running }
 
-  let bases: Set<string>
+  let procs: RunningProcess[]
   try {
-    const procs = await listRunningProcesses()
-    bases = new Set(
-      procs
-        .flatMap((p) => {
-          const byName = String(p?.name ?? '')
-            .trim()
-            .toLowerCase()
-          const byPath = pathBaseName(String(p?.path ?? ''))
-          return byPath && byPath !== byName ? [byName, byPath] : [byName]
-        })
-        .filter(Boolean)
-    )
+    procs = await listRunningProcesses()
   } catch (err) {
     logger.warn('games', 'running-map: não foi possível listar processos:', err)
     return { ok: false, running: {} }
   }
 
-  for (const game of getStoredGames()) {
-    if (!ids.has(game.id)) continue
-    running[game.id] = bases.has(gameExeBaseName(game.exePath))
-  }
-  return { ok: true, running }
+  return { ok: true, running: buildRunningGamesMap(procs, getStoredGames(), ids) }
 }

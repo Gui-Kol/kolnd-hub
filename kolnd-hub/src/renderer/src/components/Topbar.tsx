@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { ChevronDown, Gamepad2, Search } from 'lucide-react'
+import { ChevronDown, Gamepad2, Gauge, Search } from 'lucide-react'
 import { MegaMenu } from './MegaMenu'
 import { Badge } from './ui'
+import { useGameSuspension } from '../hooks/useGameSuspension'
 import { CHAT_UNREAD_NONE, chatUnreadAriaLabel, type ChatUnread } from '../../../shared/chat'
 import type { Page } from '../types'
 
@@ -60,6 +61,7 @@ export function Topbar({
 }: TopbarProps): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
   const chatUnread = useChatUnread()
+  const { suspended: gameSuspended } = useGameSuspension()
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
 
@@ -170,6 +172,27 @@ export function Topbar({
             {runningCount} ativo{runningCount === 1 ? '' : 's'}
           </span>
         </Badge>
+
+        {/* Suspensão por jogo: indicador discreto e focável; leva ao card em
+            Configurações → Desempenho. Só aparece quando suspenso. */}
+        {gameSuspended && (
+          <span
+            role="status"
+            aria-live="polite"
+            title="Hub suspenso durante o jogo. Abrir Configurações, Desempenho."
+          >
+            <button
+              type="button"
+              onClick={() => onNavigate('settings')}
+              aria-label="Hub suspenso durante o jogo. Abrir Configurações, Desempenho."
+              title="Hub suspenso durante o jogo. Abrir Configurações, Desempenho."
+              className="flex h-9 items-center gap-1.5 rounded-control border border-[var(--border-subtle)] bg-surface-sunken px-2 text-[12.5px] font-medium text-ink-secondary transition-colors duration-1 hover:border-[var(--border-strong)] hover:text-ink-primary min-[1100px]:px-2.5"
+            >
+              <Gauge size={15} aria-hidden="true" />
+              <span className="hidden min-[1100px]:inline">Suspenso</span>
+            </button>
+          </span>
+        )}
 
         {/* Big Picture: texto escondido abaixo de 1100 px; o aria-label mantém
             o nome acessível quando só o ícone aparece. */}

@@ -102,6 +102,8 @@ let normalizeRamAutoPrefs: typeof import('./store').normalizeRamAutoPrefs
 let getPowerShutdownAt: typeof import('./store').getPowerShutdownAt
 let setPowerShutdownAt: typeof import('./store').setPowerShutdownAt
 let normalizePowerPrefs: typeof import('./store').normalizePowerPrefs
+let getGameSuspensionPrefs: typeof import('./store').getGameSuspensionPrefs
+let setGameSuspensionPrefs: typeof import('./store').setGameSuspensionPrefs
 let getChatPrefs: typeof import('./store').getChatPrefs
 let setChatLastPath: typeof import('./store').setChatLastPath
 let setChatAdBlock: typeof import('./store').setChatAdBlock
@@ -168,6 +170,8 @@ beforeAll(async () => {
   getPowerShutdownAt = storeMod.getPowerShutdownAt
   setPowerShutdownAt = storeMod.setPowerShutdownAt
   normalizePowerPrefs = storeMod.normalizePowerPrefs
+  getGameSuspensionPrefs = storeMod.getGameSuspensionPrefs
+  setGameSuspensionPrefs = storeMod.setGameSuspensionPrefs
   getChatPrefs = storeMod.getChatPrefs
   setChatLastPath = storeMod.setChatLastPath
   setChatAdBlock = storeMod.setChatAdBlock
@@ -843,6 +847,70 @@ describe('otimização automática de RAM (ramAuto)', () => {
   })
 })
 
+describe('suspensão durante o jogo (gameSuspension)', () => {
+  it('default desligado e sem aviso; store sem a chave usa o default do schema', () => {
+    expect(getGameSuspensionPrefs()).toEqual({ enabled: false, notifyOnEnter: false })
+    expect(holder().get).toHaveBeenCalledWith('gameSuspension', {
+      enabled: false,
+      notifyOnEnter: false
+    })
+
+    const schema = (
+      globalThis as {
+        __kolndStoreOptions?: {
+          schema?: {
+            gameSuspension?: {
+              default?: unknown
+              required?: unknown
+              additionalProperties?: unknown
+            }
+          }
+        }
+      }
+    ).__kolndStoreOptions?.schema
+    expect(schema?.gameSuspension?.default).toEqual({ enabled: false, notifyOnEnter: false })
+    // Sem required/additionalProperties: config editado à mão não invalida o arquivo.
+    expect(schema?.gameSuspension?.required).toBeUndefined()
+    expect(schema?.gameSuspension?.additionalProperties).toBeUndefined()
+  })
+
+  it('leitura indisponível cai no default sem lançar', () => {
+    holder().get.mockImplementation(() => {
+      throw new Error('store fora')
+    })
+    expect(getGameSuspensionPrefs()).toEqual({ enabled: false, notifyOnEnter: false })
+  })
+
+  it('normaliza lixo e grava com os dois booleanos', () => {
+    holder().get.mockImplementation(
+      () => ({ enabled: 'sim', notifyOnEnter: true, extra: 1 }) as never
+    )
+    expect(getGameSuspensionPrefs()).toEqual({ enabled: false, notifyOnEnter: true })
+
+    expect(setGameSuspensionPrefs(null)).toEqual({
+      success: false,
+      error: 'Preferências da suspensão inválidas.'
+    })
+    expect(setGameSuspensionPrefs({ enabled: true })).toEqual({
+      success: false,
+      error: 'Preferências da suspensão inválidas: use `enabled` e `notifyOnEnter` booleanos.'
+    })
+    expect(setGameSuspensionPrefs({ enabled: true, notifyOnEnter: 'sim' })).toEqual({
+      success: false,
+      error: 'Preferências da suspensão inválidas: use `enabled` e `notifyOnEnter` booleanos.'
+    })
+    expect(holder().set).not.toHaveBeenCalled()
+
+    expect(setGameSuspensionPrefs({ enabled: true, notifyOnEnter: false })).toEqual({
+      success: true
+    })
+    expect(holder().set).toHaveBeenCalledWith('gameSuspension', {
+      enabled: true,
+      notifyOnEnter: false
+    })
+  })
+})
+
 describe('desligamento programado (power)', () => {
   it('store sem a chave devolve null e usa o default do schema', () => {
     expect(getPowerShutdownAt()).toBeNull()
@@ -1161,6 +1229,13 @@ describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
       migrationsOf()[version](s)
     }
   }
+
+  it('nenhuma migração nova: a maior chave continua 1.15.0', () => {
+    const versions = Object.keys(migrationsOf())
+      .map((version) => ({ version, parts: version.split('.').map(Number) }))
+      .sort((a, b) => a.parts[0] - b.parts[0] || a.parts[1] - b.parts[1] || a.parts[2] - b.parts[2])
+    expect(versions.at(-1)?.version).toBe('1.15.0')
+  })
 
   it('config 1.0.0 (sem games/launchKloudOnStart) migra para o formato atual', () => {
     const s = makeFakeStore({

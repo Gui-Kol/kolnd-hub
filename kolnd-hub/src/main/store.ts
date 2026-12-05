@@ -71,6 +71,11 @@ import {
   type RamAutoPrefs,
   type RamCleanupEntry
 } from '../shared/ram'
+import {
+  defaultGameSuspensionPrefs,
+  normalizeGameSuspensionPrefs,
+  type GameSuspensionPrefs
+} from '../shared/gameSuspension'
 import type { GpuBenchmarkResult } from '../shared/benchmarkGpu'
 import {
   isBenchmarkProfileId,
@@ -226,6 +231,11 @@ export interface HubStoreSchema {
    * `normalizeRamAutoPrefs`.
    */
   ramAuto: RamAutoPrefs
+  /**
+   * Suspensão de tarefas automáticas durante o jogo (opt-in). Chave nova só
+   * pelo default do schema + normalizador — sem migração.
+   */
+  gameSuspension: GameSuspensionPrefs
   /**
    * Chat (Go Live): caminho da última sala usada. Guarda SÓ o pathname, sem
    * query/hash; sempre revalidado por `normalizeChatLastPath` na leitura/escrita.
@@ -1313,6 +1323,18 @@ const schema: Store.Schema<HubStoreSchema> = {
     },
     additionalProperties: false
   },
+  // Suspensão de tarefas durante o jogo (default desligado). Sem
+  // `required`/`additionalProperties` de propósito: um config.json editado à
+  // mão não invalida o arquivo inteiro — normalizeGameSuspensionPrefs()
+  // corrige na leitura e na escrita. Sem migração (só default do schema).
+  gameSuspension: {
+    type: 'object',
+    default: { enabled: false, notifyOnEnter: false },
+    properties: {
+      enabled: { type: 'boolean' },
+      notifyOnEnter: { type: 'boolean' }
+    }
+  },
   // Desligamento programado. Sem migração: chave nova com default null (o ajv
   // preenche nas instalações antigas) e o conteúdo é revalidado por
   // normalizePowerPrefs() na leitura e na escrita.
@@ -2096,6 +2118,46 @@ export function getRamAutoPrefs(): RamAutoPrefs {
   } catch (err) {
     logger.error('store', 'Falha ao ler ramAuto:', err)
     return defaultRamAutoPrefs()
+  }
+}
+
+/**
+ * Persiste as preferências da suspensão durante o jogo.
+ * Exige um objeto com `enabled` E `notifyOnEnter` booleanos; grava normalizado.
+ */
+export function setGameSuspensionPrefs(value: unknown): { success: boolean; error?: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { success: false, error: 'Preferências da suspensão inválidas.' }
+  }
+  const raw = value as Record<string, unknown>
+  if (typeof raw.enabled !== 'boolean' || typeof raw.notifyOnEnter !== 'boolean') {
+    return {
+      success: false,
+      error: 'Preferências da suspensão inválidas: use `enabled` e `notifyOnEnter` booleanos.'
+    }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set(
+      'gameSuspension',
+      normalizeGameSuspensionPrefs({ enabled: raw.enabled, notifyOnEnter: raw.notifyOnEnter })
+    )
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar gameSuspension:', message)
+    return { success: false, error: message }
+  }
+}
+
+/** Lê as preferências da suspensão (default desligado). */
+export function getGameSuspensionPrefs(): GameSuspensionPrefs {
+  if (!store) return defaultGameSuspensionPrefs()
+  try {
+    return normalizeGameSuspensionPrefs(store.get('gameSuspension', defaultGameSuspensionPrefs()))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler gameSuspension:', err)
+    return defaultGameSuspensionPrefs()
   }
 }
 

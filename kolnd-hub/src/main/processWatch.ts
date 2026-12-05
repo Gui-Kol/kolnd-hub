@@ -26,6 +26,10 @@ export interface ProcessWatchDeps {
 export interface ProcessWatch {
   /** Registra/atualiza um consumidor. Idempotente por id. */
   registerConsumer: (id: string, intervalMs: number) => () => void
+  /** Recebe cada snapshot bem-sucedido (mesmo `items` do `emit`). */
+  subscribe: (listener: (processes: RunningProcess[]) => void) => () => void
+  /** Recebe falhas da listagem, em adição ao `onError`. */
+  subscribeErrors: (listener: (error: unknown) => void) => () => void
   /** Para o timer e esquece todos os consumidores (saída do app). */
   stop: () => void
 }
@@ -43,6 +47,8 @@ export function createProcessWatch(deps: ProcessWatchDeps): ProcessWatch {
   const setTimer = deps.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs))
   const clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle))
   const consumers = new Map<string, Consumer>()
+  const snapshotListeners = new Set<(processes: RunningProcess[]) => void>()
+  const errorListeners = new Set<(error: unknown) => void>()
   let timer: ProcessWatchTimer | null = null
   let inFlight = false
   let stopped = false
@@ -70,6 +76,26 @@ export function createProcessWatch(deps: ProcessWatchDeps): ProcessWatch {
     }, minInterval())
   }
 
+  function notifySnapshot(items: RunningProcess[]): void {
+    for (const listener of [...snapshotListeners]) {
+      try {
+        listener(items)
+      } catch (error) {
+        logger.warn('processWatch', 'listener de snapshot falhou', error)
+      }
+    }
+  }
+
+  function notifyError(error: unknown): void {
+    for (const listener of [...errorListeners]) {
+      try {
+        listener(error)
+      } catch (listenerError) {
+        logger.warn('processWatch', 'listener de erro falhou', listenerError)
+      }
+    }
+  }
+
   async function refresh(): Promise<void> {
     if (stopped || consumers.size === 0) return
     // Um ciclo que já está consultando o WMI não pode disparar outro: o cache
@@ -81,9 +107,13 @@ export function createProcessWatch(deps: ProcessWatchDeps): ProcessWatch {
     inFlight = true
     try {
       const items = await deps.listProcesses()
-      if (!stopped && consumers.size > 0) deps.emit(items)
+      if (!stopped && consumers.size > 0) {
+        deps.emit(items)
+        notifySnapshot(items)
+      }
     } catch (error) {
       deps.onError?.(error)
+      notifyError(error)
     } finally {
       inFlight = false
       // Falha não mata o agendador: o próximo ciclo tenta de novo.
@@ -118,9 +148,27 @@ export function createProcessWatch(deps: ProcessWatchDeps): ProcessWatch {
     stopped = true
     clearScheduled()
     consumers.clear()
+    snapshotListeners.clear()
+    errorListeners.clear()
   }
 
-  return { registerConsumer, stop }
+  function subscribe(listener: (processes: RunningProcess[]) => void): () => void {
+    if (stopped) return () => undefined
+    snapshotListeners.add(listener)
+    return () => {
+      snapshotListeners.delete(listener)
+    }
+  }
+
+  function subscribeErrors(listener: (error: unknown) => void): () => void {
+    if (stopped) return () => undefined
+    errorListeners.add(listener)
+    return () => {
+      errorListeners.delete(listener)
+    }
+  }
+
+  return { registerConsumer, subscribe, subscribeErrors, stop }
 }
 
 /* ── Instância de produção (uma por processo main) ───────────────── */
@@ -153,6 +201,22 @@ export function registerProcessConsumer(id: string, intervalMs: number): () => v
     throw new Error('agendador de processos não iniciado')
   }
   return watch.registerConsumer(id, intervalMs)
+}
+
+/** Assina os snapshots bem-sucedidos no main (sem segundo timer). */
+export function subscribeProcessWatch(listener: (processes: RunningProcess[]) => void): () => void {
+  if (!watch) {
+    throw new Error('agendador de processos não iniciado')
+  }
+  return watch.subscribe(listener)
+}
+
+/** Assina as falhas de listagem no main (watchdog da suspensão). */
+export function subscribeProcessWatchErrors(listener: (error: unknown) => void): () => void {
+  if (!watch) {
+    throw new Error('agendador de processos não iniciado')
+  }
+  return watch.subscribeErrors(listener)
 }
 
 /** Encerra o timer no `will-quit` (nenhuma consulta depois disso). */

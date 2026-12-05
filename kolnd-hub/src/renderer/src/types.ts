@@ -210,6 +210,15 @@ export type {
   HudFpsState
 } from '../../shared/fps'
 
+// Suspensão de tarefas durante o jogo — fonte única em `src/shared/gameSuspension.ts`.
+export type {
+  GameSuspensionPrefs,
+  GameSuspensionSession,
+  GameSuspensionSkippedCounts,
+  GameSuspensionSkippedKind,
+  GameSuspensionStatus
+} from '../../shared/gameSuspension'
+
 export type GameOrigin = 'steam' | 'epic' | 'minecraft' | 'custom'
 
 // Contratos da busca de jogos (Steam + Epic Games + Minecraft Launcher).

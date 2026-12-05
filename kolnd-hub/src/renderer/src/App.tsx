@@ -4,6 +4,7 @@ import { AlertTriangle } from 'lucide-react'
 import { useReducedMotion } from './lib/motion'
 import { FocusModeProvider } from './lib/focusMode'
 import { useFocusAutoExit } from './hooks/useFocusAutoExit'
+import { useGameSuspension } from './hooks/useGameSuspension'
 import { Button, Modal, Toast } from './components/ui'
 import { Layout } from './components/Layout'
 import { ChatUnreadProvider } from './components/Topbar'
@@ -134,6 +135,9 @@ function checkWhatsNewOnce(): Promise<{ release: ReleaseInfo | null }> {
 function App(): JSX.Element {
   // Toast de aviso decorativo vira fade curto com reduce (SO ou modo foco).
   const systemReduced = useReducedMotion()
+  // Suspensão por jogo: usada só para adiar a checagem automática de atualização
+  // na abertura (1×), nunca para repetir a checagem a cada retomada.
+  const { loading: gameSuspensionLoading, suspended: gameSuspended } = useGameSuspension()
   const [currentPage, setCurrentPage] = useState<Page>('dashboard')
   const [appStates, setAppStates] = useState<Record<string, AppState>>({})
   const [apps, setApps] = useState<AppConfig[]>(defaultApps)
@@ -207,6 +211,9 @@ function App(): JSX.Element {
   // Garante que o autostart do Kloud Games seja avaliado uma única vez por
   // sessão (StrictMode invoca os efeitos duas vezes em dev).
   const kloudAutoLaunchTriedRef = useRef(false)
+  // Checagem automática de atualização: 1× por abertura, adiada enquanto a
+  // suspensão por jogo está ativa (a manual continua funcionando).
+  const updateCheckStartedRef = useRef(false)
   const closeExitModal = useCallback((): void => setExitModalOpen(false), [])
   // Fechar o toast é estável (o primitivo <Toast/> gerencia o timer de 7 s;
   // identidade estável evita resetar o auto-dismiss a cada render do App).
@@ -534,7 +541,14 @@ function App(): JSX.Element {
 
   // Atualização do app: consulta a última release do GitHub a cada abertura.
   // Sem rede/GitHub fora, falha em silêncio (o Hub abre normal, só sem banner).
+  // Durante a suspensão por jogo, adia a consulta automática; ao sair do jogo
+  // ela roda UMA vez (o ref impede repetir a cada retomada).
   useEffect(() => {
+    if (gameSuspensionLoading) return
+    if (gameSuspended) return
+    if (updateCheckStartedRef.current) return
+    updateCheckStartedRef.current = true
+
     let mounted = true
     checkForUpdatesOnce()
       .then((result) => {
@@ -549,7 +563,7 @@ function App(): JSX.Element {
     return (): void => {
       mounted = false
     }
-  }, [])
+  }, [gameSuspensionLoading, gameSuspended])
 
   // "Novidades" depois de uma atualização: o main compara a versão instalada
   // com a última que já foi exibida e devolve as notas uma única vez. Sem rede
