@@ -5,7 +5,11 @@
 // "automático" é representado por `null` no store, mas o <select> usa `''`
 // porque todo <option> precisa de um valor string.
 
-import { isValidHudButton, type BigPictureMonitor } from '../../../shared/bigPicture'
+import {
+  BIG_PICTURE_MAX_HUD_BUTTON,
+  isValidHudButton,
+  type BigPictureMonitor
+} from '../../../shared/bigPicture'
 import { buttonLabel, type GamepadProfile } from './gamepad'
 
 /** Opção do seletor de monitor, já com o texto que a UI exibe. */
@@ -76,4 +80,26 @@ export function monitorOptions(
 export function describeHudShortcut(hudButton: number | null, profile: GamepadProfile): string {
   if (hudButton === null || !isValidHudButton(hudButton)) return 'Desativado'
   return buttonLabel(hudButton, profile)
+}
+
+const HUD_BUTTON_COUNT = BIG_PICTURE_MAX_HUD_BUTTON + 1
+
+/**
+ * Próximo índice do atalho na ordem 0–15, voltando ao 0 depois do 15.
+ * `null` (desativado) recomeça no 0: o submenu do Big Picture não tem uma
+ * opção separada de "desativar", então o primeiro acionamento reativa o atalho.
+ */
+export function nextHudButton(current: number | null): number {
+  return isValidHudButton(current) ? (current + 1) % HUD_BUTTON_COUNT : 0
+}
+
+/**
+ * Próximo valor do seletor de monitor na ordem exibida por `monitorOptions`
+ * (automático → monitores atuais → eventual "Indisponível"). Um id que sumiu
+ * da lista volta ao automático, o que também é o fallback seguro do main.
+ */
+export function nextMonitorValue(options: readonly MonitorOption[], current: string): string {
+  if (options.length === 0) return current
+  const index = options.findIndex((option) => option.value === current)
+  return options[(index + 1) % options.length].value
 }

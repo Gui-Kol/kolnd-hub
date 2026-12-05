@@ -130,7 +130,7 @@ flowchart LR
 - No menu, as setas **↑/↓/←/→** e as teclas **A/D** movem o item ativo; **Esc/B** voltam um nível.
 - **Fundo com banner**: a capa do jogo em foco aparece com blur leve; sem capa e sem banner online, o ícone desfocado de sempre. O banner é a mesma capa da Biblioteca, trocada pelo próprio menu, e o fundo atualiza na hora. Sem capa escolhida, jogos com `steamAppId` usam a arte horizontal da Steam por appid.
 - Nada no overlay pode ser arrastado nem selecionado (sem "fantasma" de imagem ao clicar e arrastar).
-- **Escolha do monitor** e captura do **atalho de HUD** (padrão R3, tecla `H` sem controle) em **Configurações → Big Picture**; os efeitos sonoros podem ser desligados.
+- **Escolha do monitor** e captura do **atalho de HUD** (padrão R3, tecla `H` sem controle) em **Configurações → Big Picture** ou no submenu interno **Configurações do Big Picture** do menu (mesmo no modo, por gamepad/teclado); os efeitos sonoros podem ser desligados.
 - **Atalhos globais** de HUD, abrir Big Picture e alternar modo foco em **Configurações → Atalhos e modo foco**, com gravação, conflito detectado e opção **Desativar**.
 - **Modo foco** silencia as notificações do próprio Hub, oculta badge de não lidas/toasts e reduz animações decorativas; a auto-saída no fim do jogo espera 10 s e cancela se outro jogo aparecer. O Focus Assist do Windows **não** é alterado nesta versão.
 - Ao sair, a janela volta ao tamanho, posição e estado anteriores. Controles fora do mapeamento **standard** da Gamepad API podem não responder.

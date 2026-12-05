@@ -135,7 +135,6 @@ function render(overrides: Partial<Parameters<typeof BigPicture>[0]> = {}): void
         onEntered={vi.fn()}
         onExited={vi.fn()}
         onRequestExit={vi.fn()}
-        onOpenSettings={vi.fn()}
         {...overrides}
       />
     )
@@ -275,6 +274,35 @@ describe('BigPicture', () => {
 
     press('Escape')
     expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+  })
+
+  it('Configurações do menu abre o submenu interno sem sair do modo', () => {
+    const onRequestExit = vi.fn()
+    render({ onRequestExit })
+    press('Escape')
+
+    clickOption('Configurações do Big Picture')
+
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+    expect(container.textContent).toContain('Botão do HUD')
+    expect(container.querySelector('[data-testid="big-picture"]')).not.toBeNull()
+    expect(onRequestExit).not.toHaveBeenCalled()
+
+    // Esc no submenu volta ao menu; o modo continua aberto.
+    pressOn(document.activeElement as Element, 'Escape')
+    expect(container.textContent).toContain('Continuar')
+    expect(onRequestExit).not.toHaveBeenCalled()
+  })
+
+  it('botão Configurações do canto abre o submenu direto, sem sair do modo', () => {
+    const onRequestExit = vi.fn()
+    render({ onRequestExit })
+
+    clickOption('Configurações')
+
+    expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
+    expect(container.textContent).toContain('Botão do HUD')
+    expect(onRequestExit).not.toHaveBeenCalled()
   })
 
   it('Esc durante a entrada só pula a transição (não abre menu, não sai)', () => {

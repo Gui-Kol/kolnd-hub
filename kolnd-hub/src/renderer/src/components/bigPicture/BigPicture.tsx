@@ -14,7 +14,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Gamepad2, LogOut, Settings } from 'lucide-react'
 import type { Game } from '../../types'
-import { BIG_PICTURE_DEFAULT_HUD_BUTTON, isValidHudButton } from '../../../../shared/bigPicture'
+import {
+  BIG_PICTURE_DEFAULT_HUD_BUTTON,
+  isValidHudButton,
+  type BigPicturePrefs
+} from '../../../../shared/bigPicture'
 import { clampIndex, prefetchRange, stepIndex } from '../../lib/bigPicture'
 import { actionToIntent } from '../../lib/bigPictureControls'
 import type { GamepadAction, GamepadProfile } from '../../lib/gamepad'
@@ -27,7 +31,7 @@ import { Toast } from '../ui'
 import { BigPictureCarousel } from './BigPictureCarousel'
 import { BigPictureHints } from './BigPictureHints'
 import { BigPictureOptions } from './BigPictureOptions'
-import type { BigPictureOptionsHandle } from './BigPictureOptions'
+import type { BigPictureOptionsHandle, BigPictureOptionsScreen } from './BigPictureOptions'
 import { BigPictureTransition } from './BigPictureTransition'
 
 export type BigPicturePhase = 'entering' | 'active' | 'exiting'
@@ -40,8 +44,6 @@ export interface BigPictureProps {
   onExited: () => void
   /** Esc/B/botão de canto: o App conduz a saída. */
   onRequestExit: () => void
-  /** Abre Configurações (o overlay de opções fecha o modo antes). */
-  onOpenSettings: () => void
 }
 
 interface LocalToast {
@@ -57,8 +59,7 @@ export function BigPicture({
   phase,
   onEntered,
   onExited,
-  onRequestExit,
-  onOpenSettings
+  onRequestExit
 }: BigPictureProps): JSX.Element {
   const {
     games,
@@ -80,6 +81,9 @@ export function BigPicture({
   const [sounds, setSounds] = useState(true)
   const [hudVisible, setHudVisible] = useState(false)
   const [optionsOpen, setOptionsOpen] = useState(false)
+  // Tela em que o overlay nasce: Esc/Menu abre no principal; o botão
+  // "Configurações" do canto abre direto no submenu interno.
+  const [optionsScreen, setOptionsScreen] = useState<BigPictureOptionsScreen>('main')
   // Espelho local de "o jogo tem capa": a lista do hook não é recarregada a
   // cada troca de banner, então o menu não pode depender só de `coverPath`.
   const [coverOverride, setCoverOverride] = useState<Record<string, boolean>>({})
@@ -274,6 +278,21 @@ export function BigPicture({
     playSfx('back')
   }, [])
 
+  // Abrir o overlay sempre define a tela inicial; o submenu é interno e não
+  // fecha o modo.
+  const openOptions = useCallback((screen: BigPictureOptionsScreen = 'main'): void => {
+    setOptionsScreen(screen)
+    setOptionsOpen(true)
+  }, [])
+
+  // Submenu aplicou prefs: mantém som/atalho do shell em sincronia sem
+  // recarregar nada do main.
+  const handleOptionsPrefsChange = useCallback((next: BigPicturePrefs): void => {
+    if (next.hudButton === null) setHudButton(null)
+    else if (isValidHudButton(next.hudButton)) setHudButton(next.hudButton)
+    if (typeof next.sounds === 'boolean') setSounds(next.sounds)
+  }, [])
+
   // ── Banner do jogo em foco ───────────────────────────────────────────
   // O banner do Big Picture é a MESMA capa da Biblioteca: reaproveita o
   // pipeline `pick-cover` → `set-cover` → `games:update({ coverPath })` e só
@@ -457,7 +476,8 @@ export function BigPicture({
           break
         case 'toggle-options':
           playSfx(optionsOpen ? 'back' : 'confirm')
-          setOptionsOpen(!optionsOpen)
+          if (optionsOpen) setOptionsOpen(false)
+          else openOptions('main')
           break
         case 'toggle-hud':
           void toggleHud()
@@ -481,7 +501,8 @@ export function BigPicture({
       handleLaunch,
       backFromOptions,
       toggleHud,
-      requestExit
+      requestExit,
+      openOptions
     ]
   )
 
@@ -585,7 +606,7 @@ export function BigPicture({
         case 'M':
           event.preventDefault()
           playSfx('confirm')
-          setOptionsOpen(true)
+          openOptions('main')
           break
         case 'b':
         case 'B':
@@ -608,6 +629,7 @@ export function BigPicture({
     requestExit,
     toggleHud,
     closeOptions,
+    openOptions,
     backFromOptions,
     handleIndexChange,
     safeIndex,
@@ -664,8 +686,8 @@ export function BigPicture({
           <button
             type="button"
             onClick={() => {
-              playSfx('back')
-              onOpenSettings()
+              playSfx('confirm')
+              openOptions('settings')
             }}
             className="flex h-9 items-center gap-1.5 rounded-control border border-[var(--border-subtle)] bg-surface-2 px-3 text-[12.5px] font-medium text-ink-secondary transition-colors duration-1 hover:border-[var(--border-strong)] hover:text-ink-primary"
           >
@@ -691,9 +713,11 @@ export function BigPicture({
           ref={optionsRef}
           hudVisible={hudVisible}
           hasCover={focusedHasCover}
+          initialScreen={optionsScreen}
+          profile={padProfile}
           onClose={closeOptions}
           onToggleHud={() => void toggleHud()}
-          onOpenSettings={onOpenSettings}
+          onPrefsChange={handleOptionsPrefsChange}
           onDefineBanner={() => void defineBanner()}
           onRemoveBanner={() => void removeBanner()}
           onRequestExit={requestExit}

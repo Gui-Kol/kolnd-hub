@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { BigPictureMonitor } from '../../../shared/bigPicture'
 import { buttonLabel } from './gamepad'
-import { describeHudShortcut, monitorOptions } from './bigPictureSettings'
+import {
+  describeHudShortcut,
+  monitorOptions,
+  nextHudButton,
+  nextMonitorValue
+} from './bigPictureSettings'
 
 const PRIMARY: BigPictureMonitor = {
   id: '1',
@@ -57,6 +62,38 @@ describe('monitorOptions', () => {
     expect(saved?.label).toContain('Indisponível')
     // O automático continua disponível para o usuário voltar ao principal.
     expect(options[0].value).toBe('')
+  })
+})
+
+describe('nextHudButton', () => {
+  it('cicla 0–15 e volta ao 0 depois do 15', () => {
+    expect(nextHudButton(0)).toBe(1)
+    expect(nextHudButton(11)).toBe(12)
+    expect(nextHudButton(15)).toBe(0)
+  })
+
+  it('null ou índice inválido recomeça no 0', () => {
+    expect(nextHudButton(null)).toBe(0)
+    expect(nextHudButton(16)).toBe(0)
+    expect(nextHudButton(-1)).toBe(0)
+  })
+})
+
+describe('nextMonitorValue', () => {
+  const { options } = monitorOptions([PRIMARY, SECONDARY], null)
+
+  it('segue a ordem exibida e dá a volta', () => {
+    expect(nextMonitorValue(options, '')).toBe('1')
+    expect(nextMonitorValue(options, '1')).toBe('2')
+    expect(nextMonitorValue(options, '2')).toBe('')
+  })
+
+  it('valor desconhecido volta ao automático', () => {
+    expect(nextMonitorValue(options, '99')).toBe('')
+  })
+
+  it('lista vazia mantém o valor atual', () => {
+    expect(nextMonitorValue([], '2')).toBe('2')
   })
 })
 

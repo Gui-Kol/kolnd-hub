@@ -17,7 +17,6 @@ function render(overrides: Partial<Parameters<typeof BigPictureOptions>[0]> = {}
         hudVisible={false}
         onClose={vi.fn()}
         onToggleHud={vi.fn()}
-        onOpenSettings={vi.fn()}
         onRequestExit={vi.fn()}
         {...overrides}
       />
@@ -51,6 +50,37 @@ function press(element: Element, key: string): void {
   })
 }
 
+const BASE_PREFS = { monitorId: null, hudButton: 11, sounds: true }
+const MONITORS = [
+  { id: '1', label: 'Tela principal', primary: true, width: 1920, height: 1080 },
+  { id: '2', label: 'Tela lateral', primary: false, width: 2560, height: 1440 }
+]
+
+/** Mock do preload com os três IPCs usados pelo submenu. */
+function setApi(overrides: Record<string, unknown> = {}): void {
+  ;(window as unknown as { api: Record<string, unknown> }).api = {
+    bigPictureGetPrefs: vi.fn(async () => ({ ...BASE_PREFS })),
+    bigPictureGetMonitors: vi.fn(async () => MONITORS),
+    bigPictureSetPrefs: vi.fn(async (patch: Partial<typeof BASE_PREFS>) => ({
+      success: true,
+      prefs: { ...BASE_PREFS, ...patch }
+    })),
+    ...overrides
+  }
+}
+
+/** Deixa os Promises do carregamento/salvamento assentarem dentro de act(). */
+async function flush(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+async function openSettings(): Promise<void> {
+  click(buttonByText('Configurações do Big Picture'))
+  await flush()
+}
+
 beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -60,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  delete (window as unknown as { api?: unknown }).api
 })
 
 describe('BigPictureOptions', () => {
@@ -139,15 +170,123 @@ describe('BigPictureOptions', () => {
     expect(onRequestExit).toHaveBeenCalledTimes(1)
   })
 
-  it('clique em Configurações fecha antes de abrir a página', () => {
+  it('Configurações abre o submenu interno sem fechar o overlay nem sair do modo', async () => {
+    setApi()
     const onClose = vi.fn()
-    const onOpenSettings = vi.fn()
-    render({ onClose, onOpenSettings })
+    const onRequestExit = vi.fn()
+    render({ onClose, onRequestExit })
 
-    click(buttonByText('Configurações do Big Picture'))
+    await openSettings()
 
+    expect(optionIds()).toEqual([
+      'settings-monitor',
+      'settings-hud-button',
+      'settings-sounds',
+      'settings-back'
+    ])
+    expect(container.textContent).toContain('Monitor')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(onRequestExit).not.toHaveBeenCalled()
+  })
+
+  it('mostra os valores atuais de monitor, atalho e sons', async () => {
+    setApi({
+      bigPictureGetPrefs: vi.fn(async () => ({ monitorId: '2', hudButton: 12, sounds: false }))
+    })
+    render()
+
+    await openSettings()
+
+    expect(container.textContent).toContain('Tela lateral — 2560×1440')
+    expect(container.textContent).toContain('D-pad ↑')
+    expect(container.textContent).toContain('Desligados')
+  })
+
+  it('cicla o monitor e aplica via bigPicture:set-prefs', async () => {
+    const setPrefs = vi.fn(async (patch: Partial<typeof BASE_PREFS>) => ({
+      success: true,
+      prefs: { ...BASE_PREFS, ...patch }
+    }))
+    setApi({ bigPictureSetPrefs: setPrefs })
+    render()
+
+    await openSettings()
+    click(buttonByText('Monitor'))
+    await flush()
+
+    expect(setPrefs).toHaveBeenCalledWith({ monitorId: '1' })
+    expect(container.textContent).toContain('Tela principal — 1920×1080 (Principal)')
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('Ajuste salvo.')
+  })
+
+  it('cicla o botão do HUD e alterna os sons', async () => {
+    let current = { ...BASE_PREFS }
+    const setPrefs = vi.fn(async (patch: Partial<typeof BASE_PREFS>) => {
+      current = { ...current, ...patch }
+      return { success: true, prefs: { ...current } }
+    })
+    setApi({ bigPictureSetPrefs: setPrefs })
+    render()
+
+    await openSettings()
+
+    click(buttonByText('Botão do HUD'))
+    await flush()
+    expect(setPrefs).toHaveBeenLastCalledWith({ hudButton: 12 })
+    expect(container.textContent).toContain('D-pad ↑')
+
+    click(buttonByText('Sons'))
+    await flush()
+    expect(setPrefs).toHaveBeenLastCalledWith({ sounds: false })
+    expect(container.textContent).toContain('Desligados')
+  })
+
+  it('falha ao salvar mostra o erro no próprio submenu e mantém a tela', async () => {
+    const setPrefs = vi.fn(async () => ({
+      success: false,
+      prefs: { ...BASE_PREFS },
+      error: 'disco cheio'
+    }))
+    setApi({ bigPictureSetPrefs: setPrefs })
+    render()
+
+    await openSettings()
+    click(buttonByText('Sons'))
+    await flush()
+
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('disco cheio')
+    expect(optionIds()).toEqual([
+      'settings-monitor',
+      'settings-hud-button',
+      'settings-sounds',
+      'settings-back'
+    ])
+  })
+
+  it('Voltar retorna ao menu principal sem fechar o overlay', async () => {
+    setApi()
+    const onClose = vi.fn()
+    render({ onClose })
+
+    await openSettings()
+    click(buttonByText('Voltar'))
+
+    expect(optionIds()).toContain('continue')
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('Esc/B no submenu volta ao menu e só fecha no nível principal', async () => {
+    setApi()
+    const onClose = vi.fn()
+    render({ onClose })
+
+    await openSettings()
+    press(document.activeElement as Element, 'Escape')
+    expect(optionIds()).toContain('continue')
+    expect(onClose).not.toHaveBeenCalled()
+
+    press(document.activeElement as Element, 'Escape')
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(onOpenSettings).toHaveBeenCalledTimes(1)
   })
 
   it('clique na linha do HUD alterna e mantém o overlay aberto', () => {

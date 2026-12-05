@@ -16,6 +16,8 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ### Adicionado
 
+- **Configurações dentro do Big Picture**: a opção **Configurações do Big Picture** do menu (e o botão de engrenagem do canto) agora abre um **submenu interno** com monitor, botão do HUD, sons e voltar, navegável por **D-pad/analógico/teclado** e aplicando as preferências na hora — **sem sair do modo**. O mesmo handle de navegação (`move/activate/back`) do menu é reutilizado, com foco preso e mensagens de erro/sucesso no próprio submenu. O card **Configurações → Big Picture** continua existindo para uso fora do modo; nenhum IPC, store ou dependência nova
+
 - **Teste de velocidade da conexão**: em **Meu PC → Saúde → Rede e DNS**, o botão **Testar velocidade** mede **download** e **upload** em Mbps após uma confirmação explícita de privacidade — baixa até 25 MB/10 s e envia 10 MB/8 s (o que vier primeiro) para endpoints neutros da Cloudflare Speed, descartando o aquecimento, com progresso, TTFB, cancelamento e um teste por vez. IP, host e URL nunca vão para o log nem para o resultado, nada é persistido e nenhuma dependência nova foi adicionada; o upload envia apenas bytes anônimos, por ação do usuário
 
 - **Inicialização sem itens que não podem ser alterados**: a aba **Meu PC → Inicialização** agora oculta por padrão os itens **somente leitura** (apps/tarefas da Store e entradas sem permissão de toggle) e mostra a contagem de ocultos, com o switch **Mostrar itens somente leitura** para consultá-los. O cabeçalho exibe “visíveis de total”, a seleção em lote e o “Selecionar tudo” operam apenas sobre os itens gerenciáveis, e os revelados aparecem com o selo **Somente leitura** (sem checkbox/switch/remover). A leitura do registro e o ativar/desativar dos itens gerenciáveis não mudaram

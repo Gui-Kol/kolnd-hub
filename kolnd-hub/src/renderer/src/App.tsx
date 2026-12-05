@@ -209,9 +209,6 @@ function App(): JSX.Element {
   // esperar um novo render, e o clique duplo na topbar não pode chamar o IPC 2×.
   const bigPictureRef = useRef<BigPictureState>('hidden')
   const bigPicturePendingRef = useRef(false)
-  // Intenção de abrir Configurações após a animação de saída (task 05 substitui
-  // o botão de canto por um overlay de opções).
-  const pendingSettingsRef = useRef(false)
   // Wrapper do Layout: recebe inert/aria-hidden/pointer-events enquanto o
   // overlay está montado (o Layout em si nunca desmonta).
   const shellRef = useRef<HTMLDivElement | null>(null)
@@ -301,20 +298,7 @@ function App(): JSX.Element {
     void Promise.resolve()
       .then(() => window.api.bigPictureExit())
       .catch(() => undefined)
-
-    if (pendingSettingsRef.current) {
-      pendingSettingsRef.current = false
-      navigate('settings')
-    }
-  }, [navigate])
-
-  // "Configurações" no canto do overlay: guarda a intenção e sai primeiro —
-  // a navegação ocorre só no onExited, com a janela já restaurada.
-  const handleOpenBigPictureSettings = useCallback((): void => {
-    if (isFirstRun) return
-    pendingSettingsRef.current = true
-    handleExitBigPicture()
-  }, [isFirstRun, handleExitBigPicture])
+  }, [])
 
   // Saída pelo SO/Alt+Tab: o main avisa que a tela cheia caiu; a UI acompanha.
   useEffect(() => {
@@ -1359,7 +1343,6 @@ function App(): JSX.Element {
                 onEntered={handleBigPictureEntered}
                 onExited={handleBigPictureExited}
                 onRequestExit={handleExitBigPicture}
-                onOpenSettings={handleOpenBigPictureSettings}
               />
             )}
           </>
