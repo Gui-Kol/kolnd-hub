@@ -27,6 +27,7 @@ import {
 } from '../types'
 import { AppConfig } from '../types'
 import { classifyImportance } from '../lib/startup'
+import { splitStartupItems } from '../../../shared/startup'
 
 // Painéis pesados (Monitor, Saúde, Vídeo e energia) só baixam ao abrir a aba
 // correspondente. Fallback null: sem spinner/texto novo. As ferramentas de
@@ -104,6 +105,9 @@ export function Inicializacao({
   const [refreshing, setRefreshing] = useState(false)
   const [selectedToRemove, setSelectedToRemove] = useState<Set<string>>(new Set())
   const [selectedToAdd, setSelectedToAdd] = useState<Set<string>>(new Set())
+  // Itens somente leitura (UWP ou `editable: false`) ficam ocultos por padrão
+  // para não poluir a lista; o toggle abaixo os revela apenas para consulta.
+  const [showReadOnly, setShowReadOnly] = useState(false)
   // Toggle em andamento (switch bloqueado) e erro inline; o toast global do App
   // continua sendo o canal para falhas de IPC.
   const [pendingToggleId, setPendingToggleId] = useState<string | null>(null)
@@ -124,8 +128,11 @@ export function Inicializacao({
   // Vídeo e energia: montar uma vez evita recompilar o C# do script a cada troca de aba.
   const [telaMounted, setTelaMounted] = useState(false)
 
-  // UWP nunca entra em remoção em lote (somente leitura).
-  const removableItems = items.filter((item) => item.origin !== 'uwp')
+  // Somente itens gerenciáveis entram em remoção em lote; UWP e itens
+  // `editable: false` ficam fora da seleção e ocultos até o toggle ser ligado.
+  const { gerenciaveis: removableItems, somenteLeitura } = splitStartupItems(items)
+  const visibleItems = showReadOnly ? items : removableItems
+  const hiddenCount = somenteLeitura.length
 
   const handleRefresh = async (): Promise<void> => {
     setRefreshing(true)
@@ -309,7 +316,7 @@ export function Inicializacao({
                 </div>
                 <div>
                   <h3 className="text-sm font-semibold text-ink-primary">
-                    Iniciam com o {pcName} ({items.length})
+                    Iniciam com o {pcName} ({visibleItems.length} de {items.length})
                   </h3>
                   {selectedToRemove.size > 0 && (
                     <Badge tone="danger" className="mt-1.5">
@@ -319,25 +326,52 @@ export function Inicializacao({
                 </div>
               </div>
 
-              <div className="flex w-full items-center gap-2 md:w-auto">
-                {selectedToRemove.size > 0 ? (
-                  <>
-                    <Button variant="ghost" size="sm" onClick={clearSelectRemove}>
-                      Limpar seleção
-                    </Button>
-                    <Button variant="danger" size="sm" onClick={handleRemoveBatch}>
-                      <Trash size={14} aria-hidden="true" /> Remover selecionados (
-                      {selectedToRemove.size})
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={isRemoveSelectedAll ? clearSelectRemove : selectAllRemove}
-                  >
-                    {isRemoveSelectedAll ? 'Selecionar nada' : 'Selecionar tudo'}
-                  </Button>
+              <div className="flex w-full flex-wrap items-center justify-end gap-3 md:w-auto">
+                {hiddenCount > 0 && (
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex flex-col text-right leading-tight">
+                      <span
+                        id="startup-readonly-label"
+                        className="text-[11px] font-medium text-ink-secondary"
+                      >
+                        Mostrar itens somente leitura
+                      </span>
+                      <span id="startup-readonly-count" className="text-[10px] text-ink-tertiary">
+                        {showReadOnly
+                          ? `${hiddenCount} somente leitura`
+                          : `${hiddenCount} oculto${hiddenCount > 1 ? 's' : ''}`}
+                      </span>
+                    </div>
+                    <Switch
+                      checked={showReadOnly}
+                      onCheckedChange={setShowReadOnly}
+                      aria-labelledby="startup-readonly-label"
+                      aria-describedby="startup-readonly-count"
+                    />
+                  </div>
+                )}
+                {removableItems.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    {selectedToRemove.size > 0 ? (
+                      <>
+                        <Button variant="ghost" size="sm" onClick={clearSelectRemove}>
+                          Limpar seleção
+                        </Button>
+                        <Button variant="danger" size="sm" onClick={handleRemoveBatch}>
+                          <Trash size={14} aria-hidden="true" /> Remover selecionados (
+                          {selectedToRemove.size})
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={isRemoveSelectedAll ? clearSelectRemove : selectAllRemove}
+                      >
+                        {isRemoveSelectedAll ? 'Selecionar nada' : 'Selecionar tudo'}
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             </Card>
@@ -365,13 +399,21 @@ export function Inicializacao({
                 title={`Nenhum título configurado para iniciar com o ${pcName}.`}
                 className="border-dashed p-10"
               />
+            ) : visibleItems.length === 0 ? (
+              <EmptyState
+                icon={Monitor}
+                tone="muted"
+                title={`Todos os itens que iniciam com o ${pcName} são somente leitura.`}
+                hint='Ligue "Mostrar itens somente leitura" para consultá-los. Apps da Store são ativados em Configurações > Apps > Inicialização.'
+                className="border-dashed p-10"
+              />
             ) : (
               <div className="space-y-3">
-                {items.map((item) => {
+                {visibleItems.map((item) => {
                   const level = importance[item.id] ?? 'opcional'
                   const meta = labels[level]
                   const isSelected = selectedToRemove.has(item.id)
-                  const isUwp = item.origin === 'uwp'
+                  const isReadOnly = item.origin === 'uwp' || !item.editable
                   const isEnabled = item.status === 'enabled'
                   return (
                     <motion.div
@@ -383,9 +425,9 @@ export function Inicializacao({
                           : 'border-[var(--border-subtle)]'
                       } ${isEnabled ? '' : 'opacity-70'}`}
                     >
-                      {/* Checkbox de seleção — UWP não pode ser removido. */}
+                      {/* Checkbox de seleção — somente leitura não pode ser removido. */}
                       <div className="flex shrink-0 items-center">
-                        {!isUwp && (
+                        {!isReadOnly && (
                           <input
                             type="checkbox"
                             checked={isSelected}
@@ -417,6 +459,15 @@ export function Inicializacao({
                               className="h-2 w-px bg-[var(--border-subtle)]"
                             />
                             <span>{STARTUP_SCOPE_LABEL[item.scope]}</span>
+                            {isReadOnly && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="h-2 w-px bg-[var(--border-subtle)]"
+                                />
+                                <Badge tone="neutral">Somente leitura</Badge>
+                              </>
+                            )}
                           </div>
                           {item.path && (
                             <code
@@ -448,30 +499,23 @@ export function Inicializacao({
                         </Badge>
                       </div>
 
-                      {/* ── Status + interruptor ───────────── */}
+                      {/* ── Status + interruptor (somente leitura: só status) ── */}
                       <div className="flex shrink-0 items-center gap-3">
                         <Badge tone={isEnabled ? 'success' : 'neutral'}>
                           {STARTUP_STATUS_LABEL[item.status]}
                         </Badge>
-                        <Switch
-                          checked={isEnabled}
-                          onCheckedChange={(next) => requestToggle(item, next)}
-                          disabled={!item.editable || isUwp || pendingToggleId === item.id}
-                          aria-label={
-                            isUwp
-                              ? `${item.name}: ative ou desative em Configurações > Apps > Inicialização`
-                              : `${isEnabled ? 'Desativar' : 'Ativar'} ${item.name} na inicialização`
-                          }
-                          title={
-                            isUwp
-                              ? 'Ative/desative em Configurações > Apps > Inicialização'
-                              : undefined
-                          }
-                        />
+                        {!isReadOnly && (
+                          <Switch
+                            checked={isEnabled}
+                            onCheckedChange={(next) => requestToggle(item, next)}
+                            disabled={pendingToggleId === item.id}
+                            aria-label={`${isEnabled ? 'Desativar' : 'Ativar'} ${item.name} na inicialização`}
+                          />
+                        )}
                       </div>
 
-                      {/* ── Ação individual (UWP é somente leitura) ── */}
-                      {!isUwp && (
+                      {/* ── Ação individual (somente leitura não tem ação) ── */}
+                      {!isReadOnly && (
                         <div className="flex shrink-0 items-center gap-2">
                           <Button
                             variant="subtle-danger"

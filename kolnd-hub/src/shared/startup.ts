@@ -56,6 +56,33 @@ export const STARTUP_ID_MAX_LENGTH = 200
 /** Bytes gravados em `StartupApproved` (12 bytes; 0x02 liga, 0x03 desliga). */
 export const STARTUP_APPROVED_BYTES = 12
 
+export interface StartupItemsSplit {
+  /** Aceitam toggle/remoção (Run e pasta com `editable: true`). */
+  gerenciaveis: StartupItem[]
+  /** Apps da Store/UWP ou itens marcados como não editáveis. */
+  somenteLeitura: StartupItem[]
+}
+
+/**
+ * Separa os itens gerenciáveis dos somente leitura. Preserva a ordem original
+ * dentro de cada grupo — a UI mostra os gerenciáveis por padrão e só revela os
+ * somente leitura ao ligar o toggle, sem reorganizar o restante da lista.
+ */
+export function splitStartupItems(items: StartupItem[]): StartupItemsSplit {
+  const gerenciaveis: StartupItem[] = []
+  const somenteLeitura: StartupItem[] = []
+
+  for (const item of items) {
+    if (item.origin === 'uwp' || !item.editable) {
+      somenteLeitura.push(item)
+    } else {
+      gerenciaveis.push(item)
+    }
+  }
+
+  return { gerenciaveis, somenteLeitura }
+}
+
 export function parseApprovedStatus(value: string | null | undefined): StartupStatus {
   // Ausente/inválido = habilitado (mesmo default do Windows para um item sem
   // entrada em StartupApproved).

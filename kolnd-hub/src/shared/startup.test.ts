@@ -7,6 +7,7 @@ import {
   parseApprovedStatus,
   parseUwpState,
   psSingleQuote,
+  splitStartupItems,
   validateStartupToggle,
   type StartupApprovedEntry,
   type StartupItem
@@ -122,6 +123,42 @@ describe('mergeStartupApproved', () => {
     })
     const merged = mergeStartupApproved([uwp], [entry({ name: 'Pacote_abc:Task' })])
     expect(merged[0].status).toBe('disabled')
+  })
+})
+
+describe('splitStartupItems', () => {
+  it('lista vazia devolve os dois grupos vazios', () => {
+    expect(splitStartupItems([])).toEqual({ gerenciaveis: [], somenteLeitura: [] })
+  })
+
+  it('UWP vai para somente leitura mesmo com editable true', () => {
+    const uwp = item({ id: 'uwp:Pacote_abc:Task', origin: 'uwp', editable: true })
+    expect(splitStartupItems([uwp])).toEqual({ gerenciaveis: [], somenteLeitura: [uwp] })
+  })
+
+  it('item com editable false vai para somente leitura', () => {
+    const readOnly = item({ id: 'registro:usuario:Tarefa', editable: false })
+    expect(splitStartupItems([readOnly])).toEqual({
+      gerenciaveis: [],
+      somenteLeitura: [readOnly]
+    })
+  })
+
+  it('separa itens mistos preservando a ordem original em cada grupo', () => {
+    const run = item({ id: 'registro:usuario:Run' })
+    const uwp = item({ id: 'uwp:Pacote:Task', origin: 'uwp', editable: false })
+    const folder = item({ id: 'pasta:usuario:Atalho', origin: 'startup-folder' })
+    const locked = item({ id: 'registro:usuario:Locked', editable: false })
+
+    const split = splitStartupItems([run, uwp, folder, locked])
+    expect(split.gerenciaveis.map((i) => i.id)).toEqual([run.id, folder.id])
+    expect(split.somenteLeitura.map((i) => i.id)).toEqual([uwp.id, locked.id])
+  })
+
+  it('todos gerenciáveis deixa somente leitura vazio', () => {
+    const items = [item({ id: 'registro:usuario:A' }), item({ id: 'registro:usuario:B' })]
+    expect(splitStartupItems(items)).toEqual({ gerenciaveis: items, somenteLeitura: [] })
+    expect(splitStartupItems(items).gerenciaveis).not.toBe(items)
   })
 })
 
