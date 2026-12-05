@@ -156,21 +156,29 @@ describe('helper persistente de processos', () => {
 })
 
 describe('adição de itens de inicialização — falhas', () => {
-  it('addStartupItem converte exceção do PowerShell em erro', () => {
-    mocks.execFileSync.mockImplementation(() => {
-      throw new Error('acesso negado')
-    })
-    expect(addStartupItem({ name: 'App', path: 'C:\\app.exe' })).toEqual({
+  it('addStartupItem converte exceção do PowerShell em erro', async () => {
+    mocks.execFile.mockImplementation(
+      (
+        _cmd: string,
+        _args: string[],
+        _opts: unknown,
+        cb: (err: Error | null, stdout: string, stderr: string) => void
+      ) => {
+        cb(new Error('acesso negado'), '', '')
+        return {}
+      }
+    )
+    await expect(addStartupItem({ name: 'App', path: 'C:\\app.exe' })).resolves.toEqual({
       success: false,
       error: 'acesso negado'
     })
 
-    expect(
+    await expect(
       addStartupItemsBatch([
         { name: 'A', path: 'C:\\a.exe' },
         { name: 'B', path: 'C:\\b.exe' }
       ])
-    ).toEqual({
+    ).resolves.toEqual({
       success: false,
       errors: ['A: acesso negado', 'B: acesso negado']
     })

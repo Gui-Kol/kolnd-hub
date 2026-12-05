@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   rmSync: vi.fn(),
   statSync: vi.fn(),
   writeFileSync: vi.fn(),
+  statAsync: vi.fn(),
+  readFileAsync: vi.fn(),
   getStoredGames: vi.fn(),
   lookupIconDataUrl: vi.fn(),
   storeIconDataUrl: vi.fn(),
@@ -36,6 +38,10 @@ vi.mock('fs', () => ({
   statSync: mocks.statSync,
   writeFileSync: mocks.writeFileSync
 }))
+vi.mock('fs/promises', () => ({
+  stat: mocks.statAsync,
+  readFile: mocks.readFileAsync
+}))
 vi.mock('../store', () => ({ getStoredGames: mocks.getStoredGames }))
 vi.mock('../iconCache', () => ({
   lookupIconDataUrl: mocks.lookupIconDataUrl,
@@ -50,6 +56,7 @@ import {
   COVER_MAX_BYTES,
   coverExtensionForMime,
   getGameCover,
+  getGameCoverAsync,
   pickGameCover,
   resolveCoverInsideGameCovers,
   safeCoverBase,
@@ -62,6 +69,8 @@ beforeEach(() => {
   mocks.getStoredGames.mockReturnValue([])
   mocks.existsSync.mockReturnValue(true)
   mocks.statSync.mockReturnValue({ isFile: () => true, size: 1024 })
+  mocks.statAsync.mockResolvedValue({ isFile: () => true, size: 1024, mtimeMs: 1 })
+  mocks.readFileAsync.mockResolvedValue(Buffer.from('abc'))
 })
 
 describe('helpers puros de capa', () => {
@@ -110,6 +119,40 @@ describe('pickGameCover', () => {
       success: false,
       error: 'Não foi possível ler a imagem. O arquivo pode estar corrompido.'
     })
+  })
+})
+
+describe('getGameCoverAsync', () => {
+  const coverPath = 'C:\\ud\\game-covers\\g1.png'
+
+  it('id inválido/jogo ausente/sem capa → null', async () => {
+    await expect(getGameCoverAsync(42)).resolves.toBeNull()
+    mocks.getStoredGames.mockReturnValue([])
+    await expect(getGameCoverAsync('g1')).resolves.toBeNull()
+
+    mocks.getStoredGames.mockReturnValue([{ id: 'g1' }])
+    await expect(getGameCoverAsync('g1')).resolves.toBeNull()
+  })
+
+  it('lê via fs/promises e devolve dataURL', async () => {
+    mocks.getStoredGames.mockReturnValue([{ id: 'g1', coverPath }])
+    mocks.statAsync.mockResolvedValue({ isFile: () => true, size: 3, mtimeMs: 1 })
+    mocks.lookupIconDataUrl.mockReturnValue(null)
+    mocks.readFileAsync.mockResolvedValue(Buffer.from('abc'))
+
+    await expect(getGameCoverAsync('g1')).resolves.toBe('data:image/png;base64,YWJj')
+    expect(mocks.readFileAsync).toHaveBeenCalledWith(coverPath)
+    expect(mocks.storeIconDataUrl).toHaveBeenCalled()
+  })
+
+  it('arquivo grande/ilegível → null', async () => {
+    mocks.getStoredGames.mockReturnValue([{ id: 'g1', coverPath }])
+    mocks.statAsync.mockResolvedValue({ isFile: () => true, size: COVER_MAX_BYTES + 1, mtimeMs: 1 })
+    await expect(getGameCoverAsync('g1')).resolves.toBeNull()
+
+    mocks.statAsync.mockResolvedValue({ isFile: () => true, size: 3, mtimeMs: 1 })
+    mocks.readFileAsync.mockRejectedValue(new Error('EACCES'))
+    await expect(getGameCoverAsync('g1')).resolves.toBeNull()
   })
 })
 

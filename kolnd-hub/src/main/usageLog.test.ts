@@ -29,6 +29,7 @@ import {
   isUsageFileName,
   normalizeUsageEvent,
   readUsageEvents,
+  readUsageEventsAsync,
   setUsageDepsForTests,
   setUsageDirForTests,
   setUsageEnabledProvider,
@@ -255,6 +256,32 @@ describe('readUsageEvents', () => {
   it('diretório inexistente devolve lista vazia', () => {
     setUsageDirForTests(join(dir, 'nao-existe'))
     expect(readUsageEvents()).toEqual([])
+  })
+})
+
+describe('readUsageEventsAsync', () => {
+  it('devolve os mesmos eventos e respeita os filtros', async () => {
+    writeRaw('2026-11-24', [
+      JSON.stringify({ ts: '2026-11-24T09:00:00.000Z', type: 'page-view', page: 'settings' })
+    ])
+    writeRaw('2026-11-25', [
+      JSON.stringify({ ts: '2026-11-25T09:00:00.000Z', type: 'page-view', page: 'dashboard' }),
+      '{ linha quebrada',
+      JSON.stringify({ ts: '2026-11-25T10:00:00.000Z', type: 'game-launch', gameId: 'g1' })
+    ])
+
+    await expect(readUsageEventsAsync()).resolves.toEqual(readUsageEvents())
+    await expect(readUsageEventsAsync({ type: 'page-view' })).resolves.toEqual(
+      readUsageEvents({ type: 'page-view' })
+    )
+    await expect(readUsageEventsAsync({ from: '2026-11-25', limit: 1 })).resolves.toEqual(
+      readUsageEvents({ from: '2026-11-25', limit: 1 })
+    )
+  })
+
+  it('diretório inexistente devolve lista vazia', async () => {
+    setUsageDirForTests(join(dir, 'nao-existe'))
+    await expect(readUsageEventsAsync()).resolves.toEqual([])
   })
 })
 

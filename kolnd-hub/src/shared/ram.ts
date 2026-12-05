@@ -39,12 +39,43 @@ export interface RamOptimizeResult {
   cancelled?: boolean
   mode: 'trim' | 'purge'
   freedBytes: number
+  /** Memória disponível imediatamente antes da limpeza; null se não foi lida. */
+  beforeAvailableBytes: number | null
+  /** Memória disponível depois da limpeza; null quando não houve leitura final. */
+  afterAvailableBytes: number | null
   /** Só no modo `trim`: quantos processos tiveram o working set liberado. */
   trimmedProcesses?: number
   skipped: number
   errors: number
   error?: string
 }
+
+/**
+ * Entrada do histórico local das últimas limpezas de RAM (automáticas e
+ * manuais). Guarda SÓ métricas agregadas — nunca nomes de processos, caminhos
+ * de usuário ou outros dados pessoais.
+ */
+export interface RamCleanupEntry {
+  id: string
+  /** ISO da conclusão da limpeza. */
+  at: string
+  origin: 'auto' | 'manual'
+  mode: 'trim' | 'purge'
+  /** Rótulo em ASCII para exibição (`automatica`/`manual`). */
+  trigger: string
+  ok: boolean
+  cancelled?: boolean
+  freedBytes: number
+  beforeAvailableBytes: number | null
+  afterAvailableBytes: number | null
+  /** Percentual do disponível inicial liberado; null quando não havia leitura. */
+  freedPercent: number | null
+  /** Mensagem curta de erro (máx. 120 caracteres), quando houve falha. */
+  error?: string
+}
+
+/** Teto rígido do histórico de limpezas de RAM. */
+export const RAM_CLEANUP_HISTORY_LIMIT = 5
 
 /** Preferências da otimização automática de RAM (somente trim, sem UAC). */
 export interface RamAutoPrefs {

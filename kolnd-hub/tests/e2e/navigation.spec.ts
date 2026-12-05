@@ -44,7 +44,7 @@ test('navegação: mega menu, 5 páginas e busca por atalho', async () => {
     const nav = (label: string) =>
       window.locator('nav[aria-label="Navegação principal"] button', { hasText: label })
     const menu = window.locator('#topbar-mais-menu')
-    const mais = window.getByRole('button', { name: 'Mais' })
+    const mais = window.getByRole('button', { name: 'Mais', exact: true })
 
     // 2) "Mais" abre o mega; Esc fecha e devolve o foco ao botão.
     await mais.click()

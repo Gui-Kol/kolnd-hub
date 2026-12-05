@@ -230,6 +230,59 @@ foco, checkbox com label e radiogroup com foco “roving” por setas/Home/End.
 O contrato funcional completo do Chat — permissões, login/OAuth, segundo
 plano, downloads, não lidas, última sala, matriz E2E × manual e limitações —
 está em [`chat.md`](chat.md).
+
+O **Big Picture** (`components/bigPicture/`) **não é uma segunda `BrowserWindow`**:
+é um overlay `position: fixed` da janela principal, montado no `App.tsx` como
+sibling do `Layout`. O `Layout` (e o `<webview>` do Chat, se já montado) continua
+montado atrás do overlay — o shell recebe `inert`/`aria-hidden`/`pointer-events-none`
+(nunca `display: none`, que redimensionaria o guest) e o main coloca a janela em
+tela cheia no monitor escolhido, guardando bounds/maximizado/tela cheia para
+restaurar na saída. A máquina de estados `entering → active → exiting` fica no
+`App.tsx`; o shell do modo desenha o carrossel, a transição (≈1,2 s, coreografia
+em camadas — backdrop, letterbox com fio accent, feixe, anéis, foco e vizinhos —
+que termina na geometria exata do carrossel para um match cut sem pulo de
+tamanho nem título duplicado; pulável por qualquer tecla e fade de 150 ms com
+`prefers-reduced-motion`), as opções
+(Menu/Start **ou Esc**), as dicas e o aviso de controle desconectado. A biblioteca chega por
+`useBigPictureLibrary` (jogos, ícones, capas e banners do foco ±2 e "em execução"); o
+controle é lido pela Gamepad API em `hooks/useGamepad.ts` + `lib/gamepad/`
+(mapeamento `standard`) e traduzido em intenções puras por
+`lib/bigPictureControls.ts`. O atalho do HUD (padrão R3, configurável) chama o
+IPC existente `hud:toggle`; `H` faz o mesmo pelo teclado.
+
+**Menu de opções e energia:** Esc com o menu fechado **abre** o menu (Start do
+controle faz o mesmo); Esc/B com o menu aberto voltam um nível — cancelam a
+confirmação pendente ou fecham o menu. `B` com o menu fechado continua saindo do
+modo. O menu é data-driven por `id` (`BigPictureOptions.tsx`) e navega por
+↑/↓, ←/→, `A`/`D` (teclado) e D-pad/analógico (controle). "Desligar o PC" e
+"Fechar o Kolnd Hub" confirmam dentro do próprio menu antes de chamar o IPC:
+`power:shutdown-now` (novo, sem argumentos) e `app:shutdown` (existente).
+
+**Fundo do carrossel:** prioridade **capa** (`games:get-cover`) → **banner
+online** (`games:get-banner`) → **ícone** (`games:get-icon`). Com capa/banner o
+blur é leve (6,8 px) e a opacidade maior; sem os dois, o visual é o anterior com
+**15% menos blur** (ícone com `blur-[34px]` + `opacity-35` + `scale-[1.15]`). O banner personalizado
+por jogo é a **mesma capa da Biblioteca**: o menu chama `games:pick-cover` →
+`games:set-cover` → `games:update({ coverPath })` e invalida a entrada do
+`useBigPictureLibrary` (`refreshCover`) para o fundo trocar na hora.
+
+**Banner online por appid:** `games/get-banner` (`main/games/banners.ts`) valida
+o id, confere que o jogo existe e tem `steamAppId` inteiro > 0 — sem appid
+devolve `null` **sem tocar na rede** — e delega a `fetchSteamBanner` em
+`main/games/iconOnline.ts`, que reaproveita a allowlist de hosts
+(`cdn.cloudflare.steamstatic.com`), o redirect validado, o timeout de 6 s, o teto
+de 4 MB e a validação de content-type, tentando `library_hero.jpg` e caindo para
+`header.jpg`. Só o appid numérico sai na URL; não há busca por nome, Wikipédia,
+host novo, escrita em disco nem chave de store. O cache é em memória por sessão
+(inclusive negativo) com deduplicação de chamadas simultâneas. O main devolve
+sempre um `data:` URL e o renderer confere o prefixo `data:image/` antes de usar
+— por isso a CSP (`img-src 'self' data:`) não muda.
+
+**Arrasto e seleção:** nenhuma imagem do overlay pode ser arrastada nem
+selecionada: `draggable={false}` em todas as `<img>`, `preventDefault()` no
+`dragstart` do overlay e do carrossel, e uma regra CSS em `index.css`
+(`-webkit-user-drag: none` + `user-select: none`) como rede de segurança.
+
 A página **Ferramentas** agrupa os
 programas por categoria e permite criar tabelas personalizadas (`shared/sections.ts`,
 persistidas em `sections`).
@@ -246,22 +299,63 @@ Todo canal é `ipcMain.handle` (request/response) ou `ipcMain.on` via eventos
 Os canais são registrados por funções `register*Ipc()` chamadas em `app.whenReady()`,
 mais handlers inline em `index.ts`:
 
-| Registro                                 | Arquivo                                                                        | Canais (exemplos)                                                                                                                                                                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `registerConfigIpc` / `registerPrefsIpc` | `store.ts`                                                                     | `config:get`, `config:setApps`, `config:setSections`, `config:migrate`, `prefs:get`/`prefs:set`                                                                                                                                        |
-| `registerFirstRunIpc`                    | `firstRunInstaller.ts`                                                         | `firstRun:start`/`cancel`/`retry-kloud-games` + eventos `firstRun:*`                                                                                                                                                                  |
-| `registerWingetIpc`                      | `wingetUpdater.ts`                                                             | `winget:list-upgrades`, `winget:upgrade-one`, `winget:kill-upgrade`                                                                                                                                                                   |
-| `registerTempCleanerIpc`                 | `tempCleaner.ts`                                                               | `system:clean-temp`                                                                                                                                                                                                                   |
-| `registerRamMonitorIpc`                  | `ramMonitor.ts`                                                                | `ram:info`                                                                                                                                                                                                                            |
-| `registerRamOptimizerIpc`                | `ramOptimizer.ts`                                                              | `ram:optimize`, `ram:purge-standby`                                                                                                                                                                                                   |
-| `registerRamAutoIpc`                     | `ramAutoOptimizer.ts`                                                          | `ram:auto-get`, `ram:auto-set`                                                                                                                                                                                                        |
-| `registerDisplayIpc`                     | `displaySettings.ts`                                                           | `display:get`, `display:set-resolution`, `display:set-scale`, `display:confirm-change`, `display:revert-change` + evento `display:change-reverted`                                                                                    |
-| `registerGamesIpc`                       | `games.ts`                                                                     | `games:get`/`add`/`update`/`remove`/`launch`/`stop`/…                                                                                                                                                                                 |
-| `registerGameImportIpc`                  | `gameImport.ts` (+ `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`) | `games:import-all`                                                                                                                                                                                                                    |
-| `registerRemoteAccessIpc`                | `ipc/remoteAccess.ts`                                                          | `remote:status`/`get-mode`/`set-mode`/`public-ip`/`install-zerotier`/`open-zerotier`/`set-zerotier-open`/`open-kloud-web`/`copy`                                                                                                      |
-| `registerUpdatesIpc`                     | `ipc/updates.ts`                                                               | `updates:check`, `updates:install`, `updates:cancel` + evento `update:progress`                                                                                                                                                       |
-| `registerUninstallIpc`                   | `uninstaller.ts` (barrel; domínio em `uninstall/{shared,kloud,hub}.ts`)        | `uninstall:kloud-status`/`kloud-games`/`kloud-orphan`/`remove-kloud-service`, `uninstall:hub-status`, `uninstall:backup-data`, `uninstall:open-logs` + eventos `uninstall:progress/log/complete`                                      |
+| Registro                                 | Arquivo                                                                        | Canais (exemplos)                                                                                                                                                                                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `registerConfigIpc` / `registerPrefsIpc` | `store.ts`                                                                     | `config:get`, `config:setApps`, `config:setSections`, `config:migrate`, `prefs:get`/`prefs:set`                                                                                                                                                      |
+| `registerFirstRunIpc`                    | `firstRunInstaller.ts`                                                         | `firstRun:start`/`cancel`/`retry-kloud-games` + eventos `firstRun:*`                                                                                                                                                                                 |
+| `registerWingetIpc`                      | `wingetUpdater.ts`                                                             | `winget:list-upgrades`, `winget:upgrade-one`, `winget:kill-upgrade`                                                                                                                                                                                  |
+| `registerTempCleanerIpc`                 | `tempCleaner.ts`                                                               | `system:clean-temp`                                                                                                                                                                                                                                  |
+| `registerGameCachesIpc`                  | `ipc/gameCaches.ts`                                                            | `game-caches:preview`, `game-caches:clean`                                                                                                                                                                                                           |
+| `registerRamMonitorIpc`                  | `ramMonitor.ts`                                                                | `ram:info`                                                                                                                                                                                                                                           |
+| `registerRamOptimizerIpc`                | `ramOptimizer.ts`                                                              | `ram:optimize`, `ram:purge-standby`                                                                                                                                                                                                                  |
+| `registerRamAutoIpc`                     | `ramAutoOptimizer.ts`                                                          | `ram:auto-get`, `ram:auto-set`                                                                                                                                                                                                                       |
+| `registerGameSuspensionIpc`              | `ipc/gameSuspension.ts`                                                        | `game-suspension:get`/`set` + evento `game-suspension:change`                                                                                                                                                                                        |
+| `registerDisplayIpc`                     | `displaySettings.ts`                                                           | `display:get`, `display:set-resolution`, `display:set-scale`, `display:confirm-change`, `display:revert-change` + evento `display:change-reverted`                                                                                                   |
+| `registerPreJogoIpc`                     | `ipc/pre-jogo.ts`                                                              | `pre-jogo:check`, `pre-jogo:open-settings` (somente leitura; sem chave no store)                                                                                                                                                                     |
+| `registerHudIpc`                         | `hud/index.ts`                                                                 | `hud:get`/`set-shortcut`/`set-visible`/`toggle`/`set-size`/`set-background`/`set-items`/`report-size` + `hud:status`/`hud:update`; `shortcuts:get`/`shortcuts:set` (HUD, Big Picture e foco)                                                         |
+| `registerBigPictureIpc`                  | `bigPicture.ts`                                                                | `bigPicture:get-prefs`/`set-prefs`/`get-monitors`/`enter`/`exit`/`status` + eventos `bigPicture:fullscreen-changed` e `bigPicture:enter-requested`                                                                                                   |
+| `registerFocusModeIpc`                   | `focusMode.ts`                                                                 | `focus:get`/`set-active`/`set-auto-exit` + evento `focus:changed`                                                                                                                                                                                    |
+| `registerGamesIpc`                       | `games.ts`                                                                     | `games:get`/`add`/`update`/`remove`/`launch`/`stop`/`get-cover`/`get-banner`/…                                                                                                                                                                       |
+| `registerPowerScheduleIpc`               | `powerSchedule.ts`                                                             | `power:get-schedule`, `power:schedule-shutdown`, `power:cancel-shutdown`, `power:shutdown-now` (desligamento imediato, sem argumentos)                                                                                                               |
+| `registerGameImportIpc`                  | `gameImport.ts` (+ `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`) | `games:import-all`                                                                                                                                                                                                                                   |
+| `registerRemoteAccessIpc`                | `ipc/remoteAccess.ts`                                                          | `remote:status`/`get-mode`/`set-mode`/`public-ip`/`install-zerotier`/`open-zerotier`/`set-zerotier-open`/`open-kloud-web`/`copy`                                                                                                                     |
+| `registerProntidaoStreamingIpc`          | `ipc/prontidaoStreaming.ts`                                                    | `prontidao-streaming:check` (somente leitura; `gateway` ou IPv4 manual; sem chave no store)                                                                                                                                                          |
+| `registerUpdatesIpc`                     | `ipc/updates.ts`                                                               | `updates:check`, `updates:install`, `updates:cancel` + evento `update:progress`                                                                                                                                                                      |
+| `registerUninstallIpc`                   | `uninstaller.ts` (barrel; domínio em `uninstall/{shared,kloud,hub}.ts`)        | `uninstall:kloud-status`/`kloud-games`/`kloud-orphan`/`remove-kloud-service`, `uninstall:hub-status`, `uninstall:backup-data`, `uninstall:open-logs` + eventos `uninstall:progress/log/complete`                                                     |
 | inline em `index.ts`                     | —                                                                              | `app:launch`/`stop`/`status`/`all-status`/`logs`/`shutdown`/`preview-icon`, `kloud-games:launch`/`status`, `window:*`, `shell:*`, `system:*`, `startup:*`, `dialog:pick-path`, `diagnostic:export`, `firstRun:check`/`markComplete`, `uninstall:hub` |
+
+O checklist pré-jogo é somente leitura e **não cria chave no store** (nem migração): o cache é em memória por 30 s. `pre-jogo:check` aceita no máximo `{ force?: boolean, gameId?: string }`, validado por `normalizePreJogoCheckParams`; `pre-jogo:open-settings` só aceita as chaves fixas do contrato e o main resolve a URI `ms-settings:` — nenhuma URI vinda do renderer atravessa o IPC.
+
+A prontidão para streaming também é somente leitura e **não cria chave no store** (nem migração). `prontidao-streaming:check` aceita no máximo `{ alvo?: { tipo: 'gateway' } | { tipo: 'manual'; ip: IPv4 } }`, validado por `normalizeProntidaoCheckParams`; o IP manual existe apenas no estado do modal, o main devolve só o agregado de rede (nunca o endereço) e o log registra apenas a contagem de itens. UDP 47998–48002 é sempre `nao_verificado` — o Hub nunca declara UDP aberto.
+
+**Big Picture:** `bigPicture:set-prefs` recebe `unknown` e passa por
+`normalizeBigPictureConfig` (`shared/bigPicture.ts`) antes de gravar — só
+`monitorId` no formato de id do Electron, `hudButton` inteiro 0–15 ou `null`
+(desligado) e `sounds` boolean. `bigPicture:enter`/`exit` não aceitam monitor,
+bounds nem coordenadas do renderer: o main resolve o monitor com
+`resolveBigPictureMonitor` (id salvo → primário → primeiro), tira o snapshot da
+janela antes de `unmaximize`/`setBounds`/`setFullScreen(true)` e restaura no
+`leave-full-screen` (com fallback de 1 s e token que invalida um restore
+anterior). Se o SO derrubar a tela cheia (Esc/atalho do Windows), o main emite
+`bigPicture:fullscreen-changed { active: false }` e o renderer desmonta o
+overlay; `bigPicture:status` permite reidratar o modo após um reload. O handler
+é idempotente (entrar duas vezes não sobrescreve o snapshot original) e fica
+bloqueado durante a desinstalação destrutiva. Quando a entrada acontece pelo
+atalho global, `toggleBigPicture(ctx)` chama a **mesma** `enterBigPicture` e o
+main emite `bigPicture:enter-requested` para o renderer montar o overlay.
+
+**Atalhos globais e modo foco:** `hud/index.ts` é o **único** dono de
+`globalShortcut` — a tabela cobre `hud`, `bigPicture` e `focus`, com conflito
+interno comparado pela forma canônica de `normalizeAccelerator`, rollback do
+anterior em falha de registro e `unregisterAll()` único no `will-quit`.
+`shortcuts:get`/`shortcuts:set` devolvem o status das três ações; `null`/`''`
+desativam sem virar erro. O `hud.shortcut` é anulável; as ações novas vivem em
+`atalhos` (default `{ bigPicture: null, modoFoco: null }`). O estado do foco
+(`modoFoco = { ativo, sairNoFimDoJogo }`) é do main (`focusMode.ts`), persiste no
+store e é publicado por `focus:changed`. O gate
+`shouldSuppressHubNotification()` fica imediatamente antes do **único**
+`new Notification` do app (`ipc/processEvents.ts`) e silencia só a notificação
+nativa do Hub; status e registro de uso continuam.
 
 ### Atualizações do PC (winget)
 
@@ -317,15 +411,21 @@ Configuração persistente via **electron-store** (`name: 'config'` → arquivo
 
 Chaves do schema (`HubStoreSchema`):
 
-| Chave                | Conteúdo                                                                 |
-| -------------------- | ------------------------------------------------------------------------ |
-| `apps`               | lista de `StoredAppConfig` (id, command, cwd, category, …)               |
-| `sections`           | tabelas personalizadas da página Ferramentas (`AppSection[]`, máx. 20)   |
-| `startupImportance`  | `Record<string, 'critico' \| 'recomendado' \| 'opcional' \| 'inutil'>`   |
-| `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom) |
-| `launchKloudOnStart` | boolean, default `false`                                                 |
-| `hud`                | atalho global, visibilidade e tamanho da sobreposição                    |
-| `chatPrefs`          | `{ lastPath }` do Chat: só pathname da última sala, sem query/hash       |
+| Chave                | Conteúdo                                                                   |
+| -------------------- | -------------------------------------------------------------------------- |
+| `apps`               | lista de `StoredAppConfig` (id, command, cwd, category, …)                 |
+| `sections`           | tabelas personalizadas da página Ferramentas (`AppSection[]`, máx. 20)     |
+| `startupImportance`  | `Record<string, 'critico' \| 'recomendado' \| 'opcional' \| 'inutil'>`     |
+| `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom)   |
+| `launchKloudOnStart` | boolean, default `false`                                                   |
+| `hud`                | atalho global (`string \| null`), visibilidade e tamanho da sobreposição   |
+| `atalhos`            | `{ bigPicture, modoFoco }` (`string \| null`) — atalhos auxiliares         |
+| `modoFoco`           | `{ ativo, sairNoFimDoJogo }` do modo foco                                  |
+| `chatPrefs`          | `{ lastPath, adBlock, whatsapp }` do Chat (Go Live + WhatsApp Web)         |
+| `bigPicture`         | `{ monitorId, hudButton, sounds }` do Big Picture (monitor, atalho do HUD) |
+| `gameSuspension`     | `{ enabled, notifyOnEnter }` da suspensão durante o jogo (opt-in)          |
+| `saudeHistory`       | série local de amostras de saúde (máx. 500 / 30 dias, sem dado pessoal)    |
+| `saudeAlertas`       | `{ habilitado, estados }` do opt-in de alertas + dedupe por tipo/dia       |
 
 Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.15.0'`**:
 
@@ -343,9 +443,52 @@ Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.1
 - `1.14.0` — remove `gamepad`/`bigPicture` (modo Big Picture removido)
 - `1.15.0` — `whatsNewSeenVersion` (modal de novidades após atualizar)
 
-A chave `chatPrefs` (última sala do Go Live) entra **só pelo default do schema** +
-`normalizeChatLastPath` na leitura/escrita — **sem migração**: o app está na
-versão 1.3.3 e o electron-store ignora migrações acima da versão do projeto.
+A chave `chatPrefs` (última sala do Go Live + preferências do WhatsApp) entra
+**só pelo default do schema** + `normalizeChatLastPath`/`normalizeWhatsAppPrefs`
+na leitura/escrita — **sem migração**: o app está na versão 1.3.3 e o
+electron-store ignora migrações acima da versão do projeto. O default de
+`whatsapp` é `{ enabled: false, sound: true, muted: false }`; os setters
+existentes preservam a chave ao gravar `lastPath`/`adBlock`.
+
+A chave **`gameSuspension`** também entra só pelo default do schema
+(`{ enabled: false, notifyOnEnter: false }`) + `normalizeGameSuspensionPrefs` na
+leitura/escrita, **sem migração**. É preferência de comportamento (não de
+energia/desligamento); o estado da sessão — suspenso, início, contadores de
+trabalho evitado e última sessão — fica só em memória no main. Um `config.json`
+editado à mão com lixo nessa chave continua abrindo e cai no default.
+
+A chave **`bigPicture`** segue a mesma regra: `{ monitorId: string | null,
+hudButton: 0–15 | null, sounds: boolean }`, default do schema + normalizador
+(`normalizeBigPictureConfig`) na leitura **e** na escrita, **sem migração**. O
+formato antigo (`{ sounds }`, das versões em que o Big Picture foi removido) é
+aceito e completado com os defaults. Como `projectVersion` é `app.getVersion()`
+= **1.3.3**, as migrações lançadas acima dela (`1.4.0`…`1.15.0`, incluindo a
+`1.14.0`, que apagava as chaves antigas de `gamepad`/`bigPicture`) **não rodam**
+nesta versão; criar uma `1.16.0` também não teria efeito. Numa versão futura em
+que a `1.14.0` venha a rodar, a leitura cai no default do schema e a próxima
+escrita recria a chave normalizada — o modo não depende de migração.
+
+As chaves **`atalhos`** e **`modoFoco`** seguem exatamente o mesmo padrão:
+default no schema + normalizadores (`normalizeShortcutPrefs`/
+`normalizeFocusModeConfig`) na leitura **e** na escrita, **sem migração** no app
+1.3.x. `null`/`''` em um atalho significa desativado (não é erro), e um valor
+inválido no `config.json` vira `null` sem derrubar a leitura. O `hud.shortcut`
+passou a aceitar `null` (desativado) mantendo `additionalProperties: false` e
+sem campos novos no objeto `hud`. O modo foco persiste `ativo` e
+`sairNoFimDoJogo` (default ligado) e sobrevive ao reinício.
+
+As chaves **`saudeHistory`** e **`saudeAlertas`** (tendência e alertas de
+saúde) também entram **só pelo default do schema + normalizador — sem
+migração**: `saudeHistory` é `[]` e `saudeAlertas` é
+`{ habilitado: false, estados: {} }`. O schema é de propósito frouxo (sem
+`items`/`properties` internas) para um `config.json` editado à mão nunca
+invalidar a criação do arquivo; `normalizeSaudeHistory`/`normalizeSaudeAlertas`
+descartam o que for inválido, aplicam o cap de 500 amostras/30 dias e só
+persistem métricas agregadas — nunca nome de PC/usuário, serial, nome de disco,
+rótulo de volume, IP ou MAC. O IPC expõe `saude-tendencia:get-history`,
+`saude-tendencia:clear-history`, `saude-tendencia:get-alertas` e
+`saude-tendencia:set-alertas` (exatamente um booleano); o clique da notificação
+usa o evento `saude:open` com a seção (`visao`/`discos`).
 
 Regras para quem mexer no store:
 
@@ -462,25 +605,35 @@ janela e o `app:shutdown` ficam travados (`lockMainWindowForUninstall` /
   preload expõe só `window.api` tipado (`src/preload/index.d.ts`).
 - **CSP** no `index.html`: `default-src 'self'; script-src 'self'; object-src 'none';
 base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`/`data:`).
+- **Prontidão para streaming**: o alvo manual (IPv4) vive só no estado do modal; o IPC
+  devolve apenas o agregado de rede (sem o IP) e o log registra no máximo a contagem de
+  itens. UDP 47998–48002 permanece sempre `nao_verificado` — nenhum código tenta conectar
+  UDP nem promete porta aberta; o encoder é inferência pelo fabricante, não capacidade medida.
 - **Navegação**: `will-navigate` bloqueado (dev: só origem do dev server);
   `window.open` sempre negado, abrindo no navegador só `https:`/`http:`/`mailto:`.
-- **`<webview>` do Chat (Go Live)**: `webviewTag: true` **só** na janela principal. O
-  handler `will-attach-webview` valida o `src` pela allowlist (`isChatUrl`, https no host
-  exato), apaga o `preload` e força `nodeIntegration: false`, `contextIsolation: true`,
+- **`<webview>` do Chat (Go Live + WhatsApp Web)**: `webviewTag: true` **só** na janela principal. O
+  handler `will-attach-webview` valida o `src` pela allowlist (`chatGuestKindForUrl`, que usa
+  `isChatUrl`/`isWhatsAppUrl`: https no host exato), apaga o `preload` e força
+  `nodeIntegration: false`, `contextIsolation: true`,
   `sandbox: true`, `webviewTag: false` e `nodeIntegrationInSubFrames: false` no guest;
-  a partição é fixada em `persist:golive`. O elemento tem `allowpopups` (sem ele o
-  Chromium descarta `window.open`/`target="_blank"` antes do handler) e, nesse guest
-  (`did-attach-webview`), o `setWindowOpenHandler` **nega toda janela** (`action: 'deny'`)
-  e decide o destino com `resolveChatPopup`: popup para o site ou hosts de login/OAuth
-  navega o próprio guest (`guest.loadURL`), `http:`/`https:`/`mailto:` de outro host abre
-  no navegador padrão via `isAllowedExternalUrl`, e esquema perigoso, URL vazia ou
-  `about:blank` é bloqueado com log — nenhum popup é criado no Hub.
+  a partição é forçada conforme o kind (`persist:golive` ou `persist:whatsapp`) — o
+  renderer nunca escolhe a sessão. O elemento tem `allowpopups` (sem ele o
+  Chromium descarta `window.open`/`target="_blank"` antes do handler) e, em cada guest
+  (`did-attach-webview`, classificado pela instância de `Session`), o
+  `setWindowOpenHandler` **nega toda janela** (`action: 'deny'`)
+  e decide o destino com `resolveChatPopup`/`resolveWhatsAppPopup`: popup para o site ou
+  hosts de login/OAuth navega o próprio guest (`guest.loadURL`), `http:`/`https:`/`mailto:`
+  de outro host abre no navegador padrão via `isAllowedExternalUrl`, e esquema perigoso,
+  URL vazia ou `about:blank` é bloqueado com log — nenhum popup é criado no Hub.
   `will-navigate`/`will-redirect` só permitem `golive.nemtudo.me` e os hosts do login
   (`apigolive.nemtudo.me` e `discord.com`), para o OAuth do Discord concluir dentro do
-  próprio webview; link simples para outro host também abre no navegador. URLs nos logs do
+  próprio webview; link simples para outro host também abre no navegador. No guest do
+  WhatsApp, `classifyWhatsAppNavigation` permite só `web.whatsapp.com`, manda o resto
+  http/https/mailto para o navegador e bloqueia o resto. URLs nos logs do
   Chat passam por `redactChatUrl` (esquema + host + path, sem query/hash, que podem conter
   convite/token). Depois da primeira visita o Chat
-  continua montado (escondido) ao trocar de aba, com o guest vivo.
+  continua montado (escondido) ao trocar de aba, com os guests vivos; o WhatsApp é lazy
+  até a primeira ativação e pode ser desmontado no menu sem apagar a partição.
   O main também registra `render-process-gone` (motivo/código), `unresponsive` e
   `responsive` do guest no logger — sem URL, título ou conteúdo da página. Para a tela
   cheia HTML, o main acompanha `enter-html-full-screen`/`leave-html-full-screen` do guest
@@ -492,7 +645,9 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   `clipboard-sanitized-write`/`notifications` são concedidos **apenas** à origem exata
   do site (`isChatPermissionAllowed` + `isChatUrl`; o resto é negado e logado). O
   login/OAuth e outros hosts nunca recebem notificações; o usuário ainda pode negar no
-  próprio site. O título usado para contar não lidas é lido localmente e só o par
+  próprio site. Para o WhatsApp, `isWhatsAppPermissionAllowed` concede só
+  `media`/`fullscreen`/`clipboard-sanitized-write`/`notifications` na origem exata
+  `https://web.whatsapp.com` — sem `display-capture`. O título usado para contar não lidas é lido localmente e só o par
   contagem/indicador sai do main — título e conteúdo de notificação não vão para o
   Hub nem para os logs. O compartilhamento de tela abre um seletor próprio: o main valida a origem,
   lista `screen`/`window` com miniaturas 320×180 (máximo de 50), guarda o `callback`
@@ -511,11 +666,13 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   Cancelar, fechar a janela, falha ou o timeout de 2 min cancelam o item, sem gravar.
   Ao concluir, uma mensagem **“Arquivo salvo”** confirma sem abrir o arquivo
   (`shell.openPath` não é usado); erro/interrupção mostram uma mensagem clara. Logs
-  carregam só nome sanitizado e tamanho — nunca URL ou caminho completo. A
+  carregam só nome sanitizado e tamanho — nunca URL ou caminho completo. No WhatsApp,
+  `validateWhatsAppDownload` aceita `blob:` só da origem exata do site e o log não leva
+  o nome do arquivo (só tamanho/resultado). A
   limpeza de sessão do Chat (`chat:clear-session`) só é aceita da janela
   principal e chama `clearStorageData()`/`clearCache()` **apenas** em
   `session.fromPartition('persist:golive')`; cookies das demais sessões do Hub
-  ficam intactos. O guest não
+  (inclusive `persist:whatsapp`) ficam intactos. O guest não
   recebe `window.api`. A confirmação de
   Recarregar/Início/Voltar é só UI do renderer: não altera permissões, popups,
   display media, downloads nem as guardas do `<webview>`, e não usa `confirm()`
@@ -547,6 +704,13 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   copiado para a área de transferência — versões, contagens do store, últimas 200 linhas
   de log; **nunca** comandos, cwd, URLs, nomes de jogos nem segredos (tudo passa por
   `redactSecrets`). Nada é enviado a lugar nenhum.
+- **Relatório de hardware** (`hardwareReport.ts`, IPC `hardware-report:export`): TXT/JSON
+  gravado **só** no caminho devolvido pelo `dialog.showSaveDialog` (`fs/promises.writeFile`);
+  aceita apenas `'txt' | 'json'` e nunca um caminho vindo do renderer. Monta uma whitelist
+  (specs, GPU/VRAM/driver, RAM, placa-mãe, discos sem serial, benchmark com perfis/GPU,
+  último resultado do DISM/SFC, versão/data) e aplica `redactSecrets` + `redactPersonalData`
+  no texto final. Sem upload, clipboard, UAC ou consulta PowerShell nova; BIOS e contadores
+  SMART indisponíveis são declarados como tal.
 - **Processos filhos**: `app:launch` roda por padrão via **shell (cmd.exe)** —
   `shell: true` é o default intencional (preserva aspas/argumentos); `shell: false`
   separa argv e executa sem interpretação. `execFileSync` no main (ex.: as mutações de
@@ -567,6 +731,21 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   60 s na bandeja; Biblioteca com 10 s. Os dois caminhos dividem o cache
   de 5 s, então o custo real é uma consulta por ciclo, não uma por consumidor.
   `stopProcessWatch()` no `will-quit` encerra o timer.
+- **Suspensão de tarefas durante o jogo** (`gameSuspension.ts`): consome o **mesmo
+  snapshot** do `processWatch` (assinatura `subscribe`/`subscribeErrors` no main,
+  **sem segundo timer**) e decide por borda se há jogo da Biblioteca aberto. O
+  casamento é a função pura `buildRunningGamesMap` (`games/running.ts`), a mesma
+  usada por `runningGamesMap`. Com a preferência ligada, o main registra um
+  consumidor próprio de 30 s (janela oculta 60 s → 30 s; visível continua 15 s);
+  desligada, não registra e nem calcula o mapa. Durante a suspensão **continuam**
+  FPS/PresentMon, HUD, hwmon/sensores e tempo de jogo (flush nas transições);
+  pausam a limpeza automática de RAM e a coleta de saúde, e a verificação
+  automática de atualização é adiada. O gate único é **`isGameSuspended()`**: o
+  amostrador de histórico de saúde (feature 4, ainda não implementado) **deve**
+  consultá-lo antes de coletar/notificar e, ao retomar, fazer uma amostra
+  imediata. `isAnyUninstallInProgress()` bloqueia a entrada e encerra uma
+  suspensão ativa; nenhum passo do fluxo de desinstalação é tocado e nenhum
+  trabalho em andamento é abortado.
 - **Shell externo**: `shell:openExternal` com allowlist de esquemas; `shell:openPath`
   com caminho validado (≤1024, `resolvePath` para `%VAR%`/relativos).
 - **Artefato elevado**: nunca em diretório gravável pelo usuário. O agente de sensores
@@ -629,32 +808,33 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
 
 ## 9. Mapa de arquivos
 
-| Assunto                                 | Arquivo                                                                                                                                                                                 |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bootstrap / janela / tray / IPC inline  | `kolnd-hub/src/main/index.ts`                                                                                                                                                           |
-| Crash reporting                         | `kolnd-hub/src/main/crashReporting.ts`                                                                                                                                                  |
-| Store + migrações                       | `kolnd-hub/src/main/store.ts`                                                                                                                                                           |
-| Logger                                  | `kolnd-hub/src/main/logger.ts`                                                                                                                                                          |
-| First-run (flag/fluxo)                  | `kolnd-hub/src/main/firstRun.ts`, `firstRunInstaller.ts`                                                                                                                                |
-| Dependências (python/pip)               | `kolnd-hub/src/main/dependencyChecker.ts`                                                                                                                                               |
-| Instalação silenciosa                   | `kolnd-hub/src/main/silentInstaller.ts`                                                                                                                                                 |
-| Implantação de programas                | `kolnd-hub/src/main/programsDeployer.ts`                                                                                                                                                |
-| Gerenciamento de processos              | `kolnd-hub/src/main/processManager.ts`, `processKiller.ts`, `commandLine.ts`                                                                                                            |
-| Jogos / Steam, Epic e Minecraft         | `kolnd-hub/src/main/games.ts`, `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`, `gameImport.ts`                                                                              |
-| Kloud Games (estado + abertura elevada) | `kolnd-hub/src/main/kloudGames.ts`                                                                                                                                                      |
-| Startup do PC                           | `kolnd-hub/src/main/startupManager.ts`                                                                                                                                                  |
-| Desinstalação                           | `kolnd-hub/src/main/uninstaller.ts` (barrel), `uninstall/shared.ts`, `uninstall/kloud.ts`, `uninstall/hub.ts`, `uninstall/appConfigs.ts`, `uninstallDetection.ts`, `uninstallVerify.ts` |
-| Diagnóstico                             | `kolnd-hub/src/main/diagnostic.ts`                                                                                                                                                      |
-| Vídeo e energia (tela + desligamento)   | `kolnd-hub/src/main/displaySettings.ts`, `powerSchedule.ts`, `src/shared/display.ts`, `src/shared/power.ts`                                                                             |
-| Sensores avançados (PawnIO + agente)    | `kolnd-hub/src/main/hwmon/` (`agent.ts`, `driver.ts`, `cpuVoltage.ts`, `cpuPower.ts`)                                                                                                   |
-| FPS do app em foco (PresentMon)         | `kolnd-hub/src/main/fps/` (`engine.ts`, `agent.ts`, `paths.ts`, `reader.ts`, `target.ts`, `aggregate.ts`, `index.ts`), `src/shared/fps.ts`, `resources/fps/`                            |
-| Monitor sem privilégio (CIM/NVML)       | `kolnd-hub/src/main/hwmon/` (`collector.ts`, `cimScripts.ts`, `nativeSensors.ts`, `nvml.ts`, `index.ts`)                                                                                |
-| Preload (`window.api`)                  | `kolnd-hub/src/preload/index.ts` (+ `index.d.ts`)                                                                                                                                       |
-| Chat (Go Live embutido)                 | `kolnd-hub/src/main/chat.ts`, `kolnd-hub/src/shared/chat.ts`, `kolnd-hub/src/renderer/src/components/Chat.tsx`                                                                          |
-| Legado de migração (Big Picture)        | `kolnd-hub/src/main/legacyGamepadConfig.ts` (usado só pelas migrações 1.4.0/1.14.0)                                                                                                      |
-| Fallback de config                      | `kolnd-hub/src/renderer/src/lib/hubConfig.ts`                                                                                                                                           |
-| Build                                   | `kolnd-hub/electron.vite.config.ts`, `electron-builder.yml`                                                                                                                             |
-| Testes                                  | `kolnd-hub/vitest.config.ts` (co-localizados, `src/**/*.test.ts(x)`)                                                                                                                    |
+| Assunto                                 | Arquivo                                                                                                                                                                                                                                                                                                                            |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bootstrap / janela / tray / IPC inline  | `kolnd-hub/src/main/index.ts`                                                                                                                                                                                                                                                                                                      |
+| Crash reporting                         | `kolnd-hub/src/main/crashReporting.ts`                                                                                                                                                                                                                                                                                             |
+| Store + migrações                       | `kolnd-hub/src/main/store.ts`                                                                                                                                                                                                                                                                                                      |
+| Logger                                  | `kolnd-hub/src/main/logger.ts`                                                                                                                                                                                                                                                                                                     |
+| First-run (flag/fluxo)                  | `kolnd-hub/src/main/firstRun.ts`, `firstRunInstaller.ts`                                                                                                                                                                                                                                                                           |
+| Dependências (python/pip)               | `kolnd-hub/src/main/dependencyChecker.ts`                                                                                                                                                                                                                                                                                          |
+| Instalação silenciosa                   | `kolnd-hub/src/main/silentInstaller.ts`                                                                                                                                                                                                                                                                                            |
+| Implantação de programas                | `kolnd-hub/src/main/programsDeployer.ts`                                                                                                                                                                                                                                                                                           |
+| Gerenciamento de processos              | `kolnd-hub/src/main/processManager.ts`, `processKiller.ts`, `commandLine.ts`                                                                                                                                                                                                                                                       |
+| Jogos / Steam, Epic e Minecraft         | `kolnd-hub/src/main/games.ts`, `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`, `gameImport.ts`                                                                                                                                                                                                                         |
+| Kloud Games (estado + abertura elevada) | `kolnd-hub/src/main/kloudGames.ts`                                                                                                                                                                                                                                                                                                 |
+| Startup do PC                           | `kolnd-hub/src/main/startupManager.ts`                                                                                                                                                                                                                                                                                             |
+| Desinstalação                           | `kolnd-hub/src/main/uninstaller.ts` (barrel), `uninstall/shared.ts`, `uninstall/kloud.ts`, `uninstall/hub.ts`, `uninstall/appConfigs.ts`, `uninstallDetection.ts`, `uninstallVerify.ts`                                                                                                                                            |
+| Diagnóstico                             | `kolnd-hub/src/main/diagnostic.ts`                                                                                                                                                                                                                                                                                                 |
+| Vídeo e energia (tela + desligamento)   | `kolnd-hub/src/main/displaySettings.ts`, `powerSchedule.ts`, `src/shared/display.ts`, `src/shared/power.ts`                                                                                                                                                                                                                        |
+| Sensores avançados (PawnIO + agente)    | `kolnd-hub/src/main/hwmon/` (`agent.ts`, `driver.ts`, `cpuVoltage.ts`, `cpuPower.ts`)                                                                                                                                                                                                                                              |
+| FPS do app em foco (PresentMon)         | `kolnd-hub/src/main/fps/` (`engine.ts`, `agent.ts`, `paths.ts`, `reader.ts`, `target.ts`, `aggregate.ts`, `index.ts`), `src/shared/fps.ts`, `resources/fps/`                                                                                                                                                                       |
+| Monitor sem privilégio (CIM/NVML)       | `kolnd-hub/src/main/hwmon/` (`collector.ts`, `cimScripts.ts`, `nativeSensors.ts`, `nvml.ts`, `index.ts`)                                                                                                                                                                                                                           |
+| Preload (`window.api`)                  | `kolnd-hub/src/preload/index.ts` (+ `index.d.ts`)                                                                                                                                                                                                                                                                                  |
+| Chat (Go Live embutido)                 | `kolnd-hub/src/main/chat.ts`, `kolnd-hub/src/shared/chat.ts`, `kolnd-hub/src/renderer/src/components/Chat.tsx`                                                                                                                                                                                                                     |
+| Big Picture (tela cheia + carrossel)    | `kolnd-hub/src/shared/bigPicture.ts`, `kolnd-hub/src/main/bigPicture.ts`, `kolnd-hub/src/renderer/src/components/bigPicture/`, `.../hooks/useGamepad.ts`, `useGamepadButtonCapture.ts`, `useBigPictureLibrary.ts`, `.../lib/gamepad/`, `lib/bigPicture.ts`, `lib/bigPictureControls.ts`, `lib/bigPictureSettings.ts`, `lib/sfx.ts` |
+| Legado de migração (Big Picture)        | `kolnd-hub/src/main/legacyGamepadConfig.ts` (usado só pelas migrações 1.4.0/1.14.0)                                                                                                                                                                                                                                                |
+| Fallback de config                      | `kolnd-hub/src/renderer/src/lib/hubConfig.ts`                                                                                                                                                                                                                                                                                      |
+| Build                                   | `kolnd-hub/electron.vite.config.ts`, `electron-builder.yml`                                                                                                                                                                                                                                                                        |
+| Testes                                  | `kolnd-hub/vitest.config.ts` (co-localizados, `src/**/*.test.ts(x)`)                                                                                                                                                                                                                                                               |
 
 Documentos relacionados: [`kolnd-hub/README.md`](../kolnd-hub/README.md) (comandos,
 qualidade/CI, primeira execução, desinstalação), [`kolnd-hub/AGENTS.md`](../kolnd-hub/AGENTS.md)

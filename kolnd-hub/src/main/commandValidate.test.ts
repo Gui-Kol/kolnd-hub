@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { validateCommandLine, expandEnvVars, MAX_COMMAND_INPUT } from './commandValidate'
+import {
+  validateCommandLine,
+  validateCommandLineAsync,
+  expandEnvVars,
+  MAX_COMMAND_INPUT
+} from './commandValidate'
 
 const neverExists = (): boolean => false
 const alwaysExists = (): boolean => true
@@ -162,5 +167,66 @@ describe('validateCommandLine — acumula checks de sanidade', () => {
       exists: alwaysExists
     })
     expect(issues.some((i) => i.level === 'warning' && i.message.includes('aspas'))).toBe(true)
+  })
+})
+
+describe('validateCommandLineAsync — mesma semântica com fs.promises.access', () => {
+  const neverExistsAsync = async (): Promise<boolean> => false
+  const alwaysExistsAsync = async (): Promise<boolean> => true
+
+  it('rejeita entrada inválida sem tocar no disco', async () => {
+    await expect(validateCommandLineAsync(42)).resolves.toEqual([
+      { level: 'error', message: 'Comando inválido: esperado texto' }
+    ])
+    await expect(validateCommandLineAsync('app.exe', 'sim')).resolves.toEqual([
+      { level: 'error', message: 'Parâmetro "useShell" inválido: esperado booleano' }
+    ])
+    await expect(validateCommandLineAsync('a'.repeat(MAX_COMMAND_INPUT + 1))).resolves.toEqual([
+      { level: 'warning', message: `Comando muito longo (> ${MAX_COMMAND_INPUT} caracteres)` }
+    ])
+  })
+
+  it('reporta executável ausente (shell e não-shell)', async () => {
+    await expect(
+      validateCommandLineAsync('C:\\Tools\\tool.exe --flag', true, { exists: neverExistsAsync })
+    ).resolves.toEqual([
+      { level: 'error', message: 'Executável não encontrado: C:\\Tools\\tool.exe' }
+    ])
+    await expect(
+      validateCommandLineAsync('C:\\Program Files\\App\\app.exe --flag', false, {
+        exists: neverExistsAsync
+      })
+    ).resolves.toEqual([{ level: 'error', message: 'Executável não encontrado: C:\\Program' }])
+  })
+
+  it('aceita caminho existente e ignora PATH/relativo', async () => {
+    await expect(
+      validateCommandLineAsync('"C:\\Tools\\tool.exe" --flag', true, {
+        exists: alwaysExistsAsync
+      })
+    ).resolves.toEqual([])
+    await expect(
+      validateCommandLineAsync('tool.exe --flag', true, { exists: neverExistsAsync })
+    ).resolves.toEqual([])
+    await expect(
+      validateCommandLineAsync('.\\tool.exe --flag', true, { exists: neverExistsAsync })
+    ).resolves.toEqual([])
+  })
+
+  it('integra com o filesystem real via fs.promises.access', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'command-validate-async-'))
+    try {
+      const exe = join(dir, 'real.exe')
+      writeFileSync(exe, '')
+      await expect(validateCommandLineAsync(`"${exe}" --flag`, true, { env: {} })).resolves.toEqual(
+        []
+      )
+      const missing = join(dir, 'missing.exe')
+      await expect(
+        validateCommandLineAsync(`"${missing}" --flag`, true, { env: {} })
+      ).resolves.toEqual([{ level: 'error', message: `Executável não encontrado: ${missing}` }])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

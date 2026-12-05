@@ -6,6 +6,7 @@ import {
   buildUsageEvent,
   clearUsageFiles,
   readUsageEvents,
+  readUsageEventsAsync,
   summarizeUsage,
   usageToCsv,
   USAGE_READ_MAX_LIMIT
@@ -74,9 +75,9 @@ export function registerUsageIpc(ctx: IpcContext): void {
   })
 
   // ── Resumo agregado (respeita os mesmos filtros) ───────────────
-  ipcMain.handle('usage:summary', (_event, payload: unknown): UsageSummaryResult => {
+  ipcMain.handle('usage:summary', async (_event, payload: unknown): Promise<UsageSummaryResult> => {
     try {
-      const events = readUsageEvents(safeReadOptions(payload))
+      const events = await readUsageEventsAsync(safeReadOptions(payload))
       return { ok: true, summary: summarizeUsage(events) }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -112,7 +113,7 @@ export function registerUsageIpc(ctx: IpcContext): void {
       return { success: false, error: 'Formato de exportação inválido.' }
     }
     try {
-      const events = readUsageEvents({ limit: USAGE_READ_MAX_LIMIT })
+      const events = await readUsageEventsAsync({ limit: USAGE_READ_MAX_LIMIT })
       const options: Electron.SaveDialogOptions = {
         title: 'Exportar registro de uso do Kolnd Hub',
         defaultPath: defaultExportName(format),

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WingetUpgradeProgress } from '../shared/winget'
 
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -301,6 +302,79 @@ describe('upgradeOne', () => {
   })
 })
 
+describe('upgradeOne — progresso', () => {
+  it('emite starting, working por percentual e done no sucesso', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    const events: WingetUpgradeProgress[] = []
+    const promise = mod.upgradeOne('A.B.App', (progress) => events.push(progress))
+
+    vi.advanceTimersByTime(150)
+    children[0].stdout.emit('data', 'Baixando 10%')
+    children[0].stdout.emit('data', 'Baixando 10%') // mesmo inteiro: não repete
+    vi.advanceTimersByTime(150)
+    children[0].stderr.emit('data', 'Instalando 40%')
+    children[0].emit('close', 0)
+    await promise
+
+    expect(events.map((event) => [event.phase, event.percent])).toEqual([
+      ['starting', null],
+      ['working', 10],
+      ['working', 40],
+      ['done', 100]
+    ])
+    expect(events[0].elapsedMs).toBe(0)
+    expect(events[2].elapsedMs).toBeGreaterThanOrEqual(300)
+  })
+
+  it('faz throttle: ignora mudança de inteiro dentro de 100 ms', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    const events: WingetUpgradeProgress[] = []
+    const promise = mod.upgradeOne('A.B.App', (progress) => events.push(progress))
+
+    vi.advanceTimersByTime(150)
+    children[0].stdout.emit('data', '10%')
+    vi.advanceTimersByTime(50)
+    children[0].stdout.emit('data', '20%') // < 100 ms desde o último evento
+    vi.advanceTimersByTime(60)
+    children[0].stdout.emit('data', '20%') // já passou do intervalo: emite 20
+    children[0].emit('close', 0)
+    await promise
+
+    expect(events.map((event) => event.percent)).toEqual([null, 10, 20, 100])
+  })
+
+  it('emite error no close com código diferente de zero e sem percentual inventado', async () => {
+    const events: WingetUpgradeProgress[] = []
+    const promise = mod.upgradeOne('A.B.App', (progress) => events.push(progress))
+    children[0].stdout.emit('data', 'falhou sem progresso')
+    children[0].emit('close', 1)
+    await expect(promise).resolves.toMatchObject({ ok: false, exitCode: 1 })
+
+    expect(events.map((event) => [event.phase, event.percent])).toEqual([
+      ['starting', null],
+      ['error', null]
+    ])
+  })
+
+  it('emite error quando o processo nem inicia e não quebra sem callback', async () => {
+    mocks.spawn.mockImplementationOnce(() => {
+      throw new Error('spawn falhou')
+    })
+    const events: WingetUpgradeProgress[] = []
+    await expect(
+      mod.upgradeOne('A.B.App', (progress) => events.push(progress))
+    ).resolves.toMatchObject({ ok: false })
+
+    expect(events).toEqual([
+      { id: 'A.B.App', percent: null, phase: 'error', elapsedMs: expect.any(Number) }
+    ])
+
+    const withoutCallback = mod.upgradeOne('A.B.App')
+    children[0].emit('close', 0)
+    await expect(withoutCallback).resolves.toMatchObject({ ok: true })
+  })
+})
+
 describe('killUpgrade', () => {
   it('sem atualização em andamento → erro', () => {
     expect(mod.killUpgrade()).toEqual({
@@ -401,6 +475,38 @@ describe('registerWingetIpc', () => {
       expect.arrayContaining(['--id', 'A.B.App', '--exact']),
       expect.any(Object)
     )
+  })
+
+  it('winget:upgrade-one envia o progresso pelo sender do invoke', async () => {
+    mod.registerWingetIpc()
+    const send = vi.fn()
+    const handler = mocks.handlers.get('winget:upgrade-one') as (
+      event: unknown,
+      payload: unknown
+    ) => Promise<unknown>
+    const promise = handler({ sender: { isDestroyed: () => false, send } }, { id: 'A.B.App' })
+    children[0].stdout.emit('data', 'Progresso: 30%')
+    children[0].emit('close', 0)
+    await expect(promise).resolves.toMatchObject({ ok: true })
+
+    expect(send).toHaveBeenCalledWith(
+      'winget:upgrade-progress',
+      expect.objectContaining({ id: 'A.B.App', percent: 100, phase: 'done' })
+    )
+  })
+
+  it('winget:upgrade-one não envia progresso com o sender destruído', async () => {
+    mod.registerWingetIpc()
+    const send = vi.fn()
+    const handler = mocks.handlers.get('winget:upgrade-one') as (
+      event: unknown,
+      payload: unknown
+    ) => Promise<unknown>
+    const promise = handler({ sender: { isDestroyed: () => true, send } }, { id: 'A.B.App' })
+    children[0].stdout.emit('data', '30%')
+    children[0].emit('close', 0)
+    await expect(promise).resolves.toMatchObject({ ok: true })
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('winget:kill-upgrade reflete o cancelamento', () => {

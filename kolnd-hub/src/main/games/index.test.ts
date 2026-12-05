@@ -16,11 +16,14 @@ const mocks = vi.hoisted(() => ({
   previewExeIcon: vi.fn(),
   restoreExeIcon: vi.fn(),
   getGameIcon: vi.fn(),
+  getGameIconAsync: vi.fn(),
   reloadGameIcons: vi.fn(),
   refreshGameIcons: vi.fn(),
   pickGameCover: vi.fn(),
   setGameCover: vi.fn(),
   getGameCover: vi.fn(),
+  getGameCoverAsync: vi.fn(),
+  getGameBannerAsync: vi.fn(),
   launchGame: vi.fn(),
   stopGame: vi.fn(),
   runningGamesMap: vi.fn()
@@ -50,13 +53,18 @@ vi.mock('./icons', () => ({
   previewExeIcon: mocks.previewExeIcon,
   restoreExeIcon: mocks.restoreExeIcon,
   getGameIcon: mocks.getGameIcon,
+  getGameIconAsync: mocks.getGameIconAsync,
   reloadGameIcons: mocks.reloadGameIcons,
   refreshGameIcons: mocks.refreshGameIcons
 }))
 vi.mock('./covers', () => ({
   pickGameCover: mocks.pickGameCover,
   setGameCover: mocks.setGameCover,
-  getGameCover: mocks.getGameCover
+  getGameCover: mocks.getGameCover,
+  getGameCoverAsync: mocks.getGameCoverAsync
+}))
+vi.mock('./banners', () => ({
+  getGameBannerAsync: mocks.getGameBannerAsync
 }))
 vi.mock('./launch', () => ({
   launchGame: mocks.launchGame,
@@ -88,6 +96,7 @@ describe('registerGamesIpc', () => {
       'games:collection-create',
       'games:collections',
       'games:get',
+      'games:get-banner',
       'games:get-cover',
       'games:get-icon',
       'games:launch',
@@ -156,7 +165,7 @@ describe('registerGamesIpc', () => {
     mocks.setGameIcon.mockReturnValue({ success: true, iconPath: 'C:\\icon.png' })
     mocks.previewExeIcon.mockReturnValue(Promise.resolve({ success: true }))
     mocks.restoreExeIcon.mockReturnValue(Promise.resolve({ success: true }))
-    mocks.getGameIcon.mockReturnValue('data:image/png;base64,xx')
+    mocks.getGameIconAsync.mockResolvedValue('data:image/png;base64,xx')
     mocks.reloadGameIcons.mockReturnValue(Promise.resolve({ checked: 1, reloaded: 1, failed: 0 }))
     mocks.refreshGameIcons.mockReturnValue(Promise.resolve({ checked: 1, refreshed: 1, failed: 0 }))
 
@@ -171,7 +180,7 @@ describe('registerGamesIpc', () => {
       success: true
     })
     expect(mocks.restoreExeIcon).toHaveBeenCalledWith('g1', 'C:\\a.exe')
-    expect(call('games:get-icon', 'g1')).toBe('data:image/png;base64,xx')
+    await expect(call('games:get-icon', 'g1')).resolves.toBe('data:image/png;base64,xx')
     await expect(call('games:reload-icons')).resolves.toEqual({
       checked: 1,
       reloaded: 1,
@@ -185,7 +194,7 @@ describe('registerGamesIpc', () => {
 
     mocks.pickGameCover.mockReturnValue(Promise.resolve({ success: true, dataUrl: 'data:cover' }))
     mocks.setGameCover.mockReturnValue({ success: true, coverPath: 'C:\\cover.png' })
-    mocks.getGameCover.mockReturnValue('data:image/png;base64,cover')
+    mocks.getGameCoverAsync.mockResolvedValue('data:image/png;base64,cover')
     await expect(call('games:pick-cover')).resolves.toEqual({
       success: true,
       dataUrl: 'data:cover'
@@ -195,6 +204,16 @@ describe('registerGamesIpc', () => {
       coverPath: 'C:\\cover.png'
     })
     expect(mocks.setGameCover).toHaveBeenCalledWith('g1', 'data:cover')
-    expect(call('games:get-cover', 'g1')).toBe('data:image/png;base64,cover')
+    await expect(call('games:get-cover', 'g1')).resolves.toBe('data:image/png;base64,cover')
+  })
+
+  it('encaminha o canal de banner online', async () => {
+    mocks.getGameBannerAsync.mockResolvedValue('data:image/jpeg;base64,banner')
+
+    await expect(call('games:get-banner', 'g1')).resolves.toBe('data:image/jpeg;base64,banner')
+    expect(mocks.getGameBannerAsync).toHaveBeenCalledWith('g1')
+
+    mocks.getGameBannerAsync.mockResolvedValue(null)
+    await expect(call('games:get-banner', 'sem-appid')).resolves.toBeNull()
   })
 })

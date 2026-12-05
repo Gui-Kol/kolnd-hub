@@ -10,6 +10,7 @@ import {
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
+import { stat as statAsync, readFile as readFileAsync, access as accessAsync } from 'fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'path'
 import {
   getStoredGames,
@@ -249,6 +250,30 @@ function readIconAsDataUrl(filePath: string): string | null {
     const cached = lookupIconDataUrl(filePath, stat)
     if (cached) return cached
     const buffer = readFileSync(filePath)
+    if (buffer.length === 0) return null
+    const dataUrl = `data:${iconMimeType(filePath)};base64,${buffer.toString('base64')}`
+    storeIconDataUrl(filePath, stat, dataUrl)
+    return dataUrl
+  } catch {
+    invalidateIconCache(filePath)
+    return null
+  }
+}
+
+/**
+ * Versão assíncrona de `readIconAsDataUrl` para os handlers IPC de leitura.
+ * Mesmo cache LRU e mesmas regras; `fs/promises` mantém o main livre.
+ */
+async function readIconAsDataUrlAsync(filePath: string): Promise<string | null> {
+  try {
+    const stat = await statAsync(filePath)
+    if (!stat.isFile() || stat.size === 0 || stat.size > ICON_MAX_BYTES) {
+      invalidateIconCache(filePath)
+      return null
+    }
+    const cached = lookupIconDataUrl(filePath, stat)
+    if (cached) return cached
+    const buffer = await readFileAsync(filePath)
     if (buffer.length === 0) return null
     const dataUrl = `data:${iconMimeType(filePath)};base64,${buffer.toString('base64')}`
     storeIconDataUrl(filePath, stat, dataUrl)
@@ -897,6 +922,37 @@ export function getGameIcon(id: unknown): string | null {
     const target = canonicalIconPath(game, ext)
     if (materialize(game.iconSha, ext, target)) {
       const dataUrl = readIconAsDataUrl(target)
+      if (dataUrl) return dataUrl
+    }
+  }
+  return null
+}
+
+/**
+ * Versão assíncrona de `getGameIcon` para o handler `games:get-icon` (mount da
+ * Biblioteca): mesmas regras de candidatos/rematerialização, leitura via
+ * `fs/promises`. Qualquer falha → null (comportamento atual).
+ */
+export async function getGameIconAsync(id: unknown): Promise<string | null> {
+  if (!isValidId(id)) return null
+  const trimmedId = id.trim()
+  const game = getStoredGames().find((g) => g.id === trimmedId)
+  if (!game) return null
+  for (const candidate of iconCandidates(game)) {
+    try {
+      await accessAsync(candidate)
+    } catch {
+      continue
+    }
+    const dataUrl = await readIconAsDataUrlAsync(candidate)
+    if (dataUrl) return dataUrl
+  }
+  // Rematerialização: o cofre tem os bytes mesmo se `game-icons/` foi apagada.
+  const ext = typeof game.iconExt === 'string' ? game.iconExt.toLowerCase() : ''
+  if (game.iconSha && ICON_FILE_EXTENSIONS.has(ext)) {
+    const target = canonicalIconPath(game, ext)
+    if (materialize(game.iconSha, ext, target)) {
+      const dataUrl = await readIconAsDataUrlAsync(target)
       if (dataUrl) return dataUrl
     }
   }

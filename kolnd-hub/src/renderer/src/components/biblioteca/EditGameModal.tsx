@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Check,
   Gamepad2,
@@ -21,6 +21,12 @@ interface EditGameModalProps {
   currentCover: string | null
   /** Selo inicial de executável ausente (verificado na grade). */
   exeMissing: boolean
+  /**
+   * Seção que deve receber foco ao abrir. Opcional: sem a prop o comportamento
+   * é idêntico ao anterior (foco no nome). Usado pelo painel "Saúde da
+   * biblioteca" para abrir direto na capa.
+   */
+  initialSection?: 'cover'
   showToast: (text: string) => void
   onClose: () => void
   onSaved: (id: string) => void
@@ -43,6 +49,7 @@ export const EditGameModal = memo(function EditGameModal({
   currentIcon,
   currentCover,
   exeMissing,
+  initialSection,
   showToast,
   onClose,
   onSaved,
@@ -70,6 +77,9 @@ export const EditGameModal = memo(function EditGameModal({
   const [coverSource, setCoverSource] = useState<'none' | 'custom' | 'remove'>('none')
   const [coverDataUrl, setCoverDataUrl] = useState<string | null>(null)
   const [coverBusy, setCoverBusy] = useState(false)
+  // Foco opcional na seção de capa (abertura vinda do painel de saúde).
+  const coverSectionRef = useRef<HTMLDivElement>(null)
+  const coverButtonRef = useRef<HTMLButtonElement>(null)
 
   const busy = saving || removing
   const trimmedName = name.trim()
@@ -78,6 +88,17 @@ export const EditGameModal = memo(function EditGameModal({
     iconSource === 'custom' ? customDataUrl : iconSource === 'exe' ? exePreviewDataUrl : currentIcon
   const previewCover =
     coverSource === 'remove' ? null : coverSource === 'custom' ? coverDataUrl : currentCover
+
+  // Rola até a capa e foca "Escolher capa…" só quando solicitado; o
+  // requestAnimationFrame garante que o foco do trap do Modal já foi aplicado.
+  useEffect(() => {
+    if (initialSection !== 'cover') return
+    const raf = requestAnimationFrame(() => {
+      coverSectionRef.current?.scrollIntoView({ block: 'center' })
+      coverButtonRef.current?.focus()
+    })
+    return (): void => cancelAnimationFrame(raf)
+  }, [initialSection])
 
   useEffect(() => {
     let alive = true
@@ -377,7 +398,7 @@ export const EditGameModal = memo(function EditGameModal({
             placeholder="Nome do jogo"
             error={trimmedName.length === 0}
             errorMessage={trimmedName.length === 0 ? 'O nome não pode ficar vazio.' : undefined}
-            data-autofocus
+            data-autofocus={initialSection === 'cover' ? undefined : true}
           />
         </div>
 
@@ -459,7 +480,7 @@ export const EditGameModal = memo(function EditGameModal({
         </div>
 
         {/* ── Capa do jogo (T6) ─────────────────────── */}
-        <div>
+        <div ref={coverSectionRef}>
           <span className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-ink-tertiary">
             Capa do jogo (2:3)
           </span>
@@ -478,10 +499,12 @@ export const EditGameModal = memo(function EditGameModal({
             </div>
             <div className="flex min-w-0 flex-col items-start gap-2">
               <Button
+                ref={coverButtonRef}
                 variant="secondary"
                 size="sm"
                 onClick={() => void handlePickCover()}
                 disabled={busy || coverBusy}
+                data-autofocus={initialSection === 'cover' ? true : undefined}
               >
                 {coverBusy ? (
                   <Loader2 size={14} aria-hidden="true" className="animate-spin" />

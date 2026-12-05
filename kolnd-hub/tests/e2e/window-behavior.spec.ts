@@ -125,7 +125,7 @@ test('Mais → Encerrar Hub → "Sim, encerrar" encerra o app de verdade', async
     const closed = new Promise<void>((resolve) => electronApp.once('close', () => resolve()))
 
     // Mega menu → Encerrar Hub → modal de confirmação.
-    await window.getByRole('button', { name: 'Mais' }).click()
+    await window.getByRole('button', { name: 'Mais', exact: true }).click()
     await window
       .locator('#topbar-mais-menu')
       .getByRole('button', { name: /Encerrar Hub/ })

@@ -6,7 +6,21 @@ import type {
   DisplaySetResult
 } from '../shared/display'
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
-import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
+import type { StartupItem, StartupToggleRequest, StartupToggleResult } from '../shared/startup'
+import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
+import type {
+  FocusModeConfig,
+  ShortcutAction,
+  ShortcutsStatus,
+  ShortcutSetResult
+} from '../shared/shortcuts'
+import type {
+  BigPictureEnterResult,
+  BigPictureFullscreenEvent,
+  BigPictureMonitor,
+  BigPicturePrefs,
+  BigPicturePrefsResult
+} from '../shared/bigPicture'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type {
   UpdateCheckResult,
@@ -14,7 +28,31 @@ import type {
   UpdateProgress,
   WhatsNewResult
 } from '../shared/updates'
-import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type { WingetUpgradeProgress } from '../shared/winget'
+import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type { GameSuspensionPrefs, GameSuspensionStatus } from '../shared/gameSuspension'
+import type {
+  SaudeWindowsCancelResult,
+  SaudeWindowsProgress,
+  SaudeWindowsStartResult
+} from '../shared/saude-windows'
+import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type { SaudeAlertasPrefs, SaudeAmostra, SaudeOpenPayload } from '../shared/saudeTendencia'
+import type {
+  AnaliseEspacoCancelResult,
+  AnaliseEspacoOpenPathResult,
+  AnaliseEspacoParams,
+  AnaliseEspacoProgress,
+  AnaliseEspacoStartResult
+} from '../shared/analiseEspaco'
+import type { HardwareReportExportResult, HardwareReportFormat } from '../shared/hardwareReport'
+import type { PreJogoCheckParams, PreJogoSettingsKey, PreJogoSnapshot } from '../shared/pre-jogo'
+import type {
+  RedeDnsAcaoResultado,
+  RedeDnsApplyParams,
+  RedeDnsStatus,
+  RedeDnsTeste
+} from '../shared/redeDns'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -32,11 +70,29 @@ import type {
   RemoteStatus,
   ZeroTierPowerResult
 } from '../shared/remote'
+import type { ProntidaoCheckParams, ProntidaoSnapshot } from '../shared/prontidao-streaming'
 import type {
   ChatDisplayRequestPayload,
   ChatDisplayResponsePayload,
-  ChatUnread
+  ChatUnread,
+  WhatsAppPrefs,
+  WhatsAppUnreadEvent
 } from '../shared/chat'
+import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
+import type { BenchmarkProfileId, BenchmarkProfiles } from '../shared/benchmarkProfiles'
+import type {
+  ProgramaDeleteResiduesResult,
+  ProgramaProgress,
+  ProgramaUninstallResult,
+  ProgramasListResult,
+  ProgramasResiduesResult,
+  ProgramasUninstallResult
+} from '../shared/programas'
+import type {
+  GameCacheCleanResult,
+  GameCachePreviewResult,
+  GameCacheTargetId
+} from '../shared/gameCaches'
 
 declare global {
   interface Window {
@@ -66,6 +122,9 @@ declare global {
         dir: string
         running: boolean
       }>
+
+      // ── Prontidão para streaming (Kloud Games) ──────
+      prontidaoStreamingCheck: (params?: ProntidaoCheckParams) => Promise<ProntidaoSnapshot>
 
       // ── Acesso remoto (ZeroTier) ────────────────────
       remoteStatus: () => Promise<RemoteStatus>
@@ -141,33 +200,37 @@ declare global {
       respondChatDisplayRequest: (payload: ChatDisplayResponsePayload) => Promise<{ ok: boolean }>
       /** Assina o contador de não lidas do Chat (só contagem/indicador, sem título). */
       onChatUnread: (callback: (unread: ChatUnread) => void) => () => void
-      /** Última sala persistida: só o pathname validado (sem query/hash). */
-      getChatPreferences: () => Promise<{ lastPath: string }>
+      /** Assina o contador de não lidas do WhatsApp (contagem + increased/focused). */
+      onWhatsAppUnread: (callback: (event: WhatsAppUnreadEvent) => void) => () => void
+      /** Última sala, toggle do bloqueador e preferências do WhatsApp (validados no main). */
+      getChatPreferences: () => Promise<{
+        lastPath: string
+        adBlock: boolean
+        whatsapp: WhatsAppPrefs
+      }>
+      /** Liga/desliga o bloqueador só na sessão do Chat (persistido). */
+      setChatAdBlock: (payload: {
+        enabled: boolean
+      }) => Promise<{ success: boolean; error?: string }>
+      /** Patch parcial de `chatPrefs.whatsapp` (só booleanos, validado no main). */
+      setChatWhatsAppPrefs: (
+        payload: Partial<WhatsAppPrefs>
+      ) => Promise<{ success: boolean; error?: string }>
+      /** Contador agregado de bloqueios desta execução (só memória). */
+      getChatAdBlockStats: () => Promise<{ blocked: number }>
       /** Limpa só a sessão/cache da partição do Chat e zera a última sala. */
       clearChatSession: () => Promise<{ ok: boolean; error?: string }>
 
       // ── Inicialização do PC (startup) ───────────────
-      startupList: () => Promise<
-        Array<{
-          id: string
-          name: string
-          path: string
-          location: 'registro' | 'pasta-inicializacao'
-          scope: 'usuario' | 'sistema'
-        }>
-      >
-      startupRemove: (item: {
-        location: string
-        scope: string
-        name: string
-      }) => Promise<{ success: boolean; error?: string }>
+      startupList: () => Promise<StartupItem[]>
+      /** Ativa/desativa via `StartupApproved` (Run/pasta); UWP é somente leitura. */
+      startupToggle: (payload: StartupToggleRequest) => Promise<StartupToggleResult>
+      startupRemove: (item: StartupItem) => Promise<{ success: boolean; error?: string }>
       startupAdd: (item: {
         name: string
         path: string
       }) => Promise<{ success: boolean; error?: string }>
-      startupRemoveBatch: (
-        items: Array<{ location: string; scope: string; name: string }>
-      ) => Promise<{ success: boolean; errors: string[] }>
+      startupRemoveBatch: (items: StartupItem[]) => Promise<{ success: boolean; errors: string[] }>
       startupAddBatch: (
         items: Array<{ name: string; path: string }>
       ) => Promise<{ success: boolean; errors: string[] }>
@@ -191,6 +254,8 @@ declare global {
       upgradeOneUpdate: (
         id: string
       ) => Promise<{ ok: boolean; exitCode: number | null; log: string }>
+      /** Assina o progresso do item em andamento; unsubscribe idempotente. */
+      onWingetUpgradeProgress: (callback: (progress: WingetUpgradeProgress) => void) => () => void
       killUpgrade: () => Promise<{ ok: boolean; error?: string }>
 
       // ── Limpeza do PC (Manutenção) ───────────────────
@@ -204,15 +269,66 @@ declare global {
         error?: string
       }>
 
+      // ── Caches de jogos (Meu PC → Saúde → Limpeza) ───
+      previewGameCaches: () => Promise<GameCachePreviewResult>
+      cleanGameCaches: (alvos: GameCacheTargetId[]) => Promise<GameCacheCleanResult>
+
+      // ── Saúde do Windows (Meu PC) ────────────────────
+      // Tipos canônicos em `src/shared/saude-windows.ts`.
+      saudeWindowsStart: () => Promise<SaudeWindowsStartResult>
+      saudeWindowsStatus: () => Promise<SaudeWindowsProgress>
+      saudeWindowsCancel: () => Promise<SaudeWindowsCancelResult>
+      onSaudeWindowsProgress: (callback: (progress: SaudeWindowsProgress) => void) => () => void
+
+      // ── Saúde dos discos (Meu PC) ────────────────────
+      // Tipos canônicos em `src/shared/saude-discos.ts`; UAC só com `elevated: true`.
+      saudeDiscosGet: (params?: SaudeDiscosGetParams) => Promise<SaudeDiscosSnapshot>
+      saudeDiscosRefresh: () => Promise<SaudeDiscosSnapshot>
+
+      // ── Tendência e alertas de saúde (Meu PC → Saúde) ──
+      /** Histórico local agregado (sem dado pessoal); mais recente primeiro. */
+      saudeTendenciaGetHistory: () => Promise<SaudeAmostra[]>
+      saudeTendenciaClearHistory: () => Promise<{ success: boolean }>
+      /** Opt-in das notificações (default desligado) + estado de dedupe. */
+      saudeTendenciaGetAlertas: () => Promise<SaudeAlertasPrefs>
+      saudeTendenciaSetAlertas: (value: boolean) => Promise<{ success: boolean; error?: string }>
+      /** Clique da notificação nativa: abre Meu PC → Saúde na seção. */
+      onSaudeOpen: (callback: (payload: SaudeOpenPayload) => void) => () => void
+
+      // ── Análise de espaço (Meu PC → Saúde → Discos) ──
+      // Varredura somente leitura; `open-path` só aceita caminhos da última raiz.
+      analiseEspacoStart: (params: AnaliseEspacoParams) => Promise<AnaliseEspacoStartResult>
+      analiseEspacoCancel: () => Promise<AnaliseEspacoCancelResult>
+      analiseEspacoOpenPath: (path: string) => Promise<AnaliseEspacoOpenPathResult>
+      onAnaliseEspacoProgress: (callback: (progress: AnaliseEspacoProgress) => void) => () => void
+
+      // ── Checklist pré-jogo (Dashboard) ───────────────
+      // Somente leitura; `openSettings` aceita só as chaves fixas do contrato.
+      preJogoCheck: (params?: PreJogoCheckParams) => Promise<PreJogoSnapshot>
+      preJogoOpenSettings: (key: PreJogoSettingsKey) => Promise<{ ok: boolean }>
+
+      // ── Rede e DNS (Meu PC) ─────────────────────────
+      // Tipos canônicos em `src/shared/redeDns.ts`; aplicar/desfazer usam UM UAC.
+      redeDnsTest: () => Promise<RedeDnsTeste>
+      redeDnsApply: (params: RedeDnsApplyParams) => Promise<RedeDnsAcaoResultado>
+      redeDnsUndo: () => Promise<RedeDnsAcaoResultado>
+      redeDnsStatus: () => Promise<RedeDnsStatus>
+
       // ── Memória do PC (Meu PC) ───────────────────────
       ramInfo: () => Promise<RamSnapshot>
       optimizeRam: () => Promise<RamOptimizeResult>
       purgeStandbyMemory: () => Promise<RamOptimizeResult>
       getRamAutoPrefs: () => Promise<RamAutoPrefs>
       setRamAutoPrefs: (prefs: RamAutoPrefs) => Promise<{ success: boolean; error?: string }>
+      ramCleanupHistory: () => Promise<RamCleanupEntry[]>
 
       // ── Benchmark de CPU (Meu PC) ────────────────────
-      runBenchmark: () => Promise<
+      // `gpu` é o payload medido no renderer; ausente = roda só a CPU.
+      // `profile` só rotula o histórico (todos os perfis saem da mesma execução).
+      runBenchmark: (
+        gpu?: GpuBenchmarkInput,
+        profile?: BenchmarkProfileId
+      ) => Promise<
         | {
             ok: true
             cancelled?: boolean
@@ -226,6 +342,10 @@ declare global {
             tests: Array<{ id: string; label: string; single: number; multi: number }>
             /** Alguma carga continuou com spread > 25 % mesmo após a repetição. */
             unstable: boolean
+            /** Resultado da GPU medido no renderer; `null` quando não enviado. */
+            gpu: GpuBenchmarkResult | null
+            /** Pontuação final indicativa por perfil (Games/IA/Geral), 0–1000. */
+            profiles: BenchmarkProfiles
           }
         | { ok: false; cancelled?: boolean; error: string }
       >
@@ -241,6 +361,11 @@ declare global {
           cores: number
           model: string
           tests: Array<{ id: string; label: string; single: number; multi: number }>
+          gpu?: GpuBenchmarkResult
+          /** Perfis derivados da execução; ausente nas entradas antigas. */
+          profiles?: BenchmarkProfiles
+          /** Perfil exibido ao salvar; ausente nas entradas antigas. */
+          profile?: BenchmarkProfileId
         }>
       >
       clearBenchmarkHistory: () => Promise<{ success: boolean }>
@@ -297,21 +422,64 @@ declare global {
       getPowerSchedule: () => Promise<PowerScheduleStatus>
       scheduleShutdown: (minutes: number) => Promise<PowerActionResult>
       cancelShutdown: () => Promise<PowerActionResult>
+      /** Desligamento imediato (Big Picture): sem argumentos. */
+      shutdownPcNow: () => Promise<PowerActionResult>
 
       // ── Sobreposição (HUD) ───────────────────────────
       // Tipos canônicos em `src/shared/hud.ts`.
       hudGet: () => Promise<HudStatus>
       hudSetShortcut: (
-        shortcut: string
+        shortcut: string | null
       ) => Promise<{ success: boolean; status: HudStatus; error?: string }>
       hudSetVisible: (visible: boolean) => Promise<HudStatus>
       hudSetSize: (
         size: Partial<HudSize>
       ) => Promise<{ success: boolean; status: HudStatus; error?: string }>
+      hudSetItems: (
+        patch: Partial<HudItemVisibility>
+      ) => Promise<{ success: boolean; status: HudStatus; error?: string }>
+      hudSetBackground: (
+        opacity: number
+      ) => Promise<{ success: boolean; status: HudStatus; error?: string }>
       hudReportSize: (height: number) => Promise<{ height: number }>
       onHudStatus: (callback: (status: HudStatus) => void) => () => void
       hudToggle: () => Promise<HudStatus>
       onHudUpdate: (callback: (update: HudUpdate) => void) => () => void
+
+      // ── Atalhos globais (HUD, Big Picture e modo foco) ─
+      shortcutsGet: () => Promise<ShortcutsStatus>
+      shortcutsSet: (
+        action: ShortcutAction,
+        accelerator: string | null
+      ) => Promise<ShortcutSetResult>
+
+      // ── Modo foco ───────────────────────────────────
+      focusGet: () => Promise<FocusModeConfig>
+      focusSetActive: (active: boolean) => Promise<FocusModeConfig>
+      focusSetAutoExit: (value: boolean) => Promise<FocusModeConfig>
+      onFocusChanged: (callback: (config: FocusModeConfig) => void) => () => void
+
+      // ── Suspensão de tarefas durante o jogo ──────────
+      // Tipos canônicos em `src/shared/gameSuspension.ts`; o main valida e o
+      // renderer revalida o status recebido.
+      getGameSuspension: () => Promise<GameSuspensionStatus>
+      setGameSuspension: (
+        prefs: GameSuspensionPrefs
+      ) => Promise<{ success: boolean; error?: string; status: GameSuspensionStatus }>
+      onGameSuspensionChange: (callback: (status: GameSuspensionStatus) => void) => () => void
+
+      // ── Big Picture (tela cheia no monitor escolhido) ─
+      // Tipos canônicos em `src/shared/bigPicture.ts`; o main valida tudo.
+      bigPictureGetPrefs: () => Promise<BigPicturePrefs>
+      bigPictureSetPrefs: (prefs: Partial<BigPicturePrefs>) => Promise<BigPicturePrefsResult>
+      bigPictureGetMonitors: () => Promise<BigPictureMonitor[]>
+      bigPictureEnter: () => Promise<BigPictureEnterResult>
+      bigPictureExit: () => Promise<{ ok: boolean }>
+      bigPictureStatus: () => Promise<{ active: boolean }>
+      onBigPictureFullscreenChanged: (
+        callback: (event: BigPictureFullscreenEvent) => void
+      ) => () => void
+      onBigPictureEnterRequested: (callback: () => void) => () => void
 
       // ── Faixa de FPS do HUD ──────────────────────────
       // Tipos canônicos em `src/shared/fps.ts`.
@@ -407,6 +575,8 @@ declare global {
         dataUrl: string
       ) => Promise<{ success: boolean; coverPath?: string | null; error?: string }>
       getGameCover: (id: string) => Promise<string | null>
+      /** Banner online do jogo (fundo do Big Picture): data URL ou null. */
+      getGameBanner: (id: string) => Promise<string | null>
       addCustomGame: (
         exePath: string
       ) => Promise<{ success: boolean; id?: string; name?: string; error?: string }>
@@ -476,6 +646,7 @@ declare global {
 
       // ── Diagnóstico ─────────────────────────────────
       exportDiagnostic: () => Promise<{ success: boolean; error?: string }>
+      exportHardwareReport: (format: HardwareReportFormat) => Promise<HardwareReportExportResult>
 
       // ── Registro de uso local ───────────────────────
       readUsage: (options?: UsageReadOptions) => Promise<UsageReadResult>
@@ -509,6 +680,20 @@ declare global {
           }
         | { success: false; error: string }
       >
+
+      // ── Programas (Meu PC → Programas) ──────────────
+      // O renderer só envia o id opaco; comando/argumentos nunca atravessam o IPC.
+      programasList: () => Promise<ProgramasListResult>
+      programasUninstall: (payload: { ids: string[] }) => Promise<ProgramasUninstallResult>
+      programasUninstallOne: (payload: {
+        id: string
+        elevated: boolean
+      }) => Promise<ProgramaUninstallResult>
+      programasResidues: (payload: { id: string }) => Promise<ProgramasResiduesResult>
+      programasDeleteResidues: (payload: {
+        paths: string[]
+      }) => Promise<ProgramaDeleteResiduesResult>
+      onProgramasProgress: (callback: (progress: ProgramaProgress) => void) => () => void
 
       // ── Desinstalação (Kloud Games e Hub) ────────────────────────
       getKloudGamesUninstallStatus: () => Promise<{

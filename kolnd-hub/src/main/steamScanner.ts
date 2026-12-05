@@ -1,6 +1,7 @@
-import { spawnSync } from 'child_process'
+import { execFile, spawnSync } from 'child_process'
 import { createHash } from 'crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
+import { readFile, stat } from 'fs/promises'
 import { join } from 'path'
 import type { GameSourceImportReport } from '../shared/gameImport'
 import { addGame, extractIconPng, gameIconsDir, getGames } from './games'
@@ -176,6 +177,91 @@ export function findSteamLibraries(steamRoot: string): string[] {
       if (statSync(candidate).isDirectory() && existsSync(join(candidate, 'steamapps'))) {
         out.push(candidate)
       }
+    } catch {
+      // Biblioteca inacessível — ignora e segue para as demais.
+    }
+  }
+  return out
+}
+
+/* ── Variantes assíncronas (preview/limpeza de caches) ─────────────── */
+
+/** `reg query` assíncrono — o caminho de leitura não pode bloquear o main. */
+function queryRegistryValueAsync(key: string, valueName: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      'reg',
+      ['query', key, '/v', valueName],
+      { encoding: 'utf8', windowsHide: true, timeout: REG_QUERY_TIMEOUT_MS },
+      (error, stdout) => {
+        if (error || !stdout) return resolve(null)
+        const pattern = new RegExp(`${valueName}\\s+REG_[A-Z_]+\\s+(.+)`, 'i')
+        for (const line of stdout.split(/\r?\n/)) {
+          const match = pattern.exec(line)
+          if (match) {
+            const value = match[1].trim().replace(/\//g, '\\')
+            return resolve(value || null)
+          }
+        }
+        return resolve(null)
+      }
+    )
+  })
+}
+
+async function isUsableSteamRootAsync(candidate: string | null): Promise<boolean> {
+  if (!candidate) return false
+  try {
+    return (await stat(candidate)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** Variante assíncrona de `findSteamRoot` para preview/limpeza sem bloquear o main. */
+export async function findSteamRootAsync(): Promise<string | null> {
+  const candidates: Array<string | null> = [
+    await queryRegistryValueAsync('HKCU\\Software\\Valve\\Steam', 'SteamPath'),
+    await queryRegistryValueAsync('HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', 'InstallPath'),
+    'C:\\Program Files (x86)\\Steam',
+    'C:\\Program Files\\Steam'
+  ]
+  for (const candidate of candidates) {
+    if (await isUsableSteamRootAsync(candidate)) return candidate
+  }
+  return null
+}
+
+/**
+ * Variante assíncrona de `findSteamLibraries`: mesmas bibliotecas declaradas,
+ * mesma deduplicação e mesmo filtro de `steamapps` existente, com
+ * `fs/promises`. O fluxo de importação continua usando a versão síncrona.
+ */
+export async function findSteamLibrariesAsync(steamRoot: string): Promise<string[]> {
+  const candidates = [steamRoot]
+  const vdfPath = join(steamRoot, 'steamapps', 'libraryfolders.vdf')
+  try {
+    candidates.push(...parseLibraryFolders(await readFile(vdfPath, 'utf8')))
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    // Ausência do VDF é normal (instalação recém-criada); não polui o log.
+    // Loga só o código — nunca o caminho completo do usuário.
+    if (code !== 'ENOENT') {
+      logger.warn('steam', `Falha ao ler libraryfolders.vdf (async): ${code ?? 'erro'}`)
+    }
+  }
+
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const candidate of candidates) {
+    const key = candidate.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    try {
+      const candidateStat = await stat(candidate)
+      if (!candidateStat.isDirectory()) continue
+      const steamappsStat = await stat(join(candidate, 'steamapps'))
+      if (steamappsStat.isDirectory()) out.push(candidate)
     } catch {
       // Biblioteca inacessível — ignora e segue para as demais.
     }

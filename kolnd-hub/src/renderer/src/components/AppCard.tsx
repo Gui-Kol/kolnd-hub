@@ -7,7 +7,8 @@ import {
   HelpCircle,
   KeyRound,
   Loader2,
-  ClipboardCopy
+  ClipboardCopy,
+  Activity
 } from 'lucide-react'
 import { AppConfig, AppState } from '../types'
 import { entranceProps, useReducedMotion } from '../lib/motion'
@@ -43,6 +44,8 @@ interface AppCardProps {
   onClick: () => void
   delay: number
   remote?: RemoteControls
+  /** Abre o modal "Prontidão para streaming" (somente card do Kloud Games). */
+  readiness?: { onOpen: () => void }
   /** Nome da tabela personalizada para o selo (substitui CUSTOM-…). */
   badgeLabel?: string
   /** Abre o modal "Sobre a ferramenta" (botão ?) sem abrir o detalhe. */
@@ -66,6 +69,7 @@ export function AppCard({
   onClick,
   delay,
   remote,
+  readiness,
   badgeLabel,
   onHelp
 }: AppCardProps): JSX.Element {
@@ -332,6 +336,24 @@ export function AppCard({
               </p>
             )}
           </>
+        )}
+
+        {/* Prontidão para streaming (só Kloud Games): abre o modal sem abrir o detalhe. */}
+        {readiness && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mb-2 w-full"
+            aria-label="Abrir prontidão para streaming do Kloud Games"
+            title="Verificar o que costuma impedir uma sessão Moonlight de funcionar bem"
+            onClick={(e) => {
+              e.stopPropagation()
+              readiness.onOpen()
+            }}
+          >
+            <Activity size={12} aria-hidden="true" />
+            Prontidão para streaming
+          </Button>
         )}
 
         <Button

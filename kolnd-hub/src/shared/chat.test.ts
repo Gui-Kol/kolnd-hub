@@ -18,8 +18,11 @@ import {
   CHAT_URL,
   ChatDisplayRequestRegistry,
   chatUnreadAriaLabel,
+  chatGuestKindForUrl,
   classifyChatNavigation,
+  classifyWhatsAppNavigation,
   describeChatLoadError,
+  didWhatsAppUnreadIncrease,
   formatChatDownloadSize,
   isChatDownloadUrl,
   isChatNavigationUrl,
@@ -27,16 +30,28 @@ import {
   isChatRoomPath,
   isChatUrl,
   isCopyableChatLink,
+  isWhatsAppDownloadUrl,
+  isWhatsAppPermissionAllowed,
+  isWhatsAppUrl,
   normalizeChatDisplaySources,
   normalizeChatLastPath,
+  normalizeWhatsAppPrefs,
   parseChatUnread,
   redactChatUrl,
   resolveChatPopup,
+  resolveWhatsAppPopup,
   runChatDownloadFlow,
   sanitizeChatDownloadName,
   shouldConfirmChatExit,
+  shouldPlayWhatsAppNotification,
   validateChatDisplayResponse,
-  validateChatDownload
+  validateChatDownload,
+  validateWhatsAppDownload,
+  WHATSAPP_ALLOWED_PERMISSIONS,
+  WHATSAPP_HOST,
+  WHATSAPP_PARTITION,
+  WHATSAPP_PREFS_DEFAULT,
+  WHATSAPP_URL
 } from './chat'
 
 // URL real do fluxo de login (observada no log do app em 26/11/2026).
@@ -1372,5 +1387,276 @@ describe('validateChatDisplayResponse', () => {
         validateChatDisplayResponse({ requestId: 'req-1', sourceId: null, audio }, lookup)
       ).toEqual({ ok: false, reason: 'audio' })
     }
+  })
+})
+
+// ── WhatsApp Web no Chat ────────────────────────────────────────────────────
+
+describe('WhatsApp: constantes e URLs', () => {
+  it('expõe URL, host e partição oficiais', () => {
+    expect(WHATSAPP_URL).toBe('https://web.whatsapp.com/')
+    expect(WHATSAPP_HOST).toBe('web.whatsapp.com')
+    expect(WHATSAPP_PARTITION).toBe('persist:whatsapp')
+  })
+
+  it('isWhatsAppUrl só aceita https no host exato, sem porta', () => {
+    expect(isWhatsAppUrl('https://web.whatsapp.com/')).toBe(true)
+    expect(isWhatsAppUrl('https://web.whatsapp.com')).toBe(true)
+    expect(isWhatsAppUrl('http://web.whatsapp.com/')).toBe(false)
+    expect(isWhatsAppUrl('https://web.whatsapp.com:8443/')).toBe(false)
+    expect(isWhatsAppUrl('https://web.whatsapp.com.evil.com/')).toBe(false)
+    expect(isWhatsAppUrl('https://static.whatsapp.net/')).toBe(false)
+    expect(isWhatsAppUrl('javascript:alert(1)')).toBe(false)
+    expect(isWhatsAppUrl('')).toBe(false)
+  })
+
+  it('chatGuestKindForUrl decide o guest e bloqueia o resto', () => {
+    expect(chatGuestKindForUrl(CHAT_URL)).toBe('golive')
+    expect(chatGuestKindForUrl('https://golive.nemtudo.me/rooms/1')).toBe('golive')
+    expect(chatGuestKindForUrl(WHATSAPP_URL)).toBe('whatsapp')
+    expect(chatGuestKindForUrl('https://web.whatsapp.com/some/path')).toBe('whatsapp')
+    expect(chatGuestKindForUrl('https://evil.com/')).toBeNull()
+    expect(chatGuestKindForUrl('https://web.whatsapp.com.evil.com/')).toBeNull()
+    expect(chatGuestKindForUrl('http://web.whatsapp.com/')).toBeNull()
+    expect(chatGuestKindForUrl('')).toBeNull()
+  })
+})
+
+describe('WhatsApp: permissões', () => {
+  it('só a allowlist do WhatsApp vale na origem exata', () => {
+    expect(WHATSAPP_ALLOWED_PERMISSIONS).toEqual([
+      'media',
+      'fullscreen',
+      'clipboard-sanitized-write',
+      'notifications'
+    ])
+    for (const permission of WHATSAPP_ALLOWED_PERMISSIONS) {
+      expect(isWhatsAppPermissionAllowed(permission, 'https://web.whatsapp.com')).toBe(true)
+    }
+    expect(isWhatsAppPermissionAllowed('display-capture', 'https://web.whatsapp.com')).toBe(false)
+    expect(isWhatsAppPermissionAllowed('media', 'https://web.whatsapp.com.evil.com')).toBe(false)
+    expect(isWhatsAppPermissionAllowed('media', 'https://static.whatsapp.net')).toBe(false)
+    expect(isWhatsAppPermissionAllowed('media', 'http://web.whatsapp.com')).toBe(false)
+    expect(isWhatsAppPermissionAllowed('media', null)).toBe(false)
+    expect(isWhatsAppPermissionAllowed('geolocation', 'https://web.whatsapp.com')).toBe(false)
+  })
+})
+
+describe('WhatsApp: navegação e popup', () => {
+  it('classifica navegação interna, externa e bloqueada', () => {
+    expect(classifyWhatsAppNavigation('https://web.whatsapp.com/')).toBe('allow')
+    expect(classifyWhatsAppNavigation('https://web.whatsapp.com/chat/abc')).toBe('allow')
+    expect(classifyWhatsAppNavigation('https://www.whatsapp.com/help')).toBe('external')
+    expect(classifyWhatsAppNavigation('mailto:suporte@exemplo.com')).toBe('external')
+    expect(classifyWhatsAppNavigation('http://web.whatsapp.com/')).toBe('external')
+    expect(classifyWhatsAppNavigation('javascript:alert(1)')).toBe('block')
+    expect(classifyWhatsAppNavigation('about:blank')).toBe('block')
+    expect(classifyWhatsAppNavigation('')).toBe('block')
+  })
+
+  it('resolve popup interno no guest, externo fora e perigoso bloqueado', () => {
+    expect(resolveWhatsAppPopup('https://web.whatsapp.com/')).toBe('guest')
+    expect(resolveWhatsAppPopup('https://example.com/')).toBe('external')
+    expect(resolveWhatsAppPopup('mailto:x@example.com')).toBe('external')
+    expect(resolveWhatsAppPopup('javascript:alert(1)')).toBe('block')
+    expect(resolveWhatsAppPopup('')).toBe('block')
+  })
+})
+
+describe('WhatsApp: downloads', () => {
+  it('aceita http/https e blob da origem exata do WhatsApp', () => {
+    expect(isWhatsAppDownloadUrl('https://mmg.whatsapp.net/arquivo')).toBe(true)
+    expect(isWhatsAppDownloadUrl('http://exemplo.com/x')).toBe(true)
+    expect(isWhatsAppDownloadUrl('blob:https://web.whatsapp.com/abc-123')).toBe(true)
+    expect(isWhatsAppDownloadUrl('blob:https://evil.com/abc-123')).toBe(false)
+    expect(isWhatsAppDownloadUrl('data:text/plain;base64,AAAA')).toBe(false)
+    expect(isWhatsAppDownloadUrl('file:///C:/x.txt')).toBe(false)
+    expect(isWhatsAppDownloadUrl('não é url')).toBe(false)
+  })
+
+  it('validateWhatsAppDownload aceita blob do WhatsApp e recusa o resto', () => {
+    expect(
+      validateWhatsAppDownload({
+        url: 'blob:https://web.whatsapp.com/abc',
+        name: 'foto.jpg',
+        totalBytes: 2048
+      })
+    ).toEqual({ ok: true, name: 'foto.jpg', totalBytes: 2048 })
+    expect(
+      validateWhatsAppDownload({
+        url: 'blob:https://evil.com/abc',
+        name: 'foto.jpg',
+        totalBytes: 2048
+      })
+    ).toEqual({ ok: false, reason: 'url' })
+    expect(
+      validateWhatsAppDownload({ url: 'data:text/plain,abc', name: 'x.txt', totalBytes: 1 })
+    ).toEqual({ ok: false, reason: 'url' })
+    expect(
+      validateWhatsAppDownload({
+        url: 'https://mmg.whatsapp.net/x',
+        name: 'CON.txt',
+        totalBytes: 1
+      })
+    ).toEqual({ ok: false, reason: 'name' })
+    expect(
+      validateWhatsAppDownload({
+        url: 'https://mmg.whatsapp.net/x',
+        name: 'x.bin',
+        totalBytes: CHAT_DOWNLOAD_MAX_BYTES + 1
+      })
+    ).toEqual({ ok: false, reason: 'size' })
+  })
+})
+
+describe('WhatsApp: preferências', () => {
+  it('default é desligado, com som e sem mudo', () => {
+    expect(WHATSAPP_PREFS_DEFAULT).toEqual({ enabled: false, sound: true, muted: false })
+  })
+
+  it('normaliza lixo e tolera chaves extras', () => {
+    expect(normalizeWhatsAppPrefs(undefined)).toEqual(WHATSAPP_PREFS_DEFAULT)
+    expect(normalizeWhatsAppPrefs(null)).toEqual(WHATSAPP_PREFS_DEFAULT)
+    expect(normalizeWhatsAppPrefs('sim')).toEqual(WHATSAPP_PREFS_DEFAULT)
+    expect(normalizeWhatsAppPrefs([])).toEqual(WHATSAPP_PREFS_DEFAULT)
+    expect(normalizeWhatsAppPrefs({ enabled: 'true', sound: 'false', muted: 1 })).toEqual(
+      WHATSAPP_PREFS_DEFAULT
+    )
+    expect(
+      normalizeWhatsAppPrefs({ enabled: true, sound: false, muted: true, extra: 'ignorado' })
+    ).toEqual({ enabled: true, sound: false, muted: true })
+  })
+
+  it('enabled/muted só ligam com true explícito; sound só desliga com false', () => {
+    expect(normalizeWhatsAppPrefs({ enabled: 1, muted: 'true', sound: 0 })).toEqual(
+      WHATSAPP_PREFS_DEFAULT
+    )
+    expect(normalizeWhatsAppPrefs({ sound: false })).toEqual({
+      enabled: false,
+      sound: false,
+      muted: false
+    })
+  })
+})
+
+describe('WhatsApp: não lidas', () => {
+  it('parseChatUnread já aceita o contador do WhatsApp', () => {
+    expect(parseChatUnread('(3) WhatsApp')).toEqual({ count: 3, hasUnread: true })
+    expect(parseChatUnread('(1) WhatsApp')).toEqual({ count: 1, hasUnread: true })
+    expect(parseChatUnread('(99+) WhatsApp')).toEqual({ count: 99, hasUnread: true })
+    expect(parseChatUnread('(0) WhatsApp')).toEqual({ count: 0, hasUnread: false })
+    expect(parseChatUnread('WhatsApp')).toEqual({ count: 0, hasUnread: false })
+    expect(parseChatUnread('(lixo) WhatsApp')).toEqual({ count: 0, hasUnread: false })
+  })
+
+  it('didWhatsAppUnreadIncrease trata o primeiro título como baseline', () => {
+    expect(didWhatsAppUnreadIncrease(null, { count: 3, hasUnread: true })).toBe(false)
+    expect(
+      didWhatsAppUnreadIncrease({ count: 0, hasUnread: false }, { count: 3, hasUnread: true })
+    ).toBe(true)
+    expect(
+      didWhatsAppUnreadIncrease({ count: 3, hasUnread: true }, { count: 5, hasUnread: true })
+    ).toBe(true)
+    expect(
+      didWhatsAppUnreadIncrease({ count: 5, hasUnread: true }, { count: 3, hasUnread: true })
+    ).toBe(false)
+    expect(
+      didWhatsAppUnreadIncrease({ count: 3, hasUnread: true }, { count: 3, hasUnread: true })
+    ).toBe(false)
+    expect(
+      didWhatsAppUnreadIncrease({ count: 0, hasUnread: true }, { count: 0, hasUnread: true })
+    ).toBe(false)
+  })
+
+  it('shouldPlayWhatsAppNotification respeita som, mudo, visível e foco', () => {
+    const base = {
+      increased: true,
+      enabled: true,
+      sound: true,
+      muted: false,
+      tabVisible: false,
+      guestFocused: false
+    }
+    expect(shouldPlayWhatsAppNotification(base)).toBe(true)
+    expect(shouldPlayWhatsAppNotification({ ...base, tabVisible: true })).toBe(true)
+    expect(shouldPlayWhatsAppNotification({ ...base, tabVisible: true, guestFocused: true })).toBe(
+      false
+    )
+    expect(shouldPlayWhatsAppNotification({ ...base, guestFocused: true })).toBe(true)
+    expect(shouldPlayWhatsAppNotification({ ...base, muted: true })).toBe(false)
+    expect(shouldPlayWhatsAppNotification({ ...base, sound: false })).toBe(false)
+    expect(shouldPlayWhatsAppNotification({ ...base, enabled: false })).toBe(false)
+    expect(shouldPlayWhatsAppNotification({ ...base, increased: false })).toBe(false)
+  })
+})
+
+describe('describeChatLoadError com site alternativo', () => {
+  it('mantém o texto do Go Live por padrão', () => {
+    expect(describeChatLoadError(-105, 'ERR_NAME_NOT_RESOLVED', true).message).toContain('Go Live')
+  })
+
+  it('troca o nome do site sem mudar o tipo/repetível', () => {
+    const error = describeChatLoadError(-105, 'ERR_NAME_NOT_RESOLVED', true, 'WhatsApp Web')
+    expect(error.kind).toBe('dns')
+    expect(error.retryable).toBe(true)
+    expect(error.message).toContain('WhatsApp Web')
+    expect(error.message).not.toContain('Go Live')
+  })
+
+  it('não altera a mensagem de subframe (sem nome de site)', () => {
+    const error = describeChatLoadError(-3, 'ERR_ABORTED', false, 'WhatsApp Web')
+    expect(error.message).toBe('Um recurso da página não carregou; o Chat continua disponível.')
+  })
+})
+
+describe('runChatDownloadFlow com validador do WhatsApp', () => {
+  it('aceita blob do WhatsApp pelo validador injetado', async () => {
+    const ports = {
+      pause: vi.fn(),
+      cancel: vi.fn(),
+      resume: vi.fn(),
+      setSavePath: vi.fn(),
+      watchDone: vi.fn()
+    }
+    const onValidated = vi.fn()
+    const result = await runChatDownloadFlow({
+      url: 'blob:https://web.whatsapp.com/abc',
+      filename: 'foto.jpg',
+      totalBytes: 2048,
+      ports,
+      validate: validateWhatsAppDownload,
+      confirmSave: async () => true,
+      choosePath: async () => 'C:/Users/teste/foto.jpg',
+      onValidated,
+      onSaved: vi.fn(),
+      onError: vi.fn()
+    })
+    expect(result).toEqual({ result: 'saved' })
+    expect(onValidated).toHaveBeenCalledWith({ name: 'foto.jpg', totalBytes: 2048 })
+    expect(ports.resume).toHaveBeenCalled()
+  })
+
+  it('continua recusando blob de outra origem no fluxo do WhatsApp', async () => {
+    const ports = {
+      pause: vi.fn(),
+      cancel: vi.fn(),
+      resume: vi.fn(),
+      setSavePath: vi.fn(),
+      watchDone: vi.fn()
+    }
+    const result = await runChatDownloadFlow({
+      url: 'blob:https://evil.com/abc',
+      filename: 'foto.jpg',
+      totalBytes: 2048,
+      ports,
+      validate: validateWhatsAppDownload,
+      confirmSave: async () => true,
+      choosePath: async () => 'C:/x',
+      onSaved: vi.fn(),
+      onError: vi.fn()
+    })
+    expect(result).toEqual({ result: 'rejected', reason: 'url' })
+    expect(ports.cancel).toHaveBeenCalled()
+    expect(ports.resume).not.toHaveBeenCalled()
   })
 })

@@ -4,6 +4,7 @@ import type { RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import { runPowerShell, runPowerShellCommand } from './hwmon/powershell'
 import { isUacCancelled } from './hwmon/uac'
 import { collectRamSnapshot } from './ramMonitor'
+import { recordRamCleanup } from './ramHistory'
 import { logger } from './logger'
 
 const TRIM_TIMEOUT_MS = 20000
@@ -251,6 +252,8 @@ export async function trimWorkingSets(): Promise<RamOptimizeResult> {
       ok: false,
       mode: 'trim',
       freedBytes,
+      beforeAvailableBytes: before.availableBytes,
+      afterAvailableBytes: after.availableBytes,
       trimmedProcesses: 0,
       skipped: 0,
       errors: 1,
@@ -264,6 +267,8 @@ export async function trimWorkingSets(): Promise<RamOptimizeResult> {
     ok: true,
     mode: 'trim',
     freedBytes,
+    beforeAvailableBytes: before.availableBytes,
+    afterAvailableBytes: after.availableBytes,
     trimmedProcesses: counts.trimmed,
     skipped: counts.skipped,
     errors: counts.errors
@@ -282,6 +287,8 @@ export async function purgeStandbyMemory(): Promise<RamOptimizeResult> {
       cancelled: true,
       mode: 'purge',
       freedBytes: 0,
+      beforeAvailableBytes: before.availableBytes,
+      afterAvailableBytes: null,
       skipped: 0,
       errors: 0,
       error:
@@ -303,6 +310,8 @@ export async function purgeStandbyMemory(): Promise<RamOptimizeResult> {
       ok: false,
       mode: 'purge',
       freedBytes: 0,
+      beforeAvailableBytes: before.availableBytes,
+      afterAvailableBytes: null,
       skipped: 0,
       errors: 1,
       error: result.timedOut
@@ -316,6 +325,8 @@ export async function purgeStandbyMemory(): Promise<RamOptimizeResult> {
     ok: true,
     mode: 'purge',
     freedBytes: computeFreedBytes(before, after),
+    beforeAvailableBytes: before.availableBytes,
+    afterAvailableBytes: after.availableBytes,
     skipped: 0,
     errors: 0
   }
@@ -323,17 +334,24 @@ export async function purgeStandbyMemory(): Promise<RamOptimizeResult> {
 
 /** Registra os canais IPC das otimizações. Sem argumentos por contrato. */
 export function registerRamOptimizerIpc(): void {
-  ipcMain.handle('ram:optimize', (_event, ...args: unknown[]): Promise<RamOptimizeResult> => {
+  ipcMain.handle('ram:optimize', async (_event, ...args: unknown[]): Promise<RamOptimizeResult> => {
     if (args.length > 0) {
       logger.warn('ram', 'ram:optimize ignorou argumentos inesperados')
     }
-    return trimWorkingSets()
+    const result = await trimWorkingSets()
+    recordRamCleanup(result, 'manual')
+    return result
   })
 
-  ipcMain.handle('ram:purge-standby', (_event, ...args: unknown[]): Promise<RamOptimizeResult> => {
-    if (args.length > 0) {
-      logger.warn('ram', 'ram:purge-standby ignorou argumentos inesperados')
+  ipcMain.handle(
+    'ram:purge-standby',
+    async (_event, ...args: unknown[]): Promise<RamOptimizeResult> => {
+      if (args.length > 0) {
+        logger.warn('ram', 'ram:purge-standby ignorou argumentos inesperados')
+      }
+      const result = await purgeStandbyMemory()
+      recordRamCleanup(result, 'manual')
+      return result
     }
-    return purgeStandbyMemory()
-  })
+  )
 }

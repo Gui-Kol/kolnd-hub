@@ -19,6 +19,8 @@ import { AppCard } from './AppCard'
 import { AppDetailModal } from './AppDetailModal'
 import { AppHelpModal } from './AppHelpModal'
 import { RemoteHelpModal } from './RemoteHelpModal'
+import { StreamingReadinessModal } from './StreamingReadinessModal'
+import { PreJogoCard } from './PreJogoCard'
 import { SectionFormModal } from './sections/SectionFormModal'
 import { AddProgramModal } from './sections/AddProgramModal'
 import { SECTION_ICONS } from './sections/sectionIcons'
@@ -130,6 +132,8 @@ export function Dashboard({
   const [remoteBusy, setRemoteBusy] = useState(false)
   const [remoteInstalling, setRemoteInstalling] = useState(false)
   const [remoteHelp, setRemoteHelp] = useState<{ blockedReason?: RemoteModeReason } | null>(null)
+  // Modal "Prontidão para streaming" do card do Kloud Games (somente leitura).
+  const [prontidaoOpen, setProntidaoOpen] = useState(false)
   // "Continuar jogando" (T5): o Dashboard busca os jogos sozinho (sem tocar no
   // App.tsx). A faixa some por completo quando não há `lastPlayedAt`.
   const [recent, setRecent] = useState<Game[]>([])
@@ -670,6 +674,8 @@ export function Dashboard({
         </motion.section>
       )}
 
+      <PreJogoCard />
+
       {/* ── Estado vazio (apps não configurados) ────────── */}
       {apps.length === 0 && (
         <EmptyState
@@ -735,6 +741,9 @@ export function Dashboard({
                           }
                         }
                       : undefined
+                  }
+                  readiness={
+                    app.id === KLOUD_APP_ID ? { onOpen: () => setProntidaoOpen(true) } : undefined
                   }
                 />
               ))}
@@ -923,6 +932,24 @@ export function Dashboard({
             onOpenSettings()
           }}
           onClose={() => setRemoteHelp(null)}
+          onToast={onToast}
+        />
+      )}
+
+      {/* ── Prontidão para streaming (Kloud Games) ─────── */}
+      {prontidaoOpen && (
+        <StreamingReadinessModal
+          onClose={() => setProntidaoOpen(false)}
+          onOpenKloud={() => {
+            void window.api.kloudGamesLaunch()
+          }}
+          onOpenPanel={() => {
+            void window.api.remoteOpenKloudWeb()
+          }}
+          onOpenSettings={() => {
+            setProntidaoOpen(false)
+            onOpenSettings()
+          }}
           onToast={onToast}
         />
       )}

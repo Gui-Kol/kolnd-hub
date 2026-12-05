@@ -5,11 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_SHUTDOWN_MINUTES, MIN_SHUTDOWN_MINUTES } from '../shared/power'
 
-const { execFileAsyncMock, getPowerShutdownAt, setPowerShutdownAt } = vi.hoisted(() => ({
-  execFileAsyncMock: vi.fn(),
-  getPowerShutdownAt: vi.fn(),
-  setPowerShutdownAt: vi.fn()
-}))
+const { execFileAsyncMock, getPowerShutdownAt, setPowerShutdownAt, isAnyUninstallInProgress } =
+  vi.hoisted(() => ({
+    execFileAsyncMock: vi.fn(),
+    getPowerShutdownAt: vi.fn(),
+    setPowerShutdownAt: vi.fn(),
+    isAnyUninstallInProgress: vi.fn(() => false)
+  }))
 
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn() }
@@ -30,12 +32,17 @@ vi.mock('./store', () => ({
   setPowerShutdownAt
 }))
 
+vi.mock('./uninstaller', () => ({
+  isAnyUninstallInProgress
+}))
+
 import { ipcMain } from 'electron'
 import {
   cancelShutdown,
   getPowerScheduleStatus,
   registerPowerScheduleIpc,
-  scheduleShutdown
+  scheduleShutdown,
+  shutdownNow
 } from './powerSchedule'
 
 const NOW = 1_800_000_000_000
@@ -55,6 +62,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW)
   getPowerShutdownAt.mockReturnValue(null)
   setPowerShutdownAt.mockReturnValue({ success: true })
+  isAnyUninstallInProgress.mockReturnValue(false)
   mockSuccess()
 })
 
@@ -209,6 +217,91 @@ describe('cancelShutdown', () => {
   })
 })
 
+describe('shutdownNow', () => {
+  it('desliga sem argumentos, sem /f e sem shell, limpando o estado', async () => {
+    const result = await shutdownNow()
+
+    expect(execFileAsyncMock).toHaveBeenCalledTimes(1)
+    const [exe, args, options] = execFileAsyncMock.mock.calls[0] as [
+      string,
+      string[],
+      Record<string, unknown>
+    ]
+    expect(exe).toBe('shutdown.exe')
+    expect(args).toEqual(['/s', '/t', '0', '/c', COMMENT])
+    expect(args).not.toContain('/f')
+    expect(options).toEqual(expect.objectContaining({ windowsHide: true }))
+    expect(options.shell).toBeUndefined()
+    expect(setPowerShutdownAt).toHaveBeenCalledWith(null)
+    expect(result).toEqual({
+      ok: true,
+      status: { active: false, shutdownAt: null, secondsRemaining: null }
+    })
+  })
+
+  it('descarta um agendamento anterior com /a antes do /s', async () => {
+    getPowerShutdownAt.mockReturnValue(NOW + 60_000)
+
+    const result = await shutdownNow()
+
+    expect(result.ok).toBe(true)
+    expect(execFileAsyncMock).toHaveBeenCalledTimes(2)
+    expect(execFileAsyncMock).toHaveBeenNthCalledWith(
+      1,
+      'shutdown.exe',
+      ['/a'],
+      expect.objectContaining({ windowsHide: true })
+    )
+    expect(execFileAsyncMock).toHaveBeenNthCalledWith(
+      2,
+      'shutdown.exe',
+      ['/s', '/t', '0', '/c', COMMENT],
+      expect.anything()
+    )
+  })
+
+  it('falha do /a anterior é best-effort e o /s ainda roda', async () => {
+    getPowerShutdownAt.mockReturnValue(NOW + 60_000)
+    execFileAsyncMock.mockRejectedValueOnce(Object.assign(new Error('exit 5'), { code: 5 }))
+    execFileAsyncMock.mockResolvedValueOnce({ stdout: '', stderr: '' })
+
+    expect((await shutdownNow()).ok).toBe(true)
+    expect(execFileAsyncMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('rc != 0 devolve erro amigável e não limpa a chave', async () => {
+    mockRc(5)
+
+    const result = await shutdownNow()
+
+    expect(result.ok).toBe(false)
+    expect(result.error).toBe('Não foi possível desligar o PC. Tente novamente.')
+    expect(setPowerShutdownAt).not.toHaveBeenCalled()
+  })
+
+  it('rc 1190 explica que já existe um desligamento agendado', async () => {
+    mockRc(1190)
+
+    const result = await shutdownNow()
+
+    expect(result.ok).toBe(false)
+    expect(result.error).toBe(
+      'Já existe um desligamento agendado no Windows. Cancele-o e tente novamente.'
+    )
+  })
+
+  it('recusa durante uma desinstalação em andamento sem tocar no Windows', async () => {
+    isAnyUninstallInProgress.mockReturnValue(true)
+
+    const result = await shutdownNow()
+
+    expect(result.ok).toBe(false)
+    expect(result.error).toBe('Uma desinstalação está em andamento — aguarde o término.')
+    expect(execFileAsyncMock).not.toHaveBeenCalled()
+    expect(setPowerShutdownAt).not.toHaveBeenCalled()
+  })
+})
+
 describe('getPowerScheduleStatus', () => {
   it('sem deadline devolve inativo', () => {
     expect(getPowerScheduleStatus(NOW)).toEqual({
@@ -242,14 +335,30 @@ describe('getPowerScheduleStatus', () => {
 })
 
 describe('registerPowerScheduleIpc', () => {
-  it('registra os três canais do card', () => {
+  it('registra os quatro canais do card', () => {
     registerPowerScheduleIpc()
 
     const channels = vi.mocked(ipcMain.handle).mock.calls.map(([channel]) => channel)
     expect(channels).toEqual([
       'power:get-schedule',
       'power:schedule-shutdown',
-      'power:cancel-shutdown'
+      'power:cancel-shutdown',
+      'power:shutdown-now'
     ])
+  })
+
+  it('power:shutdown-now não recebe argumentos do renderer', async () => {
+    registerPowerScheduleIpc()
+
+    const handler = vi
+      .mocked(ipcMain.handle)
+      .mock.calls.find(([channel]) => channel === 'power:shutdown-now')?.[1] as (
+      ...args: unknown[]
+    ) => Promise<unknown>
+
+    await expect(handler({})).resolves.toEqual({
+      ok: true,
+      status: { active: false, shutdownAt: null, secondsRemaining: null }
+    })
   })
 })

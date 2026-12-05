@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { useGamesRunning } from './useGamesRunning'
-import type { UseGamesRunningResult } from './useGamesRunning'
+import type { UseGamesRunningOptions, UseGamesRunningResult } from './useGamesRunning'
 import type { Game } from '../types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -34,12 +34,14 @@ let mounted: boolean
 
 function Harness({
   games,
+  options,
   onResult
 }: {
   games: Game[]
+  options?: UseGamesRunningOptions
   onResult: (r: UseGamesRunningResult) => void
 }): React.ReactNode {
-  const result = useGamesRunning(games)
+  const result = useGamesRunning(games, options)
   onResult(result)
   return (
     <div>
@@ -56,11 +58,12 @@ function Harness({
   )
 }
 
-function render(games: Game[]): void {
+function render(games: Game[], options?: UseGamesRunningOptions): void {
   act(() =>
     root.render(
       <Harness
         games={games}
+        options={options}
         onResult={(result) => {
           latest = result
         }}
@@ -189,6 +192,30 @@ describe('useGamesRunning', () => {
     expect(getRunningGames).toHaveBeenLastCalledWith(['a', 'b'])
     expect(stopProcessWatch).toHaveBeenCalledWith('games:running')
     expect(startProcessWatch).toHaveBeenLastCalledWith('games:running', 10000)
+  })
+
+  it('enabled=false não assina nem consulta e mantém o conjunto vazio', async () => {
+    getRunningGames.mockResolvedValue({ ok: true, running: { a: true } })
+    render([game('a')], { enabled: false })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+    expect(onProcessWatchUpdate).not.toHaveBeenCalled()
+    expect(startProcessWatch).not.toHaveBeenCalled()
+    expect(getRunningGames).not.toHaveBeenCalled()
+    expect(ids()).toBe('')
+  })
+
+  it('consumerId customizado é usado no start/stop', async () => {
+    getRunningGames.mockResolvedValue({ ok: true, running: {} })
+    render([game('a')], { consumerId: 'focus:auto-exit' })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(startProcessWatch).toHaveBeenCalledWith('focus:auto-exit', 10000)
+    act(() => root.unmount())
+    mounted = false
+    expect(stopProcessWatch).toHaveBeenCalledWith('focus:auto-exit')
   })
 
   it('refresh() manual reconsulta imediatamente', async () => {

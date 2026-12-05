@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   runPowerShellCommand: vi.fn(),
   runPowerShell: vi.fn(),
-  collectRamSnapshot: vi.fn()
+  collectRamSnapshot: vi.fn(),
+  recordRamCleanup: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -22,6 +23,7 @@ vi.mock('./hwmon/powershell', () => ({
   runPowerShell: mocks.runPowerShell
 }))
 vi.mock('./ramMonitor', () => ({ collectRamSnapshot: mocks.collectRamSnapshot }))
+vi.mock('./ramHistory', () => ({ recordRamCleanup: mocks.recordRamCleanup }))
 
 import {
   CRITICAL_PROCESS_NAMES,
@@ -58,6 +60,7 @@ beforeEach(() => {
   mocks.runPowerShellCommand.mockReset()
   mocks.runPowerShell.mockReset()
   mocks.collectRamSnapshot.mockReset()
+  mocks.recordRamCleanup.mockReset()
 })
 
 describe('buildTrimScript', () => {
@@ -169,6 +172,8 @@ describe('trimWorkingSets', () => {
       ok: true,
       mode: 'trim',
       freedBytes: 2 * GB,
+      beforeAvailableBytes: 8 * GB,
+      afterAvailableBytes: 10 * GB,
       trimmedProcesses: 7,
       skipped: 4,
       errors: 1
@@ -214,6 +219,8 @@ describe('purgeStandbyMemory', () => {
       cancelled: true,
       mode: 'purge',
       freedBytes: 0,
+      beforeAvailableBytes: 8 * GB,
+      afterAvailableBytes: null,
       errors: 0
     })
     expect(result.error).toContain('cancelada')
@@ -274,5 +281,41 @@ describe('registerRamOptimizerIpc', () => {
     registerRamOptimizerIpc()
     expect(mocks.handlers.has('ram:optimize')).toBe(true)
     expect(mocks.handlers.has('ram:purge-standby')).toBe(true)
+  })
+
+  it('ram:optimize registra a limpeza manual sem alterar o retorno', async () => {
+    mocks.collectRamSnapshot
+      .mockResolvedValueOnce(snapshot(8 * GB))
+      .mockResolvedValueOnce(snapshot(10 * GB))
+    mocks.runPowerShellCommand.mockResolvedValue({
+      stdout: JSON.stringify({ trimmed: 3, skipped: 1, errors: 0 }),
+      stderr: '',
+      code: 0,
+      timedOut: false
+    })
+    registerRamOptimizerIpc()
+
+    const handler = mocks.handlers.get('ram:optimize')
+    const result = await handler?.({})
+
+    expect(result).toMatchObject({ ok: true, mode: 'trim', freedBytes: 2 * GB })
+    expect(mocks.recordRamCleanup).toHaveBeenCalledWith(result, 'manual')
+  })
+
+  it('ram:purge-standby registra a limpeza manual (inclusive cancelada)', async () => {
+    mocks.collectRamSnapshot.mockResolvedValueOnce(snapshot(8 * GB))
+    mocks.runPowerShell.mockResolvedValue({
+      stdout: '',
+      stderr: 'The operation was canceled by the user. (1223)',
+      code: 1,
+      timedOut: false
+    })
+    registerRamOptimizerIpc()
+
+    const handler = mocks.handlers.get('ram:purge-standby')
+    const result = await handler?.()
+
+    expect(result).toMatchObject({ ok: false, cancelled: true, mode: 'purge' })
+    expect(mocks.recordRamCleanup).toHaveBeenCalledWith(result, 'manual')
   })
 })

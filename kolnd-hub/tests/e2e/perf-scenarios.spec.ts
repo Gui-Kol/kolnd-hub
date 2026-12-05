@@ -517,6 +517,7 @@ test('B5: aba Atualizacoes em 2 ativacoes -- invocacoes de winget', async () => 
       })
     }
     const openUpdatesTab = async (): Promise<void> => {
+      await window.getByRole('tab', { name: 'Saúde' }).click()
       await window.getByRole('tab', { name: 'Atualizações' }).click()
       await expect(window.getByRole('tab', { name: 'Atualizações' })).toHaveAttribute(
         'aria-selected',

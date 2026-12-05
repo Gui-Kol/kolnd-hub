@@ -14,25 +14,86 @@ import {
   type GamepadConfig
 } from './legacyGamepadConfig'
 import {
+  HUD_DEFAULT_BACKGROUND_OPACITY,
+  HUD_DEFAULT_ITEMS,
   HUD_DEFAULT_SCALE,
   HUD_DEFAULT_SHORTCUT,
   HUD_DEFAULT_WIDTH,
+  isHudItemId,
   isHudScale,
   normalizeAccelerator,
+  normalizeHudBackgroundOpacity,
+  normalizeHudItems,
   normalizeHudScale,
   normalizeHudWidth,
   type HudConfig,
+  type HudItemId,
+  type HudItemVisibility,
   type HudScale,
   type HudSize
 } from '../shared/hud'
+import {
+  BIG_PICTURE_DEFAULT_HUD_BUTTON,
+  BIG_PICTURE_DEFAULT_PREFS,
+  normalizeBigPictureConfig,
+  type BigPicturePrefs as BigPictureConfig,
+  type BigPicturePrefsResult
+} from '../shared/bigPicture'
+import {
+  DEFAULT_FOCUS_MODE,
+  DEFAULT_SHORTCUT_PREFS,
+  normalizeFocusModeConfig,
+  normalizeShortcutPrefs,
+  parseShortcutInput,
+  type FocusModeConfig,
+  type ShortcutPrefKey,
+  type ShortcutPrefs
+} from '../shared/shortcuts'
 import { HWMON_INTERVAL_DEFAULT_MS, normalizeHwmonIntervalMs } from '../shared/hwmon'
 import { defaultUsageLogPrefs, isUsageRetentionDays, type UsageLogPrefs } from '../shared/usage'
-import { normalizeChatLastPath } from '../shared/chat'
+import { normalizeChatLastPath, normalizeWhatsAppPrefs, type WhatsAppPrefs } from '../shared/chat'
+import { parseAdBlockToggle } from '../shared/chatAdBlock'
 import {
+  defaultRedeDnsPrefs,
+  normalizeRedeDnsBackup,
+  normalizeRedeDnsPrefs,
+  type RedeDnsBackup,
+  type RedeDnsPrefs
+} from '../shared/redeDns'
+import {
+  normalizeSaudeWindowsLastResult,
+  type SaudeWindowsLastResult
+} from '../shared/saude-windows'
+import {
+  appendSaudeAmostra,
+  defaultSaudeAlertasPrefs,
+  normalizeSaudeAlertas,
+  normalizeSaudeAmostra,
+  normalizeSaudeHistory,
+  SAUDE_ALERTA_TIPOS,
+  type SaudeAlertasPrefs,
+  type SaudeAmostra,
+  type SaudeAlertaEstado
+} from '../shared/saudeTendencia'
+import {
+  RAM_CLEANUP_HISTORY_LIMIT,
   defaultRamAutoPrefs,
   normalizeRamAutoIntervalMinutes,
-  type RamAutoPrefs
+  type RamAutoPrefs,
+  type RamCleanupEntry
 } from '../shared/ram'
+import {
+  defaultGameSuspensionPrefs,
+  normalizeGameSuspensionPrefs,
+  type GameSuspensionPrefs
+} from '../shared/gameSuspension'
+import type { GpuBenchmarkResult } from '../shared/benchmarkGpu'
+import {
+  isBenchmarkProfileId,
+  normalizeBenchmarkProfiles,
+  type BenchmarkProfileId,
+  type BenchmarkProfiles
+} from '../shared/benchmarkProfiles'
 // Tabelas personalizadas da página Ferramentas: validação única no shared.
 import { isCustomSectionId, normalizeAppSections, type AppSection } from '../shared/sections'
 export type { HudConfig } from '../shared/hud'
@@ -119,6 +180,14 @@ export interface StoredAppConfig {
   persistLogs?: boolean
 }
 
+/**
+ * Valor bruto de `bigPicture` aceito pelo schema. Inclui o formato antigo
+ * `{ sounds }` SÓ para a migração 1.4.0 (imutável) continuar compilando — toda
+ * leitura/escrita passa por `normalizeBigPictureConfig`, que devolve o formato
+ * atual completo.
+ */
+type StoredBigPicturePrefs = BigPictureConfig | { sounds: boolean }
+
 export interface HubStoreSchema {
   apps: StoredAppConfig[]
   /** Tabelas personalizadas da página Ferramentas (ordem de exibição). */
@@ -133,8 +202,22 @@ export interface HubStoreSchema {
   notifyOnCrash: boolean
   /** Últimas execuções do benchmark de CPU (mais recente primeiro, cap 20). */
   benchmarkHistory: BenchmarkEntry[]
+  /** Últimas limpezas de RAM, automáticas e manuais (mais recente primeiro, cap 5). */
+  ramCleanupHistory: RamCleanupEntry[]
   /** Sobreposição (HUD): atalho global e visibilidade persistida. */
   hud: HudConfig
+  /**
+   * Atalhos auxiliares (Big Picture e modo foco). Chave nova só pelo default
+   * do schema + normalizador — sem migração. O HUD continua em `hud.shortcut`.
+   */
+  atalhos: ShortcutPrefs
+  /** Modo foco: ativo (sobrevive ao reinício) + auto-saída no fim do jogo. */
+  modoFoco: FocusModeConfig
+  /**
+   * Big Picture: monitor, botão do HUD e sons. Chave nova entra só pelo default
+   * do schema (sem migração) — ver comentário no `schema` abaixo.
+   */
+  bigPicture: StoredBigPicturePrefs
   /** Acesso remoto: último IP público consultado (só por ação explícita). */
   remoteAccess: RemoteAccessPrefs
   /**
@@ -160,6 +243,11 @@ export interface HubStoreSchema {
    */
   ramAuto: RamAutoPrefs
   /**
+   * Suspensão de tarefas automáticas durante o jogo (opt-in). Chave nova só
+   * pelo default do schema + normalizador — sem migração.
+   */
+  gameSuspension: GameSuspensionPrefs
+  /**
    * Chat (Go Live): caminho da última sala usada. Guarda SÓ o pathname, sem
    * query/hash; sempre revalidado por `normalizeChatLastPath` na leitura/escrita.
    */
@@ -175,6 +263,27 @@ export interface HubStoreSchema {
    * anterior à existência da chave).
    */
   whatsNewSeenVersion: string | null
+  /**
+   * Último resultado da verificação DISM + SFC (aba Saúde do Windows).
+   * Chave nova só pelo default do schema + normalizador — sem migração.
+   */
+  saudeWindows: SaudeWindowsLastResult | null
+  /**
+   * Histórico local de saúde (série temporal agregada, sem dado pessoal).
+   * Chave nova só pelo default do schema + normalizador — SEM migração.
+   */
+  saudeHistory: SaudeAmostra[]
+  /**
+   * Alertas de saúde: opt-in + estado persistido de dedupe/histerese.
+   * Chave nova só pelo default do schema + normalizador — SEM migração.
+   */
+  saudeAlertas: SaudeAlertasPrefs
+  /**
+   * Rede e DNS: backup local da configuração anterior do adaptador. Chave
+   * nova com default no schema (sem migração); conteúdo sempre revalidado por
+   * `normalizeRedeDnsPrefs`. Nada de domínio consultado é persistido.
+   */
+  redeDns: RedeDnsPrefs
 }
 
 // ── Legado: controle (gamepad) / Big Picture ─────────────
@@ -273,10 +382,14 @@ export interface PowerPrefs {
   shutdownAt: number | null
 }
 
-/** Preferências do Chat (Go Live) persistidas localmente. */
+/** Preferências do Chat (Go Live + WhatsApp Web) persistidas localmente. */
 export interface ChatPrefs {
   /** Só o pathname da última sala, sem query/hash; `''` = nenhum. */
   lastPath: string
+  /** Bloqueador de anúncios só na sessão do Chat; ligado por padrão. */
+  adBlock: boolean
+  /** Preferências do guest do WhatsApp Web (default + normalizador). */
+  whatsapp: WhatsAppPrefs
 }
 
 /**
@@ -320,6 +433,12 @@ export interface BenchmarkEntry {
   cores: number
   model: string
   tests: BenchmarkTestScore[]
+  /** Nota de GPU (separada da CPU); ausente nas execuções antigas ou sem GPU. */
+  gpu?: GpuBenchmarkResult
+  /** Perfis Games/IA/Geral derivados da execução; ausente nas antigas. */
+  profiles?: BenchmarkProfiles
+  /** Perfil exibido quando a execução foi salva; ausente nas antigas. */
+  profile?: BenchmarkProfileId
 }
 
 const APP_CATEGORIES = ['ai', 'gaming', 'streaming', 'dev'] as const
@@ -670,10 +789,15 @@ export function normalizeHudConfig(input: unknown): HudConfig {
       ? (input as Record<string, unknown>)
       : {}
   return {
-    shortcut: normalizeAccelerator(raw.shortcut) ?? HUD_DEFAULT_SHORTCUT,
+    // `null` é uma escolha explícita (atalho desativado); `undefined`/lixo
+    // continuam caindo no default histórico.
+    shortcut:
+      raw.shortcut === null ? null : (normalizeAccelerator(raw.shortcut) ?? HUD_DEFAULT_SHORTCUT),
     visible: raw.visible === true,
     width: normalizeHudWidth(raw.width),
-    scale: normalizeHudScale(raw.scale)
+    scale: normalizeHudScale(raw.scale),
+    backgroundOpacity: normalizeHudBackgroundOpacity(raw.backgroundOpacity),
+    items: normalizeHudItems(raw.items)
   }
 }
 
@@ -681,6 +805,11 @@ export function normalizeHudConfig(input: unknown): HudConfig {
 const MAX_BENCHMARK_HISTORY = 20
 const MAX_BENCHMARK_TEXT = 200
 const MAX_BENCHMARK_ID = 64
+/** Limites do resultado de GPU persistido (defesa contra config editado à mão). */
+const MAX_GPU_TEXT = 120
+const MAX_GPU_SCORE = 10_000
+const MAX_GPU_SAMPLES = 10
+const MAX_GPU_DURATION_MS = 120_000
 
 /** Número finito e não negativo; qualquer outro valor → null (entrada inválida). */
 function readBenchmarkNumber(value: unknown): number | null {
@@ -702,6 +831,65 @@ export function normalizeBenchmarkTestScore(input: unknown): BenchmarkTestScore 
   const multi = readBenchmarkNumber(raw.multi)
   if (single === null || multi === null) return null
   return { id, label, single, multi }
+}
+
+/** Métrica persistida: número finito e ≥ 0; qualquer outro valor → null. */
+function readGpuMetric(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
+  return value
+}
+
+/**
+ * Valida/normaliza o resultado de GPU de uma execução do histórico.
+ *
+ * Inválido → `null` — e o chamador descarta **só o gpu**, mantendo a execução
+ * de CPU. É o que preserva históricos antigos (sem gpu) e um config.json
+ * editado à mão sem perder a medição de CPU já válida.
+ */
+export function normalizeBenchmarkGpuResult(input: unknown): GpuBenchmarkResult | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const raw = input as Record<string, unknown>
+  if (typeof raw.supported !== 'boolean') return null
+  if (typeof raw.renderer !== 'string' || typeof raw.vendor !== 'string') return null
+  if (raw.reason !== undefined && raw.reason !== null && typeof raw.reason !== 'string') return null
+
+  const renderer = raw.renderer.trim().slice(0, MAX_GPU_TEXT)
+  const vendor = raw.vendor.trim().slice(0, MAX_GPU_TEXT)
+  const reason = typeof raw.reason === 'string' ? raw.reason.trim().slice(0, MAX_GPU_TEXT) : ''
+
+  if (!raw.metrics || typeof raw.metrics !== 'object' || Array.isArray(raw.metrics)) return null
+  const metricsRaw = raw.metrics as Record<string, unknown>
+  const fillPixelsPerMs = readGpuMetric(metricsRaw.fillPixelsPerMs)
+  const texelsPerMs = readGpuMetric(metricsRaw.texelsPerMs)
+  const trianglesPerMs = readGpuMetric(metricsRaw.trianglesPerMs)
+  const drawCallsPerMs = readGpuMetric(metricsRaw.drawCallsPerMs)
+  if (
+    fillPixelsPerMs === null ||
+    texelsPerMs === null ||
+    trianglesPerMs === null ||
+    drawCallsPerMs === null
+  ) {
+    return null
+  }
+
+  const score = readGpuMetric(raw.score)
+  const samples = readGpuMetric(raw.samples)
+  const durationMs = readGpuMetric(raw.durationMs)
+  if (score === null || score > MAX_GPU_SCORE) return null
+  if (samples === null || samples > MAX_GPU_SAMPLES) return null
+  if (durationMs === null || durationMs > MAX_GPU_DURATION_MS) return null
+
+  const result: GpuBenchmarkResult = {
+    supported: raw.supported,
+    renderer,
+    vendor,
+    metrics: { fillPixelsPerMs, texelsPerMs, trianglesPerMs, drawCallsPerMs },
+    score: Math.round(score),
+    samples: Math.trunc(samples),
+    durationMs: Math.round(durationMs)
+  }
+  if (reason) result.reason = reason
+  return result
 }
 
 /**
@@ -730,7 +918,25 @@ export function normalizeBenchmarkEntry(input: unknown): BenchmarkEntry | null {
         .filter((test): test is BenchmarkTestScore => test !== null)
     : []
 
-  return { id, at, single, multi, ratio, cores: Math.trunc(cores), model, tests }
+  // GPU inválida é descartada sozinha: a execução de CPU continua válida.
+  const gpu = raw.gpu === undefined ? null : normalizeBenchmarkGpuResult(raw.gpu)
+  const entry: BenchmarkEntry = {
+    id,
+    at,
+    single,
+    multi,
+    ratio,
+    cores: Math.trunc(cores),
+    model,
+    tests
+  }
+  if (gpu) entry.gpu = gpu
+  // Perfis/perfil inválidos também caem sozinhos; a medição de CPU não muda.
+  const profiles = raw.profiles === undefined ? null : normalizeBenchmarkProfiles(raw.profiles)
+  if (profiles) entry.profiles = profiles
+  const profile = isBenchmarkProfileId(raw.profile) ? raw.profile : undefined
+  if (profile) entry.profile = profile
+  return entry
 }
 
 /** Normaliza a lista do histórico, deduplicando por id e aplicando o cap de 20. */
@@ -746,6 +952,98 @@ export function normalizeBenchmarkHistory(input: unknown): BenchmarkEntry[] {
     if (out.length >= MAX_BENCHMARK_HISTORY) break
   }
   return out
+}
+
+/** Limites do histórico de limpezas de RAM (defesa contra config editado à mão). */
+const MAX_RAM_CLEANUP_TEXT = 120
+const MAX_RAM_CLEANUP_TRIGGER = 80
+const MAX_RAM_CLEANUP_ID = 64
+const MAX_RAM_CLEANUP_AT = 40
+
+/** Número finito e não negativo; qualquer outro valor → null. */
+function readRamCleanupNumber(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
+  return value
+}
+
+/**
+ * Número opcional finito/≥ 0. `null`/`undefined` viram `null`; um valor de
+ * outro tipo ou inválido vira `NaN` para o chamador descartar a entrada.
+ */
+function readRamCleanupNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null
+  return readRamCleanupNumber(value) ?? Number.NaN
+}
+
+/**
+ * Valida/normaliza uma limpeza de RAM vinda do disco ou do IPC.
+ *
+ * Entrada inválida → `null` (é descartada da lista, nunca derruba o store).
+ * Só métricas agregadas: qualquer texto livre é cortado e o erro fica ≤ 120.
+ */
+export function normalizeRamCleanupEntry(input: unknown): RamCleanupEntry | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const raw = input as Record<string, unknown>
+
+  const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, MAX_RAM_CLEANUP_ID) : ''
+  const at = typeof raw.at === 'string' ? raw.at.trim().slice(0, MAX_RAM_CLEANUP_AT) : ''
+  const trigger =
+    typeof raw.trigger === 'string' ? raw.trigger.trim().slice(0, MAX_RAM_CLEANUP_TRIGGER) : ''
+  if (!id || !at || !trigger) return null
+  if (raw.origin !== 'auto' && raw.origin !== 'manual') return null
+  if (raw.mode !== 'trim' && raw.mode !== 'purge') return null
+  if (typeof raw.ok !== 'boolean') return null
+
+  const freedBytes = readRamCleanupNumber(raw.freedBytes)
+  const beforeAvailableBytes = readRamCleanupNullableNumber(raw.beforeAvailableBytes)
+  const afterAvailableBytes = readRamCleanupNullableNumber(raw.afterAvailableBytes)
+  const freedPercent = readRamCleanupNullableNumber(raw.freedPercent)
+  if (
+    freedBytes === null ||
+    Number.isNaN(beforeAvailableBytes) ||
+    Number.isNaN(afterAvailableBytes) ||
+    Number.isNaN(freedPercent)
+  ) {
+    return null
+  }
+
+  const entry: RamCleanupEntry = {
+    id,
+    at,
+    origin: raw.origin,
+    mode: raw.mode,
+    trigger,
+    ok: raw.ok,
+    freedBytes,
+    beforeAvailableBytes,
+    afterAvailableBytes,
+    freedPercent
+  }
+
+  if (raw.cancelled === true) entry.cancelled = true
+  if (typeof raw.error === 'string') {
+    const error = raw.error.trim().slice(0, MAX_RAM_CLEANUP_TEXT)
+    if (error) entry.error = error
+  }
+  return entry
+}
+
+/**
+ * Normaliza a lista do histórico de limpezas: descarta inválidas, deduplica
+ * por id, ordena da mais recente para a mais antiga e aplica o cap de 5.
+ */
+export function normalizeRamCleanupHistory(input: unknown): RamCleanupEntry[] {
+  if (!Array.isArray(input)) return []
+  const seen = new Set<string>()
+  const out: RamCleanupEntry[] = []
+  for (const item of input) {
+    const entry = normalizeRamCleanupEntry(item)
+    if (!entry || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    out.push(entry)
+  }
+  out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+  return out.slice(0, RAM_CLEANUP_HISTORY_LIMIT)
 }
 
 const schema: Store.Schema<HubStoreSchema> = {
@@ -866,6 +1164,33 @@ const schema: Store.Schema<HubStoreSchema> = {
       }
     }
   },
+  // Histórico das últimas limpezas de RAM (automáticas e manuais). Chave nova
+  // com default [] — sem migração; o conteúdo é revalidado por
+  // normalizeRamCleanupHistory() na leitura/escrita. Sem `enum` de propósito:
+  // um config.json editado à mão nunca pode derrubar a criação do arquivo.
+  ramCleanupHistory: {
+    type: 'array',
+    default: [],
+    items: {
+      type: 'object',
+      required: ['id', 'at', 'origin', 'mode', 'trigger', 'ok', 'freedBytes'],
+      additionalProperties: true,
+      properties: {
+        id: { type: 'string', minLength: 1 },
+        at: { type: 'string' },
+        origin: { type: 'string' },
+        mode: { type: 'string' },
+        trigger: { type: 'string' },
+        ok: { type: 'boolean' },
+        cancelled: { type: 'boolean' },
+        freedBytes: { type: 'number' },
+        beforeAvailableBytes: { type: ['number', 'null'] },
+        afterAvailableBytes: { type: ['number', 'null'] },
+        freedPercent: { type: ['number', 'null'] },
+        error: { type: 'string' }
+      }
+    }
+  },
   // Sobreposição (HUD). O accelerator é revalidado por normalizeHudConfig() na
   // leitura/migração; o schema só garante os tipos básicos. A altura não é
   // persistida: é medida pelo overlay a cada exibição.
@@ -875,15 +1200,66 @@ const schema: Store.Schema<HubStoreSchema> = {
       shortcut: HUD_DEFAULT_SHORTCUT,
       visible: false,
       width: HUD_DEFAULT_WIDTH,
-      scale: HUD_DEFAULT_SCALE
+      scale: HUD_DEFAULT_SCALE,
+      backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+      items: { ...HUD_DEFAULT_ITEMS }
     },
     properties: {
-      shortcut: { type: 'string' },
+      shortcut: { type: ['string', 'null'] },
       visible: { type: 'boolean' },
       width: { type: 'number' },
-      scale: { type: 'string' }
+      scale: { type: 'string' },
+      backgroundOpacity: { type: 'number' },
+      items: {
+        type: 'object',
+        additionalProperties: { type: 'boolean' }
+      }
     },
     additionalProperties: false
+  },
+  // Atalhos auxiliares (Big Picture e modo foco). O atalho do HUD continua em
+  // `hud.shortcut` — não duplicamos a mesma verdade em duas chaves. Chave nova
+  // com default no schema, sem migração (o app 1.3.x ignora migrações acima da
+  // própria versão); o conteúdo é revalidado por normalizeShortcutPrefs().
+  atalhos: {
+    type: 'object',
+    default: { ...DEFAULT_SHORTCUT_PREFS },
+    properties: {
+      bigPicture: { type: ['string', 'null'] },
+      modoFoco: { type: ['string', 'null'] }
+    },
+    additionalProperties: false
+  },
+  // Modo foco: estado persistido (sobrevive ao reinício) + auto-saída no fim do
+  // jogo. Default no schema, normalizador na leitura/escrita — SEM migração.
+  modoFoco: {
+    type: 'object',
+    default: { ...DEFAULT_FOCUS_MODE },
+    properties: {
+      ativo: { type: 'boolean' },
+      sairNoFimDoJogo: { type: 'boolean' }
+    },
+    additionalProperties: false
+  },
+  // Big Picture: chave nova com default no schema — SEM migração. O
+  // projectVersion é a versão do app (1.3.x) e o electron-store ignora
+  // migrações com chave > projectVersion, então uma `1.16.0` nunca rodaria
+  // nesta versão (README do plano, decisão 3). O conteúdo é revalidado por
+  // normalizeBigPictureConfig() na leitura e na escrita; `additionalProperties`
+  // fica `true` para não invalidar um config.json editado à mão.
+  bigPicture: {
+    type: 'object',
+    default: {
+      monitorId: null,
+      hudButton: BIG_PICTURE_DEFAULT_HUD_BUTTON,
+      sounds: true
+    },
+    additionalProperties: true,
+    properties: {
+      monitorId: { type: ['string', 'null'] },
+      hudButton: { type: ['number', 'null'] },
+      sounds: { type: 'boolean' }
+    }
   },
   // Acesso remoto: só o último IP público consultado (ação explícita). O
   // conteúdo é revalidado por normalizeRemoteAccessPrefs() na leitura/escrita.
@@ -905,9 +1281,26 @@ const schema: Store.Schema<HubStoreSchema> = {
   // schema para um valor editado à mão nunca derrubar a criação do config.json.
   chatPrefs: {
     type: 'object',
-    default: { lastPath: '' },
+    default: {
+      lastPath: '',
+      adBlock: true,
+      whatsapp: { enabled: false, sound: true, muted: false }
+    },
     properties: {
-      lastPath: { type: 'string' }
+      lastPath: { type: 'string' },
+      adBlock: { type: 'boolean' },
+      // Preferências do WhatsApp Web. Default no schema (sem migração) e sem
+      // enum/min: valor editado à mão é corrigido por normalizeWhatsAppPrefs.
+      whatsapp: {
+        type: 'object',
+        default: { enabled: false, sound: true, muted: false },
+        properties: {
+          enabled: { type: 'boolean' },
+          sound: { type: 'boolean' },
+          muted: { type: 'boolean' }
+        },
+        additionalProperties: false
+      }
     },
     additionalProperties: false
   },
@@ -951,6 +1344,18 @@ const schema: Store.Schema<HubStoreSchema> = {
     },
     additionalProperties: false
   },
+  // Suspensão de tarefas durante o jogo (default desligado). Sem
+  // `required`/`additionalProperties` de propósito: um config.json editado à
+  // mão não invalida o arquivo inteiro — normalizeGameSuspensionPrefs()
+  // corrige na leitura e na escrita. Sem migração (só default do schema).
+  gameSuspension: {
+    type: 'object',
+    default: { enabled: false, notifyOnEnter: false },
+    properties: {
+      enabled: { type: 'boolean' },
+      notifyOnEnter: { type: 'boolean' }
+    }
+  },
   // Desligamento programado. Sem migração: chave nova com default null (o ajv
   // preenche nas instalações antigas) e o conteúdo é revalidado por
   // normalizePowerPrefs() na leitura e na escrita.
@@ -967,6 +1372,47 @@ const schema: Store.Schema<HubStoreSchema> = {
   whatsNewSeenVersion: {
     type: ['string', 'null'],
     default: null
+  },
+  // Saúde do Windows (DISM + SFC): chave nova com default null (o ajv preenche
+  // nas instalações antigas) e SEM migração. O conteúdo é revalidado por
+  // normalizeSaudeWindowsLastResult() na leitura e na escrita; sem `enum` para
+  // um config.json editado à mão nunca derrubar a criação do arquivo inteiro.
+  saudeWindows: {
+    type: ['object', 'null'],
+    default: null,
+    additionalProperties: true,
+    properties: {
+      status: { type: 'string' },
+      stage: { type: 'string' },
+      at: { type: 'string' },
+      summary: { type: 'string' }
+    }
+  },
+  // Tendência de saúde: histórico local + preferências de alerta. Chaves novas
+  // com default no schema — SEM migração (o app 1.3.x ignora migrações acima da
+  // própria versão). Schema DE PROPÓSITO frouxo (sem `items`/`properties`
+  // internas): um config.json editado à mão nunca invalida a criação do arquivo;
+  // normalizeSaudeHistory()/normalizeSaudeAlertas() descartam o que for inválido.
+  saudeHistory: {
+    type: 'array',
+    default: []
+  },
+  saudeAlertas: {
+    type: 'object',
+    default: { habilitado: false, estados: {} },
+    additionalProperties: true
+  },
+  // Rede e DNS: chave nova com default `{ backup: null }` (o ajv preenche nas
+  // instalações antigas) e SEM migração. O conteúdo é revalidado por
+  // normalizeRedeDnsPrefs() na leitura/escrita; `additionalProperties` fica
+  // `true` no backup para um config.json editado à mão nunca derrubar o app.
+  redeDns: {
+    type: 'object',
+    default: { backup: null },
+    additionalProperties: false,
+    properties: {
+      backup: { type: ['object', 'null'] }
+    }
   }
 }
 
@@ -1417,39 +1863,110 @@ export function setNotifyOnCrash(value: unknown): { success: boolean; error?: st
 /**
  * Preferências do Chat (Go Live). `lastPath` é sempre normalizado na leitura:
  * só o pathname do site, sem query/hash nem fluxos de login/OAuth; `''` quando
- * o valor salvo é inválido/ausente. O caminho nunca é logado (pode identificar
- * uma sala privada).
+ * o valor salvo é inválido/ausente. `adBlock` é ligado por padrão: instalações
+ * antigas (sem a chave) e valores corrompidos continuam protegidas. O caminho
+ * nunca é logado (pode identificar uma sala privada).
  */
 export function getChatPrefs(): ChatPrefs {
-  if (!store) return { lastPath: '' }
+  const fallback: ChatPrefs = {
+    lastPath: '',
+    adBlock: true,
+    whatsapp: normalizeWhatsAppPrefs(undefined)
+  }
+  if (!store) return fallback
   try {
-    const raw: unknown = store.get('chatPrefs', { lastPath: '' })
-    const lastPath =
-      raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>).lastPath
-        : ''
-    return { lastPath: normalizeChatLastPath(lastPath) }
+    const raw: unknown = store.get('chatPrefs', fallback)
+    const record =
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+    return {
+      lastPath: normalizeChatLastPath(record.lastPath),
+      adBlock: parseAdBlockToggle(record.adBlock),
+      whatsapp: normalizeWhatsAppPrefs(record.whatsapp)
+    }
   } catch (err) {
     logger.error('store', 'Falha ao ler chatPrefs:', err)
-    return { lastPath: '' }
+    return fallback
   }
 }
 
 /**
  * Persiste o caminho da última sala do Chat. Sempre normaliza antes de gravar:
  * entrada inválida (host errado, login/OAuth, query/hash) vira `''` — o store
- * nunca guarda um fluxo sensível nem caminho acima de 300 caracteres.
+ * nunca guarda um fluxo sensível nem caminho acima de 300 caracteres. As
+ * preferências atuais de `adBlock` e `whatsapp` são preservadas.
  */
 export function setChatLastPath(raw: unknown): { success: boolean; error?: string } {
   if (!store) return { success: false, error: 'Store persistente indisponível' }
   try {
     const lastPath = normalizeChatLastPath(raw)
-    store.set('chatPrefs', { lastPath })
+    const { adBlock, whatsapp } = getChatPrefs()
+    store.set('chatPrefs', { lastPath, adBlock, whatsapp })
     logger.info('chat', lastPath ? 'última sala do Chat salva' : 'última sala do Chat limpa')
     return { success: true }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar chatPrefs:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Persiste o toggle do bloqueador de anúncios do Chat. Só booleano é aceito;
+ * o caminho da última sala e as preferências do WhatsApp são preservados. Não
+ * persiste URL/domínio nenhum — apenas a preferência ligado/desligado.
+ */
+export function setChatAdBlock(enabled: unknown): { success: boolean; error?: string } {
+  if (typeof enabled !== 'boolean') {
+    return { success: false, error: 'Valor inválido para o bloqueador de anúncios.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const { lastPath, whatsapp } = getChatPrefs()
+    store.set('chatPrefs', { lastPath, adBlock: enabled, whatsapp })
+    logger.info('chat', `bloqueador de anúncios ${enabled ? 'ligado' : 'desligado'}`)
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar o bloqueador de anúncios:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Persiste um patch parcial de `chatPrefs.whatsapp`. Aceita só subconjunto de
+ * `enabled`/`sound`/`muted` (todos booleanos) e exige ao menos uma chave; chave
+ * desconhecida ou tipo errado rejeita sem gravar. O restante das preferências
+ * do Chat é preservado. Nunca guarda título/mensagem/contato.
+ */
+export function setChatWhatsAppPrefs(patch: unknown): { success: boolean; error?: string } {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return { success: false, error: 'Preferências do WhatsApp inválidas.' }
+  }
+  const record = patch as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (keys.length === 0) {
+    return { success: false, error: 'Preferências do WhatsApp inválidas.' }
+  }
+  const allowed = new Set(['enabled', 'sound', 'muted'])
+  for (const key of keys) {
+    if (!allowed.has(key) || typeof record[key] !== 'boolean') {
+      return { success: false, error: 'Preferências do WhatsApp inválidas.' }
+    }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getChatPrefs()
+    const whatsapp = normalizeWhatsAppPrefs({ ...current.whatsapp, ...record })
+    store.set('chatPrefs', {
+      lastPath: current.lastPath,
+      adBlock: current.adBlock,
+      whatsapp
+    })
+    logger.info('chat', 'preferências do WhatsApp atualizadas')
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar as preferências do WhatsApp:', message)
     return { success: false, error: message }
   }
 }
@@ -1482,6 +1999,79 @@ export function setWhatsNewSeenVersion(value: unknown): { success: boolean; erro
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar whatsNewSeenVersion:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Último resultado da verificação DISM + SFC (chave `saudeWindows`).
+ *
+ * Lido sempre normalizado: um config.json editado à mão ou de uma versão
+ * anterior (chave ausente) devolve `null` em vez de derrubar a leitura.
+ */
+export function getSaudeWindowsLastResult(): SaudeWindowsLastResult | null {
+  if (!store) return null
+  try {
+    return normalizeSaudeWindowsLastResult(store.get('saudeWindows', null))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler saudeWindows:', err)
+    return null
+  }
+}
+
+/**
+ * Persiste o último resultado da verificação. Só entra um objeto completo e
+ * normalizado — o resumo é curto e nunca contém a saída bruta do sistema.
+ */
+export function setSaudeWindowsLastResult(input: unknown): {
+  success: boolean
+  error?: string
+} {
+  const normalized = normalizeSaudeWindowsLastResult(input)
+  if (!normalized) return { success: false, error: 'Resultado da verificação inválido.' }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('saudeWindows', normalized)
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar saudeWindows:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Backup local da configuração de DNS anterior (chave `redeDns`). Sempre
+ * normalizado: um config.json editado à mão ou de versão anterior devolve
+ * `null` em vez de derrubar a leitura.
+ */
+export function getRedeDnsBackup(): RedeDnsBackup | null {
+  if (!store) return null
+  try {
+    return normalizeRedeDnsPrefs(store.get('redeDns', defaultRedeDnsPrefs())).backup
+  } catch (err) {
+    logger.error('store', 'Falha ao ler redeDns:', err)
+    return null
+  }
+}
+
+/**
+ * Persiste (ou limpa, com `null`) o backup do DNS anterior. Entrada inválida
+ * não grava nada — o chamador recebe o erro e nunca fica sem saber o estado.
+ */
+export function setRedeDnsBackup(input: unknown): { success: boolean; error?: string } {
+  let backup: RedeDnsBackup | null = null
+  if (input !== null && input !== undefined) {
+    backup = normalizeRedeDnsBackup(input)
+    if (!backup) return { success: false, error: 'Backup de DNS inválido.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('redeDns', { backup })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar redeDns:', message)
     return { success: false, error: message }
   }
 }
@@ -1566,6 +2156,46 @@ export function getRamAutoPrefs(): RamAutoPrefs {
   }
 }
 
+/**
+ * Persiste as preferências da suspensão durante o jogo.
+ * Exige um objeto com `enabled` E `notifyOnEnter` booleanos; grava normalizado.
+ */
+export function setGameSuspensionPrefs(value: unknown): { success: boolean; error?: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { success: false, error: 'Preferências da suspensão inválidas.' }
+  }
+  const raw = value as Record<string, unknown>
+  if (typeof raw.enabled !== 'boolean' || typeof raw.notifyOnEnter !== 'boolean') {
+    return {
+      success: false,
+      error: 'Preferências da suspensão inválidas: use `enabled` e `notifyOnEnter` booleanos.'
+    }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set(
+      'gameSuspension',
+      normalizeGameSuspensionPrefs({ enabled: raw.enabled, notifyOnEnter: raw.notifyOnEnter })
+    )
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar gameSuspension:', message)
+    return { success: false, error: message }
+  }
+}
+
+/** Lê as preferências da suspensão (default desligado). */
+export function getGameSuspensionPrefs(): GameSuspensionPrefs {
+  if (!store) return defaultGameSuspensionPrefs()
+  try {
+    return normalizeGameSuspensionPrefs(store.get('gameSuspension', defaultGameSuspensionPrefs()))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler gameSuspension:', err)
+    return defaultGameSuspensionPrefs()
+  }
+}
+
 /** Deadline do desligamento programado (epoch ms); null = nenhum/inválido. */
 export function getPowerShutdownAt(): number | null {
   if (!store) return null
@@ -1645,13 +2275,144 @@ export function clearBenchmarkHistory(): boolean {
   }
 }
 
+/** Lê o histórico de limpezas de RAM (sempre normalizado; [] se indisponível). */
+export function getRamCleanupHistory(): RamCleanupEntry[] {
+  if (!store) return []
+  try {
+    return normalizeRamCleanupHistory(store.get('ramCleanupHistory', []))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler ramCleanupHistory:', err)
+    return []
+  }
+}
+
+/**
+ * Persiste o histórico de limpezas já normalizado (cap 5, mais recente
+ * primeiro). Entradas inválidas são descartadas sem derrubar o store.
+ */
+export function setRamCleanupHistory(input: unknown): boolean {
+  if (!store) return false
+  try {
+    store.set('ramCleanupHistory', normalizeRamCleanupHistory(input))
+    return true
+  } catch (err) {
+    logger.error('store', 'Falha ao salvar ramCleanupHistory:', err)
+    return false
+  }
+}
+
+/** Lê o histórico de saúde (sempre normalizado/podado; [] quando indisponível). */
+export function getSaudeHistory(now: number = Date.now()): SaudeAmostra[] {
+  if (!store) return []
+  try {
+    return normalizeSaudeHistory(store.get('saudeHistory', []), now)
+  } catch (err) {
+    logger.error('store', 'Falha ao ler saudeHistory:', err)
+    return []
+  }
+}
+
+/**
+ * Insere uma amostra no histórico de saúde (mais recente primeiro, cap 500 e
+ * poda de 30 dias aplicados na escrita). Entrada inválida é ignorada → false.
+ */
+export function appendSaudeHistorySample(input: unknown, now: number = Date.now()): boolean {
+  const amostra = normalizeSaudeAmostra(input)
+  if (!amostra) return false
+  if (!store) return false
+  try {
+    store.set('saudeHistory', appendSaudeAmostra(getSaudeHistory(now), amostra, now))
+    return true
+  } catch (err) {
+    logger.error('store', 'Falha ao salvar saudeHistory:', err)
+    return false
+  }
+}
+
+/** Apaga o histórico de saúde local (não mexe nas preferências de alerta). */
+export function clearSaudeHistory(): boolean {
+  if (!store) return false
+  try {
+    store.set('saudeHistory', [])
+    logger.info('store', 'histórico de saúde apagado')
+    return true
+  } catch (err) {
+    logger.error('store', 'Falha ao apagar saudeHistory:', err)
+    return false
+  }
+}
+
+/** Lê as preferências de alerta de saúde (default desligado; sempre normalizadas). */
+export function getSaudeAlertas(): SaudeAlertasPrefs {
+  if (!store) return defaultSaudeAlertasPrefs()
+  try {
+    return normalizeSaudeAlertas(store.get('saudeAlertas', defaultSaudeAlertasPrefs()))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler saudeAlertas:', err)
+    return defaultSaudeAlertasPrefs()
+  }
+}
+
+/**
+ * Persiste o estado dos alertas (uso interno do main após a avaliação).
+ * Entrada inválida é normalizada para o default; nunca lança.
+ */
+export function setSaudeAlertasPrefs(input: unknown): boolean {
+  if (!store) return false
+  try {
+    store.set('saudeAlertas', normalizeSaudeAlertas(input))
+    return true
+  } catch (err) {
+    logger.error('store', 'Falha ao salvar saudeAlertas:', err)
+    return false
+  }
+}
+
+/**
+ * Liga/desliga as notificações de saúde.
+ *
+ * Ao LIGAR, cada estado tem `ativo` zerado (preservando `ultimoEnvio`): uma
+ * condição já ruim avisa uma vez, mas não duplica no mesmo dia. Desligar mantém
+ * o estado para a próxima ativação.
+ */
+export function setSaudeAlertasHabilitado(value: unknown): {
+  success: boolean
+  error?: string
+} {
+  if (typeof value !== 'boolean') {
+    return { success: false, error: 'Valor inválido para os alertas de saúde.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getSaudeAlertas()
+    const estados: SaudeAlertasPrefs['estados'] = {}
+    for (const tipo of SAUDE_ALERTA_TIPOS) {
+      const estado = current.estados[tipo]
+      if (!estado) continue
+      const proximo: SaudeAlertaEstado = {
+        ativo: value ? false : estado.ativo,
+        ultimoEnvio: estado.ultimoEnvio
+      }
+      estados[tipo] = proximo
+    }
+    store.set('saudeAlertas', { habilitado: value, estados })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar saudeAlertas.habilitado:', message)
+    return { success: false, error: message }
+  }
+}
+
 /** Configuração padrão do HUD quando o store não está disponível. */
 function defaultHudConfig(): HudConfig {
   return {
     shortcut: HUD_DEFAULT_SHORTCUT,
     visible: false,
     width: HUD_DEFAULT_WIDTH,
-    scale: HUD_DEFAULT_SCALE
+    scale: HUD_DEFAULT_SCALE,
+    backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+    items: { ...HUD_DEFAULT_ITEMS }
   }
 }
 
@@ -1673,15 +2434,23 @@ export function getHudConfig(): HudConfig {
  * default): quem chama pelo IPC precisa saber que nada foi salvo.
  */
 export function setHudShortcut(input: unknown): { success: boolean; error?: string } {
-  const shortcut = normalizeAccelerator(input)
-  if (!shortcut) {
+  // `null`/'' desativam de propósito; qualquer outro formato inválido é erro
+  // (quem chamou precisa saber que nada foi salvo).
+  const parsed = parseShortcutInput(input)
+  if (!parsed.ok) {
     return { success: false, error: 'Atalho inválido. Use combinações como Ctrl+Alt+K.' }
   }
+  const shortcut = parsed.value
   if (!store) return { success: false, error: 'Store persistente indisponível' }
   try {
     const current = getHudConfig()
     store.set('hud', { ...current, shortcut })
-    logger.info('store', `atalho da sobreposição salvo: ${shortcut}`)
+    logger.info(
+      'store',
+      shortcut === null
+        ? 'atalho da sobreposição desativado'
+        : `atalho da sobreposição salvo: ${shortcut}`
+    )
     return { success: true }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
@@ -1703,6 +2472,102 @@ export function setHudVisible(value: unknown): { success: boolean; error?: strin
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar hud.visible:', message)
+    return { success: false, error: message }
+  }
+}
+
+function defaultShortcutPrefs(): ShortcutPrefs {
+  return { ...DEFAULT_SHORTCUT_PREFS }
+}
+
+/** Lê os atalhos auxiliares (sempre normalizados; defaults seguros). */
+export function getShortcutPrefs(): ShortcutPrefs {
+  if (!store) return defaultShortcutPrefs()
+  try {
+    return normalizeShortcutPrefs(store.get('atalhos', defaultShortcutPrefs()))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler atalhos:', err)
+    return defaultShortcutPrefs()
+  }
+}
+
+/**
+ * Persiste o atalho de uma ação auxiliar preservando a chave irmã.
+ *
+ * `null`/'' desativam de propósito e não são erro; formato inválido é erro e
+ * nada é gravado. O atalho do HUD não passa por aqui (fonte única `hud`).
+ */
+export function setShortcutBinding(
+  action: ShortcutPrefKey,
+  input: unknown
+): { success: boolean; error?: string } {
+  const parsed = parseShortcutInput(input)
+  if (!parsed.ok) {
+    return { success: false, error: 'Atalho inválido. Use combinações como Ctrl+Alt+K.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getShortcutPrefs()
+    store.set('atalhos', { ...current, [action]: parsed.value })
+    logger.info(
+      'store',
+      parsed.value === null
+        ? `atalho ${action} desativado`
+        : `atalho ${action} salvo: ${parsed.value}`
+    )
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', `Falha ao salvar atalho ${action}:`, message)
+    return { success: false, error: message }
+  }
+}
+
+function defaultFocusModeConfig(): FocusModeConfig {
+  return { ...DEFAULT_FOCUS_MODE }
+}
+
+/** Lê o estado do modo foco (sempre normalizado; default desligado). */
+export function getFocusModeConfig(): FocusModeConfig {
+  if (!store) return defaultFocusModeConfig()
+  try {
+    return normalizeFocusModeConfig(store.get('modoFoco', defaultFocusModeConfig()))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler modoFoco:', err)
+    return defaultFocusModeConfig()
+  }
+}
+
+/** Persiste o modo foco ativo preservando a preferência de auto-saída. */
+export function setFocusModeActive(value: unknown): { success: boolean; error?: string } {
+  if (typeof value !== 'boolean') {
+    return { success: false, error: 'Requisição inválida.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getFocusModeConfig()
+    store.set('modoFoco', { ...current, ativo: value })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar modoFoco.ativo:', message)
+    return { success: false, error: message }
+  }
+}
+
+/** Persiste a auto-saída no fim do jogo preservando o estado ativo. */
+export function setFocusAutoExit(value: unknown): { success: boolean; error?: string } {
+  if (typeof value !== 'boolean') {
+    return { success: false, error: 'Requisição inválida.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getFocusModeConfig()
+    store.set('modoFoco', { ...current, sairNoFimDoJogo: value })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar modoFoco.sairNoFimDoJogo:', message)
     return { success: false, error: message }
   }
 }
@@ -1745,6 +2610,138 @@ export function setHudSize(input: unknown): {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar hud.width/scale:', message)
     return { success: false, error: message }
+  }
+}
+
+/**
+ * Persiste a opacidade do fundo do HUD (0–100, passo de 5).
+ *
+ * Tipo errado é ERRO (nada é gravado): quem chamou pelo IPC precisa saber que
+ * a alteração não entrou. Número válido é normalizado; os demais campos
+ * (atalho/visibilidade/largura/escala/itens) são preservados.
+ */
+export function setHudBackground(input: unknown): {
+  success: boolean
+  opacity?: number
+  error?: string
+} {
+  if (typeof input !== 'number' || !Number.isFinite(input)) {
+    return { success: false, error: 'Opacidade do fundo inválida. Use um valor de 0 a 100.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+
+  const opacity = normalizeHudBackgroundOpacity(input)
+  try {
+    const current = getHudConfig()
+    store.set('hud', { ...current, backgroundOpacity: opacity })
+    logger.info('store', `opacidade do fundo da sobreposição salva: ${opacity}%`)
+    return { success: true, opacity }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar hud.backgroundOpacity:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Persiste a visibilidade de um ou mais itens do HUD.
+ *
+ * Patch parcial mesclado sobre o que já está salvo. Chave desconhecida, valor
+ * não-booleano ou payload vazio são ERRO (nada é gravado): quem chamou pelo IPC
+ * precisa saber que a alteração não entrou. Atalho/visibilidade/largura/escala
+ * nunca são perdidos.
+ */
+export function setHudItems(input: unknown): {
+  success: boolean
+  items?: HudItemVisibility
+  error?: string
+} {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { success: false, error: 'Requisição inválida.' }
+  }
+  const raw = input as Record<string, unknown>
+  const entries = Object.entries(raw)
+  if (entries.length === 0) {
+    return { success: false, error: 'Informe ao menos um item.' }
+  }
+  for (const [key, value] of entries) {
+    if (!isHudItemId(key)) {
+      return { success: false, error: `Item desconhecido: ${key}` }
+    }
+    if (typeof value !== 'boolean') {
+      return { success: false, error: `Valor inválido para o item ${key}.` }
+    }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+
+  const current = getHudConfig()
+  const items: HudItemVisibility = { ...current.items }
+  for (const [key, value] of entries) {
+    items[key as HudItemId] = value as boolean
+  }
+  try {
+    store.set('hud', { ...current, items })
+    logger.info(
+      'store',
+      `itens da sobreposição salvos: ${entries.map(([key, value]) => `${key}=${value}`).join(', ')}`
+    )
+    return { success: true, items }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar hud.items:', message)
+    return { success: false, error: message }
+  }
+}
+
+/**
+ * Lê as preferências do Big Picture (chave `bigPicture`).
+ *
+ * O default vem do schema e o conteúdo é sempre normalizado — um config.json
+ * editado à mão ou no formato antigo (`{ sounds }`) nunca derruba a leitura.
+ * Store indisponível/leitura quebrada → defaults.
+ */
+export function getBigPicturePrefs(): BigPictureConfig {
+  if (!store) return { ...BIG_PICTURE_DEFAULT_PREFS }
+  try {
+    return normalizeBigPictureConfig(store.get('bigPicture', BIG_PICTURE_DEFAULT_PREFS))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler bigPicture:', err)
+    return { ...BIG_PICTURE_DEFAULT_PREFS }
+  }
+}
+
+/**
+ * Normaliza e persiste as preferências do Big Picture.
+ *
+ * O renderer não é confiável: monitor/botão/sons inválidos são corrigidos pelo
+ * normalizador ANTES de gravar. Objeto parcial é PATCH (a task 06 altera um
+ * campo por vez): mescla sobre o que já está salvo para não apagar os demais.
+ * Entrada não-objeto mantém o comportamento antigo (normaliza para defaults).
+ * Em falha, devolve as preferências atuais para a UI não ficar dessincronizada.
+ */
+export function setBigPicturePrefs(input: unknown): BigPicturePrefsResult {
+  const normalized =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? normalizeBigPictureConfig({
+          ...getBigPicturePrefs(),
+          ...(input as Record<string, unknown>)
+        })
+      : normalizeBigPictureConfig(input)
+  if (!store) {
+    return {
+      success: false,
+      prefs: getBigPicturePrefs(),
+      error: 'Store persistente indisponível'
+    }
+  }
+  try {
+    store.set('bigPicture', normalized)
+    logger.info('store', 'preferências do Big Picture salvas')
+    return { success: true, prefs: normalized }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar bigPicture:', message)
+    return { success: false, prefs: getBigPicturePrefs(), error: message }
   }
 }
 

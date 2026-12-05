@@ -68,7 +68,11 @@ describe('classifyImportance', () => {
     name,
     path,
     location: 'registro',
-    scope: 'usuario'
+    scope: 'usuario',
+    status: 'enabled',
+    origin: 'run',
+    arch: '64',
+    editable: true
   })
 
   it('marca drivers/segurança como crítico', () => {

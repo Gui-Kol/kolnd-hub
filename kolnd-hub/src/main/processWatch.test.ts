@@ -225,3 +225,95 @@ describe('processWatch — agendador único', () => {
     expect(listProcesses).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('processWatch — assinatura de snapshots no main', () => {
+  function setup() {
+    const scheduler = createScheduler()
+    const emit = vi.fn()
+    const watch = createProcessWatch({
+      listProcesses: vi.fn(async () => PROCESSES),
+      emit,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer
+    })
+    return { scheduler, emit, watch }
+  }
+
+  it('listener recebe o mesmo snapshot do emit, uma vez por ciclo', async () => {
+    const { watch, emit } = setup()
+    const listener = vi.fn()
+    watch.subscribe(listener)
+    watch.registerConsumer('games:running', 10000)
+    await flush()
+
+    expect(emit).toHaveBeenCalledTimes(1)
+    expect(emit).toHaveBeenCalledWith(PROCESSES)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith(PROCESSES)
+  })
+
+  it('unsubscribe para de receber e stop limpa os inscritos', async () => {
+    const { watch } = setup()
+    const listener = vi.fn()
+    const unsubscribe = watch.subscribe(listener)
+    watch.registerConsumer('games:running', 10000)
+    await flush()
+
+    unsubscribe()
+    await flush()
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    // stop limpa o conjunto: registrar de novo depois não entrega mais nada.
+    watch.stop()
+    watch.registerConsumer('games:running', 10000)
+    await flush()
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('listener que lança não impede o próximo nem o emit do renderer', async () => {
+    const { watch, emit } = setup()
+    const bad = vi.fn(() => {
+      throw new Error('boom')
+    })
+    const good = vi.fn()
+    watch.subscribe(bad)
+    watch.subscribe(good)
+    watch.registerConsumer('games:running', 10000)
+    await flush()
+
+    expect(bad).toHaveBeenCalledTimes(1)
+    expect(good).toHaveBeenCalledTimes(1)
+    expect(emit).toHaveBeenCalledTimes(1)
+  })
+
+  it('erro chega aos inscritos sem matar o timer e o próximo ciclo tenta de novo', async () => {
+    const scheduler = createScheduler()
+    const listProcesses = vi
+      .fn<() => Promise<RunningProcess[]>>()
+      .mockRejectedValueOnce(new Error('WMI indisponível'))
+      .mockResolvedValueOnce(PROCESSES)
+    const onError = vi.fn()
+    const errorListener = vi.fn()
+    const snapshotListener = vi.fn()
+    const watch = createProcessWatch({
+      listProcesses,
+      emit: vi.fn(),
+      onError,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer
+    })
+    watch.subscribeErrors(errorListener)
+    watch.subscribe(snapshotListener)
+    watch.registerConsumer('games:running', 10000)
+    await flush()
+
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(errorListener).toHaveBeenCalledTimes(1)
+    expect(snapshotListener).not.toHaveBeenCalled()
+    expect(scheduler.delays()).toEqual([10000])
+
+    await scheduler.fire()
+    expect(listProcesses).toHaveBeenCalledTimes(2)
+    expect(snapshotListener).toHaveBeenCalledWith(PROCESSES)
+  })
+})

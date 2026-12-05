@@ -11,6 +11,14 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { ProcessManager, setBaseDir } from './processManager'
 import { isFirstRun } from './firstRun'
 import { registerSystemIpc } from './ipc/system'
+import { registerSaudeWindowsIpc } from './ipc/saude-windows'
+import { registerSaudeDiscosIpc } from './ipc/saude-discos'
+import { registerSaudeTendenciaIpc } from './ipc/saudeTendencia'
+import { mostrarAlertasSaude } from './saudeAlerts'
+import { startSaudeHistorySampler, stopSaudeHistorySampler } from './saudeHistory'
+import { registerAnaliseEspacoIpc } from './ipc/analiseEspaco'
+import { registerPreJogoIpc } from './ipc/pre-jogo'
+import { registerRedeDnsIpc } from './ipc/redeDns'
 import { registerStartupIpc } from './ipc/startup'
 import { registerLoginItemIpc } from './loginItem'
 import { registerFirstRunIpc as registerFirstRunStatusIpc } from './ipc/firstRun'
@@ -18,9 +26,16 @@ import { registerFirstRunIpc as registerFirstRunInstallerIpc } from './firstRunI
 import { registerConfigIpc, registerPrefsIpc, getConfigSnapshot, getUsageLogPrefs } from './store'
 import { registerWingetIpc } from './wingetUpdater'
 import { registerTempCleanerIpc } from './tempCleaner'
+import { registerGameCachesIpc } from './ipc/gameCaches'
 import { registerRamMonitorIpc } from './ramMonitor'
 import { registerRamOptimizerIpc } from './ramOptimizer'
-import { registerRamAutoIpc, startRamAutoOptimizer, stopRamAutoOptimizer } from './ramAutoOptimizer'
+import { registerRamHistoryIpc } from './ramHistory'
+import {
+  registerRamAutoIpc,
+  setRamAutoGamePaused,
+  startRamAutoOptimizer,
+  stopRamAutoOptimizer
+} from './ramAutoOptimizer'
 import { registerBenchmarkIpc } from './benchmark'
 import {
   registerHwMonitorIpc,
@@ -30,6 +45,8 @@ import {
 import { registerDisplayIpc } from './displaySettings'
 import { registerPowerScheduleIpc } from './powerSchedule'
 import { registerHudIpc } from './hud'
+import { registerBigPictureIpc } from './bigPicture'
+import { registerFocusModeIpc } from './focusMode'
 import { registerFpsIpc, startFpsCapture } from './fps'
 import { registerUninstallIpc, isAnyUninstallInProgress } from './uninstaller'
 import { registerGamesIpc, repairGameIconsIfNeeded, flushPlaytimeTracking } from './games'
@@ -42,15 +59,20 @@ import { registerWindowIpc } from './ipc/window'
 import { registerAppIpc } from './ipc/app'
 import { registerKloudGamesIpc } from './ipc/kloudGames'
 import { registerRemoteAccessIpc } from './ipc/remoteAccess'
+import { registerProntidaoStreamingIpc } from './ipc/prontidaoStreaming'
 import { registerUpdatesIpc } from './ipc/updates'
 import { registerUninstallHubIpc } from './ipc/uninstall'
+import { registerProgramasIpc } from './ipc/programas'
 import { registerProcessEvents } from './ipc/processEvents'
 import { registerProcessWatchIpc } from './ipc/processWatch'
+import { registerGameSuspensionIpc } from './ipc/gameSuspension'
+import { onGameSuspensionChange, startGameSuspension, stopGameSuspension } from './gameSuspension'
 import { stopProcessWatch } from './processWatch'
 import { registerDiagnosticIpc } from './ipc/diagnostic'
+import { registerHardwareReportIpc } from './ipc/hardwareReport'
 import { registerConfigTransferIpc } from './ipc/configTransfer'
 import { registerUsageIpc } from './ipc/usage'
-import { configureChatSession, installChatGuards } from './chat'
+import { configureChatSession, configureWhatsAppSession, installChatGuards } from './chat'
 import {
   appendUsageEvent,
   buildUsageEvent,
@@ -60,6 +82,7 @@ import {
 import type { IpcContext } from './ipc/lifecycle'
 import { isQuitting, markQuitting } from './quitState'
 import { logger } from './logger'
+import { isEventLoopWatchdogEnabled, startEventLoopWatchdog } from './eventLoopWatchdog'
 
 /**
  * Hook de teste (E2E, task 04-4.1): isola o diretório userData (%APPDATA%\\kolnd-hub)
@@ -74,6 +97,8 @@ if (testUserData) {
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
+let stopEventLoopWatchdog: (() => void) | null = null
+let stopGameSuspensionChange: (() => void) | null = null
 
 // Registro de uso local (task logs-uso-detalhados): uma sessão por execução do
 // Hub. O id é aleatório e nenhum dado sensível entra no arquivo.
@@ -362,6 +387,12 @@ app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return
   electronApp.setAppUserModelId('com.kolnd.hub')
 
+  // Guarda de regressão: detecta stalls do main (ex.: sync pesado em IPC) e
+  // registra em `perf`. Desligado no app empacotado, salvo log em debug.
+  stopEventLoopWatchdog = startEventLoopWatchdog({
+    enabled: isEventLoopWatchdogEnabled(app.isPackaged)
+  })
+
   // Relative paths in Settings resolve from the project root in dev and from
   // the installation directory once packaged (never from an inherited cwd).
   setBaseDir(is.dev ? process.cwd() : dirname(app.getPath('exe')))
@@ -393,12 +424,18 @@ app.whenReady().then(() => {
   // Registra os canais IPC da limpeza de arquivos temporários.
   registerTempCleanerIpc()
 
+  // Registra os canais IPC dos caches de jogos (Meu PC → Saúde → Limpeza).
+  registerGameCachesIpc()
+
   // Registra o canal IPC do monitor de memória (aba Memória em Meu PC).
   registerRamMonitorIpc()
 
   // Registra os canais IPC das otimizações de memória por clique (working sets
   // sem UAC e standby list com UAC).
   registerRamOptimizerIpc()
+
+  // Leitura do histórico das últimas limpezas de RAM (automáticas e manuais).
+  registerRamHistoryIpc()
 
   // Registra a otimização automática de RAM (somente trim, sem UAC) e aplica
   // a preferência persistida — desligada por padrão.
@@ -421,9 +458,18 @@ app.whenReady().then(() => {
   // Meu PC): o timer é do Windows via shutdown.exe, vale com o Hub fechado.
   registerPowerScheduleIpc()
 
-  // Registra os canais IPC da sobreposição (HUD): atalho global + janela
-  // transparente always-on-top. Restaura a preferência persistida.
+  // Registra os atalhos globais (HUD, Big Picture e modo foco) e os canais IPC
+  // da sobreposição: janela transparente always-on-top. Restaura as
+  // preferências persistidas; é o único dono de `globalShortcut`.
   registerHudIpc(ctx)
+
+  // Registra o modo foco no main: estado persistido, IPC `focus:*` e o gate de
+  // notificações. O atalho de foco usa o mesmo `ctx` do registro acima.
+  registerFocusModeIpc(ctx)
+
+  // Registra os canais IPC do Big Picture: tela cheia no monitor escolhido,
+  // snapshot/restauração da janela e evento de saída da tela cheia pelo SO.
+  registerBigPictureIpc(ctx)
 
   // Captura de FPS: heartbeat/leitura (Hub aberto) + canais `fps:*` do Monitor.
   // A tarefa elevada só é instalada no primeiro atalho (T5), nunca aqui.
@@ -444,6 +490,35 @@ app.whenReady().then(() => {
 
   // Registra os canais IPC de sistema (nome do PC, processos em execução).
   registerSystemIpc(ctx)
+
+  // Registra os canais IPC da Saúde do Windows (DISM + SFC, UAC único).
+  registerSaudeWindowsIpc(ctx)
+
+  // Registra os canais IPC da Saúde dos discos (leitura básica + UAC opcional).
+  registerSaudeDiscosIpc()
+
+  // Canais IPC da Tendência de saúde (histórico + opt-in dos alertas).
+  registerSaudeTendenciaIpc()
+
+  // Amostrador único de saúde (30 min, com coleta no boot): usa o hwmon direto
+  // e a leitura básica/cache admin dos discos — nunca abre UAC. Respeita a
+  // desinstalação e a suspensão por jogo (coleta ao retomar). A notificação é
+  // opt-in e agregada; o clique abre Meu PC → Saúde.
+  startSaudeHistorySampler({
+    notify: (tipos) =>
+      mostrarAlertasSaude(tipos, () =>
+        mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+      )
+  })
+
+  // Registra a análise de espaço (varredura somente leitura em Saúde → Discos).
+  registerAnaliseEspacoIpc()
+
+  // Registra os canais IPC do checklist pré-jogo (somente leitura).
+  registerPreJogoIpc()
+
+  // Registra os canais IPC da Rede e DNS (teste neutro + aplicar/desfazer com UAC).
+  registerRedeDnsIpc()
 
   // Registra os canais IPC de inicialização do PC (startup).
   registerStartupIpc(ctx)
@@ -469,11 +544,18 @@ app.whenReady().then(() => {
   // Registra os canais IPC do acesso remoto (status/instalar/abrir/copiar).
   registerRemoteAccessIpc(ctx)
 
+  // Registra o canal da prontidão para streaming (somente leitura, sem alvo persistido).
+  registerProntidaoStreamingIpc(ctx)
+
   // Registra os canais IPC de atualização do app (GitHub Releases).
   registerUpdatesIpc(ctx)
 
   // Registra o canal IPC de desinstalação do próprio Hub (uninstall:hub).
   registerUninstallHubIpc(ctx)
+
+  // Registra os canais da aba Programas (listar, desinstalar em lote/resíduos)
+  // em Meu PC. Enumeram só o registro Uninstall e nunca aceitam comandos livres.
+  registerProgramasIpc()
 
   // Reencaminha os eventos do ProcessManager para o renderer (status/output).
   registerProcessEvents(ctx)
@@ -481,8 +563,27 @@ app.whenReady().then(() => {
   // Agendador único das consultas de processos (Dashboard/Biblioteca assinam).
   registerProcessWatchIpc(ctx)
 
+  // Suspensão de tarefas durante o jogo: assina o MESMO snapshot do agendador
+  // (sem segundo timer), respeita a preferência e expõe get/set no IPC.
+  startGameSuspension(ctx)
+  registerGameSuspensionIpc()
+  // Nas transições: pausa/retoma a limpeza automática de RAM e flusha o tempo
+  // de jogo (nunca deixar segundos pendentes por causa da suspensão). FPS,
+  // HUD, hwmon e playtime continuam; só o trabalho automático é evitado.
+  stopGameSuspensionChange = onGameSuspensionChange((status) => {
+    setRamAutoGamePaused(status.suspended)
+    try {
+      flushPlaytimeTracking()
+    } catch (error) {
+      logger.warn('games', 'Falha ao salvar tempo de jogo na transição de suspensão:', error)
+    }
+  })
+
   // Registra o canal IPC de exportação de diagnóstico (diagnostic:export).
   registerDiagnosticIpc(ctx)
+
+  // Registra o canal IPC do relatório de hardware (TXT/JSON por diálogo nativo).
+  registerHardwareReportIpc(ctx)
 
   // Registra os canais IPC do registro de uso local (ler/resumir/exportar/limpar).
   registerUsageIpc(ctx)
@@ -498,6 +599,9 @@ app.whenReady().then(() => {
   // existir antes do primeiro attach (a janela é criada logo abaixo). O getter
   // da janela é usado só pelo seletor de compartilhamento de tela.
   configureChatSession(ctx.getMainWindow)
+  // Sessão do WhatsApp Web: partição própria, permissões e downloads só na
+  // origem exata. Nenhum cookie é compartilhado com `persist:golive`.
+  configureWhatsAppSession(ctx.getMainWindow)
 
   const firstRun = isFirstRun()
   // --hidden: o Windows lança o Hub com essa flag (args registrados no Run,
@@ -524,6 +628,13 @@ if (gotSingleInstanceLock) {
   app.on('before-quit', () => {
     // Cancela o timer da otimização automática antes de qualquer limpeza.
     stopRamAutoOptimizer()
+    // Para o amostrador de saúde (timer + assinatura de suspensão por jogo).
+    stopSaudeHistorySampler()
+    // Desmonta a suspensão por jogo (consumidor/assinaturas) sem emitir
+    // retomada — o app está saindo.
+    stopGameSuspensionChange?.()
+    stopGameSuspensionChange = null
+    stopGameSuspension()
     // Qualquer app.quit() (Sair, OS, Playwright) libera o close real da janela.
     markQuitting()
     // Tempo de jogo pendente: flush síncrono no store. Durante a desinstalação
@@ -553,6 +664,9 @@ if (gotSingleInstanceLock) {
   app.on('will-quit', () => {
     // Para o timer único de processos: nenhuma consulta durante a saída.
     stopProcessWatch()
+    // Para o watchdog do event loop (timer unref, mas sai limpo).
+    stopEventLoopWatchdog?.()
+    stopEventLoopWatchdog = null
   })
 
   app.on('activate', () => {

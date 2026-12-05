@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   showSaveDialog: vi.fn(),
   writeFileSync: vi.fn(),
   readUsageEvents: vi.fn((): unknown[] => []),
+  readUsageEventsAsync: vi.fn((): Promise<unknown[]> => Promise.resolve([])),
   summarizeUsage: vi.fn(() => ({
     totalSessions: 1,
     totalSeconds: 120,
@@ -39,6 +40,7 @@ vi.mock('electron', () => ({
 vi.mock('fs', () => ({ writeFileSync: mocks.writeFileSync }))
 vi.mock('../usageLog', () => ({
   readUsageEvents: mocks.readUsageEvents,
+  readUsageEventsAsync: mocks.readUsageEventsAsync,
   summarizeUsage: mocks.summarizeUsage,
   usageToCsv: mocks.usageToCsv,
   clearUsageFiles: mocks.clearUsageFiles,
@@ -68,6 +70,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mainWindow = win
   mocks.readUsageEvents.mockReturnValue([])
+  mocks.readUsageEventsAsync.mockResolvedValue([])
   mocks.clearUsageFiles.mockReturnValue({ success: true, removed: 2 })
   registerUsageIpc(ctx)
 })
@@ -121,22 +124,20 @@ describe('usage:read', () => {
 })
 
 describe('usage:summary', () => {
-  it('resume os eventos filtrados', () => {
-    const result = call('usage:summary', { type: 'page-view' }) as {
+  it('resume os eventos filtrados', async () => {
+    const result = (await call('usage:summary', { type: 'page-view' })) as {
       ok: boolean
       summary: { totalSessions: number }
     }
     expect(result.ok).toBe(true)
     expect(result.summary.totalSessions).toBe(1)
-    expect(mocks.readUsageEvents).toHaveBeenCalledWith({ type: 'page-view' })
+    expect(mocks.readUsageEventsAsync).toHaveBeenCalledWith({ type: 'page-view' })
     expect(mocks.summarizeUsage).toHaveBeenCalled()
   })
 
-  it('falha vira resumo vazio com a mensagem', () => {
-    mocks.readUsageEvents.mockImplementationOnce(() => {
-      throw new Error('quebrou')
-    })
-    expect(call('usage:summary')).toEqual({
+  it('falha vira resumo vazio com a mensagem', async () => {
+    mocks.readUsageEventsAsync.mockRejectedValueOnce(new Error('quebrou'))
+    await expect(call('usage:summary')).resolves.toEqual({
       ok: false,
       summary: {
         totalSessions: 0,
@@ -153,9 +154,8 @@ describe('usage:summary', () => {
 
 describe('usage:export', () => {
   it('exporta JSON no caminho escolhido (com janela principal)', async () => {
-    mocks.readUsageEvents.mockReturnValue([
-      { ts: '2026-11-25T10:00:00.000Z', type: 'page-view', page: 'dashboard' }
-    ])
+    const events = [{ ts: '2026-11-25T10:00:00.000Z', type: 'page-view', page: 'dashboard' }]
+    mocks.readUsageEventsAsync.mockResolvedValue(events)
     mocks.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'C:\\out\\uso.json' })
 
     await expect(call('usage:export', { format: 'json' })).resolves.toEqual({
@@ -171,13 +171,15 @@ describe('usage:export', () => {
     )
     expect(mocks.writeFileSync).toHaveBeenCalledWith(
       'C:\\out\\uso.json',
-      `${JSON.stringify(mocks.readUsageEvents.mock.results[0].value, null, 2)}\n`,
+      `${JSON.stringify(events, null, 2)}\n`,
       'utf8'
     )
   })
 
   it('exporta CSV usando o conversor do registro', async () => {
-    mocks.readUsageEvents.mockReturnValue([{ ts: '2026-11-25T10:00:00.000Z', type: 'action' }])
+    mocks.readUsageEventsAsync.mockResolvedValue([
+      { ts: '2026-11-25T10:00:00.000Z', type: 'action' }
+    ])
     mocks.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'C:\\out\\uso.csv' })
 
     await expect(call('usage:export', { format: 'csv' })).resolves.toEqual({

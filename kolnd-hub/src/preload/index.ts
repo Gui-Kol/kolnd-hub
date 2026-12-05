@@ -8,7 +8,21 @@ import type {
   DisplaySetResult
 } from '../shared/display'
 import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
-import type { HudSize, HudStatus, HudUpdate } from '../shared/hud'
+import type { StartupItem, StartupToggleRequest, StartupToggleResult } from '../shared/startup'
+import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
+import type {
+  FocusModeConfig,
+  ShortcutAction,
+  ShortcutsStatus,
+  ShortcutSetResult
+} from '../shared/shortcuts'
+import type {
+  BigPictureEnterResult,
+  BigPictureFullscreenEvent,
+  BigPictureMonitor,
+  BigPicturePrefs,
+  BigPicturePrefsResult
+} from '../shared/bigPicture'
 import type { FpsActivationResult, FpsStatusInfo } from '../shared/fps'
 import type {
   UpdateCheckResult,
@@ -16,7 +30,31 @@ import type {
   UpdateProgress,
   WhatsNewResult
 } from '../shared/updates'
-import type { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type { WingetUpgradeProgress } from '../shared/winget'
+import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
+import type { GameSuspensionPrefs, GameSuspensionStatus } from '../shared/gameSuspension'
+import type {
+  SaudeWindowsCancelResult,
+  SaudeWindowsProgress,
+  SaudeWindowsStartResult
+} from '../shared/saude-windows'
+import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type { SaudeAlertasPrefs, SaudeAmostra, SaudeOpenPayload } from '../shared/saudeTendencia'
+import type {
+  AnaliseEspacoCancelResult,
+  AnaliseEspacoOpenPathResult,
+  AnaliseEspacoParams,
+  AnaliseEspacoProgress,
+  AnaliseEspacoStartResult
+} from '../shared/analiseEspaco'
+import type { HardwareReportExportResult, HardwareReportFormat } from '../shared/hardwareReport'
+import type { PreJogoCheckParams, PreJogoSettingsKey, PreJogoSnapshot } from '../shared/pre-jogo'
+import type {
+  RedeDnsAcaoResultado,
+  RedeDnsApplyParams,
+  RedeDnsStatus,
+  RedeDnsTeste
+} from '../shared/redeDns'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -34,11 +72,29 @@ import type {
   RemoteStatus,
   ZeroTierPowerResult
 } from '../shared/remote'
+import type { ProntidaoCheckParams, ProntidaoSnapshot } from '../shared/prontidao-streaming'
 import type {
   ChatDisplayRequestPayload,
   ChatDisplayResponsePayload,
-  ChatUnread
+  ChatUnread,
+  WhatsAppPrefs,
+  WhatsAppUnreadEvent
 } from '../shared/chat'
+import type { GpuBenchmarkInput, GpuBenchmarkResult } from '../shared/benchmarkGpu'
+import type { BenchmarkProfileId, BenchmarkProfiles } from '../shared/benchmarkProfiles'
+import type {
+  ProgramaDeleteResiduesResult,
+  ProgramaProgress,
+  ProgramaUninstallResult,
+  ProgramasListResult,
+  ProgramasResiduesResult,
+  ProgramasUninstallResult
+} from '../shared/programas'
+import type {
+  GameCacheCleanResult,
+  GameCachePreviewResult,
+  GameCacheTargetId
+} from '../shared/gameCaches'
 
 // Handler único do seletor de tela do Chat. O renderer chama `off` ao
 // desmontar; trocar de assinatura remove a anterior para nunca duplicar.
@@ -87,6 +143,11 @@ const api = {
     dir: string
     running: boolean
   }> => ipcRenderer.invoke('kloud-games:status'),
+
+  // ── Prontidão para streaming (Kloud Games) ──────
+  // Somente leitura: o alvo (`gateway` ou IPv4 manual) não é persistido.
+  prontidaoStreamingCheck: (params?: ProntidaoCheckParams): Promise<ProntidaoSnapshot> =>
+    ipcRenderer.invoke('prontidao-streaming:check', params),
 
   // ── Acesso remoto (ZeroTier) ────────────────────
   remoteStatus: (): Promise<RemoteStatus> => ipcRenderer.invoke('remote:status'),
@@ -236,9 +297,32 @@ const api = {
     return () => ipcRenderer.removeListener('chat:unread', handler)
   },
 
-  // Última sala persistida: só o pathname validado pelo main (sem query/hash).
-  getChatPreferences: (): Promise<{ lastPath: string }> =>
-    ipcRenderer.invoke('chat:get-preferences'),
+  // Não lidas do WhatsApp: contagem + `increased`/`focused`; nunca o título.
+  onWhatsAppUnread: (callback: (event: WhatsAppUnreadEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: WhatsAppUnreadEvent): void =>
+      callback(event)
+    ipcRenderer.on('chat:whatsapp-unread', handler)
+    return () => ipcRenderer.removeListener('chat:whatsapp-unread', handler)
+  },
+
+  // Última sala persistida, toggle do bloqueador e preferências do WhatsApp.
+  getChatPreferences: (): Promise<{
+    lastPath: string
+    adBlock: boolean
+    whatsapp: WhatsAppPrefs
+  }> => ipcRenderer.invoke('chat:get-preferences'),
+
+  // Bloqueador de anúncios só na sessão do Chat; contador só em memória.
+  setChatAdBlock: (payload: { enabled: boolean }): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('chat:set-adblock', payload),
+
+  // Patch parcial estrito de `chatPrefs.whatsapp` (validado no main).
+  setChatWhatsAppPrefs: (
+    payload: Partial<WhatsAppPrefs>
+  ): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('chat:set-whatsapp-prefs', payload),
+
+  getChatAdBlockStats: (): Promise<{ blocked: number }> => ipcRenderer.invoke('chat:adblock-stats'),
 
   // Limpa APENAS a partição `persist:golive` (cookies, cache e storage local).
   clearChatSession: (): Promise<{ ok: boolean; error?: string }> =>
@@ -249,30 +333,21 @@ const api = {
     ipcRenderer.invoke('app:shutdown'),
 
   // ── Inicialização do PC (startup) ───────────────
-  startupList: (): Promise<
-    Array<{
-      id: string
-      name: string
-      path: string
-      location: 'registro' | 'pasta-inicializacao'
-      scope: 'usuario' | 'sistema'
-    }>
-  > => ipcRenderer.invoke('startup:list'),
+  // O status vem do `StartupApproved` (main); itens da Store são somente leitura.
+  startupList: (): Promise<StartupItem[]> => ipcRenderer.invoke('startup:list'),
 
-  startupRemove: (item: {
-    location: string
-    scope: string
-    name: string
-  }): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('startup:remove', item),
+  startupToggle: (payload: StartupToggleRequest): Promise<StartupToggleResult> =>
+    ipcRenderer.invoke('startup:toggle', payload),
+
+  startupRemove: (item: StartupItem): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('startup:remove', item),
 
   startupAdd: (item: {
     name: string
     path: string
   }): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('startup:add', item),
 
-  startupRemoveBatch: (
-    items: Array<{ location: string; scope: string; name: string }>
-  ): Promise<{ success: boolean; errors: string[] }> =>
+  startupRemoveBatch: (items: StartupItem[]): Promise<{ success: boolean; errors: string[] }> =>
     ipcRenderer.invoke('startup:removeBatch', items),
 
   startupAddBatch: (
@@ -305,6 +380,21 @@ const api = {
   upgradeOneUpdate: (id: string): Promise<{ ok: boolean; exitCode: number | null; log: string }> =>
     ipcRenderer.invoke('winget:upgrade-one', { id }),
 
+  // Progresso do item em andamento. O unsubscribe é idempotente (chamar duas
+  // vezes não remove outro handler nem quebra o cleanup do React StrictMode).
+  onWingetUpgradeProgress: (callback: (progress: WingetUpgradeProgress) => void): (() => void) => {
+    let active = true
+    const handler = (_event: Electron.IpcRendererEvent, progress: WingetUpgradeProgress): void => {
+      if (active) callback(progress)
+    }
+    ipcRenderer.on('winget:upgrade-progress', handler)
+    return () => {
+      if (!active) return
+      active = false
+      ipcRenderer.removeListener('winget:upgrade-progress', handler)
+    }
+  },
+
   killUpgrade: (): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('winget:kill-upgrade'),
 
@@ -319,6 +409,109 @@ const api = {
     error?: string
   }> => ipcRenderer.invoke('system:clean-temp'),
 
+  // ── Caches de jogos (Meu PC → Saúde → Limpeza) ───
+  // O renderer envia somente ids da allowlist — nunca caminho/raiz/appid.
+  previewGameCaches: (): Promise<GameCachePreviewResult> =>
+    ipcRenderer.invoke('game-caches:preview'),
+
+  cleanGameCaches: (alvos: GameCacheTargetId[]): Promise<GameCacheCleanResult> =>
+    ipcRenderer.invoke('game-caches:clean', { alvos }),
+
+  // ── Saúde do Windows (Meu PC) ────────────────────
+  // DISM (CheckHealth → ScanHealth → RestoreHealth) + `sfc /scannow`, com UAC
+  // único e progresso por evento. Tipos canônicos em `src/shared/saude-windows.ts`.
+  saudeWindowsStart: (): Promise<SaudeWindowsStartResult> =>
+    ipcRenderer.invoke('saude-windows:start'),
+
+  saudeWindowsStatus: (): Promise<SaudeWindowsProgress> =>
+    ipcRenderer.invoke('saude-windows:status'),
+
+  saudeWindowsCancel: (): Promise<SaudeWindowsCancelResult> =>
+    ipcRenderer.invoke('saude-windows:cancel'),
+
+  onSaudeWindowsProgress: (callback: (progress: SaudeWindowsProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: SaudeWindowsProgress): void =>
+      callback(progress)
+    ipcRenderer.on('saude-windows:progress', handler)
+    return () => ipcRenderer.removeListener('saude-windows:progress', handler)
+  },
+
+  // ── Saúde dos discos (Meu PC) ────────────────────
+  // Leitura básica sem UAC por padrão; `{ elevated: true }` abre UMA vez o UAC
+  // para os contadores SMART. Tipos canônicos em `src/shared/saude-discos.ts`.
+  saudeDiscosGet: (params?: SaudeDiscosGetParams): Promise<SaudeDiscosSnapshot> =>
+    params === undefined
+      ? ipcRenderer.invoke('saude-discos:get')
+      : ipcRenderer.invoke('saude-discos:get', params),
+
+  saudeDiscosRefresh: (): Promise<SaudeDiscosSnapshot> =>
+    ipcRenderer.invoke('saude-discos:refresh'),
+
+  // ── Tendência e alertas de saúde (Meu PC → Saúde) ──
+  // Histórico local agregado (sem dado pessoal) e opt-in das notificações.
+  saudeTendenciaGetHistory: (): Promise<SaudeAmostra[]> =>
+    ipcRenderer.invoke('saude-tendencia:get-history'),
+
+  saudeTendenciaClearHistory: (): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke('saude-tendencia:clear-history'),
+
+  saudeTendenciaGetAlertas: (): Promise<SaudeAlertasPrefs> =>
+    ipcRenderer.invoke('saude-tendencia:get-alertas'),
+
+  saudeTendenciaSetAlertas: (value: boolean): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('saude-tendencia:set-alertas', value),
+
+  // Clique da notificação: o main manda a seção e o renderer abre Saúde nela.
+  onSaudeOpen: (callback: (payload: SaudeOpenPayload) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: SaudeOpenPayload): void =>
+      callback(payload)
+    ipcRenderer.on('saude:open', handler)
+    return () => ipcRenderer.removeListener('saude:open', handler)
+  },
+
+  // ── Análise de espaço (Meu PC → Saúde → Discos) ──
+  // Varredura somente leitura; o progresso é um evento do main para a janela
+  // que iniciou o `start`. Tipos canônicos em `src/shared/analiseEspaco.ts`.
+  analiseEspacoStart: (params: AnaliseEspacoParams): Promise<AnaliseEspacoStartResult> =>
+    ipcRenderer.invoke('analise-espaco:start', params),
+
+  analiseEspacoCancel: (): Promise<AnaliseEspacoCancelResult> =>
+    ipcRenderer.invoke('analise-espaco:cancel'),
+
+  analiseEspacoOpenPath: (path: string): Promise<AnaliseEspacoOpenPathResult> =>
+    ipcRenderer.invoke('analise-espaco:open-path', { path }),
+
+  onAnaliseEspacoProgress: (callback: (progress: AnaliseEspacoProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: AnaliseEspacoProgress): void =>
+      callback(progress)
+    ipcRenderer.on('analise-espaco:progress', handler)
+    return () => ipcRenderer.removeListener('analise-espaco:progress', handler)
+  },
+
+  // ── Checklist pré-jogo (Dashboard) ───────────────
+  // Somente leitura: `check` pode usar cache de 30 s; `open-settings` recebe
+  // apenas uma chave fixa e o main resolve a tela nativa. Tipos canônicos em
+  // `src/shared/pre-jogo.ts`.
+  preJogoCheck: (params?: PreJogoCheckParams): Promise<PreJogoSnapshot> =>
+    params === undefined
+      ? ipcRenderer.invoke('pre-jogo:check')
+      : ipcRenderer.invoke('pre-jogo:check', params),
+
+  preJogoOpenSettings: (key: PreJogoSettingsKey): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('pre-jogo:open-settings', key),
+
+  // ── Rede e DNS (Meu PC) ──────────────────────────
+  // Teste sem UAC em domínios neutros; aplicar/desfazer usam UM UAC. Tipos
+  // canônicos em `src/shared/redeDns.ts`.
+  redeDnsTest: (): Promise<RedeDnsTeste> => ipcRenderer.invoke('rede-dns:test'),
+
+  redeDnsApply: (params: RedeDnsApplyParams): Promise<RedeDnsAcaoResultado> =>
+    ipcRenderer.invoke('rede-dns:apply', params),
+
+  redeDnsUndo: (): Promise<RedeDnsAcaoResultado> => ipcRenderer.invoke('rede-dns:undo'),
+
+  redeDnsStatus: (): Promise<RedeDnsStatus> => ipcRenderer.invoke('rede-dns:status'),
+
   // ── Memória do PC (Meu PC) ───────────────────────
   ramInfo: (): Promise<RamSnapshot> => ipcRenderer.invoke('ram:info'),
 
@@ -331,9 +524,16 @@ const api = {
   setRamAutoPrefs: (prefs: RamAutoPrefs): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('ram:auto-set', prefs),
 
+  ramCleanupHistory: (): Promise<RamCleanupEntry[]> => ipcRenderer.invoke('ram:cleanup-history'),
+
   // ── Benchmark de CPU (Meu PC) ────────────────────
   // Tipos duplicados de propósito (main/preload/renderer não se importam).
-  runBenchmark: (): Promise<
+  // A GPU medida no renderer vai como payload validado; sem ela, o argumento
+  // nem é enviado (o main roda só a CPU).
+  runBenchmark: (
+    gpu?: GpuBenchmarkInput,
+    profile?: BenchmarkProfileId
+  ): Promise<
     | {
         ok: true
         cancelled?: boolean
@@ -347,9 +547,18 @@ const api = {
         tests: Array<{ id: string; label: string; single: number; multi: number }>
         /** Alguma carga continuou com spread > 25 % mesmo após a repetição. */
         unstable: boolean
+        /** Resultado da GPU medido no renderer; `null` quando não enviado. */
+        gpu: GpuBenchmarkResult | null
+        /** Pontuação final indicativa por perfil (Games/IA/Geral), 0–1000. */
+        profiles: BenchmarkProfiles
       }
     | { ok: false; cancelled?: boolean; error: string }
-  > => ipcRenderer.invoke('benchmark:run'),
+  > =>
+    profile === undefined
+      ? gpu === undefined
+        ? ipcRenderer.invoke('benchmark:run')
+        : ipcRenderer.invoke('benchmark:run', gpu)
+      : ipcRenderer.invoke('benchmark:run', gpu, profile),
 
   cancelBenchmark: (): Promise<{ ok: boolean; cancelled: boolean }> =>
     ipcRenderer.invoke('benchmark:cancel'),
@@ -367,6 +576,11 @@ const api = {
       cores: number
       model: string
       tests: Array<{ id: string; label: string; single: number; multi: number }>
+      gpu?: GpuBenchmarkResult
+      /** Perfis derivados da execução; ausente nas entradas antigas. */
+      profiles?: BenchmarkProfiles
+      /** Perfil exibido ao salvar; ausente nas entradas antigas. */
+      profile?: BenchmarkProfileId
     }>
   > => ipcRenderer.invoke('benchmark:history'),
 
@@ -484,12 +698,15 @@ const api = {
 
   cancelShutdown: (): Promise<PowerActionResult> => ipcRenderer.invoke('power:cancel-shutdown'),
 
+  // Desligamento imediato (item "Desligar o PC" do Big Picture): sem argumentos.
+  shutdownPcNow: (): Promise<PowerActionResult> => ipcRenderer.invoke('power:shutdown-now'),
+
   // ── Sobreposição (HUD) ────────────────────────────
   // Tipos canônicos em `src/shared/hud.ts`.
   hudGet: (): Promise<HudStatus> => ipcRenderer.invoke('hud:get'),
 
   hudSetShortcut: (
-    shortcut: string
+    shortcut: string | null
   ): Promise<{ success: boolean; status: HudStatus; error?: string }> =>
     ipcRenderer.invoke('hud:set-shortcut', shortcut),
 
@@ -500,6 +717,16 @@ const api = {
     size: Partial<HudSize>
   ): Promise<{ success: boolean; status: HudStatus; error?: string }> =>
     ipcRenderer.invoke('hud:set-size', size),
+
+  hudSetItems: (
+    patch: Partial<HudItemVisibility>
+  ): Promise<{ success: boolean; status: HudStatus; error?: string }> =>
+    ipcRenderer.invoke('hud:set-items', patch),
+
+  hudSetBackground: (
+    opacity: number
+  ): Promise<{ success: boolean; status: HudStatus; error?: string }> =>
+    ipcRenderer.invoke('hud:set-background', opacity),
 
   hudReportSize: (height: number): Promise<{ height: number }> =>
     ipcRenderer.invoke('hud:report-size', { height }),
@@ -516,6 +743,81 @@ const api = {
     const handler = (_event: Electron.IpcRendererEvent, update: HudUpdate): void => callback(update)
     ipcRenderer.on('hud:update', handler)
     return () => ipcRenderer.removeListener('hud:update', handler)
+  },
+
+  // ── Atalhos globais (HUD, Big Picture e modo foco) ─
+  // O atalho do HUD continua em `hud.shortcut`; `shortcuts:*` cobre as três
+  // ações com conflito interno e devolve o status completo.
+  shortcutsGet: (): Promise<ShortcutsStatus> => ipcRenderer.invoke('shortcuts:get'),
+
+  shortcutsSet: (action: ShortcutAction, accelerator: string | null): Promise<ShortcutSetResult> =>
+    ipcRenderer.invoke('shortcuts:set', action, accelerator),
+
+  // ── Modo foco ────────────────────────────────────
+  focusGet: (): Promise<FocusModeConfig> => ipcRenderer.invoke('focus:get'),
+
+  focusSetActive: (active: boolean): Promise<FocusModeConfig> =>
+    ipcRenderer.invoke('focus:set-active', active),
+
+  focusSetAutoExit: (value: boolean): Promise<FocusModeConfig> =>
+    ipcRenderer.invoke('focus:set-auto-exit', value),
+
+  onFocusChanged: (callback: (config: FocusModeConfig) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, config: FocusModeConfig): void =>
+      callback(config)
+    ipcRenderer.on('focus:changed', handler)
+    return () => ipcRenderer.removeListener('focus:changed', handler)
+  },
+
+  // ── Suspensão de tarefas durante o jogo ──────────
+  getGameSuspension: (): Promise<GameSuspensionStatus> => ipcRenderer.invoke('game-suspension:get'),
+
+  setGameSuspension: (
+    prefs: GameSuspensionPrefs
+  ): Promise<{ success: boolean; error?: string; status: GameSuspensionStatus }> =>
+    ipcRenderer.invoke('game-suspension:set', prefs),
+
+  onGameSuspensionChange: (callback: (status: GameSuspensionStatus) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, status: GameSuspensionStatus): void =>
+      callback(status)
+    ipcRenderer.on('game-suspension:change', handler)
+    return () => ipcRenderer.removeListener('game-suspension:change', handler)
+  },
+
+  // ── Big Picture (tela cheia no monitor escolhido) ─
+  // Tipos canônicos em `src/shared/bigPicture.ts`. `setPrefs` manda o objeto
+  // cru: o main normaliza/valida antes de gravar no store.
+  bigPictureGetPrefs: (): Promise<BigPicturePrefs> => ipcRenderer.invoke('bigPicture:get-prefs'),
+
+  bigPictureSetPrefs: (prefs: Partial<BigPicturePrefs>): Promise<BigPicturePrefsResult> =>
+    ipcRenderer.invoke('bigPicture:set-prefs', prefs),
+
+  bigPictureGetMonitors: (): Promise<BigPictureMonitor[]> =>
+    ipcRenderer.invoke('bigPicture:get-monitors'),
+
+  bigPictureEnter: (): Promise<BigPictureEnterResult> => ipcRenderer.invoke('bigPicture:enter'),
+
+  bigPictureExit: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('bigPicture:exit'),
+
+  bigPictureStatus: (): Promise<{ active: boolean }> => ipcRenderer.invoke('bigPicture:status'),
+
+  // Saída da tela cheia pelo SO (Esc/atalho do Windows) → o renderer desmonta
+  // o overlay. O unsubscribe remove o MESMO handler.
+  onBigPictureFullscreenChanged: (
+    callback: (event: BigPictureFullscreenEvent) => void
+  ): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: BigPictureFullscreenEvent): void =>
+      callback(event)
+    ipcRenderer.on('bigPicture:fullscreen-changed', handler)
+    return () => ipcRenderer.removeListener('bigPicture:fullscreen-changed', handler)
+  },
+
+  // Entrada pelo atalho global: o main já está em tela cheia; o renderer só
+  // precisa montar o overlay (não chamar `bigPictureEnter` de novo).
+  onBigPictureEnterRequested: (callback: () => void): (() => void) => {
+    const handler = (): void => callback()
+    ipcRenderer.on('bigPicture:enter-requested', handler)
+    return () => ipcRenderer.removeListener('bigPicture:enter-requested', handler)
   },
 
   // ── Faixa de FPS do HUD (selo/retry no Monitor) ──
@@ -645,6 +947,9 @@ const api = {
 
   getGameCover: (id: string): Promise<string | null> => ipcRenderer.invoke('games:get-cover', id),
 
+  // Banner online do jogo (fundo do Big Picture): data URL ou null.
+  getGameBanner: (id: string): Promise<string | null> => ipcRenderer.invoke('games:get-banner', id),
+
   addCustomGame: (
     exePath: string
   ): Promise<{
@@ -772,6 +1077,10 @@ const api = {
   exportDiagnostic: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('diagnostic:export'),
 
+  // Relatório de hardware (TXT/JSON) — o caminho vem do diálogo nativo no main.
+  exportHardwareReport: (format: HardwareReportFormat): Promise<HardwareReportExportResult> =>
+    ipcRenderer.invoke('hardware-report:export', format),
+
   // ── Registro de uso local ───────────────────────
   readUsage: (options?: UsageReadOptions): Promise<UsageReadResult> =>
     ipcRenderer.invoke('usage:read', options ?? {}),
@@ -814,6 +1123,31 @@ const api = {
       }
     | { success: false; error: string }
   > => ipcRenderer.invoke('config:import', { mode: 'apply' }),
+
+  // ── Programas (Meu PC → Programas) ──────────────
+  // O renderer só envia o id opaco; comando/argumentos nunca atravessam o IPC.
+  programasList: (): Promise<ProgramasListResult> => ipcRenderer.invoke('programas:list'),
+
+  programasUninstall: (payload: { ids: string[] }): Promise<ProgramasUninstallResult> =>
+    ipcRenderer.invoke('programas:uninstall', payload),
+
+  programasUninstallOne: (payload: {
+    id: string
+    elevated: boolean
+  }): Promise<ProgramaUninstallResult> => ipcRenderer.invoke('programas:uninstall-one', payload),
+
+  programasResidues: (payload: { id: string }): Promise<ProgramasResiduesResult> =>
+    ipcRenderer.invoke('programas:residues', payload),
+
+  programasDeleteResidues: (payload: { paths: string[] }): Promise<ProgramaDeleteResiduesResult> =>
+    ipcRenderer.invoke('programas:delete-residues', payload),
+
+  onProgramasProgress: (callback: (progress: ProgramaProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: ProgramaProgress): void =>
+      callback(progress)
+    ipcRenderer.on('programas:progress', handler)
+    return () => ipcRenderer.removeListener('programas:progress', handler)
+  },
 
   // ── Desinstalação (Kloud Games e Hub) ────────────────────────
   getKloudGamesUninstallStatus: (): Promise<{

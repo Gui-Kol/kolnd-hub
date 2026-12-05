@@ -62,6 +62,11 @@ export interface IconRequestHandlers {
   apply: (id: string, value: string | null) => void
   onSettled?: (id: string, value: string | null) => void
   isMounted: () => boolean
+  /**
+   * `true` = erro de leitura não vira `null` (que significa "sem capa"); o id
+   * fica desconhecido e pode ser pedido de novo. Usado pelas capas.
+   */
+  keepUnknownOnError?: boolean
 }
 
 export async function requestIconsForIds(
@@ -74,7 +79,10 @@ export async function requestIconsForIds(
       try {
         value = await handlers.fetchIcon(id)
       } catch {
-        value = null
+        handlers.onSettled?.(id, null)
+        if (!handlers.isMounted()) return
+        if (!handlers.keepUnknownOnError) handlers.apply(id, null)
+        return
       }
       handlers.onSettled?.(id, value)
       if (!handlers.isMounted()) return

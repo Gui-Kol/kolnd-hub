@@ -1,3 +1,29 @@
+import type { GpuBenchmarkResult } from '../../shared/benchmarkGpu'
+import type { BenchmarkProfileId, BenchmarkProfiles } from '../../shared/benchmarkProfiles'
+import type { StartupItem } from '../../shared/startup'
+export type {
+  GameCacheCleanRequest,
+  GameCacheCleanResult,
+  GameCacheCleanTargetResult,
+  GameCachePreviewResult,
+  GameCacheTargetId,
+  GameCacheTargetPreview,
+  GameCacheUsage
+} from '../../shared/gameCaches'
+export type {
+  BenchmarkComponentId,
+  BenchmarkProfileId,
+  BenchmarkProfiles
+} from '../../shared/benchmarkProfiles'
+export type { HardwareReportExportResult, HardwareReportFormat } from '../../shared/hardwareReport'
+
+// Benchmark de GPU (medido no renderer) — fonte única em `src/shared/benchmarkGpu.ts`.
+export type {
+  GpuBenchmarkInput,
+  GpuBenchmarkMetrics,
+  GpuBenchmarkResult
+} from '../../shared/benchmarkGpu'
+
 export interface AppConfig {
   id: string
   name: string
@@ -83,8 +109,120 @@ export type {
 // Desligamento programado (aba Vídeo e energia em Meu PC) — `src/shared/power.ts`.
 export type { PowerActionResult, PowerScheduleStatus } from '../../shared/power'
 
+// Saúde do Windows (aba Meu PC) — `src/shared/saude-windows.ts`.
+export type {
+  SaudeWindowsCancelResult,
+  SaudeWindowsLastResult,
+  SaudeWindowsProgress,
+  SaudeWindowsResultStatus,
+  SaudeWindowsStage,
+  SaudeWindowsStartResult
+} from '../../shared/saude-windows'
+
+// Saúde dos discos (aba Meu PC) — `src/shared/saude-discos.ts`.
+export type {
+  SaudeDisco,
+  SaudeDiscoNivel,
+  SaudeDiscoTipo,
+  SaudeDiscoValor,
+  SaudeDiscoVolume,
+  SaudeDiscosGetParams,
+  SaudeDiscosOrigem,
+  SaudeDiscosSnapshot
+} from '../../shared/saude-discos'
+
+// Tendência e alertas de saúde (aba Meu PC → Saúde) — `src/shared/saudeTendencia.ts`.
+export type {
+  SaudeAlertaEstado,
+  SaudeAlertaTipo,
+  SaudeAlertasPrefs,
+  SaudeAmostra,
+  SaudeAmostraDisco,
+  SaudeAmostraVolume,
+  SaudeOpenPayload,
+  SaudeOpenSection,
+  SaudePonto,
+  SaudeSerieResumo
+} from '../../shared/saudeTendencia'
+
+// Análise de espaço (aba Meu PC → Saúde → Discos) — `src/shared/analiseEspaco.ts`.
+export type {
+  AnaliseEspacoArquivo,
+  AnaliseEspacoCancelResult,
+  AnaliseEspacoContagens,
+  AnaliseEspacoLimites,
+  AnaliseEspacoOpenPathResult,
+  AnaliseEspacoParams,
+  AnaliseEspacoPasta,
+  AnaliseEspacoProgress,
+  AnaliseEspacoResultado,
+  AnaliseEspacoStartResult
+} from '../../shared/analiseEspaco'
+
+// Checklist pré-jogo (Dashboard) — `src/shared/pre-jogo.ts`.
+export type {
+  PreJogoCheckParams,
+  PreJogoItem,
+  PreJogoSettingsKey,
+  PreJogoSnapshot,
+  PreJogoStatus
+} from '../../shared/pre-jogo'
+
+// Prontidão para streaming do Kloud Games — `src/shared/prontidao-streaming.ts`.
+export type {
+  ProntidaoAlvo,
+  ProntidaoCheckParams,
+  ProntidaoGeral,
+  ProntidaoItem,
+  ProntidaoItemId,
+  ProntidaoSnapshot,
+  ProntidaoStatus
+} from '../../shared/prontidao-streaming'
+
+// Rede e DNS (aba Meu PC) — `src/shared/redeDns.ts`.
+export type {
+  RedeDnsAcaoResultado,
+  RedeDnsAdaptador,
+  RedeDnsApplyParams,
+  RedeDnsBackup,
+  RedeDnsConexao,
+  RedeDnsDnsCard,
+  RedeDnsGateway,
+  RedeDnsInternet,
+  RedeDnsPrefs,
+  RedeDnsProvedorId,
+  RedeDnsResultado,
+  RedeDnsStatus,
+  RedeDnsTeste
+} from '../../shared/redeDns'
+
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'
+
+// Atalhos globais e modo foco — fonte única em `src/shared/shortcuts.ts`.
+export type {
+  FocusModeConfig,
+  ShortcutAction,
+  ShortcutBindingStatus,
+  ShortcutPrefs,
+  ShortcutSetResult,
+  ShortcutsStatus
+} from '../../shared/shortcuts'
+
+// Programas (aba Meu PC → Programas) — `src/shared/programas.ts`.
+export type {
+  ProgramaDeleteResiduesResult,
+  ProgramaItem,
+  ProgramaProgress,
+  ProgramaProgressPhase,
+  ProgramaResidue,
+  ProgramaScope,
+  ProgramaStatus,
+  ProgramaUninstallResult,
+  ProgramasListResult,
+  ProgramasResiduesResult,
+  ProgramasUninstallResult
+} from '../../shared/programas'
 
 // Faixa de FPS do HUD — fonte única em `src/shared/fps.ts`.
 export type {
@@ -96,6 +234,15 @@ export type {
   HudFpsReason,
   HudFpsState
 } from '../../shared/fps'
+
+// Suspensão de tarefas durante o jogo — fonte única em `src/shared/gameSuspension.ts`.
+export type {
+  GameSuspensionPrefs,
+  GameSuspensionSession,
+  GameSuspensionSkippedCounts,
+  GameSuspensionSkippedKind,
+  GameSuspensionStatus
+} from '../../shared/gameSuspension'
 
 export type GameOrigin = 'steam' | 'epic' | 'minecraft' | 'custom'
 
@@ -150,13 +297,18 @@ export interface SystemProcess {
 
 export type ImportanceLevel = 'critico' | 'recomendado' | 'opcional' | 'inutil'
 
-export interface StartupItem {
-  id: string
-  name: string
-  path: string
-  location: 'registro' | 'pasta-inicializacao'
-  scope: 'usuario' | 'sistema'
-}
+// Inicialização do PC — contrato canônico em `src/shared/startup.ts`.
+export type {
+  StartupApprovedEntry,
+  StartupArch,
+  StartupItem,
+  StartupLocation,
+  StartupOrigin,
+  StartupScope,
+  StartupStatus,
+  StartupToggleRequest,
+  StartupToggleResult
+} from '../../shared/startup'
 
 export interface WingetUpgradeItem {
   name: string
@@ -241,9 +393,29 @@ export interface RamOptimizeResult {
   cancelled?: boolean
   mode: 'trim' | 'purge'
   freedBytes: number
+  /** Memória disponível antes da limpeza; null se não foi lida. */
+  beforeAvailableBytes: number | null
+  /** Memória disponível depois da limpeza; null quando não houve leitura final. */
+  afterAvailableBytes: number | null
   trimmedProcesses?: number
   skipped: number
   errors: number
+  error?: string
+}
+
+/** Entrada do histórico das últimas limpezas de RAM (só métricas agregadas). */
+export interface RamCleanupEntry {
+  id: string
+  at: string
+  origin: 'auto' | 'manual'
+  mode: 'trim' | 'purge'
+  trigger: string
+  ok: boolean
+  cancelled?: boolean
+  freedBytes: number
+  beforeAvailableBytes: number | null
+  afterAvailableBytes: number | null
+  freedPercent: number | null
   error?: string
 }
 
@@ -277,6 +449,10 @@ export type BenchmarkResult =
       tests: BenchmarkTestScore[]
       /** Alguma carga continuou com spread > 25 % mesmo após a repetição. */
       unstable: boolean
+      /** Resultado da GPU medido no renderer; `null` quando não enviado. */
+      gpu: GpuBenchmarkResult | null
+      /** Pontuação final indicativa por perfil (Games/IA/Geral), 0–1000. */
+      profiles: BenchmarkProfiles
     }
   | { ok: false; cancelled?: boolean; error: string }
 
@@ -300,6 +476,12 @@ export interface BenchmarkHistoryEntry {
   cores: number
   model: string
   tests: BenchmarkTestScore[]
+  /** Nota de GPU (separada da CPU); ausente nas execuções antigas ou sem GPU. */
+  gpu?: GpuBenchmarkResult
+  /** Perfis derivados da execução; ausente nas entradas antigas. */
+  profiles?: BenchmarkProfiles
+  /** Perfil exibido ao salvar; ausente nas entradas antigas. */
+  profile?: BenchmarkProfileId
 }
 
 /** Progresso do teste de estresse (evento `benchmark:stress-progress`). */
@@ -325,6 +507,18 @@ export const STARTUP_LOCATION_LABEL: Record<StartupItem['location'], string> = {
 export const STARTUP_SCOPE_LABEL: Record<StartupItem['scope'], string> = {
   usuario: 'Usuário',
   sistema: 'Sistema'
+}
+
+export const STARTUP_ORIGIN_LABEL: Record<StartupItem['origin'], string> = {
+  run: 'Registro (64 bits)',
+  run32: 'Registro (32 bits)',
+  'startup-folder': 'Pasta de inicialização',
+  uwp: 'App da Store'
+}
+
+export const STARTUP_STATUS_LABEL: Record<StartupItem['status'], string> = {
+  enabled: 'Ativado',
+  disabled: 'Desativado'
 }
 
 export const IMPORTANCE_LEVELS: ImportanceLevel[] = ['critico', 'recomendado', 'opcional', 'inutil']

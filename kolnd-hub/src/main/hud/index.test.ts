@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HwSnapshot } from '../../shared/hwmon'
-import type { HudStatus } from '../../shared/hud'
+import { HUD_DEFAULT_BACKGROUND_OPACITY, HUD_DEFAULT_ITEMS, type HudStatus } from '../../shared/hud'
 
 const mocks = vi.hoisted(() => ({
   handle: vi.fn(),
@@ -9,9 +9,15 @@ const mocks = vi.hoisted(() => ({
   unregister: vi.fn(),
   unregisterAll: vi.fn(),
   getHudConfig: vi.fn(),
+  getShortcutPrefs: vi.fn(),
   setHudShortcut: vi.fn(),
   setHudVisible: vi.fn(),
   setHudSize: vi.fn(),
+  setHudItems: vi.fn(),
+  setHudBackground: vi.fn(),
+  setShortcutBinding: vi.fn(),
+  toggleBigPicture: vi.fn(),
+  toggleFocusMode: vi.fn(),
   acquireHwPolling: vi.fn(),
   releaseHwPolling: vi.fn(),
   setHwPollingHudVisible: vi.fn(),
@@ -49,9 +55,19 @@ vi.mock('../hwmon', () => ({
 }))
 vi.mock('../store', () => ({
   getHudConfig: mocks.getHudConfig,
+  getShortcutPrefs: mocks.getShortcutPrefs,
   setHudShortcut: mocks.setHudShortcut,
   setHudVisible: mocks.setHudVisible,
-  setHudSize: mocks.setHudSize
+  setHudSize: mocks.setHudSize,
+  setHudItems: mocks.setHudItems,
+  setHudBackground: mocks.setHudBackground,
+  setShortcutBinding: mocks.setShortcutBinding
+}))
+vi.mock('../bigPicture', () => ({
+  toggleBigPicture: mocks.toggleBigPicture
+}))
+vi.mock('../focusMode', () => ({
+  toggleFocusMode: mocks.toggleFocusMode
 }))
 vi.mock('./overlayWindow', () => ({
   showHudWindow: mocks.showHudWindow,
@@ -163,12 +179,18 @@ beforeEach(() => {
     shortcut: 'Control+Alt+M',
     visible: false,
     width: 300,
-    scale: 'normal'
+    scale: 'normal',
+    backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+    items: { ...HUD_DEFAULT_ITEMS }
   })
+  mocks.getShortcutPrefs.mockReturnValue({ bigPicture: null, modoFoco: null })
   mocks.register.mockReturnValue(true)
   mocks.setHudShortcut.mockReturnValue({ success: true })
+  mocks.setShortcutBinding.mockReturnValue({ success: true })
   mocks.setHudVisible.mockReturnValue({ success: true })
   mocks.setHudSize.mockReturnValue({ success: true, size: { width: 420, scale: 'grande' } })
+  mocks.setHudItems.mockReturnValue({ success: true, items: { ...HUD_DEFAULT_ITEMS } })
+  mocks.setHudBackground.mockReturnValue({ success: true, opacity: 40 })
   mocks.onHwSnapshot.mockImplementation(() => vi.fn())
   mocks.collectHwSnapshot.mockResolvedValue(snapshotFixture())
   mocks.showHudWindow.mockReturnValue(fakeWindow)
@@ -195,10 +217,14 @@ describe('registerHudIpc', () => {
     expect([...handlers.keys()].sort()).toEqual([
       'hud:get',
       'hud:report-size',
+      'hud:set-background',
+      'hud:set-items',
       'hud:set-shortcut',
       'hud:set-size',
       'hud:set-visible',
-      'hud:toggle'
+      'hud:toggle',
+      'shortcuts:get',
+      'shortcuts:set'
     ])
     expect(mocks.register).toHaveBeenCalledWith('Control+Alt+M', expect.any(Function))
     expect(mocks.setHudWidth).toHaveBeenCalledWith(300)
@@ -212,7 +238,9 @@ describe('registerHudIpc', () => {
       shortcut: 'Alt+Shift+F9',
       visible: true,
       width: 420,
-      scale: 'grande'
+      scale: 'grande',
+      backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+      items: { ...HUD_DEFAULT_ITEMS }
     })
     register()
     expect(mocks.register).toHaveBeenCalledWith('Alt+Shift+F9', expect.any(Function))
@@ -229,7 +257,14 @@ describe('hud:get / hud:set-visible / hud:toggle', () => {
     register()
     const status = getHandler('hud:get')({}) as HudStatus
     expect(status).toEqual({
-      config: { shortcut: 'Control+Alt+M', visible: false, width: 300, scale: 'normal' },
+      config: {
+        shortcut: 'Control+Alt+M',
+        visible: false,
+        width: 300,
+        scale: 'normal',
+        backgroundOpacity: HUD_DEFAULT_BACKGROUND_OPACITY,
+        items: HUD_DEFAULT_ITEMS
+      },
       registered: true
     })
     expect(() => getHandler('hud:get')({}, 'extra')).toThrow('Requisição inválida.')
@@ -417,6 +452,98 @@ describe('hud:set-shortcut', () => {
   })
 })
 
+describe('hud:set-background', () => {
+  it('atualiza o estado, reenvia o push com force e devolve o status', async () => {
+    register()
+    getHandler('hud:set-visible')({}, true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    fakeWindow.webContents.send.mockClear()
+
+    mocks.setHudBackground.mockReturnValue({ success: true, opacity: 35 })
+    const result = getHandler('hud:set-background')({}, 35) as {
+      success: boolean
+      status: HudStatus
+    }
+    expect(mocks.setHudBackground).toHaveBeenCalledWith(35)
+    expect(result.success).toBe(true)
+    expect(result.status.config.backgroundOpacity).toBe(35)
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fakeWindow.webContents.send).toHaveBeenCalledWith(
+      'hud:update',
+      expect.objectContaining({ backgroundOpacity: 35 })
+    )
+  })
+
+  it('erro do store devolve a mensagem e mantém o estado anterior', () => {
+    register()
+    mocks.setHudBackground.mockReturnValue({
+      success: false,
+      error: 'Opacidade do fundo inválida. Use um valor de 0 a 100.'
+    })
+    const result = getHandler('hud:set-background')({}, 'x') as {
+      success: boolean
+      status: HudStatus
+      error?: string
+    }
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('Opacidade do fundo inválida')
+    expect(result.status.config.backgroundOpacity).toBe(HUD_DEFAULT_BACKGROUND_OPACITY)
+    expect(fakeWindow.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('rejeita argumentos extras no IPC', () => {
+    register()
+    expect(() => getHandler('hud:set-background')({}, 40, 'extra')).toThrow('Requisição inválida.')
+  })
+})
+
+describe('hud:set-items', () => {
+  it('atualiza o estado, reenvia o push com force e devolve o status', async () => {
+    register()
+    getHandler('hud:set-visible')({}, true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    fakeWindow.webContents.send.mockClear()
+
+    const nextItems = { ...HUD_DEFAULT_ITEMS, 'cpu.temp': false }
+    mocks.setHudItems.mockReturnValue({ success: true, items: nextItems })
+    const result = getHandler('hud:set-items')({}, { 'cpu.temp': false }) as {
+      success: boolean
+      status: HudStatus
+    }
+    expect(mocks.setHudItems).toHaveBeenCalledWith({ 'cpu.temp': false })
+    expect(result.success).toBe(true)
+    expect(result.status.config.items).toEqual(nextItems)
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fakeWindow.webContents.send).toHaveBeenCalledWith(
+      'hud:update',
+      expect.objectContaining({ items: nextItems })
+    )
+  })
+
+  it('erro do store devolve a mensagem e mantém o estado anterior', () => {
+    register()
+    mocks.setHudItems.mockReturnValue({ success: false, error: 'Item desconhecido: x' })
+    const result = getHandler('hud:set-items')({}, { x: false }) as {
+      success: boolean
+      status: HudStatus
+      error?: string
+    }
+    expect(result.success).toBe(false)
+    expect(result.error).toBe('Item desconhecido: x')
+    expect(result.status.config.items).toEqual(HUD_DEFAULT_ITEMS)
+    expect(fakeWindow.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('rejeita argumentos extras no IPC', () => {
+    register()
+    expect(() => getHandler('hud:set-items')({}, { 'cpu.temp': false }, 'extra')).toThrow(
+      'Requisição inválida.'
+    )
+  })
+})
+
 describe('push hud:update', () => {
   it('usa o snapshot do polling com o tamanho vigente e o instante da captura', () => {
     register()
@@ -472,6 +599,165 @@ describe('push hud:update', () => {
     const callsBefore = fakeWindow.webContents.send.mock.calls.length
     listener(snapshotFixture())
     expect(fakeWindow.webContents.send.mock.calls.length).toBe(callsBefore)
+  })
+})
+
+describe('shortcuts:get / shortcuts:set (três ações)', () => {
+  it('restaura e registra os atalhos auxiliares; callbacks acionam Big Picture e foco', () => {
+    mocks.getShortcutPrefs.mockReturnValue({
+      bigPicture: 'Control+Alt+B',
+      modoFoco: 'Control+Alt+F'
+    })
+    register()
+
+    expect(mocks.register).toHaveBeenCalledWith('Control+Alt+B', expect.any(Function))
+    expect(mocks.register).toHaveBeenCalledWith('Control+Alt+F', expect.any(Function))
+
+    const bigPictureCall = mocks.register.mock.calls.find(
+      ([accelerator]) => accelerator === 'Control+Alt+B'
+    )
+    ;(bigPictureCall?.[1] as () => void)()
+    expect(mocks.toggleBigPicture).toHaveBeenCalledTimes(1)
+
+    const focusCall = mocks.register.mock.calls.find(
+      ([accelerator]) => accelerator === 'Control+Alt+F'
+    )
+    ;(focusCall?.[1] as () => void)()
+    expect(mocks.toggleFocusMode).toHaveBeenCalledTimes(1)
+  })
+
+  it('shortcuts:get devolve as três ações e rejeita argumentos', () => {
+    register()
+    const status = getHandler('shortcuts:get')({}) as Record<string, unknown>
+    expect(status).toEqual({
+      hud: { accelerator: 'Control+Alt+M', registered: true },
+      bigPicture: { accelerator: null, registered: false },
+      focus: { accelerator: null, registered: false }
+    })
+    expect(() => getHandler('shortcuts:get')({}, 'extra')).toThrow('Requisição inválida.')
+  })
+
+  it('shortcuts:set registra e persiste o accelerator canônico da ação auxiliar', () => {
+    register()
+    const result = getHandler('shortcuts:set')({}, 'bigPicture', 'ctrl+alt+b') as {
+      success: boolean
+      status: Record<string, { accelerator: string | null; registered: boolean }>
+    }
+
+    expect(result.success).toBe(true)
+    expect(mocks.register).toHaveBeenLastCalledWith('Control+Alt+B', expect.any(Function))
+    expect(mocks.setShortcutBinding).toHaveBeenCalledWith('bigPicture', 'Control+Alt+B')
+    expect(result.status.bigPicture.accelerator).toBe('Control+Alt+B')
+    expect(result.status.bigPicture.registered).toBe(true)
+  })
+
+  it('conflito interno compara a forma normalizada e não registra/persiste', () => {
+    register()
+    const registerCalls = mocks.register.mock.calls.length
+    const result = getHandler('shortcuts:set')({}, 'focus', 'ctrl+alt+m') as {
+      success: boolean
+      error?: string
+    }
+
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('em uso por HUD')
+    expect(mocks.register.mock.calls.length).toBe(registerCalls)
+    expect(mocks.setShortcutBinding).not.toHaveBeenCalled()
+  })
+
+  it('desativar (null) desregistra e limpa o erro sem virar falha', () => {
+    register()
+    getHandler('shortcuts:set')({}, 'bigPicture', 'Control+Alt+B')
+    mocks.unregister.mockClear()
+
+    const result = getHandler('shortcuts:set')({}, 'bigPicture', null) as {
+      success: boolean
+      status: Record<string, { accelerator: string | null; registered: boolean; error?: string }>
+    }
+
+    expect(result.success).toBe(true)
+    expect(mocks.unregister).toHaveBeenCalledWith('Control+Alt+B')
+    expect(mocks.setShortcutBinding).toHaveBeenLastCalledWith('bigPicture', null)
+    expect(result.status.bigPicture).toEqual({ accelerator: null, registered: false })
+  })
+
+  it('registro recusado devolve erro, restaura o anterior e não persiste', () => {
+    register()
+    mocks.register.mockReturnValueOnce(false).mockReturnValue(true)
+
+    const result = getHandler('shortcuts:set')({}, 'bigPicture', 'Control+Alt+B') as {
+      success: boolean
+      status: Record<string, { accelerator: string | null; registered: boolean }>
+      error?: string
+    }
+
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('em uso')
+    expect(mocks.setShortcutBinding).not.toHaveBeenCalled()
+    expect(result.status.bigPicture).toMatchObject({
+      accelerator: null,
+      registered: false,
+      error: expect.stringContaining('em uso')
+    })
+  })
+
+  it('falha de persistência desfaz o registro novo e restaura o anterior', () => {
+    register()
+    getHandler('shortcuts:set')({}, 'bigPicture', 'Control+Alt+B')
+    mocks.setShortcutBinding.mockReturnValue({ success: false, error: 'disco cheio' })
+
+    const result = getHandler('shortcuts:set')({}, 'bigPicture', 'Control+Alt+C') as {
+      success: boolean
+      status: Record<string, { accelerator: string | null; registered: boolean }>
+      error?: string
+    }
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe('disco cheio')
+    expect(mocks.unregister).toHaveBeenLastCalledWith('Control+Alt+C')
+    expect(mocks.register).toHaveBeenLastCalledWith('Control+Alt+B', expect.any(Function))
+    expect(result.status.bigPicture).toEqual({
+      accelerator: 'Control+Alt+B',
+      registered: true
+    })
+  })
+
+  it('HUD pode ser desativado por hud:set-shortcut(null) e conflita com ação auxiliar', () => {
+    register()
+    const off = getHandler('hud:set-shortcut')({}, null) as {
+      success: boolean
+      status: HudStatus
+    }
+    expect(off.success).toBe(true)
+    expect(off.status.config.shortcut).toBeNull()
+    expect(off.status.registered).toBe(false)
+    expect(off.status.error).toBeUndefined()
+    expect(mocks.setHudShortcut).toHaveBeenCalledWith(null)
+
+    // Re-registra com uma ação auxiliar para o conflito interno valer.
+    mocks.getShortcutPrefs.mockReturnValue({
+      bigPicture: 'Control+Alt+B',
+      modoFoco: null
+    })
+    resetHudForTests()
+    handlers.clear()
+    register()
+    const conflict = getHandler('hud:set-shortcut')({}, 'ctrl+alt+b') as {
+      success: boolean
+      error?: string
+    }
+    expect(conflict.success).toBe(false)
+    expect(conflict.error).toContain('em uso por Big Picture')
+  })
+
+  it('rejeita ação desconhecida e argumentos extras', () => {
+    register()
+    expect(() => getHandler('shortcuts:set')({}, 'busca', 'Control+Alt+B')).toThrow(
+      'Requisição inválida.'
+    )
+    expect(() => getHandler('shortcuts:set')({}, 'bigPicture', 'Control+Alt+B', 'extra')).toThrow(
+      'Requisição inválida.'
+    )
   })
 })
 

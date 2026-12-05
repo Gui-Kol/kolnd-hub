@@ -114,7 +114,7 @@ test('biblioteca: remover jogos em lote com confirmação', async () => {
     await expect(window.getByRole('heading', { name: 'Ferramentas' })).toBeVisible({
       timeout: 45_000
     })
-    await window.getByRole('button', { name: 'Mais' }).click()
+    await window.getByRole('button', { name: 'Mais', exact: true }).click()
     await window
       .locator('#topbar-mais-menu')
       .getByRole('button', { name: /Biblioteca/ })

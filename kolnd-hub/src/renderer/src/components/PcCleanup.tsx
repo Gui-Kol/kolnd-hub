@@ -4,6 +4,7 @@ import { entranceProps, useReducedMotion } from '../lib/motion'
 import { AlertTriangle, FolderOpen, Loader2, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
 import { CleanResult } from '../types'
 import { Button, Card, Modal } from './ui'
+import { GameCacheCleanup } from './GameCacheCleanup'
 
 const TEMP_FOLDER_LABELS = ['%TEMP%', '%LOCALAPPDATA%\\Temp', 'C:\\Windows\\Temp']
 
@@ -208,6 +209,9 @@ export function PcCleanup(): JSX.Element {
           </div>
         </Modal>
       )}
+
+      {/* ── Caches de jogos (seção independente) ─────────── */}
+      <GameCacheCleanup />
     </div>
   )
 }

@@ -9,6 +9,7 @@ import {
   unlinkSync
 } from 'fs'
 import { join } from 'path'
+import { readdir as readdirAsync, readFile as readFileAsync } from 'fs/promises'
 import { logger } from './logger'
 import {
   USAGE_ACTIONS,
@@ -399,6 +400,61 @@ export function readUsageEvents(options: UsageReadOptions = {}): UsageEvent[] {
   }
 
   // Ordena por `ts` decrescente; empate mantém a ordem de leitura.
+  events.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
+  return events.slice(0, limit)
+}
+
+/**
+ * Versão assíncrona de `readUsageEvents` para os handlers de resumo/exportação:
+ * `fs/promises` mantém o main livre enquanto os arquivos do dia são lidos.
+ * Mesmos filtros, mesma tolerância a linha corrompida e mesmo formato.
+ */
+export async function readUsageEventsAsync(options: UsageReadOptions = {}): Promise<UsageEvent[]> {
+  const dir = resolveUsageDir()
+  if (!dir) return []
+
+  const from = isDateKey(options.from) ? options.from : null
+  const to = isDateKey(options.to) ? options.to : null
+  const type = isUsageEventType(options.type) ? options.type : null
+  const page = isUsagePage(options.page) ? options.page : null
+  const limit = normalizedLimit(options.limit)
+
+  let names: string[]
+  try {
+    names = await readdirAsync(dir)
+  } catch {
+    return [] // diretório ainda não existe
+  }
+
+  const events: UsageEvent[] = []
+  for (const name of names) {
+    if (!isUsageFileName(name)) continue
+    const dayKey = name.slice('usage-'.length, 'usage-'.length + 10)
+    if (from && dayKey < from) continue
+    if (to && dayKey > to) continue
+
+    let text: string
+    try {
+      text = await readFileAsync(join(dir, name), 'utf8')
+    } catch {
+      continue // arquivo ilegível — segue para o próximo
+    }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      let raw: unknown
+      try {
+        raw = JSON.parse(line)
+      } catch {
+        continue // linha corrompida — ignorada isoladamente
+      }
+      const event = normalizeUsageEvent(raw)
+      if (!event) continue
+      if (type && event.type !== type) continue
+      if (page && event.page !== page) continue
+      events.push(event)
+    }
+  }
+
   events.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
   return events.slice(0, limit)
 }

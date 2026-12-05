@@ -32,13 +32,21 @@ import type {
 import {
   acceleratorFromKeyEvent,
   formatAcceleratorLabel,
+  HUD_BACKGROUND_OPACITY_MAX,
+  HUD_BACKGROUND_OPACITY_MIN,
+  HUD_BACKGROUND_OPACITY_STEP,
+  HUD_DEFAULT_BACKGROUND_OPACITY,
+  HUD_DEFAULT_ITEMS,
   HUD_DEFAULT_SCALE,
   HUD_DEFAULT_SHORTCUT,
   HUD_DEFAULT_WIDTH,
   HUD_SCALES,
   HUD_WIDTH_MAX,
   HUD_WIDTH_MIN,
-  HUD_WIDTH_STEP
+  HUD_WIDTH_STEP,
+  isHudItemId,
+  type HudItemId,
+  type HudItemVisibility
 } from '../../../shared/hud'
 import { normalizeHudFpsReading } from '../../../shared/fps'
 import {
@@ -62,6 +70,88 @@ const HUD_SCALE_LABEL: Record<HudScale, string> = {
   compacta: 'Compacta',
   normal: 'Normal',
   grande: 'Grande'
+}
+
+interface HudItemOption {
+  id: HudItemId
+  label: string
+}
+
+type HudGroupId = 'fps' | 'cpu' | 'gpu' | 'ram' | 'energy' | 'updated'
+
+/**
+ * Switches da aba Monitor. A ordem é a mesma do overlay e os grupos espelham
+ * as seções (`Rodapé` é a hora da atualização). Ids estáveis — o teste E2E usa
+ * `hud-item-<id com pontos trocados por hífen>` e `hud-group-<id>`.
+ */
+const HUD_ITEM_GROUPS: Array<{ id: HudGroupId; title: string; items: HudItemOption[] }> = [
+  { id: 'fps', title: 'FPS', items: [{ id: 'fps', label: 'FPS' }] },
+  {
+    id: 'cpu',
+    title: 'CPU',
+    items: [
+      { id: 'cpu.model', label: 'Modelo do processador' },
+      { id: 'cpu.usage', label: 'Uso da CPU' },
+      { id: 'cpu.clock', label: 'Clock da CPU' },
+      { id: 'cpu.temp', label: 'Temperatura da CPU' },
+      { id: 'cpu.voltage', label: 'Vcore' },
+      { id: 'cpu.power', label: 'Potência da CPU' }
+    ]
+  },
+  {
+    id: 'gpu',
+    title: 'GPU',
+    items: [
+      { id: 'gpu.model', label: 'Modelo da GPU' },
+      { id: 'gpu.usage', label: 'Uso da GPU' },
+      { id: 'gpu.clock', label: 'Clock da GPU' },
+      { id: 'gpu.temp', label: 'Temperatura da GPU' },
+      { id: 'gpu.power', label: 'Potência da GPU' },
+      { id: 'gpu.vram', label: 'VRAM' },
+      { id: 'gpu.memClock', label: 'Clock da VRAM' },
+      { id: 'gpu.fan', label: 'Ventoinha' }
+    ]
+  },
+  {
+    id: 'ram',
+    title: 'RAM',
+    items: [
+      { id: 'ram.usage', label: 'Uso da RAM' },
+      { id: 'ram.percent', label: 'Ocupação da RAM' },
+      { id: 'ram.clock', label: 'Clock da RAM' },
+      { id: 'ram.voltage', label: 'Tensão da RAM' }
+    ]
+  },
+  {
+    id: 'energy',
+    title: 'Energia',
+    items: [
+      { id: 'energy.total', label: 'Consumo total' },
+      { id: 'energy.cpu', label: 'Consumo da CPU' },
+      { id: 'energy.gpu', label: 'Consumo da GPU' },
+      { id: 'energy.platform', label: 'Consumo da plataforma' }
+    ]
+  },
+  {
+    id: 'updated',
+    title: 'Rodapé',
+    items: [{ id: 'updated', label: 'Hora da atualização' }]
+  }
+]
+
+/** Um clique na chave mestra vira um único patch com todos os ids do grupo. */
+function hudGroupPatch(
+  group: { items: HudItemOption[] },
+  checked: boolean
+): Partial<HudItemVisibility> {
+  const patch: Partial<HudItemVisibility> = {}
+  for (const item of group.items) patch[item.id] = checked
+  return patch
+}
+
+/** `cpu.temp` → `hud-item-cpu-temp` (o E2E clica neste id). */
+function hudItemTestId(id: HudItemId): string {
+  return `hud-item-${id.replace(/\./g, '-')}`
 }
 
 /**
@@ -247,10 +337,27 @@ function isHudStatus(value: unknown): value is HudStatus {
   if (!isRecord(value)) return false
   const config = value.config
   if (!isRecord(config)) return false
-  if (typeof config.shortcut !== 'string' || typeof config.visible !== 'boolean') return false
+  if (config.shortcut !== null && typeof config.shortcut !== 'string') return false
+  if (typeof config.visible !== 'boolean') return false
   if (typeof config.width !== 'number' || !Number.isFinite(config.width)) return false
   if (config.scale !== 'compacta' && config.scale !== 'normal' && config.scale !== 'grande') {
     return false
+  }
+  // `backgroundOpacity` também é aditivo: ausente continua válido, mas um
+  // valor não numérico descarta o status inteiro.
+  if (
+    config.backgroundOpacity !== undefined &&
+    (typeof config.backgroundOpacity !== 'number' || !Number.isFinite(config.backgroundOpacity))
+  ) {
+    return false
+  }
+  // `items` é aditivo: ausente em payload de versão anterior continua válido,
+  // mas chave desconhecida/valor não-booleano descarta o status inteiro.
+  if (config.items !== undefined) {
+    if (!isRecord(config.items)) return false
+    for (const [id, visible] of Object.entries(config.items)) {
+      if (!isHudItemId(id) || typeof visible !== 'boolean') return false
+    }
   }
   if (typeof value.registered !== 'boolean') return false
   if (value.error !== undefined && typeof value.error !== 'string') return false
@@ -446,12 +553,20 @@ export function PcMonitor(): JSX.Element {
   const [hudNotice, setHudNotice] = useState<string | null>(null)
   const [hudError, setHudError] = useState<string | null>(null)
   const [hudSizeBusy, setHudSizeBusy] = useState(false)
+  const [hudItemsBusy, setHudItemsBusy] = useState(false)
+  const [hudBackgroundBusy, setHudBackgroundBusy] = useState(false)
+  // `null` = segue o valor persistido; número = preview local durante o arrasto.
+  const [hudBackgroundDraft, setHudBackgroundDraft] = useState<number | null>(null)
   // Captura de FPS: selo/retry no Monitor (a ativação primária é o atalho).
   const [fpsStatus, setFpsStatus] = useState<FpsStatusInfo | null>(null)
   const [fpsBusy, setFpsBusy] = useState(false)
   // Intervalo de atualização do monitor (aba + HUD usam o MESMO timer no main).
   const [hwIntervalMs, setHwIntervalMs] = useState(HWMON_INTERVAL_DEFAULT_MS)
   const [hwIntervalBusy, setHwIntervalBusy] = useState(false)
+
+  // Sempre que o status muda, o slider volta a refletir o valor persistido.
+  const hudBackgroundOpacity =
+    hudBackgroundDraft ?? hud?.config.backgroundOpacity ?? HUD_DEFAULT_BACKGROUND_OPACITY
 
   useEffect(() => {
     mountedRef.current = true
@@ -664,6 +779,60 @@ export function PcMonitor(): JSX.Element {
 
   const restoreHudSize = async (): Promise<void> => {
     await applyHudSize({ width: HUD_DEFAULT_WIDTH, scale: HUD_DEFAULT_SCALE })
+  }
+
+  // Opacidade do fundo: o draft acompanha o arrasto; o IPC só é chamado ao
+  // soltar/clicar fora/soltar tecla, para não gravar a cada pixel.
+  const applyHudBackground = async (opacity: number): Promise<void> => {
+    if (hudBackgroundBusy) return
+    setHudBackgroundBusy(true)
+    setHudError(null)
+    setHudNotice(null)
+    try {
+      const result = await window.api.hudSetBackground(opacity)
+      if (!mountedRef.current) return
+      if (isHudStatus(result.status)) setHud(result.status)
+      if (!result.success) {
+        setHudError(result.error ?? 'Não foi possível salvar a opacidade do fundo.')
+        return
+      }
+      // Commit concluído: o slider volta a seguir o valor persistido.
+      setHudBackgroundDraft(null)
+    } catch {
+      if (mountedRef.current) {
+        setHudError('Não foi possível salvar a opacidade do fundo. Tente novamente.')
+      }
+    } finally {
+      if (mountedRef.current) setHudBackgroundBusy(false)
+    }
+  }
+
+  // Visibilidade dos itens: patch parcial no main, que mescla sobre o salvo e
+  // reenvia o push na hora. A UI só anda com a resposta (status devolvido).
+  const applyHudItems = async (
+    patch: Partial<HudItemVisibility>,
+    notice?: string
+  ): Promise<void> => {
+    if (hudItemsBusy) return
+    setHudItemsBusy(true)
+    setHudError(null)
+    setHudNotice(null)
+    try {
+      const result = await window.api.hudSetItems(patch)
+      if (!mountedRef.current) return
+      if (isHudStatus(result.status)) setHud(result.status)
+      if (!result.success) {
+        setHudError(result.error ?? 'Não foi possível salvar os itens do HUD.')
+        return
+      }
+      if (notice) setHudNotice(notice)
+    } catch {
+      if (mountedRef.current) {
+        setHudError('Não foi possível salvar os itens do HUD. Tente novamente.')
+      }
+    } finally {
+      if (mountedRef.current) setHudItemsBusy(false)
+    }
   }
 
   // Intervalo do monitor: o main normaliza, persiste e devolve o valor efetivo.
@@ -1305,8 +1474,10 @@ export function PcMonitor(): JSX.Element {
           </div>
 
           <p className="max-w-3xl text-[12px] leading-relaxed text-ink-secondary">
-            Uma janela compacta sempre no topo com CPU, GPU, RAM e energia. Ela não aparece na barra
-            de tarefas, não rouba o foco e os cliques atravessam para o que estiver atrás. O atalho
+            Uma janela compacta sempre no topo com CPU, GPU, RAM e energia — com fundo translúcido
+            (opacidade ajustável) e contorno no texto para ficar legível sobre o jogo. Cada
+            informação pode ser ligada ou desligada em “Itens exibidos”. Ela não aparece na barra de
+            tarefas, não rouba o foco e os cliques atravessam para o que estiver atrás. O atalho
             funciona mesmo com o Hub em segundo plano.
           </p>
 
@@ -1315,7 +1486,11 @@ export function PcMonitor(): JSX.Element {
               className="rounded-control border border-[var(--border-strong)] bg-surface-2 px-3 py-2 font-mono text-[12px] text-ink-primary"
               data-testid="hud-shortcut-value"
             >
-              {hud ? formatAcceleratorLabel(hud.config.shortcut) : DASH}
+              {hud
+                ? hud.config.shortcut
+                  ? formatAcceleratorLabel(hud.config.shortcut)
+                  : 'Desativado'
+                : DASH}
             </span>
             <Button
               variant="secondary"
@@ -1413,6 +1588,117 @@ export function PcMonitor(): JSX.Element {
               12 px). A altura é automática — o HUD cresce com o conteúdo e nunca corta informação.
               Largura: 180–560 px (padrão {HUD_DEFAULT_WIDTH} px).
             </p>
+          </div>
+
+          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <label
+                htmlFor="hud-background-opacity"
+                className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary"
+              >
+                Opacidade do fundo
+              </label>
+              <span
+                className="font-mono text-[12px] text-ink-primary"
+                data-testid="hud-background-opacity-value"
+              >
+                {hudBackgroundOpacity}%
+              </span>
+            </div>
+            <input
+              id="hud-background-opacity"
+              type="range"
+              min={HUD_BACKGROUND_OPACITY_MIN}
+              max={HUD_BACKGROUND_OPACITY_MAX}
+              step={HUD_BACKGROUND_OPACITY_STEP}
+              value={hudBackgroundOpacity}
+              onChange={(event) => setHudBackgroundDraft(Number(event.target.value))}
+              onPointerUp={(event) => void applyHudBackground(Number(event.currentTarget.value))}
+              onBlur={(event) => void applyHudBackground(Number(event.currentTarget.value))}
+              onKeyUp={(event) => void applyHudBackground(Number(event.currentTarget.value))}
+              disabled={hudBackgroundBusy || hud === null}
+              className="w-full cursor-pointer accent-accent disabled:cursor-not-allowed disabled:opacity-50"
+              data-testid="hud-background-opacity"
+            />
+            <p className="text-[10px] leading-relaxed text-ink-tertiary">
+              Fundo translúcido atrás dos textos. Em 0% ficam só os textos; o padrão é{' '}
+              {HUD_DEFAULT_BACKGROUND_OPACITY}%.
+            </p>
+          </div>
+
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h4 className="text-sm font-bold text-ink-primary">Itens exibidos</h4>
+                <p className="mt-1 max-w-xl text-xs leading-relaxed text-ink-secondary">
+                  Ligue ou desligue cada informação na hora. A chave no cabeçalho de cada grupo liga
+                  ou desliga tudo daquele grupo de uma vez; o estado misto indica que só parte está
+                  ligada. Se tudo ficar desligado, a janela continua disponível, mas fica vazia.
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                size="md"
+                onClick={() =>
+                  void applyHudItems({ ...HUD_DEFAULT_ITEMS }, 'Itens do HUD restaurados.')
+                }
+                disabled={hudItemsBusy || hud === null}
+                data-testid="hud-items-reset"
+                className="shrink-0"
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+                Restaurar itens padrão
+              </Button>
+            </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {HUD_ITEM_GROUPS.map((group) => {
+                const allOn = group.items.every((item) => hud?.config.items?.[item.id] !== false)
+                const someOn = group.items.some((item) => hud?.config.items?.[item.id] !== false)
+                return (
+                  <div
+                    key={group.id}
+                    className="rounded-control border border-[var(--border-subtle)] bg-surface-2 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                        {group.title}
+                      </p>
+                      <Switch
+                        aria-label={`${group.title}: ligar ou desligar todos os itens`}
+                        checked={allOn}
+                        indeterminate={someOn && !allOn}
+                        disabled={hudItemsBusy || hud === null}
+                        onCheckedChange={(checked) =>
+                          void applyHudItems(hudGroupPatch(group, checked))
+                        }
+                        data-testid={`hud-group-${group.id}`}
+                        className="shrink-0"
+                      />
+                    </div>
+                    <div className="mt-2 space-y-1.5">
+                      {group.items.map((item) => (
+                        <div key={item.id} className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 text-[11px] leading-snug text-ink-secondary">
+                            {item.label}
+                          </span>
+                          <Switch
+                            aria-label={item.label}
+                            checked={hud?.config.items?.[item.id] !== false}
+                            disabled={hudItemsBusy || hud === null}
+                            onCheckedChange={(checked) =>
+                              void applyHudItems({ [item.id]: checked })
+                            }
+                            data-testid={hudItemTestId(item.id)}
+                            className="shrink-0"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-4">
