@@ -2,6 +2,7 @@ import { Notification } from 'electron'
 import type { IpcContext } from './lifecycle'
 import { getConfigSnapshot, getNotifyOnCrash } from '../store'
 import { isAnyUninstallInProgress } from '../uninstaller'
+import { shouldSuppressHubNotification } from '../focusMode'
 import { logger } from '../logger'
 import {
   crashNotificationBody,
@@ -49,6 +50,9 @@ export function registerProcessEvents(ctx: IpcContext): void {
 
     if (lastStatus === 'error' && status === 'error') return // mesma queda reemitida — sem spam
     if (!shouldNotifyOnCrash(status, getNotifyOnCrash(), isAnyUninstallInProgress())) return
+    // Modo foco silencia SÓ a notificação nativa do Hub; status/registro de uso
+    // continuam acontecendo. Este é o único ponto antes do `new Notification`.
+    if (shouldSuppressHubNotification()) return
 
     try {
       const label = resolveCrashNotificationLabel(getConfigSnapshot().apps, appId)

@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } fro
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle } from 'lucide-react'
 import { useReducedMotion } from './lib/motion'
+import { FocusModeProvider } from './lib/focusMode'
+import { useFocusAutoExit } from './hooks/useFocusAutoExit'
 import { Button, Modal, Toast } from './components/ui'
 import { Layout } from './components/Layout'
 import { ChatUnreadProvider } from './components/Topbar'
@@ -12,6 +14,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { LoadingScreen } from './components/LoadingScreen'
 import { apps as defaultApps } from './config/apps'
 import type { ReleaseInfo, UpdateCheckResult } from '../../shared/updates'
+import { DEFAULT_FOCUS_MODE, type FocusModeConfig } from '../../shared/shortcuts'
 import { CHAT_UNREAD_MAX, CHAT_UNREAD_NONE, type ChatUnread } from '../../shared/chat'
 import {
   AppConfig,
@@ -84,6 +87,13 @@ function isFirstRunFromQuery(): boolean {
   }
 }
 
+/** O renderer não confia no IPC: valida o estado de foco antes de aplicar. */
+function isFocusModeConfig(value: unknown): value is FocusModeConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const config = value as Record<string, unknown>
+  return typeof config.ativo === 'boolean' && typeof config.sairNoFimDoJogo === 'boolean'
+}
+
 /**
  * Uma consulta por processo, compartilhada entre montagens (StrictMode dev
  * executa o efeito duas vezes; um GET só evita gastar rate limit do GitHub).
@@ -122,8 +132,8 @@ function checkWhatsNewOnce(): Promise<{ release: ReleaseInfo | null }> {
 }
 
 function App(): JSX.Element {
-  // Toast de aviso decorativo vira fade curto com reduce.
-  const reduced = useReducedMotion()
+  // Toast de aviso decorativo vira fade curto com reduce (SO ou modo foco).
+  const systemReduced = useReducedMotion()
   const [currentPage, setCurrentPage] = useState<Page>('dashboard')
   const [appStates, setAppStates] = useState<Record<string, AppState>>({})
   const [apps, setApps] = useState<AppConfig[]>(defaultApps)
@@ -133,6 +143,9 @@ function App(): JSX.Element {
   // Tabelas personalizadas da página Ferramentas (vazio até a leitura do store).
   const [sections, setSections] = useState<AppSection[]>([])
   const [notice, setNotice] = useState<Notice | null>(null)
+  // Modo foco: espelho do main. Vale no shell inteiro (motion, badge, toasts)
+  // e sobrevive ao reinício pelo electron-store.
+  const [focusMode, setFocusMode] = useState<FocusModeConfig>(DEFAULT_FOCUS_MODE)
   // A loading screen só sai quando DOIS eventos ocorreram:
   //  1. os dados essenciais terminaram de carregar (perfil, inicialização, status);
   //  2. a animação de carregamento concluiu (evita que a tela suma num flash).
@@ -198,6 +211,10 @@ function App(): JSX.Element {
   // Fechar o toast é estável (o primitivo <Toast/> gerencia o timer de 7 s;
   // identidade estável evita resetar o auto-dismiss a cada render do App).
   const closeNotice = useCallback((): void => setNotice(null), [])
+  const focusActive = focusMode.ativo
+  // `useReducedMotion` no topo já cobre o SO; somamos o foco estado local
+  // porque o App fica ACIMA do provider que entrega o contexto às telas.
+  const reduced = systemReduced || focusActive
 
   // Navegação: a primeira ida ao Chat monta o <webview>; depois disso ele nunca
   // desmonta — trocar de aba só alterna a visibilidade (preserva sessão/scroll).
@@ -315,6 +332,51 @@ function App(): JSX.Element {
       mounted = false
     }
   }, [])
+
+  // Modo foco: hidrata pelo IPC e acompanha as mudanças do main (atalho/UI).
+  useEffect(() => {
+    const api = window.api
+    if (typeof api.focusGet !== 'function') return
+    let mounted = true
+    api
+      .focusGet()
+      .then((value) => {
+        if (!mounted || !isFocusModeConfig(value)) return
+        setFocusMode(value)
+        if (value.ativo) setNotice(null)
+      })
+      .catch(() => undefined)
+
+    const subscribe = api.onFocusChanged
+    if (typeof subscribe !== 'function') {
+      return (): void => {
+        mounted = false
+      }
+    }
+    const unsubscribe = subscribe((value) => {
+      if (!mounted || !isFocusModeConfig(value)) return
+      setFocusMode(value)
+      // Ativar o foco limpa o toast pendente para ele não reaparecer ao desligar.
+      if (value.ativo) setNotice(null)
+    })
+    return (): void => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [])
+
+  // Entrada no Big Picture pelo atalho global: o main já entrou em tela cheia
+  // e só pede para montar o overlay. Não chamar `bigPictureEnter` de novo.
+  useEffect(() => {
+    const subscribe = window.api.onBigPictureEnterRequested
+    if (typeof subscribe !== 'function') return
+    return subscribe(() => {
+      if (isFirstRun || isLoading || bigPictureRef.current !== 'hidden') return
+      setSearchOpen(false)
+      setExitModalOpen(false)
+      setBigPicture('entering')
+    })
+  }, [isFirstRun, isLoading])
 
   // Shell inerte enquanto o overlay está montado. O foco vai para o overlay
   // ANTES do aria-hidden/inert (o Chromium reclama de foco em subtree oculta).
@@ -1020,18 +1082,40 @@ function App(): JSX.Element {
     void saveAppConfigs(defaultApps)
   }, [])
 
+  // Auto-saída no fim do jogo: desliga o foco no main e confirma num toast curto
+  // (o foco já estará desligado, então o toast aparece).
+  const handleFocusAutoExit = useCallback((): void => {
+    void window.api
+      .focusSetActive(false)
+      .then(() => {
+        setNotice({
+          id: Date.now(),
+          text: 'Modo foco encerrado: o jogo terminou.',
+          kind: 'info'
+        })
+      })
+      .catch(() => undefined)
+  }, [])
+
+  useFocusAutoExit({
+    ativo: focusActive,
+    sairNoFimDoJogo: focusMode.sairNoFimDoJogo,
+    onExit: handleFocusAutoExit
+  })
+
   const runningCount = Object.values(effectiveStates).filter((s) => s.status === 'running').length
 
   // Com o Chat aberto o badge nunca aparece; ao sair, só volta se o site
-  // publicar um novo valor de não lidas.
-  const chatUnreadForUi = currentPage === 'chat' ? CHAT_UNREAD_NONE : chatUnread
+  // publicar um novo valor de não lidas. No modo foco o valor entregue é zero
+  // (o badge de "N ativos" é status operacional e permanece).
+  const chatUnreadForUi = focusActive || currentPage === 'chat' ? CHAT_UNREAD_NONE : chatUnread
 
   // Toast de aviso/erro/sucesso — compartilhado entre o shell normal e a Zona
   // de perigo (via onToast). Mesmo canto inferior direito e 7 s do aviso
   // anterior, agora via primitivo <Toast/> (cores/ícones tokenizados). `kind`
   // ausente vira 'error' — mesmo tom vermelho de antes; `key` por id reinicia o
   // timer de 7 s e reanuncia a cada aviso novo.
-  const noticeToast = notice && (
+  const noticeToast = !focusActive && notice && (
     <Toast
       key={notice.id}
       kind={notice.kind ?? 'error'}
@@ -1041,208 +1125,210 @@ function App(): JSX.Element {
   )
 
   return (
-    <>
-      {/* ── Tela de primeira execução ─────────────────── */}
-      {isFirstRun ? (
-        <Suspense fallback={null}>
-          <FirstRunInstall
-            onComplete={() => {
-              saveDefaultAppConfigs()
-              setIsFirstRun(false)
-              // Vai direto para o Hub: a animação da loading screen só faz
-              // sentido na abertura do app, não após a primeira execução.
-              setAnimationDone(true)
-            }}
-          />
-        </Suspense>
-      ) : isLoading ? (
-        <LoadingScreen onReady={handleLoadingReady} />
-      ) : (
-        <>
-          <ChatUnreadProvider value={chatUnreadForUi}>
-            {/* Wrapper do shell: recebe inert/aria-hidden/pointer-events enquanto
+    <FocusModeProvider value={focusMode}>
+      <>
+        {/* ── Tela de primeira execução ─────────────────── */}
+        {isFirstRun ? (
+          <Suspense fallback={null}>
+            <FirstRunInstall
+              onComplete={() => {
+                saveDefaultAppConfigs()
+                setIsFirstRun(false)
+                // Vai direto para o Hub: a animação da loading screen só faz
+                // sentido na abertura do app, não após a primeira execução.
+                setAnimationDone(true)
+              }}
+            />
+          </Suspense>
+        ) : isLoading ? (
+          <LoadingScreen onReady={handleLoadingReady} />
+        ) : (
+          <>
+            <ChatUnreadProvider value={chatUnreadForUi}>
+              {/* Wrapper do shell: recebe inert/aria-hidden/pointer-events enquanto
                 o Big Picture está aberto. O Layout (e o Chat) segue montado. */}
-            <div
-              ref={shellRef}
-              className={`h-screen ${bigPicture !== 'hidden' ? 'pointer-events-none' : ''}`}
-            >
-              <Layout
-                currentPage={currentPage}
-                onNavigate={navigate}
-                runningCount={runningCount}
-                toolCount={apps.length}
-                fullBleed={currentPage === 'chat'}
-                pcName={pcName}
-                onExit={() => setExitModalOpen(true)}
-                onOpenSearch={() => setSearchOpen(true)}
-                onEnterBigPicture={handleEnterBigPicture}
-                onOpenLatestRelease={handleOpenLatestRelease}
-                updateBanner={
-                  updateInfo && !updateDismissed ? (
-                    <Suspense fallback={null}>
-                      <UpdateBanner
-                        release={updateInfo.release}
-                        canAutoInstall={updateInfo.canAutoInstall}
-                        onDismiss={() => setUpdateDismissed(true)}
-                      />
-                    </Suspense>
-                  ) : null
-                }
+              <div
+                ref={shellRef}
+                className={`h-screen ${bigPicture !== 'hidden' ? 'pointer-events-none' : ''}`}
               >
-                {/* ── Transição única de página (13.19): fade + slide ≤ 8 px, 200 ms,
+                <Layout
+                  currentPage={currentPage}
+                  onNavigate={navigate}
+                  runningCount={runningCount}
+                  toolCount={apps.length}
+                  fullBleed={currentPage === 'chat'}
+                  pcName={pcName}
+                  onExit={() => setExitModalOpen(true)}
+                  onOpenSearch={() => setSearchOpen(true)}
+                  onEnterBigPicture={handleEnterBigPicture}
+                  onOpenLatestRelease={handleOpenLatestRelease}
+                  updateBanner={
+                    updateInfo && !updateDismissed ? (
+                      <Suspense fallback={null}>
+                        <UpdateBanner
+                          release={updateInfo.release}
+                          canAutoInstall={updateInfo.canAutoInstall}
+                          onDismiss={() => setUpdateDismissed(true)}
+                        />
+                      </Suspense>
+                    ) : null
+                  }
+                >
+                  {/* ── Transição única de página (13.19): fade + slide ≤ 8 px, 200 ms,
                 easing --ease-standard; uma camada por página. Com reduce: 0 ms.
                 O <main> rolável vem do Layout; o wrapper anima só a troca. ── */}
-                {/* D7: o <webview> fica FORA do motion — transform no ancestral
+                  {/* D7: o <webview> fica FORA do motion — transform no ancestral
                 quebra a composição do guest. Ele monta na primeira visita e
                 nunca desmonta: trocar de aba esconde o guest e preserva o
                 lugar no site. As outras páginas seguem no AnimatePresence. */}
-                {chatStarted && (
-                  <ErrorBoundary>
-                    <Suspense fallback={null}>
-                      <Chat active={currentPage === 'chat'} />
-                    </Suspense>
-                  </ErrorBoundary>
-                )}
+                  {chatStarted && (
+                    <ErrorBoundary>
+                      <Suspense fallback={null}>
+                        <Chat active={currentPage === 'chat'} />
+                      </Suspense>
+                    </ErrorBoundary>
+                  )}
 
-                {currentPage !== 'chat' && (
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={currentPage}
-                      initial={{ opacity: 0, y: reduced ? 0 : 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: reduced ? 0 : -8 }}
-                      transition={
-                        reduced ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
-                      }
-                    >
-                      {currentPage === 'dashboard' ? (
-                        <Dashboard
-                          apps={apps}
-                          appStates={effectiveStates}
-                          sections={sections}
-                          onLaunch={handleLaunch}
-                          onStop={handleStop}
-                          onSaveSections={handleSaveSections}
-                          onAddApp={handleAddApp}
-                          onRemoveApp={handleRemoveApp}
-                          onRemoveSectionApps={handleRemoveSectionApps}
-                          onToast={onToast}
-                          onOpenSettings={() => setCurrentPage('settings')}
-                        />
-                      ) : currentPage === 'inicializacao' ? (
-                        <ErrorBoundary>
+                  {currentPage !== 'chat' && (
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div
+                        key={currentPage}
+                        initial={{ opacity: 0, y: reduced ? 0 : 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: reduced ? 0 : -8 }}
+                        transition={
+                          reduced ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
+                        }
+                      >
+                        {currentPage === 'dashboard' ? (
+                          <Dashboard
+                            apps={apps}
+                            appStates={effectiveStates}
+                            sections={sections}
+                            onLaunch={handleLaunch}
+                            onStop={handleStop}
+                            onSaveSections={handleSaveSections}
+                            onAddApp={handleAddApp}
+                            onRemoveApp={handleRemoveApp}
+                            onRemoveSectionApps={handleRemoveSectionApps}
+                            onToast={onToast}
+                            onOpenSettings={() => setCurrentPage('settings')}
+                          />
+                        ) : currentPage === 'inicializacao' ? (
+                          <ErrorBoundary>
+                            <Suspense fallback={null}>
+                              <Inicializacao
+                                pcName={pcName ?? ''}
+                                items={startupItems}
+                                importance={startupImportance}
+                                labels={IMPORTANCE_LABELS}
+                                onRemove={handleRemoveStartup}
+                                onRemoveBatch={handleRemoveBatchStartup}
+                                onAdd={handleAddStartup}
+                                onAddBatch={handleAddBatchStartup}
+                                onToggle={handleToggleStartup}
+                                onReload={() => loadStartupItems(true)}
+                                appsNotInStartup={appsNotInStartup}
+                                loading={startupLoading}
+                              />
+                            </Suspense>
+                          </ErrorBoundary>
+                        ) : currentPage === 'biblioteca' ? (
+                          <ErrorBoundary>
+                            <Suspense fallback={null}>
+                              <Biblioteca />
+                            </Suspense>
+                          </ErrorBoundary>
+                        ) : (
                           <Suspense fallback={null}>
-                            <Inicializacao
-                              pcName={pcName ?? ''}
-                              items={startupItems}
-                              importance={startupImportance}
-                              labels={IMPORTANCE_LABELS}
-                              onRemove={handleRemoveStartup}
-                              onRemoveBatch={handleRemoveBatchStartup}
-                              onAdd={handleAddStartup}
-                              onAddBatch={handleAddBatchStartup}
-                              onToggle={handleToggleStartup}
-                              onReload={() => loadStartupItems(true)}
-                              appsNotInStartup={appsNotInStartup}
-                              loading={startupLoading}
+                            <Settings
+                              apps={apps}
+                              sections={sections}
+                              onSave={handleSaveApps}
+                              onToast={onToast}
+                              onEnterBigPicture={handleEnterBigPicture}
                             />
                           </Suspense>
-                        </ErrorBoundary>
-                      ) : currentPage === 'biblioteca' ? (
-                        <ErrorBoundary>
-                          <Suspense fallback={null}>
-                            <Biblioteca />
-                          </Suspense>
-                        </ErrorBoundary>
-                      ) : (
-                        <Suspense fallback={null}>
-                          <Settings
-                            apps={apps}
-                            sections={sections}
-                            onSave={handleSaveApps}
-                            onToast={onToast}
-                            onEnterBigPicture={handleEnterBigPicture}
-                          />
-                        </Suspense>
-                      )}
-                    </motion.div>
-                  </AnimatePresence>
-                )}
-              </Layout>
-            </div>
-          </ChatUnreadProvider>
-
-          {/* ── Error toast ──────────────────────────────── */}
-          {noticeToast}
-
-          {/* ── Busca global (atalho "/") ───────────────── */}
-          {searchOpen && (
-            <Suspense fallback={null}>
-              <GlobalSearch
-                apps={apps}
-                onClose={() => setSearchOpen(false)}
-                onLaunchApp={handleSearchLaunchApp}
-                onLaunchGame={handleSearchLaunchGame}
-              />
-            </Suspense>
-          )}
-
-          {/* ── Novidades da versão (após atualizar o Hub ou pelo botão) ── */}
-          {whatsNewView && (
-            <Suspense fallback={null}>
-              <WhatsNewModal
-                release={whatsNewView.release}
-                source={whatsNewView.source}
-                onClose={() => setWhatsNewView(null)}
-              />
-            </Suspense>
-          )}
-
-          {/* Modal: confirmação de saída — Esc/backdrop/botões fecham (comportamento
-              restaurado em 16/11/2026 após decisão do usuário). Textos intactos. */}
-          {exitModalOpen && (
-            <Modal
-              title="Encerrar Kolnd Hub?"
-              onClose={closeExitModal}
-              closeLabel="Fechar confirmação de saída"
-              footer={
-                <>
-                  <Button variant="ghost" onClick={() => setExitModalOpen(false)}>
-                    Não
-                  </Button>
-                  <Button variant="danger" onClick={handleExit}>
-                    Sim, encerrar
-                  </Button>
-                </>
-              }
-            >
-              <div className="flex items-start gap-3">
-                <AlertTriangle
-                  size={24}
-                  className="mt-0.5 shrink-0 text-danger"
-                  aria-hidden="true"
-                />
-                <p className="text-sm leading-relaxed text-ink-secondary">
-                  Todos os programas e servidores iniciados pelo Hub serão fechados, incluindo o que
-                  estiver rodando em segundo plano. Nada do Kolnd Hub permanecerá aberto.
-                </p>
+                        )}
+                      </motion.div>
+                    </AnimatePresence>
+                  )}
+                </Layout>
               </div>
-            </Modal>
-          )}
+            </ChatUnreadProvider>
 
-          {/* ── Big Picture: overlay fixo, sibling do Layout ────────────── */}
-          {bigPicture !== 'hidden' && (
-            <BigPicture
-              phase={bigPicture}
-              onEntered={handleBigPictureEntered}
-              onExited={handleBigPictureExited}
-              onRequestExit={handleExitBigPicture}
-              onOpenSettings={handleOpenBigPictureSettings}
-            />
-          )}
-        </>
-      )}
-    </>
+            {/* ── Error toast ──────────────────────────────── */}
+            {noticeToast}
+
+            {/* ── Busca global (atalho "/") ───────────────── */}
+            {searchOpen && (
+              <Suspense fallback={null}>
+                <GlobalSearch
+                  apps={apps}
+                  onClose={() => setSearchOpen(false)}
+                  onLaunchApp={handleSearchLaunchApp}
+                  onLaunchGame={handleSearchLaunchGame}
+                />
+              </Suspense>
+            )}
+
+            {/* ── Novidades da versão (após atualizar o Hub ou pelo botão) ── */}
+            {whatsNewView && (
+              <Suspense fallback={null}>
+                <WhatsNewModal
+                  release={whatsNewView.release}
+                  source={whatsNewView.source}
+                  onClose={() => setWhatsNewView(null)}
+                />
+              </Suspense>
+            )}
+
+            {/* Modal: confirmação de saída — Esc/backdrop/botões fecham (comportamento
+              restaurado em 16/11/2026 após decisão do usuário). Textos intactos. */}
+            {exitModalOpen && (
+              <Modal
+                title="Encerrar Kolnd Hub?"
+                onClose={closeExitModal}
+                closeLabel="Fechar confirmação de saída"
+                footer={
+                  <>
+                    <Button variant="ghost" onClick={() => setExitModalOpen(false)}>
+                      Não
+                    </Button>
+                    <Button variant="danger" onClick={handleExit}>
+                      Sim, encerrar
+                    </Button>
+                  </>
+                }
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle
+                    size={24}
+                    className="mt-0.5 shrink-0 text-danger"
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm leading-relaxed text-ink-secondary">
+                    Todos os programas e servidores iniciados pelo Hub serão fechados, incluindo o
+                    que estiver rodando em segundo plano. Nada do Kolnd Hub permanecerá aberto.
+                  </p>
+                </div>
+              </Modal>
+            )}
+
+            {/* ── Big Picture: overlay fixo, sibling do Layout ────────────── */}
+            {bigPicture !== 'hidden' && (
+              <BigPicture
+                phase={bigPicture}
+                onEntered={handleBigPictureEntered}
+                onExited={handleBigPictureExited}
+                onRequestExit={handleExitBigPicture}
+                onOpenSettings={handleOpenBigPictureSettings}
+              />
+            )}
+          </>
+        )}
+      </>
+    </FocusModeProvider>
   )
 }
 

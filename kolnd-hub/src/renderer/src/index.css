@@ -187,6 +187,15 @@
     }
   }
 
+  /* Modo foco: desliga só as animações decorativas conhecidas, sem mexer na
+     preferência `prefers-reduced-motion` do Windows. Spinners/progresso
+     funcionais continuam. */
+  html[data-focus-mode='true'] .animate-pulse,
+  html[data-focus-mode='true'] .animate-skew,
+  html[data-focus-mode='true'] .skeleton {
+    animation: none !important;
+  }
+
   /* Custom scrollbar — cores via tokens (thumb surface-3 → hover accent-muted + borda) */
   ::-webkit-scrollbar {
     width: 8px;
@@ -501,4 +510,8 @@
   .skeleton-shimmer {
     animation: none;
   }
+}
+
+html[data-focus-mode='true'] .skeleton-shimmer {
+  animation: none;
 }

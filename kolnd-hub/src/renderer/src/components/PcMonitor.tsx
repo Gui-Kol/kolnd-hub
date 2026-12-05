@@ -337,7 +337,8 @@ function isHudStatus(value: unknown): value is HudStatus {
   if (!isRecord(value)) return false
   const config = value.config
   if (!isRecord(config)) return false
-  if (typeof config.shortcut !== 'string' || typeof config.visible !== 'boolean') return false
+  if (config.shortcut !== null && typeof config.shortcut !== 'string') return false
+  if (typeof config.visible !== 'boolean') return false
   if (typeof config.width !== 'number' || !Number.isFinite(config.width)) return false
   if (config.scale !== 'compacta' && config.scale !== 'normal' && config.scale !== 'grande') {
     return false
@@ -1485,7 +1486,11 @@ export function PcMonitor(): JSX.Element {
               className="rounded-control border border-[var(--border-strong)] bg-surface-2 px-3 py-2 font-mono text-[12px] text-ink-primary"
               data-testid="hud-shortcut-value"
             >
-              {hud ? formatAcceleratorLabel(hud.config.shortcut) : DASH}
+              {hud
+                ? hud.config.shortcut
+                  ? formatAcceleratorLabel(hud.config.shortcut)
+                  : 'Desativado'
+                : DASH}
             </span>
             <Button
               variant="secondary"

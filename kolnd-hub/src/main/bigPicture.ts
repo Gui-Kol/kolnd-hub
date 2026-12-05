@@ -73,6 +73,16 @@ function sendFullscreenChanged(win: BrowserWindow, event: BigPictureFullscreenEv
 }
 
 /**
+ * Avisa o renderer para montar o overlay quando a entrada veio do atalho
+ * global (o clique via IPC já monta pelo retorno do handler). Idempotente: o
+ * App ignora o evento se o overlay já estiver visível.
+ */
+function sendEnterRequested(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  win.webContents.send('bigPicture:enter-requested')
+}
+
+/**
  * Instala os listeners de saída de tela cheia pelo SO e de destruição da
  * janela. Idempotente por janela: `registerBigPictureIpc` pode rodar antes de
  * `createWindow()` (contexto sem janela) e o `enter` completa depois.
@@ -171,8 +181,18 @@ function enterBigPicture(ctx: IpcContext): BigPictureEnterResult {
 
   active = true
   activeMonitorId = String(monitor.id)
+  sendEnterRequested(win)
   logger.info('bigPicture', `modo Big Picture ativado no monitor ${activeMonitorId}`)
   return { ok: true, monitorId: activeMonitorId }
+}
+
+/**
+ * Entrada pelo atalho global: mesma validação/snapshot do IPC, sem duplicar o
+ * fluxo. O evento `bigPicture:enter-requested` é o que faz o renderer montar
+ * o overlay (o clique via IPC já o monta pelo retorno do handler).
+ */
+export function toggleBigPicture(ctx: IpcContext): BigPictureEnterResult {
+  return enterBigPicture(ctx)
 }
 
 function exitBigPicture(ctx: IpcContext): { ok: boolean } {

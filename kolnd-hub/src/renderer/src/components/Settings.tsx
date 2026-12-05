@@ -34,6 +34,7 @@ import {
 } from 'lucide-react'
 import { AppConfig } from '../types'
 import { BigPictureSettingsCard } from './bigPicture/BigPictureSettingsCard'
+import { ShortcutsSettings } from './ShortcutsSettings'
 import { RemoteAccessSettings } from './RemoteAccessSettings'
 import { UninstallDangerZone } from './UninstallDangerZone'
 import { UsageLogModal } from './UsageLogModal'
@@ -790,6 +791,10 @@ export function Settings({
           onEnter={onEnterBigPicture ?? (() => undefined)}
         />
       </motion.div>
+
+      <SectionTitle>Atalhos e modo foco</SectionTitle>
+
+      <ShortcutsSettings onToast={onToast} />
 
       <SectionTitle>Gerenciador de títulos</SectionTitle>
 

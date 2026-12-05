@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getNotifyOnCrash: vi.fn(() => true),
   getConfigSnapshot: vi.fn(() => ({ apps: [{ id: 'app1', name: 'App Um' }] })),
   isAnyUninstallInProgress: vi.fn(() => false),
+  shouldSuppressHubNotification: vi.fn(() => false),
   appendUsageEvent: vi.fn((_event: { type?: string }) => true),
   logWarn: vi.fn()
 }))
@@ -41,6 +42,9 @@ vi.mock('../store', () => ({
 }))
 vi.mock('../uninstaller', () => ({
   isAnyUninstallInProgress: mocks.isAnyUninstallInProgress
+}))
+vi.mock('../focusMode', () => ({
+  shouldSuppressHubNotification: mocks.shouldSuppressHubNotification
 }))
 vi.mock('../logger', () => ({
   logger: { info: vi.fn(), warn: mocks.logWarn, error: vi.fn(), debug: vi.fn() }
@@ -79,6 +83,7 @@ beforeEach(() => {
   mocks.getNotifyOnCrash.mockReturnValue(true)
   mocks.getConfigSnapshot.mockReturnValue({ apps: [{ id: 'app1', name: 'App Um' }] })
   mocks.isAnyUninstallInProgress.mockReturnValue(false)
+  mocks.shouldSuppressHubNotification.mockReturnValue(false)
 })
 
 describe('registerProcessEvents — encaminhamento', () => {
@@ -210,6 +215,19 @@ describe('registerProcessEvents — notificação de queda', () => {
     const { manager } = setup()
     manager.emit('status-change', 'app-uninstall', 'error')
     expect(mocks.notifications).toHaveLength(0)
+  })
+
+  it('modo foco suprime só a notificação; status e registro de uso continuam', () => {
+    mocks.shouldSuppressHubNotification.mockReturnValue(true)
+    const { manager } = setup()
+    manager.emit('status-change', 'app-focus', 'error')
+
+    expect(mocks.shouldSuppressHubNotification).toHaveBeenCalled()
+    expect(mocks.notifications).toHaveLength(0)
+    expect(send).toHaveBeenCalledWith('app:status-changed', 'app-focus', 'error')
+    expect(mocks.appendUsageEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'app-stop', appId: 'app-focus' })
+    )
   })
 
   it('falha ao construir o toast vira warning e não interrompe o forward', () => {

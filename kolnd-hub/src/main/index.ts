@@ -38,6 +38,7 @@ import { registerDisplayIpc } from './displaySettings'
 import { registerPowerScheduleIpc } from './powerSchedule'
 import { registerHudIpc } from './hud'
 import { registerBigPictureIpc } from './bigPicture'
+import { registerFocusModeIpc } from './focusMode'
 import { registerFpsIpc, startFpsCapture } from './fps'
 import { registerUninstallIpc, isAnyUninstallInProgress } from './uninstaller'
 import { registerGamesIpc, repairGameIconsIfNeeded, flushPlaytimeTracking } from './games'
@@ -445,9 +446,14 @@ app.whenReady().then(() => {
   // Meu PC): o timer é do Windows via shutdown.exe, vale com o Hub fechado.
   registerPowerScheduleIpc()
 
-  // Registra os canais IPC da sobreposição (HUD): atalho global + janela
-  // transparente always-on-top. Restaura a preferência persistida.
+  // Registra os atalhos globais (HUD, Big Picture e modo foco) e os canais IPC
+  // da sobreposição: janela transparente always-on-top. Restaura as
+  // preferências persistidas; é o único dono de `globalShortcut`.
   registerHudIpc(ctx)
+
+  // Registra o modo foco no main: estado persistido, IPC `focus:*` e o gate de
+  // notificações. O atalho de foco usa o mesmo `ctx` do registro acima.
+  registerFocusModeIpc(ctx)
 
   // Registra os canais IPC do Big Picture: tela cheia no monitor escolhido,
   // snapshot/restauração da janela e evento de saída da tela cheia pelo SO.

@@ -311,7 +311,9 @@ mais handlers inline em `index.ts`:
 | `registerRamAutoIpc`                     | `ramAutoOptimizer.ts`                                                          | `ram:auto-get`, `ram:auto-set`                                                                                                                                                                                                                       |
 | `registerDisplayIpc`                     | `displaySettings.ts`                                                           | `display:get`, `display:set-resolution`, `display:set-scale`, `display:confirm-change`, `display:revert-change` + evento `display:change-reverted`                                                                                                   |
 | `registerPreJogoIpc`                     | `ipc/pre-jogo.ts`                                                              | `pre-jogo:check`, `pre-jogo:open-settings` (somente leitura; sem chave no store)                                                                                                                                                                     |
-| `registerBigPictureIpc`                  | `bigPicture.ts`                                                                | `bigPicture:get-prefs`/`set-prefs`/`get-monitors`/`enter`/`exit`/`status` + evento `bigPicture:fullscreen-changed`                                                                                                                                   |
+| `registerHudIpc`                         | `hud/index.ts`                                                                 | `hud:get`/`set-shortcut`/`set-visible`/`toggle`/`set-size`/`set-background`/`set-items`/`report-size` + `hud:status`/`hud:update`; `shortcuts:get`/`shortcuts:set` (HUD, Big Picture e foco)                                                          |
+| `registerBigPictureIpc`                  | `bigPicture.ts`                                                                | `bigPicture:get-prefs`/`set-prefs`/`get-monitors`/`enter`/`exit`/`status` + eventos `bigPicture:fullscreen-changed` e `bigPicture:enter-requested`                                                                                                    |
+| `registerFocusModeIpc`                   | `focusMode.ts`                                                                 | `focus:get`/`set-active`/`set-auto-exit` + evento `focus:changed`                                                                                                                                                                                    |
 | `registerGamesIpc`                       | `games.ts`                                                                     | `games:get`/`add`/`update`/`remove`/`launch`/`stop`/`get-cover`/`get-banner`/…                                                                                                                                                                       |
 | `registerPowerScheduleIpc`               | `powerSchedule.ts`                                                             | `power:get-schedule`, `power:schedule-shutdown`, `power:cancel-shutdown`, `power:shutdown-now` (desligamento imediato, sem argumentos)                                                                                                               |
 | `registerGameImportIpc`                  | `gameImport.ts` (+ `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`) | `games:import-all`                                                                                                                                                                                                                                   |
@@ -334,7 +336,22 @@ anterior). Se o SO derrubar a tela cheia (Esc/atalho do Windows), o main emite
 `bigPicture:fullscreen-changed { active: false }` e o renderer desmonta o
 overlay; `bigPicture:status` permite reidratar o modo após um reload. O handler
 é idempotente (entrar duas vezes não sobrescreve o snapshot original) e fica
-bloqueado durante a desinstalação destrutiva.
+bloqueado durante a desinstalação destrutiva. Quando a entrada acontece pelo
+atalho global, `toggleBigPicture(ctx)` chama a **mesma** `enterBigPicture` e o
+main emite `bigPicture:enter-requested` para o renderer montar o overlay.
+
+**Atalhos globais e modo foco:** `hud/index.ts` é o **único** dono de
+`globalShortcut` — a tabela cobre `hud`, `bigPicture` e `focus`, com conflito
+interno comparado pela forma canônica de `normalizeAccelerator`, rollback do
+anterior em falha de registro e `unregisterAll()` único no `will-quit`.
+`shortcuts:get`/`shortcuts:set` devolvem o status das três ações; `null`/`''`
+desativam sem virar erro. O `hud.shortcut` é anulável; as ações novas vivem em
+`atalhos` (default `{ bigPicture: null, modoFoco: null }`). O estado do foco
+(`modoFoco = { ativo, sairNoFimDoJogo }`) é do main (`focusMode.ts`), persiste no
+store e é publicado por `focus:changed`. O gate
+`shouldSuppressHubNotification()` fica imediatamente antes do **único**
+`new Notification` do app (`ipc/processEvents.ts`) e silencia só a notificação
+nativa do Hub; status e registro de uso continuam.
 
 ### Atualizações do PC (winget)
 
@@ -397,7 +414,9 @@ Chaves do schema (`HubStoreSchema`):
 | `startupImportance`  | `Record<string, 'critico' \| 'recomendado' \| 'opcional' \| 'inutil'>`     |
 | `games`              | lista de `StoredGame` (Biblioteca; `origin` steam/epic/minecraft/custom)   |
 | `launchKloudOnStart` | boolean, default `false`                                                   |
-| `hud`                | atalho global, visibilidade e tamanho da sobreposição                      |
+| `hud`                | atalho global (`string \| null`), visibilidade e tamanho da sobreposição   |
+| `atalhos`            | `{ bigPicture, modoFoco }` (`string \| null`) — atalhos auxiliares         |
+| `modoFoco`           | `{ ativo, sairNoFimDoJogo }` do modo foco                                  |
 | `chatPrefs`          | `{ lastPath, adBlock, whatsapp }` do Chat (Go Live + WhatsApp Web)         |
 | `bigPicture`         | `{ monitorId, hudButton, sounds }` do Big Picture (monitor, atalho do HUD) |
 
@@ -434,6 +453,15 @@ aceito e completado com os defaults. Como `projectVersion` é `app.getVersion()`
 nesta versão; criar uma `1.16.0` também não teria efeito. Numa versão futura em
 que a `1.14.0` venha a rodar, a leitura cai no default do schema e a próxima
 escrita recria a chave normalizada — o modo não depende de migração.
+
+As chaves **`atalhos`** e **`modoFoco`** seguem exatamente o mesmo padrão:
+default no schema + normalizadores (`normalizeShortcutPrefs`/
+`normalizeFocusModeConfig`) na leitura **e** na escrita, **sem migração** no app
+1.3.x. `null`/`''` em um atalho significa desativado (não é erro), e um valor
+inválido no `config.json` vira `null` sem derrubar a leitura. O `hud.shortcut`
+passou a aceitar `null` (desativado) mantendo `additionalProperties: false` e
+sem campos novos no objeto `hud`. O modo foco persiste `ativo` e
+`sairNoFimDoJogo` (default ligado) e sobrevive ao reinício.
 
 Regras para quem mexer no store:
 

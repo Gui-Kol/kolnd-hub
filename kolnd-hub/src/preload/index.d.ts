@@ -9,6 +9,12 @@ import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { StartupItem, StartupToggleRequest, StartupToggleResult } from '../shared/startup'
 import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type {
+  FocusModeConfig,
+  ShortcutAction,
+  ShortcutsStatus,
+  ShortcutSetResult
+} from '../shared/shortcuts'
+import type {
   BigPictureEnterResult,
   BigPictureFullscreenEvent,
   BigPictureMonitor,
@@ -407,7 +413,7 @@ declare global {
       // Tipos canônicos em `src/shared/hud.ts`.
       hudGet: () => Promise<HudStatus>
       hudSetShortcut: (
-        shortcut: string
+        shortcut: string | null
       ) => Promise<{ success: boolean; status: HudStatus; error?: string }>
       hudSetVisible: (visible: boolean) => Promise<HudStatus>
       hudSetSize: (
@@ -424,6 +430,19 @@ declare global {
       hudToggle: () => Promise<HudStatus>
       onHudUpdate: (callback: (update: HudUpdate) => void) => () => void
 
+      // ── Atalhos globais (HUD, Big Picture e modo foco) ─
+      shortcutsGet: () => Promise<ShortcutsStatus>
+      shortcutsSet: (
+        action: ShortcutAction,
+        accelerator: string | null
+      ) => Promise<ShortcutSetResult>
+
+      // ── Modo foco ───────────────────────────────────
+      focusGet: () => Promise<FocusModeConfig>
+      focusSetActive: (active: boolean) => Promise<FocusModeConfig>
+      focusSetAutoExit: (value: boolean) => Promise<FocusModeConfig>
+      onFocusChanged: (callback: (config: FocusModeConfig) => void) => () => void
+
       // ── Big Picture (tela cheia no monitor escolhido) ─
       // Tipos canônicos em `src/shared/bigPicture.ts`; o main valida tudo.
       bigPictureGetPrefs: () => Promise<BigPicturePrefs>
@@ -435,6 +454,7 @@ declare global {
       onBigPictureFullscreenChanged: (
         callback: (event: BigPictureFullscreenEvent) => void
       ) => () => void
+      onBigPictureEnterRequested: (callback: () => void) => () => void
 
       // ── Faixa de FPS do HUD ──────────────────────────
       // Tipos canônicos em `src/shared/fps.ts`.

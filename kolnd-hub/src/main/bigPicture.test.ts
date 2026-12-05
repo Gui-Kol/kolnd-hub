@@ -38,7 +38,7 @@ vi.mock('./logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
 }))
 
-import { registerBigPictureIpc } from './bigPicture'
+import { registerBigPictureIpc, toggleBigPicture } from './bigPicture'
 import type { IpcContext } from './ipc/lifecycle'
 
 class FakeWindow extends EventEmitter {
@@ -146,6 +146,7 @@ describe('bigPicture:enter', () => {
 
     expect(current.setBounds).toHaveBeenCalledWith(LEFT.bounds)
     expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
+    expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested')
     expect(call('bigPicture:status')).toEqual({ active: true })
 
     // Exit restaura o snapshot tirado ANTES de setBounds.
@@ -168,6 +169,21 @@ describe('bigPicture:enter', () => {
     expect(call('bigPicture:enter')).toEqual({ ok: true, monitorId: '30' })
     expect(current.getBounds).toHaveBeenCalledTimes(1)
     expect(current.setBounds).toHaveBeenCalledTimes(1)
+    // Entrada repetida (handler ou atalho) não pode duplicar o evento de montagem.
+    expect(
+      current.webContents.send.mock.calls.filter(
+        ([channel]) => channel === 'bigPicture:enter-requested'
+      )
+    ).toHaveLength(1)
+  })
+
+  it('toggleBigPicture (atalho global) passa pela mesma entrada e avisa o renderer', () => {
+    mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
+
+    expect(toggleBigPicture(ctx as never)).toEqual({ ok: true, monitorId: '20' })
+    expect(current.setBounds).toHaveBeenCalledWith(PRIMARY.bounds)
+    expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
+    expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested')
   })
 
   it('durante desinstalação falha sem tocar na janela', () => {
@@ -304,6 +320,7 @@ describe('saída de tela cheia pelo SO', () => {
 
   it('não emite quando a janela ainda está em tela cheia', () => {
     call('bigPicture:enter')
+    current.webContents.send.mockClear()
     current.fullScreen = true
     current.emit('leave-full-screen')
     expect(current.webContents.send).not.toHaveBeenCalled()

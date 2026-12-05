@@ -11,6 +11,12 @@ import type { PowerActionResult, PowerScheduleStatus } from '../shared/power'
 import type { StartupItem, StartupToggleRequest, StartupToggleResult } from '../shared/startup'
 import type { HudItemVisibility, HudSize, HudStatus, HudUpdate } from '../shared/hud'
 import type {
+  FocusModeConfig,
+  ShortcutAction,
+  ShortcutsStatus,
+  ShortcutSetResult
+} from '../shared/shortcuts'
+import type {
   BigPictureEnterResult,
   BigPictureFullscreenEvent,
   BigPictureMonitor,
@@ -670,7 +676,7 @@ const api = {
   hudGet: (): Promise<HudStatus> => ipcRenderer.invoke('hud:get'),
 
   hudSetShortcut: (
-    shortcut: string
+    shortcut: string | null
   ): Promise<{ success: boolean; status: HudStatus; error?: string }> =>
     ipcRenderer.invoke('hud:set-shortcut', shortcut),
 
@@ -709,6 +715,30 @@ const api = {
     return () => ipcRenderer.removeListener('hud:update', handler)
   },
 
+  // ── Atalhos globais (HUD, Big Picture e modo foco) ─
+  // O atalho do HUD continua em `hud.shortcut`; `shortcuts:*` cobre as três
+  // ações com conflito interno e devolve o status completo.
+  shortcutsGet: (): Promise<ShortcutsStatus> => ipcRenderer.invoke('shortcuts:get'),
+
+  shortcutsSet: (action: ShortcutAction, accelerator: string | null): Promise<ShortcutSetResult> =>
+    ipcRenderer.invoke('shortcuts:set', action, accelerator),
+
+  // ── Modo foco ────────────────────────────────────
+  focusGet: (): Promise<FocusModeConfig> => ipcRenderer.invoke('focus:get'),
+
+  focusSetActive: (active: boolean): Promise<FocusModeConfig> =>
+    ipcRenderer.invoke('focus:set-active', active),
+
+  focusSetAutoExit: (value: boolean): Promise<FocusModeConfig> =>
+    ipcRenderer.invoke('focus:set-auto-exit', value),
+
+  onFocusChanged: (callback: (config: FocusModeConfig) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, config: FocusModeConfig): void =>
+      callback(config)
+    ipcRenderer.on('focus:changed', handler)
+    return () => ipcRenderer.removeListener('focus:changed', handler)
+  },
+
   // ── Big Picture (tela cheia no monitor escolhido) ─
   // Tipos canônicos em `src/shared/bigPicture.ts`. `setPrefs` manda o objeto
   // cru: o main normaliza/valida antes de gravar no store.
@@ -735,6 +765,14 @@ const api = {
       callback(event)
     ipcRenderer.on('bigPicture:fullscreen-changed', handler)
     return () => ipcRenderer.removeListener('bigPicture:fullscreen-changed', handler)
+  },
+
+  // Entrada pelo atalho global: o main já está em tela cheia; o renderer só
+  // precisa montar o overlay (não chamar `bigPictureEnter` de novo).
+  onBigPictureEnterRequested: (callback: () => void): (() => void) => {
+    const handler = (): void => callback()
+    ipcRenderer.on('bigPicture:enter-requested', handler)
+    return () => ipcRenderer.removeListener('bigPicture:enter-requested', handler)
   },
 
   // ── Faixa de FPS do HUD (selo/retry no Monitor) ──

@@ -46,9 +46,15 @@ npm run verify:build # verify + build (gate completo antes de empacotar)
 ### Sobreposição (HUD)
 
 - Painel translúcido com **um único fundo** `rgba(8, 12, 17)` (cartão arredondado, sem borda nem cartões internos). A **opacidade do fundo** vai de 0% a 100% (padrão **60%**) e é aplicada na hora pelo controle **Opacidade do fundo** da aba Monitor; em 0% ficam só os textos. Todo texto mantém contorno escuro nas 8 direções para permanecer legível sobre cenas claras ou escuras, e as seções têm cores próprias — FPS em verde, CPU em laranja, GPU em amarelo, RAM em verde e energia em ciano. A VRAM aparece em GB (`2,2/8,0 GB`) para caber com a fonte maior. Sem `backdrop-filter`/blur.
-- Abre e fecha pelo atalho global (padrão `Shift+Insert`, configurável) ou pelo switch da aba **Meu PC → Monitor**. Fica sempre no topo, no canto superior esquerdo, sem roubar foco e com os cliques atravessando para o jogo.
+- Abre e fecha pelo atalho global (padrão `Shift+Insert`, configurável e desativável em **Configurações → Atalhos e modo foco**) ou pelo switch da aba **Meu PC → Monitor**. Fica sempre no topo, no canto superior esquerdo, sem roubar foco e com os cliques atravessando para o jogo.
 - O bloco **Itens exibidos** do card liga/desliga cada informação na hora — FPS, CPU, GPU, RAM, energia e hora da atualização — e oferece **Restaurar itens padrão**. Cada grupo (FPS, CPU, GPU, RAM, Energia e Rodapé) tem uma **chave mestra** que liga/desliga todos os itens daquele grupo de uma vez, mostrando estado misto quando só parte está ligada. A preferência fica em `hud.items` no electron-store; configuração antiga sem a chave abre com o padrão (FPS, CPU, GPU, uso da RAM e consumo total ligados; ocupação/clocks/tensão da RAM, consumo de CPU/GPU/plataforma e hora da atualização desligados), sem migração. É permitido desligar tudo (a janela fica vazia, respeitando o mínimo de 120 px).
 - Largura (180–560 px), escala (`compacta`, `normal`, `grande`) e opacidade do fundo (`hud.backgroundOpacity`, sem migração) continuam configuráveis; a altura acompanha o conteúdo.
+
+### Atalhos e modo foco
+
+- Em **Configurações → Atalhos e modo foco**, grave, troque ou **desative** os atalhos globais de **HUD**, **abrir Big Picture** e **alternar modo foco**. A gravação pede pelo menos um modificador (Ctrl, Alt, Shift ou Win), **Esc** cancela, o botão **Desativar** deixa a ação sem atalho e uma combinação já usada pelo próprio Hub ou por outro programa é recusada sem perder o atalho anterior. Os atalhos funcionam com o Hub em segundo plano e ficam no electron-store (`hud.shortcut`, `atalhos`, sem migração).
+- O **modo foco** silencia **somente** as notificações nativas do próprio Hub, entrega o badge de não lidas do Chat como zero, esconde os toasts do app e reduz as animações decorativas para o caminho de movimento reduzido. O **Focus Assist do Windows não é alterado** nesta versão e as notificações do site do Chat continuam sob controle do próprio site.
+- O foco pode ser ligado/desligado pela UI ou pelo atalho e **continua ativo depois de reiniciar o Hub**. Com **Sair do modo foco quando o jogo terminar** ligado (padrão), o Hub só encerra o foco depois de ter visto um jogo em execução, espera um ciclo de 10 s e reconfere a lista; se outro jogo aparecer, a saída é cancelada. Sem jogo visto, a saída é manual.
 
 ## Qualidade e CI
 
@@ -191,7 +197,7 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 
 ### Big Picture
 
-- Abra pelo botão **Big Picture** da topbar, pelo item do mega menu **Mais** ou pelo card **Big Picture** em Configurações → **Abrir Big Picture**.
+- Abra pelo botão **Big Picture** da topbar, pelo item do mega menu **Mais**, pelo card **Big Picture** em Configurações → **Abrir Big Picture** ou por um atalho global configurável em **Configurações → Atalhos e modo foco** (o atalho usa a mesma entrada do botão).
 - A janela principal vai para **tela cheia** no monitor escolhido e o Hub fica coberto por um carrossel com um jogo em foco por vez. O `Layout` e o Chat continuam montados atrás do overlay — login e sala são preservados.
 - Navegue com **D-pad ←/→**, analógico esquerdo, teclado **←/→**, roda do mouse ou clique em um vizinho; **LB/RB** pulam 5 jogos.
 - O ícone em foco é 10% maior que antes (264 px) e os vizinhos continuam em 62,5%/50% do tamanho, sem sobrepor o foco nem serem cortados.

@@ -39,6 +39,16 @@ import {
   type BigPicturePrefs as BigPictureConfig,
   type BigPicturePrefsResult
 } from '../shared/bigPicture'
+import {
+  DEFAULT_FOCUS_MODE,
+  DEFAULT_SHORTCUT_PREFS,
+  normalizeFocusModeConfig,
+  normalizeShortcutPrefs,
+  parseShortcutInput,
+  type FocusModeConfig,
+  type ShortcutPrefKey,
+  type ShortcutPrefs
+} from '../shared/shortcuts'
 import { HWMON_INTERVAL_DEFAULT_MS, normalizeHwmonIntervalMs } from '../shared/hwmon'
 import { defaultUsageLogPrefs, isUsageRetentionDays, type UsageLogPrefs } from '../shared/usage'
 import { normalizeChatLastPath, normalizeWhatsAppPrefs, type WhatsAppPrefs } from '../shared/chat'
@@ -180,6 +190,13 @@ export interface HubStoreSchema {
   ramCleanupHistory: RamCleanupEntry[]
   /** Sobreposição (HUD): atalho global e visibilidade persistida. */
   hud: HudConfig
+  /**
+   * Atalhos auxiliares (Big Picture e modo foco). Chave nova só pelo default
+   * do schema + normalizador — sem migração. O HUD continua em `hud.shortcut`.
+   */
+  atalhos: ShortcutPrefs
+  /** Modo foco: ativo (sobrevive ao reinício) + auto-saída no fim do jogo. */
+  modoFoco: FocusModeConfig
   /**
    * Big Picture: monitor, botão do HUD e sons. Chave nova entra só pelo default
    * do schema (sem migração) — ver comentário no `schema` abaixo.
@@ -741,7 +758,10 @@ export function normalizeHudConfig(input: unknown): HudConfig {
       ? (input as Record<string, unknown>)
       : {}
   return {
-    shortcut: normalizeAccelerator(raw.shortcut) ?? HUD_DEFAULT_SHORTCUT,
+    // `null` é uma escolha explícita (atalho desativado); `undefined`/lixo
+    // continuam caindo no default histórico.
+    shortcut:
+      raw.shortcut === null ? null : (normalizeAccelerator(raw.shortcut) ?? HUD_DEFAULT_SHORTCUT),
     visible: raw.visible === true,
     width: normalizeHudWidth(raw.width),
     scale: normalizeHudScale(raw.scale),
@@ -1154,7 +1174,7 @@ const schema: Store.Schema<HubStoreSchema> = {
       items: { ...HUD_DEFAULT_ITEMS }
     },
     properties: {
-      shortcut: { type: 'string' },
+      shortcut: { type: ['string', 'null'] },
       visible: { type: 'boolean' },
       width: { type: 'number' },
       scale: { type: 'string' },
@@ -1163,6 +1183,30 @@ const schema: Store.Schema<HubStoreSchema> = {
         type: 'object',
         additionalProperties: { type: 'boolean' }
       }
+    },
+    additionalProperties: false
+  },
+  // Atalhos auxiliares (Big Picture e modo foco). O atalho do HUD continua em
+  // `hud.shortcut` — não duplicamos a mesma verdade em duas chaves. Chave nova
+  // com default no schema, sem migração (o app 1.3.x ignora migrações acima da
+  // própria versão); o conteúdo é revalidado por normalizeShortcutPrefs().
+  atalhos: {
+    type: 'object',
+    default: { ...DEFAULT_SHORTCUT_PREFS },
+    properties: {
+      bigPicture: { type: ['string', 'null'] },
+      modoFoco: { type: ['string', 'null'] }
+    },
+    additionalProperties: false
+  },
+  // Modo foco: estado persistido (sobrevive ao reinício) + auto-saída no fim do
+  // jogo. Default no schema, normalizador na leitura/escrita — SEM migração.
+  modoFoco: {
+    type: 'object',
+    default: { ...DEFAULT_FOCUS_MODE },
+    properties: {
+      ativo: { type: 'boolean' },
+      sairNoFimDoJogo: { type: 'boolean' }
     },
     additionalProperties: false
   },
@@ -2190,15 +2234,23 @@ export function getHudConfig(): HudConfig {
  * default): quem chama pelo IPC precisa saber que nada foi salvo.
  */
 export function setHudShortcut(input: unknown): { success: boolean; error?: string } {
-  const shortcut = normalizeAccelerator(input)
-  if (!shortcut) {
+  // `null`/'' desativam de propósito; qualquer outro formato inválido é erro
+  // (quem chamou precisa saber que nada foi salvo).
+  const parsed = parseShortcutInput(input)
+  if (!parsed.ok) {
     return { success: false, error: 'Atalho inválido. Use combinações como Ctrl+Alt+K.' }
   }
+  const shortcut = parsed.value
   if (!store) return { success: false, error: 'Store persistente indisponível' }
   try {
     const current = getHudConfig()
     store.set('hud', { ...current, shortcut })
-    logger.info('store', `atalho da sobreposição salvo: ${shortcut}`)
+    logger.info(
+      'store',
+      shortcut === null
+        ? 'atalho da sobreposição desativado'
+        : `atalho da sobreposição salvo: ${shortcut}`
+    )
     return { success: true }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
@@ -2220,6 +2272,102 @@ export function setHudVisible(value: unknown): { success: boolean; error?: strin
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar hud.visible:', message)
+    return { success: false, error: message }
+  }
+}
+
+function defaultShortcutPrefs(): ShortcutPrefs {
+  return { ...DEFAULT_SHORTCUT_PREFS }
+}
+
+/** Lê os atalhos auxiliares (sempre normalizados; defaults seguros). */
+export function getShortcutPrefs(): ShortcutPrefs {
+  if (!store) return defaultShortcutPrefs()
+  try {
+    return normalizeShortcutPrefs(store.get('atalhos', defaultShortcutPrefs()))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler atalhos:', err)
+    return defaultShortcutPrefs()
+  }
+}
+
+/**
+ * Persiste o atalho de uma ação auxiliar preservando a chave irmã.
+ *
+ * `null`/'' desativam de propósito e não são erro; formato inválido é erro e
+ * nada é gravado. O atalho do HUD não passa por aqui (fonte única `hud`).
+ */
+export function setShortcutBinding(
+  action: ShortcutPrefKey,
+  input: unknown
+): { success: boolean; error?: string } {
+  const parsed = parseShortcutInput(input)
+  if (!parsed.ok) {
+    return { success: false, error: 'Atalho inválido. Use combinações como Ctrl+Alt+K.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getShortcutPrefs()
+    store.set('atalhos', { ...current, [action]: parsed.value })
+    logger.info(
+      'store',
+      parsed.value === null
+        ? `atalho ${action} desativado`
+        : `atalho ${action} salvo: ${parsed.value}`
+    )
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', `Falha ao salvar atalho ${action}:`, message)
+    return { success: false, error: message }
+  }
+}
+
+function defaultFocusModeConfig(): FocusModeConfig {
+  return { ...DEFAULT_FOCUS_MODE }
+}
+
+/** Lê o estado do modo foco (sempre normalizado; default desligado). */
+export function getFocusModeConfig(): FocusModeConfig {
+  if (!store) return defaultFocusModeConfig()
+  try {
+    return normalizeFocusModeConfig(store.get('modoFoco', defaultFocusModeConfig()))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler modoFoco:', err)
+    return defaultFocusModeConfig()
+  }
+}
+
+/** Persiste o modo foco ativo preservando a preferência de auto-saída. */
+export function setFocusModeActive(value: unknown): { success: boolean; error?: string } {
+  if (typeof value !== 'boolean') {
+    return { success: false, error: 'Requisição inválida.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getFocusModeConfig()
+    store.set('modoFoco', { ...current, ativo: value })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar modoFoco.ativo:', message)
+    return { success: false, error: message }
+  }
+}
+
+/** Persiste a auto-saída no fim do jogo preservando o estado ativo. */
+export function setFocusAutoExit(value: unknown): { success: boolean; error?: string } {
+  if (typeof value !== 'boolean') {
+    return { success: false, error: 'Requisição inválida.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getFocusModeConfig()
+    store.set('modoFoco', { ...current, sairNoFimDoJogo: value })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar modoFoco.sairNoFimDoJogo:', message)
     return { success: false, error: message }
   }
 }

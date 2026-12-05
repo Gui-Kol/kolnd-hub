@@ -81,6 +81,11 @@ let setHudVisible: typeof import('./store').setHudVisible
 let setHudSize: typeof import('./store').setHudSize
 let setHudBackground: typeof import('./store').setHudBackground
 let setHudItems: typeof import('./store').setHudItems
+let getShortcutPrefs: typeof import('./store').getShortcutPrefs
+let setShortcutBinding: typeof import('./store').setShortcutBinding
+let getFocusModeConfig: typeof import('./store').getFocusModeConfig
+let setFocusModeActive: typeof import('./store').setFocusModeActive
+let setFocusAutoExit: typeof import('./store').setFocusAutoExit
 let normalizeRemoteAccessPrefs: typeof import('./store').normalizeRemoteAccessPrefs
 let getRemoteAccessPrefs: typeof import('./store').getRemoteAccessPrefs
 let setRemotePublicIp: typeof import('./store').setRemotePublicIp
@@ -142,6 +147,11 @@ beforeAll(async () => {
   setHudSize = storeMod.setHudSize
   setHudBackground = storeMod.setHudBackground
   setHudItems = storeMod.setHudItems
+  getShortcutPrefs = storeMod.getShortcutPrefs
+  setShortcutBinding = storeMod.setShortcutBinding
+  getFocusModeConfig = storeMod.getFocusModeConfig
+  setFocusModeActive = storeMod.setFocusModeActive
+  setFocusAutoExit = storeMod.setFocusAutoExit
   normalizeRemoteAccessPrefs = storeMod.normalizeRemoteAccessPrefs
   getRemoteAccessPrefs = storeMod.getRemoteAccessPrefs
   setRemotePublicIp = storeMod.setRemotePublicIp
@@ -1800,6 +1810,19 @@ describe('hud', () => {
     })
   })
 
+  it('normalizeHudConfig preserva shortcut=null (desativado) sem cair no default', () => {
+    expect(normalizeHudConfig({ shortcut: null, visible: true })).toEqual({
+      shortcut: null,
+      visible: true,
+      width: 300,
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
+    })
+    // `undefined` continua significando "sem escolha" → default histórico.
+    expect(normalizeHudConfig({ visible: true }).shortcut).toBe('Shift+Insert')
+  })
+
   it('normalizeHudConfig normaliza largura/escala e descarta valores fora da faixa', () => {
     expect(normalizeHudConfig({ width: 200, scale: 'compacta' })).toEqual({
       shortcut: 'Shift+Insert',
@@ -1895,6 +1918,26 @@ describe('hud', () => {
       backgroundOpacity: HUD_BG,
       items: HUD_ITEMS
     })
+  })
+
+  it('setHudShortcut(null ou "") desativa sem erro e persiste null', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'hud' ? { shortcut: 'Control+Alt+K', visible: true } : def
+    )
+
+    expect(setHudShortcut(null)).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('hud', {
+      shortcut: null,
+      visible: true,
+      width: 300,
+      scale: 'normal',
+      backgroundOpacity: HUD_BG,
+      items: HUD_ITEMS
+    })
+
+    expect(setHudShortcut('')).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('hud', expect.objectContaining({ shortcut: null }))
   })
 
   it('setHudVisible exige booleano e preserva o atalho atual', () => {
@@ -2066,6 +2109,132 @@ describe('hud', () => {
       additionalProperties: { type: 'boolean' }
     })
     expect(schema?.hud?.properties?.backgroundOpacity).toEqual({ type: 'number' })
+  })
+
+  it('schema do hud aceita `shortcut` nulo e não ganhou campos novos', () => {
+    const schema = (
+      globalThis as {
+        __kolndStoreOptions?: {
+          schema?: {
+            hud?: { additionalProperties?: boolean; properties?: Record<string, unknown> }
+          }
+        }
+      }
+    ).__kolndStoreOptions?.schema
+    expect(schema?.hud?.additionalProperties).toBe(false)
+    expect(schema?.hud?.properties?.shortcut).toEqual({ type: ['string', 'null'] })
+    expect(Object.keys(schema?.hud?.properties ?? {}).sort()).toEqual([
+      'backgroundOpacity',
+      'items',
+      'scale',
+      'shortcut',
+      'visible',
+      'width'
+    ])
+  })
+})
+
+// ── atalhos auxiliares e modo foco ────────────────────────────
+
+describe('atalhos e modo foco', () => {
+  it('getShortcutPrefs cai no default sem store e normaliza o disco', () => {
+    expect(getShortcutPrefs()).toEqual({ bigPicture: null, modoFoco: null })
+
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'atalhos' ? { bigPicture: 'ctrl+alt+b', modoFoco: 'lixo' } : def
+    )
+    expect(getShortcutPrefs()).toEqual({ bigPicture: 'Control+Alt+B', modoFoco: null })
+  })
+
+  it('setShortcutBinding preserva a chave irmã e aceita null para desativar', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'atalhos' ? { bigPicture: 'Control+Alt+B', modoFoco: 'Control+Alt+F' } : def
+    )
+
+    expect(setShortcutBinding('bigPicture', 'alt+ctrl+k')).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('atalhos', {
+      bigPicture: 'Control+Alt+K',
+      modoFoco: 'Control+Alt+F'
+    })
+
+    expect(setShortcutBinding('modoFoco', null)).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('atalhos', {
+      bigPicture: 'Control+Alt+B',
+      modoFoco: null
+    })
+  })
+
+  it('setShortcutBinding recusa formato inválido sem tocar no disco', () => {
+    const h = holder()
+    expect(setShortcutBinding('bigPicture', 'sem-modificador')).toEqual({
+      success: false,
+      error: 'Atalho inválido. Use combinações como Ctrl+Alt+K.'
+    })
+    expect(setShortcutBinding('modoFoco', 42).success).toBe(false)
+    expect(h.set).not.toHaveBeenCalled()
+  })
+
+  it('getFocusModeConfig normaliza o disco e cai no default', () => {
+    expect(getFocusModeConfig()).toEqual({ ativo: false, sairNoFimDoJogo: true })
+
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'modoFoco' ? { ativo: true, sairNoFimDoJogo: false } : def
+    )
+    expect(getFocusModeConfig()).toEqual({ ativo: true, sairNoFimDoJogo: false })
+
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'modoFoco' ? { ativo: 'sim', sairNoFimDoJogo: 'não' } : def
+    )
+    expect(getFocusModeConfig()).toEqual({ ativo: false, sairNoFimDoJogo: true })
+  })
+
+  it('setFocusModeActive/setFocusAutoExit validam booleanos e preservam a chave irmã', () => {
+    const h = holder()
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'modoFoco' ? { ativo: false, sairNoFimDoJogo: true } : def
+    )
+
+    expect(setFocusModeActive('sim')).toEqual({ success: false, error: 'Requisição inválida.' })
+    expect(h.set).not.toHaveBeenCalled()
+
+    expect(setFocusModeActive(true)).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('modoFoco', {
+      ativo: true,
+      sairNoFimDoJogo: true
+    })
+
+    expect(setFocusAutoExit(false)).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('modoFoco', {
+      ativo: false,
+      sairNoFimDoJogo: false
+    })
+  })
+
+  it('schema novo tem default + normalizador, sem migração', () => {
+    const schema = (
+      globalThis as {
+        __kolndStoreOptions?: {
+          schema?: {
+            atalhos?: { default?: unknown; additionalProperties?: boolean }
+            modoFoco?: { default?: unknown; additionalProperties?: boolean }
+          }
+          migrations?: Record<string, unknown>
+        }
+      }
+    ).__kolndStoreOptions
+    expect(schema?.schema?.atalhos).toMatchObject({
+      default: { bigPicture: null, modoFoco: null },
+      additionalProperties: false
+    })
+    expect(schema?.schema?.modoFoco).toMatchObject({
+      default: { ativo: false, sairNoFimDoJogo: true },
+      additionalProperties: false
+    })
+    // Nenhuma migração nova: a mais recente continua 1.15.0.
+    expect(schema?.migrations && '1.15.0' in schema.migrations).toBe(true)
   })
 })
 

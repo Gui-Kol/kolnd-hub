@@ -166,8 +166,11 @@ export function normalizeHudItems(input: unknown): HudItemVisibility {
 
 /** Preferência persistida na chave `hud` do electron-store. */
 export interface HudConfig {
-  /** Accelerator canônico do Electron (ex.: `Control+Alt+M`). */
-  shortcut: string
+  /**
+   * Accelerator canônico do Electron (ex.: `Control+Alt+M`) ou `null` quando
+   * o usuário desativou o atalho de propósito — desativado não é erro.
+   */
+  shortcut: string | null
   /** Se a sobreposição deve reaparecer ao abrir o Hub. */
   visible: boolean
   /** Largura em px (180–560, passo de 10). A altura é automática. */

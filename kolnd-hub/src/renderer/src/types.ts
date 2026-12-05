@@ -174,6 +174,16 @@ export type {
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'
 
+// Atalhos globais e modo foco — fonte única em `src/shared/shortcuts.ts`.
+export type {
+  FocusModeConfig,
+  ShortcutAction,
+  ShortcutBindingStatus,
+  ShortcutPrefs,
+  ShortcutSetResult,
+  ShortcutsStatus
+} from '../../shared/shortcuts'
+
 // Programas (aba Meu PC → Programas) — `src/shared/programas.ts`.
 export type {
   ProgramaDeleteResiduesResult,
