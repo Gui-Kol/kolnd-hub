@@ -14,9 +14,11 @@ import {
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import {
   computeSaudeOverview,
+  resumoVisaoGeral,
   type SaudeOverviewItem,
   type SaudeOverviewItemId,
-  type SaudeOverviewStatus
+  type SaudeOverviewStatus,
+  type SaudeOverviewTone
 } from '../lib/saudeVisaoGeral'
 import type {
   HwSnapshot,
@@ -32,37 +34,30 @@ import { PcSaudeTendencia } from './PcSaudeTendencia'
 /** Tempo máximo por fonte: as atualizações (winget) podem demorar, mas não travam o resto. */
 const FONTE_TIMEOUT_MS = 20_000
 
-const STATUS_META: Record<
-  SaudeOverviewStatus,
-  { label: string; tone: BadgeTone; descricao: string }
-> = {
+const STATUS_META: Record<SaudeOverviewStatus, { label: string; tone: BadgeTone }> = {
   bom: {
     label: 'Bom',
-    tone: 'success',
-    descricao: 'Nenhum ponto de atenção encontrado nas leituras atuais.'
+    tone: 'success'
   },
   atencao: {
     label: 'Atenção',
-    tone: 'warning',
-    descricao: 'Há itens que merecem sua atenção antes de virarem problema.'
+    tone: 'warning'
   },
   critico: {
     label: 'Crítico',
-    tone: 'danger',
-    descricao: 'Há um problema que pede ação. Abra o item para ver os detalhes.'
+    tone: 'danger'
   },
   desconhecido: {
     label: 'Desconhecido',
-    tone: 'neutral',
-    descricao: 'Ainda não há leituras suficientes para avaliar a saúde do PC.'
+    tone: 'neutral'
   }
 }
 
-const STATUS_BANNER: Record<SaudeOverviewStatus, string> = {
-  bom: 'border-success-border bg-success-bg',
-  atencao: 'border-warn-border bg-warn-bg',
-  critico: 'border-danger-border bg-danger-bg',
-  desconhecido: 'border-[var(--border-subtle)] bg-surface-2/60'
+const STATUS_BANNER: Record<SaudeOverviewTone, string> = {
+  success: 'border-success-border bg-success-bg',
+  warning: 'border-warn-border bg-warn-bg',
+  danger: 'border-danger-border bg-danger-bg',
+  neutral: 'border-[var(--border-subtle)] bg-surface-2/60'
 }
 
 const ITEM_ICON: Record<SaudeOverviewItemId, typeof HardDrive> = {
@@ -202,7 +197,7 @@ export function PcSaudeVisaoGeral({
     hwmon: fontes.hwmon.data,
     updates: fontes.updates.data
   })
-  const geral = STATUS_META[overview.geral]
+  const geral = resumoVisaoGeral(overview)
 
   const abrir = (item: SaudeOverviewItem): void => {
     if (!item.acao) return
@@ -248,7 +243,7 @@ export function PcSaudeVisaoGeral({
           <div
             role="status"
             aria-live="polite"
-            className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-control border px-3 py-2.5 ${STATUS_BANNER[overview.geral]}`}
+            className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-control border px-3 py-2.5 ${STATUS_BANNER[geral.tone]}`}
           >
             <Badge tone={geral.tone}>{geral.label}</Badge>
             <p className="min-w-0 flex-1 text-[12px] leading-relaxed text-ink-secondary">

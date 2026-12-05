@@ -36,6 +36,7 @@ import {
   requestIconsForIds,
   retryDelayForAttempt
 } from '../lib/libraryIcons'
+import { computeDashboardStatus, type DashboardStatusTone } from '../lib/dashboardStatus'
 
 interface DashboardProps {
   apps: AppConfig[]
@@ -55,6 +56,14 @@ interface DashboardProps {
 }
 
 const KLOUD_APP_ID = 'kloud-games'
+
+// A faixa fala do estado real das ferramentas; a cor acompanha o tom do resumo.
+const STATUS_TONE_CLASS: Record<DashboardStatusTone, string> = {
+  success: 'text-success',
+  warning: 'text-warn',
+  danger: 'text-danger',
+  neutral: 'text-ink-tertiary'
+}
 
 // Grupos diferenciam-se por ÍCONE, não por cor saturada (13.9): ai→acento,
 // demais→neutro. Todos os blocos são surface-2 com borda hairline — sem glow.
@@ -461,7 +470,7 @@ export function Dashboard({
   }
 
   const runningCount = Object.values(appStates).filter((s) => s.status === 'running').length
-  const stoppedCount = apps.length - runningCount
+  const dashboardStatus = computeDashboardStatus(appStates)
 
   // Assinatura B (aprovada em 13.2; realçada no refresh do Modelo 03): gradiente
   // 120° derivado da cor do app em foco — primeiro app em execução, senão o primeiro.
@@ -572,35 +581,27 @@ export function Dashboard({
               />
               <span className="tnum">{runningCount} online</span>
             </Badge>
-            {/* Latência é decorativa e mantida por paridade (13.9) — agora em chip */}
-            <Badge
-              tone="neutral"
-              className="px-3 py-1 text-[11px]"
-              aria-label="Latência 12 milissegundos"
-            >
-              <Clock size={12} aria-hidden="true" />
-              <span className="tnum">12 ms</span>
-            </Badge>
           </div>
         </div>
 
-        {/* Faixa de status: estado geral + quantos estão offline (a latência
-            saiu daqui para o chip acima, sem duplicar o dado). */}
+        {/* Faixa de status: derivada do estado real das ferramentas (sem latência
+            inventada nem "todos os sistemas operacionais"). */}
         <div
+          role="status"
+          aria-live="polite"
           className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--border-subtle)] px-6 py-3 text-xs text-ink-secondary sm:px-8"
           aria-label="Status geral"
         >
           <span className="flex items-center gap-2">
-            <Activity size={13} className="text-success" aria-hidden="true" />
-            Todos os sistemas operacionais
+            <Activity
+              size={13}
+              className={STATUS_TONE_CLASS[dashboardStatus.tone]}
+              aria-hidden="true"
+            />
+            {dashboardStatus.label}
           </span>
           <span aria-hidden="true" className="h-4 w-px bg-[var(--border-subtle)]" />
-          <span className="flex items-center gap-2">
-            <span aria-hidden="true" className="h-2 w-2 rounded-pill bg-ink-tertiary" />
-            <span>
-              <span className="tnum font-semibold text-ink-primary">{stoppedCount}</span> offline
-            </span>
-          </span>
+          <span className="tnum">{dashboardStatus.detail}</span>
         </div>
       </motion.header>
 

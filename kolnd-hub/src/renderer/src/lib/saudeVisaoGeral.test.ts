@@ -8,7 +8,7 @@ import type {
   SaudeWindowsProgress,
   WingetListResult
 } from '../types'
-import { computeSaudeOverview, piorStatus } from './saudeVisaoGeral'
+import { computeSaudeOverview, piorStatus, resumoVisaoGeral } from './saudeVisaoGeral'
 
 const AT = '2026-01-01T00:00:00.000Z'
 
@@ -128,7 +128,61 @@ describe('computeSaudeOverview — geral', () => {
   })
 
   it('fica desconhecido quando todas as fontes estão ausentes', () => {
-    expect(computeSaudeOverview({}).geral).toBe('desconhecido')
+    const overview = computeSaudeOverview({})
+    expect(overview.geral).toBe('desconhecido')
+    expect(overview.desconhecidos).toBe(5)
+    expect(overview.parcial).toBe(false)
+  })
+
+  it('marca leitura parcial com 4 fontes desconhecidas e 1 ok', () => {
+    const overview = computeSaudeOverview({
+      discos: null,
+      windows: null,
+      ram: ram({ usedPercent: 40 }),
+      hwmon: null,
+      updates: null
+    })
+    expect(overview.geral).toBe('bom')
+    expect(overview.desconhecidos).toBe(4)
+    expect(overview.parcial).toBe(true)
+  })
+})
+
+describe('resumoVisaoGeral', () => {
+  const parcial = computeSaudeOverview({
+    discos: null,
+    windows: null,
+    ram: ram({ usedPercent: 40 }),
+    hwmon: null,
+    updates: null
+  })
+
+  it('não mostra "Bom" verde cheio com 4 fontes desconhecidas e 1 ok', () => {
+    expect(resumoVisaoGeral(parcial)).toMatchObject({
+      label: 'Bom (parcial)',
+      tone: 'warning'
+    })
+    expect(resumoVisaoGeral(parcial).descricao).toContain('4 fontes não puderam ser lidas')
+  })
+
+  it('mantém atenção e acrescenta o aviso de leitura parcial', () => {
+    const overview = computeSaudeOverview({
+      discos: null,
+      windows: null,
+      ram: ram({ usedPercent: 80 }),
+      hwmon: null,
+      updates: null
+    })
+    expect(overview.geral).toBe('atencao')
+    expect(resumoVisaoGeral(overview)).toMatchObject({ label: 'Atenção', tone: 'warning' })
+    expect(resumoVisaoGeral(overview).descricao).toContain('4 fontes não puderam ser lidas')
+  })
+
+  it('continua desconhecido quando nada foi lido', () => {
+    expect(resumoVisaoGeral(computeSaudeOverview({}))).toMatchObject({
+      label: 'Desconhecido',
+      tone: 'neutral'
+    })
   })
 })
 

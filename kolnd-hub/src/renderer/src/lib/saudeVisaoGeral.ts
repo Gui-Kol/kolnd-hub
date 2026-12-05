@@ -3,7 +3,8 @@
 // A UI só formata o que esta função devolve: nenhum dado é inventado quando uma
 // fonte falha ou ainda não foi lida — o item fica "desconhecido" com o motivo.
 // O status geral é o pior entre os itens definidos; "desconhecido" só vence
-// quando não há nenhum item definido (não sabemos ≠ está ruim).
+// quando não há nenhum item definido (não sabemos ≠ está ruim). Com leituras
+// reais e fontes desconhecidas o resumo é parcial: nunca um "Bom" verde cheio.
 
 import type {
   HwSnapshot,
@@ -32,7 +33,19 @@ export interface SaudeOverviewItem {
 
 export interface SaudeOverview {
   geral: SaudeOverviewStatus
+  /** Quantas das cinco fontes ficaram sem leitura (ausentes ou com falha). */
+  desconhecidos: number
+  /** true quando há leituras reais e pelo menos uma fonte desconhecida. */
+  parcial: boolean
   itens: SaudeOverviewItem[]
+}
+
+export type SaudeOverviewTone = 'success' | 'warning' | 'danger' | 'neutral'
+
+export interface SaudeOverviewResumo {
+  label: string
+  tone: SaudeOverviewTone
+  descricao: string
 }
 
 /** Dados já lidos (ou null quando a fonte falhou/ainda não respondeu). */
@@ -62,6 +75,55 @@ export function piorStatus(statuses: SaudeOverviewStatus[]): SaudeOverviewStatus
     if (pior === null || SEVERIDADE[status] > SEVERIDADE[pior]) pior = status
   }
   return pior ?? 'desconhecido'
+}
+
+const RESUMO_POR_STATUS: Record<SaudeOverviewStatus, SaudeOverviewResumo> = {
+  bom: {
+    label: 'Bom',
+    tone: 'success',
+    descricao: 'Nenhum ponto de atenção encontrado nas leituras atuais.'
+  },
+  atencao: {
+    label: 'Atenção',
+    tone: 'warning',
+    descricao: 'Há itens que merecem sua atenção antes de virarem problema.'
+  },
+  critico: {
+    label: 'Crítico',
+    tone: 'danger',
+    descricao: 'Há um problema que pede ação. Abra o item para ver os detalhes.'
+  },
+  desconhecido: {
+    label: 'Desconhecido',
+    tone: 'neutral',
+    descricao: 'Ainda não há leituras suficientes para avaliar a saúde do PC.'
+  }
+}
+
+function textoDesconhecidas(total: number): string {
+  return total === 1 ? '1 fonte não pôde ser lida.' : `${total} fontes não puderam ser lidas.`
+}
+
+/**
+ * Rótulo/tom do banner da Visão geral. "Bom" com fonte desconhecida vira
+ * "Bom (parcial)" em atenção; atenção/crítico mantêm o pior status e ganham o
+ * aviso de leitura parcial. Se nada foi lido, continua "Desconhecido".
+ */
+export function resumoVisaoGeral(overview: SaudeOverview): SaudeOverviewResumo {
+  const base = RESUMO_POR_STATUS[overview.geral]
+  if (overview.desconhecidos <= 0) return base
+
+  const aviso = textoDesconhecidas(overview.desconhecidos)
+  if (overview.geral === 'bom') {
+    return {
+      label: 'Bom (parcial)',
+      tone: 'warning',
+      descricao: `As fontes lidas não têm pontos de atenção. ${aviso}`
+    }
+  }
+  if (overview.geral === 'desconhecido') return base
+
+  return { ...base, descricao: `${base.descricao} ${aviso}` }
 }
 
 function statusDoDisco(disco: SaudeDisco): SaudeOverviewStatus {
@@ -274,8 +336,12 @@ export function computeSaudeOverview(input: SaudeOverviewInput): SaudeOverview {
     itemAtualizacoes(input.updates)
   ]
 
+  const desconhecidos = itens.filter((item) => item.status === 'desconhecido').length
+
   return {
     geral: piorStatus(itens.map((item) => item.status)),
+    desconhecidos,
+    parcial: desconhecidos > 0 && desconhecidos < itens.length,
     itens
   }
 }

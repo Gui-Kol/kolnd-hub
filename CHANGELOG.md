@@ -10,6 +10,10 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ### Corrigido
 
+- **Dashboard sem métricas fictícias**: o chip de latência fixo (“12 ms”) foi removido e a faixa de status passou a ser derivada do estado real das ferramentas (`appStates`): erro tem prioridade, depois “N ativos” e, sem nada aberto, “Nenhum app ativo”. Nada de afirmar “todos os sistemas operacionais” sem verificar; o helper `dashboardStatus` é puro e testado
+
+- **Visão geral de Saúde honesta com leitura parcial**: quando alguma fonte não pôde ser lida, o selo deixa de ser “Bom” verde pleno e passa a **“Bom (parcial)”** em tom de atenção, com “N fontes não puderam ser lidas”; atenção/crítico continuam valendo e também recebem o aviso, e se todas as fontes falharem o estado é “Desconhecido”. Coberto por teste com 4 fontes desconhecidas + 1 ok
+
 - **Horas ligado do disco (NVMe)**: a **Saúde → Discos** mostrava **0 h** em discos NVMe porque `Get-StorageReliabilityCounter.PowerOnHours` devolve 0 nesses drives. A leitura elevada agora consulta também o **log SMART/Health do NVMe (log page 0x02) via IOCTL** (`StorageDeviceProtocolSpecificProperty`/`StorageAdapterProtocolSpecificProperty`) no mesmo UAC e usa o primeiro valor positivo entre as fontes; o valor real desta máquina (12.337 h) passou a ser lido. Se todas as fontes retornarem 0 e houver desgaste/temperatura, o campo vira **não disponível** com motivo em vez de exibir 0 enganoso. Sem `smartctl`, sem binário externo, sem UAC adicional e sem serial/modelo no snapshot/log
 
 - **WhatsApp Web no Chat (user agent)**: o guest do WhatsApp era recusado com “só funciona no Chrome 100 ou posterior” porque o user agent padrão do Electron se identifica como `Electron/28`. A sessão `persist:whatsapp` agora usa um UA de **Chrome puro** derivado do Chromium embutido (`Chrome/<major>`, sem `Electron`/`KolndHub`), reforçado no próprio guest; a sessão e o guest do Go Live continuam com o UA padrão. Nenhuma outra configuração do Chat mudou
