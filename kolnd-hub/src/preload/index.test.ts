@@ -38,6 +38,7 @@ describe('preload — contrato de window.api', () => {
     expect(Object.keys(api).length).toBeGreaterThanOrEqual(80)
     for (const key of [
       'systemPcName',
+      'systemCpuCores',
       'systemRunningProcesses',
       'startProcessWatch',
       'stopProcessWatch',
@@ -79,6 +80,9 @@ describe('preload — contrato de window.api', () => {
   it('encaminha os canais principais com os argumentos certos', async () => {
     await api.systemPcName()
     expect(mocks.invoke).toHaveBeenLastCalledWith('system:pc-name')
+
+    await api.systemCpuCores()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('system:cpu-cores')
 
     await api.startProcessWatch('games:running', 10000)
     expect(mocks.invoke).toHaveBeenLastCalledWith('process-watch:start', {

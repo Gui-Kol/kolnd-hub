@@ -295,6 +295,9 @@ export interface SystemProcess {
   path: string
 }
 
+/** Núcleos lógicos lidos do main (`os.cpus().length`); null = desconhecido. */
+export type SystemCpuCores = number | null
+
 export type ImportanceLevel = 'critico' | 'recomendado' | 'opcional' | 'inutil'
 
 // Inicialização do PC — contrato canônico em `src/shared/startup.ts`.

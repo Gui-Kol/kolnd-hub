@@ -60,6 +60,23 @@ export type CompatibilityBottleneck = 'cpu' | 'gpu' | 'vram' | 'ram' | 'storage'
 
 export type CompatibilityComponentId = Exclude<CompatibilityBottleneck, null>
 
+/** Confiança do resultado: cai quando há inferência por benchmark ou dado faltante. */
+export type CompatibilityConfidence = 'alta' | 'media' | 'baixa'
+
+/**
+ * Último benchmark local (somente leitura). `cores` é só fallback do hardware;
+ * `single`/`multi`/`gpuScore` inferem o tier quando o modelo é desconhecido e
+ * servem de desempate quando o modelo e o benchmark discordam muito.
+ */
+export interface CompatibilityBenchmark {
+  /** ISO da execução; a UI mostra "benchmark de <data>". */
+  at?: string | null
+  single?: number | null
+  multi?: number | null
+  cores?: number | null
+  gpuScore?: number | null
+}
+
 /** Linha da tabela requisitos × hardware. `null` em `meets*` = desconhecido. */
 export interface CompatibilityComponent {
   id: CompatibilityComponentId
@@ -80,16 +97,29 @@ export interface CompatibilityResult {
   /**
    * `true` quando faltou hardware para confirmar o nível. O `level` fica
    * conservador (nunca acima do que dá para comprovar) e a UI deve avisar.
+   * Dado ausente nunca vira `nao-roda` por si só.
    */
   indeterminate: boolean
+  /** `alta` tudo confirmado; `media` houve inferência; `baixa` falta dado crítico. */
+  confidence: CompatibilityConfidence
+  /** Benchmark efetivamente usado; `null` quando não havia dado aplicável. */
+  benchmark: {
+    at: string | null
+    /** O benchmark ajudou a definir o tier/núcleos da CPU. */
+    cpu: boolean
+    /** O benchmark ajudou a definir o tier da GPU. */
+    gpu: boolean
+    /** Os núcleos vieram do benchmark (fallback do `system:cpu-cores`). */
+    cores: boolean
+  } | null
 }
 
 /** Presets exibidos para cada nível. */
 export const COMPATIBILITY_PRESETS: Readonly<Record<CompatibilityLevel, string>> = {
   'nao-roda': '—',
   minimo: '720p baixo',
-  recomendado: '1080p médio',
-  ultra: '1440p alto'
+  recomendado: '1080p alto',
+  ultra: '1440p/4K alto'
 }
 
 /** Ordem canônica dos componentes (também define o desempate do gargalo). */
@@ -279,6 +309,80 @@ export function gpuTier(model: string | null | undefined): number | null {
   return null
 }
 
+/**
+ * Cortes do índice de CPU do benchmark. O índice normaliza `single` e `multi`
+ * pelas referências de `benchmarkProfiles.ts` (600 e 5.000), ponderando 45 %/55 %:
+ * `0,45 × single/600 + 0,55 × multi/5000`. Cada par é
+ * `[limite superior exclusivo, tier]`; acima do último corte o tier é 10.
+ */
+export const CPU_BENCHMARK_TIER_CUTS: ReadonlyArray<readonly [number, number]> = [
+  [0.18, 1],
+  [0.28, 2],
+  [0.38, 3],
+  [0.5, 4],
+  [0.63, 5],
+  [0.78, 6],
+  [0.95, 7],
+  [1.15, 8],
+  [1.4, 9]
+]
+
+/**
+ * Cortes da nota de GPU (0–10.000) para o tier indicativo. A nota 3.000 é a
+ * referência de "1.000 pontos" do perfil; acima de 8.000 vira tier 10.
+ */
+export const GPU_BENCHMARK_TIER_CUTS: ReadonlyArray<readonly [number, number]> = [
+  [500, 1],
+  [900, 2],
+  [1400, 3],
+  [2000, 4],
+  [2700, 5],
+  [3500, 6],
+  [4500, 7],
+  [6000, 8],
+  [8000, 9]
+]
+
+function positiveNumber(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function tierFromCuts(value: number, cuts: ReadonlyArray<readonly [number, number]>): number {
+  for (const [limit, tier] of cuts) {
+    if (value < limit) return tier
+  }
+  return 10
+}
+
+/**
+ * Tier de CPU inferido do benchmark (1–10) ou `null` sem `single`/`multi`.
+ * É uma inferência indicativa: a UI deve deixar claro quando foi usada.
+ */
+export function inferCpuTierFromBenchmark(
+  benchmark: CompatibilityBenchmark | null | undefined
+): number | null {
+  const single = positiveNumber(benchmark?.single)
+  const multi = positiveNumber(benchmark?.multi)
+  if (single === null && multi === null) return null
+  const singleWeight = single === null ? 0 : 0.45
+  const multiWeight = multi === null ? 0 : 0.55
+  const totalWeight = singleWeight + multiWeight
+  const index =
+    ((single === null ? 0 : (single / 600) * singleWeight) +
+      (multi === null ? 0 : (multi / 5000) * multiWeight)) /
+    totalWeight
+  return tierFromCuts(index, CPU_BENCHMARK_TIER_CUTS)
+}
+
+/** Tier de GPU inferido da nota do benchmark (1–10) ou `null` sem `gpuScore`. */
+export function inferGpuTierFromBenchmark(
+  benchmark: CompatibilityBenchmark | null | undefined
+): number | null {
+  const score = positiveNumber(benchmark?.gpuScore)
+  if (score === null) return null
+  return tierFromCuts(score, GPU_BENCHMARK_TIER_CUTS)
+}
+
 function clampTier(value: number): number {
   return Math.min(10, Math.max(1, value))
 }
@@ -445,36 +549,94 @@ function finiteNonNegative(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 }
 
+function positiveInteger(value: number | null | undefined): number | null {
+  const number = finiteNonNegative(value)
+  if (number === null || number < 1) return null
+  const whole = Math.trunc(number)
+  return whole > 0 ? whole : null
+}
+
+interface ResolvedTier {
+  tier: number | null
+  source: 'modelo' | 'benchmark' | null
+  /** O benchmark discordou do modelo em ≥ 2 tiers e ajustou em 1. */
+  adjusted: boolean
+}
+
+/**
+ * Tier final: modelo reconhecido manda; modelo desconhecido usa a inferência do
+ * benchmark. Como desempate, uma discordância forte (≥ 2 tiers) move o tier em
+ * no máximo 1 — o benchmark é indicativo, não verdade absoluta.
+ */
+function resolveTier(modelTier: number | null, benchmarkTier: number | null): ResolvedTier {
+  if (modelTier === null && benchmarkTier === null) {
+    return { tier: null, source: null, adjusted: false }
+  }
+  if (modelTier === null) {
+    return { tier: benchmarkTier, source: 'benchmark', adjusted: false }
+  }
+  if (benchmarkTier === null) {
+    return { tier: modelTier, source: 'modelo', adjusted: false }
+  }
+  if (Math.abs(benchmarkTier - modelTier) >= 2) {
+    const direction = benchmarkTier > modelTier ? 1 : -1
+    return { tier: clampTier(modelTier + direction), source: 'modelo', adjusted: true }
+  }
+  return { tier: modelTier, source: 'modelo', adjusted: false }
+}
+
 /**
  * Compara os requisitos do jogo com o hardware informado.
  *
  * Regras (indicativas):
  * - falha no mínimo → `nao-roda`; atende mínimo mas não o recomendado → `minimo`;
- * - atende o recomendado → `recomendado`; GPU ≥ recomendado + 2 e CPU ≥
- *   recomendado + 1 → `ultra`;
+ * - atende o recomendado → `recomendado` (1080p alto);
+ * - GPU ≥ recomendado + 1, CPU ≥ recomendado e VRAM ≥ recomendada → `ultra`
+ *   (1440p/4K alto);
  * - hardware desconhecido não vira palpite: a linha fica `unknown` e o nível é
  *   conservador (`indeterminate: true`), nunca acima do que dá para comprovar.
+ *   Dado ausente nunca rebaixa sozinho para `nao-roda`.
  */
 export function evaluateCompatibility(input: {
   game: JogoRequisitos
   hardware: CompatibilidadeHardware
+  benchmark?: CompatibilityBenchmark | null
 }): CompatibilityResult {
   const { game, hardware } = input
-  const cpuTierValue = cpuTier(hardware.cpuModel, hardware.cpuCores)
-  // `0`/ausente = núcleos desconhecidos; não pode reprovar a CPU sozinho.
-  const cores =
-    typeof hardware.cpuCores === 'number' &&
-    Number.isFinite(hardware.cpuCores) &&
-    hardware.cpuCores > 0
-      ? hardware.cpuCores
-      : null
-  const gpuTierValue = gpuTier(hardware.gpuModel)
+  const benchmark = input.benchmark ?? null
+
+  // Núcleos reais vêm do main; o benchmark é só fallback quando o dado falta.
+  const hardwareCores = positiveInteger(hardware.cpuCores)
+  const benchmarkCores = positiveInteger(benchmark?.cores)
+  const cores = hardwareCores ?? benchmarkCores
+
+  const modelCpuTier = cpuTier(hardware.cpuModel, cores)
+  const modelGpuTier = gpuTier(hardware.gpuModel)
+  const resolvedCpu = resolveTier(modelCpuTier, inferCpuTierFromBenchmark(benchmark))
+  const resolvedGpu = resolveTier(modelGpuTier, inferGpuTierFromBenchmark(benchmark))
+  const cpuTierValue = resolvedCpu.tier
+  const gpuTierValue = resolvedGpu.tier
+
   const vramGb = finiteNonNegative(hardware.vramGb)
   const ramGb = finiteNonNegative(hardware.ramGb)
   const storageGb = finiteNonNegative(hardware.storageGb)
 
   const min = game.minimo
   const rec = game.recomendado
+
+  const cpuSource =
+    resolvedCpu.source === 'benchmark'
+      ? ' · benchmark'
+      : resolvedCpu.adjusted
+        ? ' · ajuste benchmark'
+        : ''
+  const gpuSource =
+    resolvedGpu.source === 'benchmark'
+      ? ' · benchmark'
+      : resolvedGpu.adjusted
+        ? ' · ajuste benchmark'
+        : ''
+  const coresLabel = cores !== null ? ` · ${cores} núcleos` : ''
 
   const components: CompatibilityComponent[] = [
     {
@@ -485,7 +647,7 @@ export function evaluateCompatibility(input: {
       actual:
         cpuTierValue === null
           ? `${hardware.cpuModel?.trim() || 'CPU não identificada'} · tier desconhecido`
-          : `${hardware.cpuModel?.trim() || 'CPU'} · tier ${cpuTierValue}${cores !== null ? ` · ${cores} núcleos` : ''}`,
+          : `${hardware.cpuModel?.trim() || 'CPU'} · tier ${cpuTierValue}${cpuSource}${coresLabel}`,
       meetsMin: meetsCpu(cpuTierValue, cores, min.cpu),
       meetsRecommended: meetsCpu(cpuTierValue, cores, rec.cpu),
       unknown: cpuTierValue === null
@@ -498,7 +660,7 @@ export function evaluateCompatibility(input: {
       actual:
         gpuTierValue === null
           ? `${hardware.gpuModel?.trim() || 'GPU não identificada'} · tier desconhecido`
-          : `${hardware.gpuModel?.trim() || 'GPU'} · tier ${gpuTierValue}`,
+          : `${hardware.gpuModel?.trim() || 'GPU'} · tier ${gpuTierValue}${gpuSource}`,
       meetsMin: meetsGpu(gpuTierValue, min.gpu),
       meetsRecommended: meetsGpu(gpuTierValue, rec.gpu),
       unknown: gpuTierValue === null
@@ -528,7 +690,7 @@ export function evaluateCompatibility(input: {
       label: 'Armazenamento',
       min: formatGb(min.storageGb),
       recommended: formatGb(rec.storageGb),
-      actual: storageGb === null ? 'Armazenamento indisponível' : formatGb(storageGb),
+      actual: storageGb === null ? 'Não verificado' : formatGb(storageGb),
       meetsMin: meetsStorage(storageGb, min.storageGb),
       meetsRecommended: meetsStorage(storageGb, rec.storageGb),
       unknown: storageGb === null
@@ -549,8 +711,9 @@ export function evaluateCompatibility(input: {
   if (minFails) {
     level = 'nao-roda'
   } else if (minUnknown) {
-    // Não dá para confirmar nem o mínimo: nível conservador + aviso na UI.
-    level = 'nao-roda'
+    // Não dá para confirmar o mínimo, mas dado ausente nunca é "não roda":
+    // fica no piso conservador com aviso explícito de que é parcial.
+    level = 'minimo'
     indeterminate = true
   } else if (recFails) {
     level = 'minimo'
@@ -561,13 +724,29 @@ export function evaluateCompatibility(input: {
   } else if (
     gpuTierValue !== null &&
     cpuTierValue !== null &&
-    gpuTierValue >= rec.gpu.tier + 2 &&
-    cpuTierValue >= rec.cpu.tier + 1
+    gpuTierValue >= rec.gpu.tier + 1 &&
+    cpuTierValue >= rec.cpu.tier &&
+    vramGb !== null &&
+    vramGb >= rec.gpu.vramGb
   ) {
     level = 'ultra'
   } else {
     level = 'recomendado'
   }
+
+  const benchmarkUsed = {
+    cpu: resolvedCpu.source === 'benchmark' || resolvedCpu.adjusted,
+    gpu: resolvedGpu.source === 'benchmark' || resolvedGpu.adjusted,
+    cores: hardwareCores === null && benchmarkCores !== null
+  }
+  const benchmarkUsedAtAll = benchmarkUsed.cpu || benchmarkUsed.gpu || benchmarkUsed.cores
+  const benchmarkAt =
+    typeof benchmark?.at === 'string' && benchmark.at.trim() ? benchmark.at.trim() : null
+  const confidence: CompatibilityConfidence = indeterminate
+    ? 'baixa'
+    : benchmarkUsedAtAll
+      ? 'media'
+      : 'alta'
 
   const metrics: MarginMetric[] = []
   if (cpuTierValue !== null) {
@@ -600,6 +779,15 @@ export function evaluateCompatibility(input: {
     preset: COMPATIBILITY_PRESETS[level],
     bottleneck,
     components,
-    indeterminate
+    indeterminate,
+    confidence,
+    benchmark: benchmarkUsedAtAll
+      ? {
+          at: benchmarkAt,
+          cpu: benchmarkUsed.cpu,
+          gpu: benchmarkUsed.gpu,
+          cores: benchmarkUsed.cores
+        }
+      : null
   }
 }

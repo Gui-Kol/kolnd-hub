@@ -4,13 +4,16 @@ import {
   evaluateCompatibility,
   matchGames,
   normalizeGameName,
+  type CompatibilityBenchmark,
   type CompatibilityBottleneck,
   type CompatibilityComponent,
+  type CompatibilityConfidence,
   type CompatibilityLevel,
   type CompatibilityResult,
   type CompatibilidadeHardware
 } from '../../../../shared/compatibilidade'
 import { AVISO_REQUISITOS, DB_VERSION, JOGOS_REQUISITOS } from '../../data/jogosRequisitos'
+import type { SystemCpuCores } from '../../types'
 import { Badge, Button, Input, Modal, Spinner, type BadgeTone } from '../ui'
 
 export interface CompatibilidadeJogoModalProps {
@@ -22,12 +25,15 @@ const HARDWARE_TIMEOUT_MS = 15_000
 
 interface HardwareInfo {
   cpuModel: string | null
+  cpuCores: SystemCpuCores
   gpuModel: string | null
   vramGb: number | null
   ramGb: number | null
+  storageGb: number | null
 }
 
 interface BenchmarkSummary {
+  at: string | null
   single: number
   multi: number
   cores: number
@@ -65,6 +71,14 @@ const BOTTLENECK_LABELS: Readonly<Record<Exclude<CompatibilityBottleneck, null>,
   vram: 'VRAM',
   ram: 'RAM',
   storage: 'Armazenamento'
+}
+
+const CONFIDENCE_META: Readonly<
+  Record<CompatibilityConfidence, { label: string; tone: BadgeTone }>
+> = {
+  alta: { label: 'Confiança alta', tone: 'success' },
+  media: { label: 'Confiança média', tone: 'neutral' },
+  baixa: { label: 'Confiança baixa', tone: 'warning' }
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -108,14 +122,31 @@ function formatScore(value: number): string {
   return Math.round(value).toLocaleString('pt-BR')
 }
 
+function benchmarkDate(at: string | null): string {
+  if (!at) return 'data não registrada'
+  const parsed = new Date(at)
+  return Number.isNaN(parsed.getTime()) ? 'data não registrada' : parsed.toLocaleDateString('pt-BR')
+}
+
+function benchmarkUsage(result: CompatibilityResult): string | null {
+  const used = result.benchmark
+  if (!used) return null
+  const parts: string[] = []
+  if (used.cpu) parts.push('CPU')
+  if (used.gpu) parts.push('GPU')
+  if (used.cores) parts.push('núcleos')
+  return `Benchmark de ${benchmarkDate(used.at)} usado para ${parts.join(' e ')}.`
+}
+
 /**
- * Modal "Compatibilidade de jogos" (feature 12).
+ * Modal "I CAN RUN?" (feature 12).
  *
  * A consulta é 100% local: o nome digitado só é comparado com
  * `JOGOS_REQUISITOS` em memória e nada é enviado ou persistido. O hardware vem
- * do `hwmonSnapshot`/`ramInfo` (com timeout); o histórico do benchmark é
- * opcional e só enriquece a linha informativa. Quando um dado falta, a linha
- * fica "Desconhecido" e o nível é conservador — nunca inventamos GPU/VRAM.
+ * do `hwmonSnapshot`/`ramInfo`/`systemCpuCores` (com timeout); o histórico do
+ * benchmark é opcional e, quando existe, infere o tier de modelos desconhecidos
+ * e desempata discordâncias. Quando um dado falta, a linha fica "Desconhecido"
+ * e o nível é conservador — nunca inventamos GPU/VRAM.
  */
 export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalProps): JSX.Element {
   const [query, setQuery] = useState('')
@@ -123,26 +154,49 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
   const [hardwareError, setHardwareError] = useState<string | null>(null)
   const [benchmark, setBenchmark] = useState<BenchmarkSummary | null>(null)
 
-  // Hardware e RAM em paralelo: uma falha não impede usar o outro dado.
+  // Hardware, RAM, núcleos e espaço livre em paralelo: uma falha não impede
+  // usar os demais dados. Núcleos vêm do main mesmo sem benchmark.
   useEffect(() => {
     let cancelled = false
     const loadHardware = async (): Promise<void> => {
-      const [hwResult, ramResult] = await Promise.allSettled([
+      const [hwResult, ramResult, coresResult, disksResult] = await Promise.allSettled([
         withTimeout(window.api.hwmonSnapshot(), HARDWARE_TIMEOUT_MS),
-        withTimeout(window.api.ramInfo(), HARDWARE_TIMEOUT_MS)
+        withTimeout(window.api.ramInfo(), HARDWARE_TIMEOUT_MS),
+        withTimeout(window.api.systemCpuCores(), HARDWARE_TIMEOUT_MS),
+        withTimeout(window.api.saudeDiscosGet(), HARDWARE_TIMEOUT_MS)
       ])
       if (cancelled) return
 
       const snapshot = hwResult.status === 'fulfilled' ? hwResult.value : null
       const ramSnapshot = ramResult.status === 'fulfilled' ? ramResult.value : null
+      const cpuCores = coresResult.status === 'fulfilled' ? coresResult.value : null
       const vramMb = snapshot?.gpu.vramTotalMb ?? null
       const totalBytes = ramSnapshot && ramSnapshot.totalBytes > 0 ? ramSnapshot.totalBytes : null
 
+      // Storage é opcional: usa o maior espaço livre entre volumes com letra e
+      // deixa "não verificado" quando a leitura falha.
+      const disksSnapshot = disksResult.status === 'fulfilled' ? disksResult.value : null
+      const volumes = disksSnapshot
+        ? [
+            ...disksSnapshot.disks.flatMap((disk) => disk.volumes),
+            ...(disksSnapshot.volumesSemDisco ?? [])
+          ]
+        : []
+      const freeBytes = volumes
+        .filter((volume) => volume.letra !== null)
+        .map((volume) => volume.livreBytes.valor)
+        .filter(
+          (value): value is number =>
+            typeof value === 'number' && Number.isFinite(value) && value > 0
+        )
+
       setHardware({
         cpuModel: snapshot?.cpu.model ?? snapshot?.specs.cpu ?? null,
+        cpuCores: typeof cpuCores === 'number' && cpuCores > 0 ? cpuCores : null,
         gpuModel: snapshot?.gpu.model ?? snapshot?.specs.gpu ?? null,
         vramGb: typeof vramMb === 'number' && vramMb > 0 ? vramMb / 1024 : null,
-        ramGb: totalBytes !== null ? totalBytes / 1024 ** 3 : (snapshot?.ram.installedGb ?? null)
+        ramGb: totalBytes !== null ? totalBytes / 1024 ** 3 : (snapshot?.ram.installedGb ?? null),
+        storageGb: freeBytes.length > 0 ? Math.max(...freeBytes) / 1024 ** 3 : null
       })
       if (!snapshot && !ramSnapshot) {
         setHardwareError('Não foi possível ler o hardware deste PC.')
@@ -164,6 +218,7 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
         const last = history[0]
         if (!last) return
         setBenchmark({
+          at: typeof last.at === 'string' ? last.at : null,
           single: last.single,
           multi: last.multi,
           cores: last.cores,
@@ -183,13 +238,25 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
     if (!hardware) return null
     return {
       cpuModel: hardware.cpuModel,
-      cpuCores: benchmark && benchmark.cores > 0 ? benchmark.cores : null,
+      // Núcleos reais do main; o avaliador usa o benchmark só como fallback.
+      cpuCores: hardware.cpuCores,
       gpuModel: hardware.gpuModel,
       vramGb: hardware.vramGb,
       ramGb: hardware.ramGb,
-      storageGb: null
+      storageGb: hardware.storageGb
     }
-  }, [hardware, benchmark])
+  }, [hardware])
+
+  const benchmarkInput = useMemo<CompatibilityBenchmark | null>(() => {
+    if (!benchmark) return null
+    return {
+      at: benchmark.at,
+      single: benchmark.single,
+      multi: benchmark.multi,
+      cores: benchmark.cores,
+      gpuScore: benchmark.gpuScore
+    }
+  }, [benchmark])
 
   const matches = useMemo(() => matchGames(query, JOGOS_REQUISITOS), [query])
   const normalizedQuery = normalizeGameName(query)
@@ -201,10 +268,15 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
 
   const result = useMemo(() => {
     if (!selectedGame || !effectiveHardware) return null
-    return evaluateCompatibility({ game: selectedGame, hardware: effectiveHardware })
-  }, [selectedGame, effectiveHardware])
+    return evaluateCompatibility({
+      game: selectedGame,
+      hardware: effectiveHardware,
+      benchmark: benchmarkInput
+    })
+  }, [selectedGame, effectiveHardware, benchmarkInput])
 
   const levelInfo = result ? LEVEL_META[result.level] : null
+  const confidenceInfo = result ? CONFIDENCE_META[result.confidence] : null
   const levelTone = result?.indeterminate ? 'warning' : (levelInfo?.tone ?? 'neutral')
   const levelLabel = result
     ? result.indeterminate
@@ -218,10 +290,11 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
       ? 'Faltam dados de hardware para confirmar o resultado. As linhas marcadas como “Desconhecido” não contam como aprovadas — nada foi inventado.'
       : (levelInfo?.description ?? '')
     : ''
+  const usedBenchmark = result ? benchmarkUsage(result) : null
 
   return (
     <Modal
-      ariaLabel="Compatibilidade de jogos"
+      ariaLabel="I CAN RUN?"
       onClose={onClose}
       className="max-w-3xl"
       footer={
@@ -238,12 +311,13 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
     >
       <div className="space-y-4">
         {/* ── Cabeçalho ─────────────────────────────── */}
+        {/* “I CAN RUN?” é o nome do recurso na UI; o arquivo/rota seguem iguais. */}
         <div className="flex items-start gap-3 border-b border-[var(--border-subtle)] pb-4">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-accent-border bg-accent-muted">
             <Gauge size={18} aria-hidden="true" className="text-accent" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-base font-bold text-ink-primary">Compatibilidade de jogos</h3>
+            <h3 className="text-base font-bold text-ink-primary">I CAN RUN?</h3>
             <p className="mt-0.5 text-[11px] leading-snug text-ink-secondary">
               Digite o nome de um jogo e veja se este PC roda, em qual preset e qual componente
               limita.
@@ -345,12 +419,11 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={levelTone}>{levelLabel}</Badge>
+                {confidenceInfo && <Badge tone={confidenceInfo.tone}>{confidenceInfo.label}</Badge>}
                 <span className="rounded-pill border border-[var(--border-subtle)] bg-surface-2 px-3 py-1 text-[11px] text-ink-secondary">
                   Preset:{' '}
                   <strong className="text-ink-primary">
-                    {result.indeterminate && result.level === 'nao-roda'
-                      ? 'não confirmado'
-                      : result.preset}
+                    {result.indeterminate ? 'não confirmado' : result.preset}
                   </strong>
                 </span>
               </div>
@@ -415,6 +488,9 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
                 <p className="mt-0.5 text-[11px] leading-snug text-ink-secondary">
                   {bottleneckDescription(result)}
                 </p>
+                {usedBenchmark && (
+                  <p className="mt-1 text-[11px] leading-snug text-ink-tertiary">{usedBenchmark}</p>
+                )}
               </div>
             </div>
 
@@ -425,6 +501,7 @@ export function CompatibilidadeJogoModal({ onClose }: CompatibilidadeJogoModalPr
                 {benchmark.gpuScore !== null
                   ? ` · GPU ${formatScore(benchmark.gpuScore)}`
                   : ' · GPU não medida'}
+                {benchmark.at ? ` · ${benchmarkDate(benchmark.at)}` : ''}
               </p>
             )}
 

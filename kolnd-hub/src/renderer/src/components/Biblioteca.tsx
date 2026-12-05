@@ -102,7 +102,7 @@ export function Biblioteca(): JSX.Element {
   const [editing, setEditing] = useState<Game | null>(null)
   // Saúde da biblioteca: abre o modal já focado na seção de capa.
   const [editFocus, setEditFocus] = useState<'cover' | null>(null)
-  // Compatibilidade (feature 12): modal de consulta local, sem persistência.
+  // I CAN RUN? (feature 12): modal de consulta local, sem persistência.
   const [compatibilidadeOpen, setCompatibilidadeOpen] = useState(false)
   // Remoção em lote: modo de seleção, ids marcados e confirmação destrutiva.
   const [selecting, setSelecting] = useState(false)
@@ -661,14 +661,13 @@ export function Biblioteca(): JSX.Element {
             </span>
           </Badge>
 
-          {/* ── Compatibilidade de jogos (feature 12) ── */}
+          {/* ── I CAN RUN? (feature 12; rota/testid originais) ── */}
           <Button
             variant="secondary"
             onClick={() => setCompatibilidadeOpen(true)}
             data-testid="biblioteca-compatibilidade"
           >
-            <Gauge size={16} aria-hidden="true" />
-            Compatibilidade
+            <Gauge size={16} aria-hidden="true" />I CAN RUN?
           </Button>
 
           {/* ── Modo de seleção em lote ──────────────── */}
@@ -1026,7 +1025,7 @@ export function Biblioteca(): JSX.Element {
       {/* ── Modal "Buscar jogos" (Steam + Epic Games + Minecraft Launcher) ── */}
       <BuscarJogosModal state={buscarJogos} onClose={closeFindGames} />
 
-      {/* ── Modal "Compatibilidade de jogos" (base local) ──────────────── */}
+      {/* ── Modal "I CAN RUN?" (base local) ────────────────────────────── */}
       {compatibilidadeOpen && (
         <CompatibilidadeJogoModal onClose={() => setCompatibilidadeOpen(false)} />
       )}

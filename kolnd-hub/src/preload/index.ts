@@ -105,6 +105,9 @@ const api = {
   // ── Sistema ─────────────────────────────────────
   systemPcName: (): Promise<string> => ipcRenderer.invoke('system:pc-name'),
 
+  // Núcleos lógicos reais (`os.cpus().length` no main); null = desconhecido.
+  systemCpuCores: (): Promise<number | null> => ipcRenderer.invoke('system:cpu-cores'),
+
   systemRunningProcesses: (): Promise<Array<{ name: string; id: number; path: string }>> =>
     ipcRenderer.invoke('system:running-processes'),
 

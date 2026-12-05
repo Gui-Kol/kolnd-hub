@@ -99,6 +99,8 @@ declare global {
     api: {
       // ── Sistema ─────────────────────────────────────
       systemPcName: () => Promise<string>
+      /** Núcleos lógicos reais (`os.cpus().length`); null = desconhecido. */
+      systemCpuCores: () => Promise<number | null>
       systemRunningProcesses: () => Promise<Array<{ name: string; id: number; path: string }>>
       // Agendador único (push do main) — mesmo formato de systemRunningProcesses.
       startProcessWatch: (id: string, intervalMs: number) => Promise<{ ok: boolean }>

@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   getPcName: vi.fn(),
-  listRunningProcesses: vi.fn()
+  listRunningProcesses: vi.fn(),
+  cpus: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -12,6 +13,9 @@ vi.mock('electron', () => ({
       mocks.handlers.set(channel, handler)
     }
   }
+}))
+vi.mock('node:os', () => ({
+  default: { cpus: mocks.cpus }
 }))
 vi.mock('../startupManager', () => ({
   getPcName: mocks.getPcName,
@@ -43,5 +47,20 @@ describe('system IPC', () => {
     mocks.listRunningProcesses.mockResolvedValue([{ id: 1, name: 'app' }])
     await expect(call('system:running-processes')).resolves.toEqual([{ id: 1, name: 'app' }])
     expect(mocks.listRunningProcesses).toHaveBeenCalledTimes(1)
+  })
+
+  it('system:cpu-cores devolve a contagem lógica de núcleos', () => {
+    mocks.cpus.mockReturnValue(Array.from({ length: 8 }, () => ({})))
+    expect(call('system:cpu-cores')).toBe(8)
+  })
+
+  it('system:cpu-cores cai para null quando `os.cpus()` falha ou vem vazio', () => {
+    mocks.cpus.mockReturnValueOnce([])
+    expect(call('system:cpu-cores')).toBeNull()
+
+    mocks.cpus.mockImplementationOnce(() => {
+      throw new Error('sem acesso')
+    })
+    expect(call('system:cpu-cores')).toBeNull()
   })
 })

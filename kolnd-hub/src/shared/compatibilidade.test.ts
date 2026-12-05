@@ -4,6 +4,8 @@ import {
   cpuTier,
   evaluateCompatibility,
   gpuTier,
+  inferCpuTierFromBenchmark,
+  inferGpuTierFromBenchmark,
   matchGames,
   normalizeGameName,
   type CompatibilidadeHardware,
@@ -185,14 +187,14 @@ describe('evaluateCompatibility — níveis e preset', () => {
     expect(result.indeterminate).toBe(false)
   })
 
-  it('atende o recomendado → recomendado', () => {
+  it('atende o recomendado → recomendado (1080p alto)', () => {
     const result = evaluateCompatibility({ game: game(), hardware: recommendedHardware() })
     expect(result.level).toBe('recomendado')
-    expect(result.preset).toBe('1080p médio')
+    expect(result.preset).toBe('1080p alto')
     expect(result.indeterminate).toBe(false)
   })
 
-  it('GPU ≥ recomendado + 2 e CPU ≥ recomendado + 1 → ultra', () => {
+  it('GPU ≥ recomendado + 1, CPU ≥ recomendado e VRAM ≥ rec → ultra', () => {
     const result = evaluateCompatibility({
       game: game(),
       hardware: recommendedHardware({
@@ -204,16 +206,42 @@ describe('evaluateCompatibility — níveis e preset', () => {
       })
     })
     expect(result.level).toBe('ultra')
-    expect(result.preset).toBe('1440p alto')
+    expect(result.preset).toBe('1440p/4K alto')
     expect(result.indeterminate).toBe(false)
+  })
+
+  it('ultra exige GPU um tier acima do recomendado (CPU no tier rec já basta)', () => {
+    const noUltra = evaluateCompatibility({
+      game: game(),
+      hardware: recommendedHardware({
+        cpuModel: 'AMD Ryzen 7 5800X',
+        cpuCores: 8,
+        gpuModel: 'NVIDIA GeForce RTX 4060',
+        vramGb: 8,
+        ramGb: 16
+      })
+    })
+    expect(noUltra.level).toBe('recomendado')
+
+    const ultra = evaluateCompatibility({
+      game: game(),
+      hardware: recommendedHardware({
+        cpuModel: 'AMD Ryzen 7 5800X',
+        cpuCores: 8,
+        gpuModel: 'NVIDIA GeForce RTX 3070',
+        vramGb: 8,
+        ramGb: 16
+      })
+    })
+    expect(ultra.level).toBe('ultra')
   })
 
   it('presets cobrem todos os níveis', () => {
     expect(COMPATIBILITY_PRESETS).toEqual({
       'nao-roda': '—',
       minimo: '720p baixo',
-      recomendado: '1080p médio',
-      ultra: '1440p alto'
+      recomendado: '1080p alto',
+      ultra: '1440p/4K alto'
     })
   })
 })
@@ -254,7 +282,7 @@ describe('evaluateCompatibility — gargalo', () => {
 })
 
 describe('evaluateCompatibility — hardware desconhecido', () => {
-  it('GPU não identificada fica desconhecida e o nível é conservador', () => {
+  it('GPU não identificada fica desconhecida e o nível é conservador (nunca nao-roda)', () => {
     const result = evaluateCompatibility({
       game: game(),
       hardware: recommendedHardware({ gpuModel: null, vramGb: 8 })
@@ -263,8 +291,9 @@ describe('evaluateCompatibility — hardware desconhecido', () => {
     expect(gpu?.unknown).toBe(true)
     expect(gpu?.meetsMin).toBeNull()
     expect(gpu?.actual).toContain('GPU não identificada')
-    expect(result.level).toBe('nao-roda')
+    expect(result.level).toBe('minimo')
     expect(result.indeterminate).toBe(true)
+    expect(result.confidence).toBe('baixa')
     expect(result.bottleneck).toBe('gpu')
   })
 
@@ -276,18 +305,19 @@ describe('evaluateCompatibility — hardware desconhecido', () => {
     const vram = result.components.find((item) => item.id === 'vram')
     expect(vram?.unknown).toBe(true)
     expect(vram?.actual).toBe('VRAM indisponível')
+    expect(result.level).toBe('minimo')
     expect(result.indeterminate).toBe(true)
     expect(result.bottleneck).toBe('vram')
   })
 
-  it('RAM indisponível impede confirmar o mínimo', () => {
+  it('RAM indisponível impede confirmar o mínimo sem rebaixar para nao-roda', () => {
     const result = evaluateCompatibility({
       game: game(),
       hardware: recommendedHardware({ ramGb: null })
     })
     const ram = result.components.find((item) => item.id === 'ram')
     expect(ram?.actual).toBe('RAM indisponível')
-    expect(result.level).toBe('nao-roda')
+    expect(result.level).toBe('minimo')
     expect(result.indeterminate).toBe(true)
     expect(result.bottleneck).toBe('ram')
   })
@@ -310,7 +340,163 @@ describe('evaluateCompatibility — hardware desconhecido', () => {
     const storage = result.components.find((item) => item.id === 'storage')
     expect(storage?.unknown).toBe(true)
     expect(storage?.meetsMin).toBeNull()
+    expect(storage?.actual).toBe('Não verificado')
     expect(result.level).toBe('recomendado')
     expect(result.indeterminate).toBe(false)
+    expect(result.confidence).toBe('alta')
+  })
+})
+
+/**
+ * Números de Forza Horizon 5 na base local (`jogosRequisitos.ts`). O teste vive
+ * em `shared/`, que não pode importar o renderer no tsconfig.node; mantenha
+ * estes valores sincronizados com a entrada real.
+ */
+function forzaLike(): JogoRequisitos {
+  return game({
+    id: 'forza-horizon-5',
+    nome: 'Forza Horizon 5',
+    aliases: ['FH5'],
+    minimo: {
+      cpu: { tier: 5, cores: 4 },
+      gpu: { tier: 5, vramGb: 4 },
+      ramGb: 8,
+      storageGb: 110
+    },
+    recomendado: {
+      cpu: { tier: 7, cores: 8 },
+      gpu: { tier: 7, vramGb: 8 },
+      ramGb: 16,
+      storageGb: 110
+    }
+  })
+}
+
+describe('evaluateCompatibility — Forza Horizon 5 (números da base local)', () => {
+  it('PC forte (8 núcleos, 16 GB, GPU tier 8, 8 GB VRAM) não cai em 720p baixo', () => {
+    const result = evaluateCompatibility({
+      game: forzaLike(),
+      hardware: {
+        cpuModel: 'AMD Ryzen 7 5800X',
+        cpuCores: 8,
+        gpuModel: 'NVIDIA GeForce RTX 4070',
+        vramGb: 8,
+        ramGb: 16,
+        storageGb: null
+      }
+    })
+    expect(result.level).not.toBe('minimo')
+    expect(result.level).toBe('ultra')
+    expect(result.preset).toBe('1440p/4K alto')
+    expect(result.indeterminate).toBe(false)
+    expect(result.confidence).toBe('alta')
+  })
+
+  it('PC fraco que atende só o mínimo fica em 720p baixo, sem falso desconhecido', () => {
+    const result = evaluateCompatibility({
+      game: forzaLike(),
+      hardware: {
+        cpuModel: 'Intel Core i5-9400',
+        cpuCores: 6,
+        gpuModel: 'NVIDIA GeForce GTX 1080',
+        vramGb: 4,
+        ramGb: 8,
+        storageGb: 110
+      }
+    })
+    expect(result.level).toBe('minimo')
+    expect(result.preset).toBe('720p baixo')
+    expect(result.indeterminate).toBe(false)
+    expect(result.bottleneck).toBe('cpu')
+  })
+})
+
+describe('inferência pelo benchmark', () => {
+  it('mapeia os cortes documentados de CPU e GPU', () => {
+    expect(inferCpuTierFromBenchmark({ single: 600, multi: 5000 })).toBe(8)
+    expect(inferCpuTierFromBenchmark({ single: 300 })).toBe(5)
+    expect(inferCpuTierFromBenchmark({ multi: 9000 })).toBe(10)
+    expect(inferGpuTierFromBenchmark({ gpuScore: 3000 })).toBe(6)
+    expect(inferGpuTierFromBenchmark({ gpuScore: 7000 })).toBe(9)
+    expect(inferCpuTierFromBenchmark({})).toBeNull()
+    expect(inferGpuTierFromBenchmark({ gpuScore: 0 })).toBeNull()
+  })
+
+  it('usa o benchmark quando CPU e GPU são modelos desconhecidos', () => {
+    const result = evaluateCompatibility({
+      game: forzaLike(),
+      hardware: {
+        cpuModel: 'Processador Genérico',
+        cpuCores: null,
+        gpuModel: 'Placa Genérica',
+        vramGb: 8,
+        ramGb: 16,
+        storageGb: null
+      },
+      benchmark: {
+        at: '2026-12-01T10:00:00.000Z',
+        single: 700,
+        multi: 9000,
+        cores: 8,
+        gpuScore: 7000
+      }
+    })
+    expect(result.level).toBe('ultra')
+    expect(result.indeterminate).toBe(false)
+    expect(result.confidence).toBe('media')
+    expect(result.benchmark).toEqual({
+      at: '2026-12-01T10:00:00.000Z',
+      cpu: true,
+      gpu: true,
+      cores: true
+    })
+    expect(result.components.find((item) => item.id === 'cpu')?.actual).toContain('benchmark')
+    expect(result.components.find((item) => item.id === 'gpu')?.actual).toContain('benchmark')
+    expect(result.components.find((item) => item.id === 'gpu')?.unknown).toBe(false)
+  })
+
+  it('núcleos do benchmark são só fallback quando o hardware não informa', () => {
+    const result = evaluateCompatibility({
+      game: forzaLike(),
+      hardware: {
+        cpuModel: 'AMD Ryzen 7 5800X',
+        cpuCores: null,
+        gpuModel: 'NVIDIA GeForce RTX 4070',
+        vramGb: 8,
+        ramGb: 16,
+        storageGb: null
+      },
+      benchmark: { at: '2026-12-01T10:00:00.000Z', cores: 8 }
+    })
+    expect(result.components.find((item) => item.id === 'cpu')?.actual).toContain('8 núcleos')
+    expect(result.benchmark).toEqual({
+      at: '2026-12-01T10:00:00.000Z',
+      cpu: false,
+      gpu: false,
+      cores: true
+    })
+    expect(result.level).toBe('ultra')
+  })
+
+  it('benchmark desempata quando discorda do modelo em ≥ 2 tiers', () => {
+    // RTX 3070 = tier 7; gpuScore 7.500 infere tier 9 → ajusta +1 para 8 (ultra).
+    const result = evaluateCompatibility({
+      game: forzaLike(),
+      hardware: {
+        cpuModel: 'AMD Ryzen 7 5800X',
+        cpuCores: 8,
+        gpuModel: 'NVIDIA GeForce RTX 3070',
+        vramGb: 8,
+        ramGb: 16,
+        storageGb: null
+      },
+      benchmark: { at: '2026-12-01T10:00:00.000Z', gpuScore: 7500 }
+    })
+    expect(result.level).toBe('ultra')
+    expect(result.confidence).toBe('media')
+    expect(result.benchmark?.gpu).toBe(true)
+    expect(result.components.find((item) => item.id === 'gpu')?.actual).toContain(
+      'ajuste benchmark'
+    )
   })
 })

@@ -120,7 +120,7 @@ flowchart LR
 - **Continuar jogando** no dashboard com os jogos mais recentes.
 - Inicia o jogo ou foca a janela se ele já estiver aberto; **encerra a árvore de processos** ao parar.
 - Remoção em lote com confirmação destrutiva (os arquivos do jogo não são apagados).
-- **Compatibilidade de jogos**: o botão **Compatibilidade** abre um modal para digitar o nome de um jogo e ver se o PC roda, em qual preset (não roda / mínimo / recomendado / ultra), a comparação requisitos × hardware (CPU, GPU, VRAM, RAM e armazenamento) e o gargalo provável. A base é local, versionada e aproximada (~22 jogos populares): nada é consultado na internet e o nome digitado não é enviado nem persistido. Hardware não identificado aparece como **desconhecido** em vez de virar palpite.
+- **I CAN RUN?**: o botão **I CAN RUN?** abre um modal para digitar o nome de um jogo e ver se o PC roda, em qual preset (não roda / mínimo 720p baixo / recomendado 1080p alto / ultra 1440p-4K alto), a comparação requisitos × hardware (CPU, GPU, VRAM, RAM e armazenamento) e o gargalo provável. A avaliação usa os **núcleos reais** da CPU (não depende de já ter rodado benchmark) e, quando o modelo é desconhecido, usa o **último benchmark** (CPU single/multi e nota da GPU) apenas como inferência, com nível de confiança e a data do benchmark exibidos. A base é local, versionada e aproximada (~22 jogos populares): nada é consultado na internet e o nome digitado não é enviado nem persistido. Hardware não identificado aparece como **não verificado** em vez de virar palpite e nunca rebaixa sozinho para “não roda”.
 
 ### Big Picture
 
