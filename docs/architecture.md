@@ -645,6 +645,13 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   copiado para a área de transferência — versões, contagens do store, últimas 200 linhas
   de log; **nunca** comandos, cwd, URLs, nomes de jogos nem segredos (tudo passa por
   `redactSecrets`). Nada é enviado a lugar nenhum.
+- **Relatório de hardware** (`hardwareReport.ts`, IPC `hardware-report:export`): TXT/JSON
+  gravado **só** no caminho devolvido pelo `dialog.showSaveDialog` (`fs/promises.writeFile`);
+  aceita apenas `'txt' | 'json'` e nunca um caminho vindo do renderer. Monta uma whitelist
+  (specs, GPU/VRAM/driver, RAM, placa-mãe, discos sem serial, benchmark com perfis/GPU,
+  último resultado do DISM/SFC, versão/data) e aplica `redactSecrets` + `redactPersonalData`
+  no texto final. Sem upload, clipboard, UAC ou consulta PowerShell nova; BIOS e contadores
+  SMART indisponíveis são declarados como tal.
 - **Processos filhos**: `app:launch` roda por padrão via **shell (cmd.exe)** —
   `shell: true` é o default intencional (preserva aspas/argumentos); `shell: false`
   separa argv e executa sem interpretação. `execFileSync` no main (ex.: as mutações de

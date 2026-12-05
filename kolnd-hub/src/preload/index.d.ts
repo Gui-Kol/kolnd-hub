@@ -30,6 +30,7 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type { HardwareReportExportResult, HardwareReportFormat } from '../shared/hardwareReport'
 import type { PreJogoCheckParams, PreJogoSettingsKey, PreJogoSnapshot } from '../shared/pre-jogo'
 import type {
   RedeDnsAcaoResultado,
@@ -586,6 +587,7 @@ declare global {
 
       // ── Diagnóstico ─────────────────────────────────
       exportDiagnostic: () => Promise<{ success: boolean; error?: string }>
+      exportHardwareReport: (format: HardwareReportFormat) => Promise<HardwareReportExportResult>
 
       // ── Registro de uso local ───────────────────────
       readUsage: (options?: UsageReadOptions) => Promise<UsageReadResult>

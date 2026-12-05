@@ -244,6 +244,13 @@ Por padrão os comandos rodam via **shell (cmd.exe)** — preserva aspas e argum
 
 > ⚠️ A instalação do MSI do Kloud Games na primeira execução **ainda não foi validada em máquina limpa** (sem Python/winget pré-instalados e com UAC aprovado). O checklist reutilizável para essa validação está em [`../docs/FIRST-RUN-CHECKLIST.md`](../docs/FIRST-RUN-CHECKLIST.md) — **preparado (15/11/2026); execução em VM pendente**. Até que ela seja executada e registrada, qualquer afirmação de que o fluxo foi validado seria falsa. O roteiro do processo de release está em [`../docs/RELEASE.md`](../docs/RELEASE.md) (seção "Passo 2 — Teste em máquina limpa").
 
+### Relatório de hardware
+
+- Em **Configurações → Diagnóstico**, os botões **Exportar TXT** e **Exportar JSON** gravam um relatório com CPU, GPU (VRAM e driver), RAM, placa-mãe, discos físicos (modelo, tipo, saúde, tamanho e volumes), as últimas 5 execuções do benchmark (scores e perfis Games/IA/Geral) e o último resultado da Saúde do Windows.
+- O arquivo é salvo **somente** no caminho escolhido no diálogo nativo; cancelar não cria arquivo. Nada é copiado para a área de transferência, enviado para a internet ou aberto automaticamente.
+- O relatório passa por duas camadas de redação (segredos + dados pessoais): nome do PC/usuário, caminhos `C:\Users\…`, IP/MAC, e-mail, GUID, product key e tokens são removidos, e o próprio arquivo avisa isso.
+- Os discos são lidos **sem UAC**. Desgaste, horas ligado e temperatura só existem na leitura com administrador e aparecem como **"não disponível (requer administrador)"** na leitura básica. A **BIOS** aparece como **"não disponível nesta versão"** — o Hub não inventa o dado.
+
 ## Primeira execução, UAC e antivírus
 
 Pontos de atenção para quem instala ou distribui o app:

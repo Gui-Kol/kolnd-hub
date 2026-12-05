@@ -240,6 +240,7 @@ flowchart LR
 - Retenção configurável em **7, 30 ou 90 dias** (padrão 30) e limite de 2 MB por arquivo.
 - Visualização, filtros, exportação em JSON/CSV e limpeza em **Configurações → Registro de uso**.
 - O diagnóstico exportado é copiado para a área de transferência; nada é enviado para servidores.
+- O **relatório de hardware** (Configurações → Diagnóstico) é salvo em TXT/JSON apenas no caminho escolhido, passa por redação de segredos e dados pessoais e não é enviado para servidores.
 
 ### Desinstalação e dados
 

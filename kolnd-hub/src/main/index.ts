@@ -56,6 +56,7 @@ import { registerProcessEvents } from './ipc/processEvents'
 import { registerProcessWatchIpc } from './ipc/processWatch'
 import { stopProcessWatch } from './processWatch'
 import { registerDiagnosticIpc } from './ipc/diagnostic'
+import { registerHardwareReportIpc } from './ipc/hardwareReport'
 import { registerConfigTransferIpc } from './ipc/configTransfer'
 import { registerUsageIpc } from './ipc/usage'
 import { configureChatSession, configureWhatsAppSession, installChatGuards } from './chat'
@@ -525,6 +526,9 @@ app.whenReady().then(() => {
 
   // Registra o canal IPC de exportação de diagnóstico (diagnostic:export).
   registerDiagnosticIpc(ctx)
+
+  // Registra o canal IPC do relatório de hardware (TXT/JSON por diálogo nativo).
+  registerHardwareReportIpc(ctx)
 
   // Registra os canais IPC do registro de uso local (ler/resumir/exportar/limpar).
   registerUsageIpc(ctx)

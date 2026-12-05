@@ -32,6 +32,7 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type { HardwareReportExportResult, HardwareReportFormat } from '../shared/hardwareReport'
 import type { PreJogoCheckParams, PreJogoSettingsKey, PreJogoSnapshot } from '../shared/pre-jogo'
 import type {
   RedeDnsAcaoResultado,
@@ -966,6 +967,10 @@ const api = {
   // ── Diagnóstico ─────────────────────────────────
   exportDiagnostic: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('diagnostic:export'),
+
+  // Relatório de hardware (TXT/JSON) — o caminho vem do diálogo nativo no main.
+  exportHardwareReport: (format: HardwareReportFormat): Promise<HardwareReportExportResult> =>
+    ipcRenderer.invoke('hardware-report:export', format),
 
   // ── Registro de uso local ───────────────────────
   readUsage: (options?: UsageReadOptions): Promise<UsageReadResult> =>

@@ -15,6 +15,7 @@ export type {
   BenchmarkProfileId,
   BenchmarkProfiles
 } from '../../shared/benchmarkProfiles'
+export type { HardwareReportExportResult, HardwareReportFormat } from '../../shared/hardwareReport'
 
 // Benchmark de GPU (medido no renderer) — fonte única em `src/shared/benchmarkGpu.ts`.
 export type {

@@ -29,7 +29,8 @@ import {
   Download,
   Upload,
   Info,
-  History
+  History,
+  Cpu
 } from 'lucide-react'
 import { AppConfig } from '../types'
 import { BigPictureSettingsCard } from './bigPicture/BigPictureSettingsCard'
@@ -104,6 +105,15 @@ export function Settings({
   const [autostartFeedback, setAutostartFeedback] = useState<'saved' | 'error' | null>(null)
   const autostartFeedbackTimer = useRef<number | null>(null)
   const [exportingDiagnostic, setExportingDiagnostic] = useState(false)
+  // Relatório de hardware (Configurações → Diagnóstico): TXT/JSON por diálogo
+  // nativo no main. Estado próprio para não misturar com o diagnóstico.
+  const [exportingHardwareReport, setExportingHardwareReport] = useState<'txt' | 'json' | null>(
+    null
+  )
+  const [hardwareFeedback, setHardwareFeedback] = useState<{
+    kind: 'done' | 'error'
+    message: string
+  } | null>(null)
   // Backup e restauração (07-7.6): exportar/importar a configuração do Hub.
   // O import acontece em DOIS passos no main (prévia → confirmação → aplicar);
   // aqui ficam apenas os estados da UI.
@@ -390,6 +400,29 @@ export function Settings({
       onToast?.('Não foi possível copiar o diagnóstico. Tente de novo.', 'error')
     } finally {
       setExportingDiagnostic(false)
+    }
+  }
+
+  // Exportar relatório de hardware em TXT/JSON (Configurações → Diagnóstico).
+  // Cancelar no diálogo não é erro e não mostra feedback.
+  const handleExportHardwareReport = async (format: 'txt' | 'json'): Promise<void> => {
+    if (exportingHardwareReport !== null) return
+    setExportingHardwareReport(format)
+    setHardwareFeedback(null)
+    try {
+      const result = await window.api.exportHardwareReport(format)
+      if (result.canceled) return
+      if (!result.success) throw new Error(result.error ?? 'erro desconhecido')
+      setHardwareFeedback({ kind: 'done', message: 'Relatório salvo no local escolhido.' })
+      onToast?.('Relatório de hardware salvo.', 'success')
+    } catch (err) {
+      console.error('[settings] Falha ao exportar relatório de hardware:', err)
+      setHardwareFeedback({
+        kind: 'error',
+        message: 'Não foi possível exportar o relatório. Tente de novo.'
+      })
+    } finally {
+      setExportingHardwareReport(null)
     }
   }
 
@@ -1071,6 +1104,68 @@ export function Settings({
               )}
               {exportingDiagnostic ? 'Copiando…' : 'Copiar diagnóstico'}
             </Button>
+          </div>
+        </Card>
+      </motion.div>
+
+      <motion.div {...entranceProps(reduced, { y: 20 })}>
+        <Card className="p-6">
+          <div className="flex items-center justify-between gap-6 flex-wrap">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-accent-muted text-accent">
+                <Cpu size={20} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-ink-primary">Relatório de hardware</h3>
+                <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                  Exporta um relatório com CPU, GPU (VRAM e driver), RAM, placa-mãe, discos,
+                  benchmark e o último resultado da saúde do Windows. Não inclui dados pessoais e
+                  nada é enviado para a internet.
+                </p>
+                {hardwareFeedback && (
+                  <p
+                    role={hardwareFeedback.kind === 'error' ? 'alert' : 'status'}
+                    aria-live="polite"
+                    className={`mt-2 text-xs ${
+                      hardwareFeedback.kind === 'error' ? 'text-danger' : 'text-success'
+                    }`}
+                  >
+                    {hardwareFeedback.message}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                onClick={() => void handleExportHardwareReport('txt')}
+                disabled={exportingHardwareReport !== null}
+                aria-busy={exportingHardwareReport === 'txt'}
+                className="disabled:cursor-wait"
+              >
+                {exportingHardwareReport === 'txt' ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download size={14} aria-hidden="true" />
+                )}
+                {exportingHardwareReport === 'txt' ? 'Exportando…' : 'Exportar TXT'}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void handleExportHardwareReport('json')}
+                disabled={exportingHardwareReport !== null}
+                aria-busy={exportingHardwareReport === 'json'}
+                className="disabled:cursor-wait"
+              >
+                {exportingHardwareReport === 'json' ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download size={14} aria-hidden="true" />
+                )}
+                {exportingHardwareReport === 'json' ? 'Exportando…' : 'Exportar JSON'}
+              </Button>
+            </div>
           </div>
         </Card>
       </motion.div>
