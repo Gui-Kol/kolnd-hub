@@ -271,6 +271,60 @@ describe('saude-discos — leitura elevada (contadores SMART)', () => {
   })
 })
 
+describe('saude-discos — horas ligado e fonte alternativa (NVMe SMART)', () => {
+  function horas(reliability: Record<string, unknown>) {
+    return normalizeSaudeDiscosData(
+      {
+        physical: [
+          {
+            DeviceId: '0',
+            FriendlyName: 'NVMe',
+            MediaType: 'SSD',
+            BusType: 'NVMe',
+            HealthStatus: 'Healthy',
+            OperationalStatus: 'OK',
+            Size: 100
+          }
+        ],
+        reliability: [{ DeviceId: '0', ...reliability }]
+      },
+      { source: 'admin' }
+    ).disks[0].horasLigado
+  }
+
+  it('usa o log SMART do NVMe quando o contador de confiabilidade devolve 0', () => {
+    expect(horas({ Wear: 2, Temperature: 38, PowerOnHours: 0, PowerOnHoursAlt: 4321 })).toEqual({
+      valor: 4321
+    })
+  })
+
+  it('aceita o alternativo mesmo sem o contador de confiabilidade', () => {
+    expect(horas({ PowerOnHoursAlt: '777' })).toEqual({ valor: 777 })
+  })
+
+  it('0 suspeito (desgaste/temperatura presentes) vira "não disponível"', () => {
+    expect(horas({ Wear: 4, Temperature: 40, PowerOnHours: 0, PowerOnHoursAlt: 0 })).toEqual({
+      valor: null,
+      motivo: 'horas ligado vieram 0, mas há desgaste/temperatura'
+    })
+    expect(horas({ Wear: 4, PowerOnHours: 0 })).toEqual({
+      valor: null,
+      motivo: 'horas ligado vieram 0, mas há desgaste/temperatura'
+    })
+  })
+
+  it('0 legítimo sem outros contadores de uso é aceito', () => {
+    expect(horas({ PowerOnHours: 0, PowerOnHoursAlt: 0 })).toEqual({ valor: 0 })
+  })
+
+  it('todas as fontes ausentes continuam "não disponível"', () => {
+    expect(horas({ Wear: 1 })).toEqual({
+      valor: null,
+      motivo: 'o driver não expõe horas ligado'
+    })
+  })
+})
+
 describe('saude-discos — cache em memória', () => {
   it('respeita o TTL injetável e limpa ao expirar', () => {
     let now = 1000
@@ -330,6 +384,19 @@ describe('saude-discos — snapshot elevado e runId', () => {
     expect(parseSaudeDiscosJson('{"physical":[]}')).toEqual({ physical: [] })
     expect(parseSaudeDiscosJson('nada')).toBeNull()
   })
+
+  it('o parser do snapshot aceita o campo alternativo de horas ligado', () => {
+    const text = JSON.stringify({
+      runId: 'run-alt',
+      at: '2026-12-05T12:00:00.000Z',
+      physical: [{ DeviceId: '0', FriendlyName: 'NVMe', Size: 100 }],
+      reliability: [{ DeviceId: '0', PowerOnHours: 0, PowerOnHoursAlt: 9876 }]
+    })
+    const parsed = parseSaudeDiscosSnapshot(text, 'run-alt')
+    expect(parsed).not.toBeNull()
+    const normalized = normalizeSaudeDiscosData(parsed?.data, { source: 'admin' })
+    expect(normalized.disks[0].horasLigado).toEqual({ valor: 9876 })
+  })
 })
 
 describe('saude-discos — parâmetros do IPC', () => {
@@ -374,6 +441,10 @@ describe('saude-discos — scripts e launcher', () => {
     })
     expect(script).toContain('Get-StorageReliabilityCounter')
     expect(script).toContain('PowerOnHours')
+    expect(script).toContain('PowerOnHoursAlt')
+    expect(script).toContain('NvmeSmart')
+    expect(script).toContain('PhysicalDrive')
+    expect(script).toContain('Add-Type')
     expect(script).toContain('ReadErrorsTotal')
     expect(script).toContain('WriteErrorsTotal')
     expect(script).toContain('run-123')

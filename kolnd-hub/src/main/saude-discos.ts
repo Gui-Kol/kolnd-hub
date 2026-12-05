@@ -150,9 +150,67 @@ function psQuote(value: string): string {
 }
 
 /**
+ * Leitor NVMe do log SMART/Health (log page 0x02) por `DeviceIoControl`.
+ * `Get-StorageReliabilityCounter.PowerOnHours` devolve 0 em vários NVMe do
+ * Windows; o log SMART continua com o valor real. O tipo é compilado em
+ * memória pelo Add-Type — nada é gravado em pasta do usuário e roda no mesmo
+ * UAC do script elevado. Bytes 128..143 do log são as horas ligado (LE).
+ */
+const NVME_SMART_TYPE = String.raw`
+using System;
+using System.Runtime.InteropServices;
+public static class NvmeSmart {
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle handle, uint code, IntPtr input, int inputSize, IntPtr output, int outputSize, out int returned, IntPtr overlapped);
+  private static long Query(Microsoft.Win32.SafeHandles.SafeFileHandle handle, uint property) {
+    var input = Marshal.AllocHGlobal(48);
+    var output = Marshal.AllocHGlobal(560);
+    try {
+      for (var i = 0; i < 48; i++) Marshal.WriteByte(input, i, 0);
+      Marshal.WriteInt32(input, 0, (int)property);
+      Marshal.WriteInt32(input, 4, 0);
+      Marshal.WriteInt32(input, 8, 3);
+      Marshal.WriteInt32(input, 12, 2);
+      Marshal.WriteInt32(input, 16, 2);
+      Marshal.WriteInt32(input, 20, 0);
+      Marshal.WriteInt32(input, 24, 40);
+      Marshal.WriteInt32(input, 28, 512);
+      int returned;
+      if (!DeviceIoControl(handle, 0x2D1400u, input, 48, output, 560, out returned, IntPtr.Zero)) return -1;
+      var offset = 8 + Marshal.ReadInt32(output, 24);
+      if (offset < 48 || offset > 424) return -1;
+      var hours = (ulong)Marshal.ReadInt64(output, offset + 128);
+      return hours > 0x7FFFFFFF ? -1 : (long)hours;
+    } finally {
+      Marshal.FreeHGlobal(input);
+      Marshal.FreeHGlobal(output);
+    }
+  }
+  public static long Hours(int number) {
+    var path = @"\\.\PhysicalDrive" + number;
+    var handle = CreateFile(path, 0x80u, 3u, IntPtr.Zero, 3u, 0u, IntPtr.Zero);
+    if (handle.IsInvalid) return -1;
+    try {
+      var best = -1L;
+      for (var property = 49u; property <= 50u; property++) {
+        var hours = Query(handle, property);
+        if (hours > best) best = hours;
+      }
+      return best;
+    } finally {
+      handle.Dispose();
+    }
+  }
+}
+`.trim()
+
+/**
  * Script interno FIXO executado elevado. Cria a pasta com ACL por SID,
- * inclui `Get-StorageReliabilityCounter` por disco e grava o snapshot com
- * escrita atômica (`.tmp` + `Move-Item`), UTF-8 sem BOM.
+ * inclui `Get-StorageReliabilityCounter` por disco, tenta o log SMART do NVMe
+ * como fonte alternativa para horas ligado e grava o snapshot com escrita
+ * atômica (`.tmp` + `Move-Item`), UTF-8 sem BOM.
  */
 export function buildSaudeDiscosElevatedScript(options: SaudeDiscosElevatedScriptOptions): string {
   return [
@@ -163,12 +221,31 @@ export function buildSaudeDiscosElevatedScript(options: SaudeDiscosElevatedScrip
     'New-Item -ItemType Directory -Force -Path $dir | Out-Null',
     'icacls $dir /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" "*S-1-5-18:(OI)(CI)F" | Out-Null',
     ...storageCollectionLines(),
+    // Add-Type pode falhar em Windows sem compilador/CAS; nesse caso a leitura
+    // elevada segue só com o contador e o normalizador decide honestamente.
+    '$nvmeReady = $true',
+    'try {',
+    "  Add-Type -TypeDefinition @'",
+    ...NVME_SMART_TYPE.split('\n'),
+    "'@",
+    '} catch { $nvmeReady = $false }',
     '$reliability = @()',
     'foreach ($p in $physicalObjects) {',
     '  $c = $null',
     '  try { $c = Get-StorageReliabilityCounter -PhysicalDisk $p -ErrorAction SilentlyContinue } catch {}',
-    '  if ($null -ne $c) {',
-    '    $reliability += [pscustomobject]@{ DeviceId = [string]$p.DeviceId; Wear = $c.Wear; PowerOnHours = $c.PowerOnHours; Temperature = $c.Temperature; ReadErrorsTotal = $c.ReadErrorsTotal; WriteErrorsTotal = $c.WriteErrorsTotal }',
+    '  $alt = $null',
+    "  if ($nvmeReady -and ([string]$p.BusType) -eq 'NVMe') {",
+    '    try {',
+    '      $hours = [NvmeSmart]::Hours([int]$p.DeviceId)',
+    '      if ($hours -ge 0) { $alt = $hours }',
+    '    } catch {}',
+    '  }',
+    '  if ($null -ne $c -or $null -ne $alt) {',
+    '    $wear = $null; $power = $null; $temp = $null; $readErrors = $null; $writeErrors = $null',
+    '    if ($null -ne $c) {',
+    '      $wear = $c.Wear; $power = $c.PowerOnHours; $temp = $c.Temperature; $readErrors = $c.ReadErrorsTotal; $writeErrors = $c.WriteErrorsTotal',
+    '    }',
+    '    $reliability += [pscustomobject]@{ DeviceId = [string]$p.DeviceId; Wear = $wear; PowerOnHours = $power; PowerOnHoursAlt = $alt; Temperature = $temp; ReadErrorsTotal = $readErrors; WriteErrorsTotal = $writeErrors }',
     '  }',
     '}',
     '$obj = [ordered]@{ runId = $runId; at = (Get-Date).ToString("o"); physical = @($physical); disks = @($disks); volumes = @($volumes); reliability = @($reliability) }',

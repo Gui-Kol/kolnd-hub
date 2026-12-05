@@ -8,6 +8,10 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Horas ligado do disco (NVMe)**: a **Saúde → Discos** mostrava **0 h** em discos NVMe porque `Get-StorageReliabilityCounter.PowerOnHours` devolve 0 nesses drives. A leitura elevada agora consulta também o **log SMART/Health do NVMe (log page 0x02) via IOCTL** (`StorageDeviceProtocolSpecificProperty`/`StorageAdapterProtocolSpecificProperty`) no mesmo UAC e usa o primeiro valor positivo entre as fontes; o valor real desta máquina (12.337 h) passou a ser lido. Se todas as fontes retornarem 0 e houver desgaste/temperatura, o campo vira **não disponível** com motivo em vez de exibir 0 enganoso. Sem `smartctl`, sem binário externo, sem UAC adicional e sem serial/modelo no snapshot/log
+
 ### Adicionado
 
 - **I CAN RUN? na Biblioteca**: o antigo **Compatibilidade** virou **I CAN RUN?** (mesma rota e mesmos dados locais) e a avaliação foi corrigida. Antes, sem benchmark salvo, os núcleos da CPU ficavam desconhecidos e um PC forte caía em “720p baixo”. Agora os núcleos vêm do sistema (`os.cpus()`), o último benchmark entra como inferência (CPU single/multi, nota da GPU e núcleos) quando o modelo é desconhecido, e o resultado mostra **confiança**, gargalo e a data do benchmark usado. Os presets passaram a **1080p alto** (recomendado) e **1440p/4K alto** (ultra); `ultra` exige GPU um tier acima do recomendado, CPU no tier recomendado e VRAM mínima. Dado ausente vira **não verificado** — nunca “não roda” por falta de leitura. Nada é persistido, enviado ou consultado na rede

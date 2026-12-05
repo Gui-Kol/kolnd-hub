@@ -250,6 +250,44 @@ function counterValue(
   return value === null ? missingValue(fieldReason) : { valor: value }
 }
 
+/** Fontes de horas ligado no snapshot elevado: contador e log SMART do NVMe. */
+const HORAS_LIGADO_FIELDS = ['PowerOnHours', 'PowerOnHoursAlt'] as const
+
+/**
+ * Horas ligado tem duas fontes na leitura elevada: o
+ * `Get-StorageReliabilityCounter` e o log SMART/Health do NVMe
+ * (`PowerOnHoursAlt`, lido por IOCTL no mesmo script). O Windows costuma
+ * devolver 0 no contador de NVMe mesmo quando o SMART tem o valor real, então
+ * o primeiro positivo vence.
+ *
+ * Quando TODAS as fontes devolvem 0, aceitamos 0 só se não houver outro
+ * contador de uso (desgaste/temperatura). Desgaste ou temperatura presentes
+ * com 0 h é contradição → "não disponível" com motivo, nunca um 0 enganoso.
+ */
+function horasLigadoValue(
+  counter: Record<string, unknown> | null,
+  source: SaudeDiscosOrigem,
+  fieldReason: string
+): SaudeDiscoValor<number> {
+  if (source === 'basic') return missingValue('requer administrador')
+  if (!counter) return missingValue('contador de confiabilidade indisponível')
+
+  const readings = HORAS_LIGADO_FIELDS.map((field) => asNonNegativeInt(counter[field])).filter(
+    (value): value is number => value !== null
+  )
+  if (readings.length === 0) return missingValue(fieldReason)
+
+  const positive = readings.find((value) => value > 0)
+  if (positive !== undefined) return { valor: positive }
+
+  const wear = asPercent(counter.Wear)
+  const temperature = asNumber(counter.Temperature)
+  if (wear !== null || temperature !== null) {
+    return missingValue('horas ligado vieram 0, mas há desgaste/temperatura')
+  }
+  return { valor: 0 }
+}
+
 function normalizeVolume(record: Record<string, unknown>): SaudeDiscoVolume {
   const tamanho = asBytes(record.Size)
   const livre = asBytes(record.SizeRemaining)
@@ -358,13 +396,7 @@ export function normalizeSaudeDiscosData(
         tamanhoBytes:
           tamanho === null ? missingValue('tamanho não informado pelo driver') : { valor: tamanho },
         desgaste: counterValue(counter, 'Wear', source, 'o driver não expõe desgaste', asPercent),
-        horasLigado: counterValue(
-          counter,
-          'PowerOnHours',
-          source,
-          'o driver não expõe horas ligado',
-          asNonNegativeInt
-        ),
+        horasLigado: horasLigadoValue(counter, source, 'o driver não expõe horas ligado'),
         temperaturaC: counterValue(
           counter,
           'Temperature',
@@ -413,13 +445,7 @@ export function normalizeSaudeDiscosData(
         tamanhoBytes:
           tamanho === null ? missingValue('tamanho não informado pelo driver') : { valor: tamanho },
         desgaste: counterValue(null, 'Wear', source, 'o driver não expõe desgaste', asPercent),
-        horasLigado: counterValue(
-          null,
-          'PowerOnHours',
-          source,
-          'o driver não expõe horas ligado',
-          asNonNegativeInt
-        ),
+        horasLigado: horasLigadoValue(null, source, 'o driver não expõe horas ligado'),
         temperaturaC: counterValue(
           null,
           'Temperature',
