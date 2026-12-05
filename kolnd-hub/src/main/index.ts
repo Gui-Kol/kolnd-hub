@@ -13,6 +13,9 @@ import { isFirstRun } from './firstRun'
 import { registerSystemIpc } from './ipc/system'
 import { registerSaudeWindowsIpc } from './ipc/saude-windows'
 import { registerSaudeDiscosIpc } from './ipc/saude-discos'
+import { registerSaudeTendenciaIpc } from './ipc/saudeTendencia'
+import { mostrarAlertasSaude } from './saudeAlerts'
+import { startSaudeHistorySampler, stopSaudeHistorySampler } from './saudeHistory'
 import { registerAnaliseEspacoIpc } from './ipc/analiseEspaco'
 import { registerPreJogoIpc } from './ipc/pre-jogo'
 import { registerRedeDnsIpc } from './ipc/redeDns'
@@ -493,6 +496,20 @@ app.whenReady().then(() => {
   // Registra os canais IPC da Saúde dos discos (leitura básica + UAC opcional).
   registerSaudeDiscosIpc()
 
+  // Canais IPC da Tendência de saúde (histórico + opt-in dos alertas).
+  registerSaudeTendenciaIpc()
+
+  // Amostrador único de saúde (30 min, com coleta no boot): usa o hwmon direto
+  // e a leitura básica/cache admin dos discos — nunca abre UAC. Respeita a
+  // desinstalação e a suspensão por jogo (coleta ao retomar). A notificação é
+  // opt-in e agregada; o clique abre Meu PC → Saúde.
+  startSaudeHistorySampler({
+    notify: (tipos) =>
+      mostrarAlertasSaude(tipos, () =>
+        mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+      )
+  })
+
   // Registra a análise de espaço (varredura somente leitura em Saúde → Discos).
   registerAnaliseEspacoIpc()
 
@@ -607,6 +624,8 @@ if (gotSingleInstanceLock) {
   app.on('before-quit', () => {
     // Cancela o timer da otimização automática antes de qualquer limpeza.
     stopRamAutoOptimizer()
+    // Para o amostrador de saúde (timer + assinatura de suspensão por jogo).
+    stopSaudeHistorySampler()
     // Desmonta a suspensão por jogo (consumidor/assinaturas) sem emitir
     // retomada — o app está saindo.
     stopGameSuspensionChange?.()

@@ -26,7 +26,8 @@ import {
   StartupItem,
   StartupToggleResult,
   Game,
-  IMPORTANCE_LABELS
+  IMPORTANCE_LABELS,
+  SaudeOpenPayload
 } from './types'
 import { executableName, classifyImportance } from './lib/startup'
 import { resolveAppState, withoutAppProcesses } from './lib/appState'
@@ -196,6 +197,12 @@ function App(): JSX.Element {
   // Não lidas do Chat (só sessão): chegam do main pelo título do site, nunca
   // com o título em si. Zero ao abrir o Chat e ocultas enquanto ele está ativo.
   const [chatUnread, setChatUnread] = useState<ChatUnread>(CHAT_UNREAD_NONE)
+  // Clique da notificação de saúde: { section, seq }. A `seq` força reaplicar a
+  // seção mesmo quando o pedido é o mesmo de antes.
+  const [saudeOpenRequest, setSaudeOpenRequest] = useState<{
+    section: SaudeOpenPayload['section']
+    seq: number
+  } | null>(null)
   // Espelho síncrono da página atual para o callback IPC não depender do render.
   const currentPageRef = useRef<Page>(currentPage)
   // Espelhos do Big Picture: o callback de tela cheia precisa da fase atual sem
@@ -435,6 +442,21 @@ function App(): JSX.Element {
     })
     return unsubscribe
   }, [])
+
+  // Clique da notificação de saúde: valida a seção (só 'visao'/'discos'),
+  // incrementa a sequência e navega até Meu PC. `Inicializacao` ativa a aba
+  // Saúde e `PcSaude` seleciona a seção pedida.
+  useEffect(() => {
+    const subscribe = window.api.onSaudeOpen
+    if (typeof subscribe !== 'function') return
+    const unsubscribe = subscribe((payload) => {
+      const section = payload?.section
+      if (section !== 'visao' && section !== 'discos') return
+      setSaudeOpenRequest((prev) => ({ section, seq: (prev?.seq ?? 0) + 1 }))
+      navigate('inicializacao')
+    })
+    return unsubscribe
+  }, [navigate])
 
   // Registro de uso: uma chamada por troca de página. O ref evita evento
   // duplicado quando o StrictMode monta o efeito duas vezes no dev.
@@ -1244,6 +1266,7 @@ function App(): JSX.Element {
                                 onReload={() => loadStartupItems(true)}
                                 appsNotInStartup={appsNotInStartup}
                                 loading={startupLoading}
+                                saudeOpenRequest={saudeOpenRequest}
                               />
                             </Suspense>
                           </ErrorBoundary>

@@ -39,6 +39,7 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type { SaudeAlertasPrefs, SaudeAmostra, SaudeOpenPayload } from '../shared/saudeTendencia'
 import type {
   AnaliseEspacoCancelResult,
   AnaliseEspacoOpenPathResult,
@@ -439,6 +440,28 @@ const api = {
 
   saudeDiscosRefresh: (): Promise<SaudeDiscosSnapshot> =>
     ipcRenderer.invoke('saude-discos:refresh'),
+
+  // ── Tendência e alertas de saúde (Meu PC → Saúde) ──
+  // Histórico local agregado (sem dado pessoal) e opt-in das notificações.
+  saudeTendenciaGetHistory: (): Promise<SaudeAmostra[]> =>
+    ipcRenderer.invoke('saude-tendencia:get-history'),
+
+  saudeTendenciaClearHistory: (): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke('saude-tendencia:clear-history'),
+
+  saudeTendenciaGetAlertas: (): Promise<SaudeAlertasPrefs> =>
+    ipcRenderer.invoke('saude-tendencia:get-alertas'),
+
+  saudeTendenciaSetAlertas: (value: boolean): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('saude-tendencia:set-alertas', value),
+
+  // Clique da notificação: o main manda a seção e o renderer abre Saúde nela.
+  onSaudeOpen: (callback: (payload: SaudeOpenPayload) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: SaudeOpenPayload): void =>
+      callback(payload)
+    ipcRenderer.on('saude:open', handler)
+    return () => ipcRenderer.removeListener('saude:open', handler)
+  },
 
   // ── Análise de espaço (Meu PC → Saúde → Discos) ──
   // Varredura somente leitura; o progresso é um evento do main para a janela

@@ -65,6 +65,17 @@ import {
   type SaudeWindowsLastResult
 } from '../shared/saude-windows'
 import {
+  appendSaudeAmostra,
+  defaultSaudeAlertasPrefs,
+  normalizeSaudeAlertas,
+  normalizeSaudeAmostra,
+  normalizeSaudeHistory,
+  SAUDE_ALERTA_TIPOS,
+  type SaudeAlertasPrefs,
+  type SaudeAmostra,
+  type SaudeAlertaEstado
+} from '../shared/saudeTendencia'
+import {
   RAM_CLEANUP_HISTORY_LIMIT,
   defaultRamAutoPrefs,
   normalizeRamAutoIntervalMinutes,
@@ -257,6 +268,16 @@ export interface HubStoreSchema {
    * Chave nova só pelo default do schema + normalizador — sem migração.
    */
   saudeWindows: SaudeWindowsLastResult | null
+  /**
+   * Histórico local de saúde (série temporal agregada, sem dado pessoal).
+   * Chave nova só pelo default do schema + normalizador — SEM migração.
+   */
+  saudeHistory: SaudeAmostra[]
+  /**
+   * Alertas de saúde: opt-in + estado persistido de dedupe/histerese.
+   * Chave nova só pelo default do schema + normalizador — SEM migração.
+   */
+  saudeAlertas: SaudeAlertasPrefs
   /**
    * Rede e DNS: backup local da configuração anterior do adaptador. Chave
    * nova com default no schema (sem migração); conteúdo sempre revalidado por
@@ -1367,6 +1388,20 @@ const schema: Store.Schema<HubStoreSchema> = {
       summary: { type: 'string' }
     }
   },
+  // Tendência de saúde: histórico local + preferências de alerta. Chaves novas
+  // com default no schema — SEM migração (o app 1.3.x ignora migrações acima da
+  // própria versão). Schema DE PROPÓSITO frouxo (sem `items`/`properties`
+  // internas): um config.json editado à mão nunca invalida a criação do arquivo;
+  // normalizeSaudeHistory()/normalizeSaudeAlertas() descartam o que for inválido.
+  saudeHistory: {
+    type: 'array',
+    default: []
+  },
+  saudeAlertas: {
+    type: 'object',
+    default: { habilitado: false, estados: {} },
+    additionalProperties: true
+  },
   // Rede e DNS: chave nova com default `{ backup: null }` (o ajv preenche nas
   // instalações antigas) e SEM migração. O conteúdo é revalidado por
   // normalizeRedeDnsPrefs() na leitura/escrita; `additionalProperties` fica
@@ -2263,6 +2298,109 @@ export function setRamCleanupHistory(input: unknown): boolean {
   } catch (err) {
     logger.error('store', 'Falha ao salvar ramCleanupHistory:', err)
     return false
+  }
+}
+
+/** Lê o histórico de saúde (sempre normalizado/podado; [] quando indisponível). */
+export function getSaudeHistory(now: number = Date.now()): SaudeAmostra[] {
+  if (!store) return []
+  try {
+    return normalizeSaudeHistory(store.get('saudeHistory', []), now)
+  } catch (err) {
+    logger.error('store', 'Falha ao ler saudeHistory:', err)
+    return []
+  }
+}
+
+/**
+ * Insere uma amostra no histórico de saúde (mais recente primeiro, cap 500 e
+ * poda de 30 dias aplicados na escrita). Entrada inválida é ignorada → false.
+ */
+export function appendSaudeHistorySample(input: unknown, now: number = Date.now()): boolean {
+  const amostra = normalizeSaudeAmostra(input)
+  if (!amostra) return false
+  if (!store) return false
+  try {
+    store.set('saudeHistory', appendSaudeAmostra(getSaudeHistory(now), amostra, now))
+    return true
+  } catch (err) {
+    logger.error('store', 'Falha ao salvar saudeHistory:', err)
+    return false
+  }
+}
+
+/** Apaga o histórico de saúde local (não mexe nas preferências de alerta). */
+export function clearSaudeHistory(): boolean {
+  if (!store) return false
+  try {
+    store.set('saudeHistory', [])
+    logger.info('store', 'histórico de saúde apagado')
+    return true
+  } catch (err) {
+    logger.error('store', 'Falha ao apagar saudeHistory:', err)
+    return false
+  }
+}
+
+/** Lê as preferências de alerta de saúde (default desligado; sempre normalizadas). */
+export function getSaudeAlertas(): SaudeAlertasPrefs {
+  if (!store) return defaultSaudeAlertasPrefs()
+  try {
+    return normalizeSaudeAlertas(store.get('saudeAlertas', defaultSaudeAlertasPrefs()))
+  } catch (err) {
+    logger.error('store', 'Falha ao ler saudeAlertas:', err)
+    return defaultSaudeAlertasPrefs()
+  }
+}
+
+/**
+ * Persiste o estado dos alertas (uso interno do main após a avaliação).
+ * Entrada inválida é normalizada para o default; nunca lança.
+ */
+export function setSaudeAlertasPrefs(input: unknown): boolean {
+  if (!store) return false
+  try {
+    store.set('saudeAlertas', normalizeSaudeAlertas(input))
+    return true
+  } catch (err) {
+    logger.error('store', 'Falha ao salvar saudeAlertas:', err)
+    return false
+  }
+}
+
+/**
+ * Liga/desliga as notificações de saúde.
+ *
+ * Ao LIGAR, cada estado tem `ativo` zerado (preservando `ultimoEnvio`): uma
+ * condição já ruim avisa uma vez, mas não duplica no mesmo dia. Desligar mantém
+ * o estado para a próxima ativação.
+ */
+export function setSaudeAlertasHabilitado(value: unknown): {
+  success: boolean
+  error?: string
+} {
+  if (typeof value !== 'boolean') {
+    return { success: false, error: 'Valor inválido para os alertas de saúde.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    const current = getSaudeAlertas()
+    const estados: SaudeAlertasPrefs['estados'] = {}
+    for (const tipo of SAUDE_ALERTA_TIPOS) {
+      const estado = current.estados[tipo]
+      if (!estado) continue
+      const proximo: SaudeAlertaEstado = {
+        ativo: value ? false : estado.ativo,
+        ultimoEnvio: estado.ultimoEnvio
+      }
+      estados[tipo] = proximo
+    }
+    store.set('saudeAlertas', { habilitado: value, estados })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar saudeAlertas.habilitado:', message)
+    return { success: false, error: message }
   }
 }
 

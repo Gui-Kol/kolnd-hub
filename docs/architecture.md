@@ -421,6 +421,8 @@ Chaves do schema (`HubStoreSchema`):
 | `chatPrefs`          | `{ lastPath, adBlock, whatsapp }` do Chat (Go Live + WhatsApp Web)         |
 | `bigPicture`         | `{ monitorId, hudButton, sounds }` do Big Picture (monitor, atalho do HUD) |
 | `gameSuspension`     | `{ enabled, notifyOnEnter }` da suspensão durante o jogo (opt-in)          |
+| `saudeHistory`       | série local de amostras de saúde (máx. 500 / 30 dias, sem dado pessoal)    |
+| `saudeAlertas`       | `{ habilitado, estados }` do opt-in de alertas + dedupe por tipo/dia      |
 
 Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.15.0'`**:
 
@@ -471,6 +473,19 @@ inválido no `config.json` vira `null` sem derrubar a leitura. O `hud.shortcut`
 passou a aceitar `null` (desativado) mantendo `additionalProperties: false` e
 sem campos novos no objeto `hud`. O modo foco persiste `ativo` e
 `sairNoFimDoJogo` (default ligado) e sobrevive ao reinício.
+
+As chaves **`saudeHistory`** e **`saudeAlertas`** (tendência e alertas de
+saúde) também entram **só pelo default do schema + normalizador — sem
+migração**: `saudeHistory` é `[]` e `saudeAlertas` é
+`{ habilitado: false, estados: {} }`. O schema é de propósito frouxo (sem
+`items`/`properties` internas) para um `config.json` editado à mão nunca
+invalidar a criação do arquivo; `normalizeSaudeHistory`/`normalizeSaudeAlertas`
+descartam o que for inválido, aplicam o cap de 500 amostras/30 dias e só
+persistem métricas agregadas — nunca nome de PC/usuário, serial, nome de disco,
+rótulo de volume, IP ou MAC. O IPC expõe `saude-tendencia:get-history`,
+`saude-tendencia:clear-history`, `saude-tendencia:get-alertas` e
+`saude-tendencia:set-alertas` (exatamente um booleano); o clique da notificação
+usa o evento `saude:open` com a seção (`visao`/`discos`).
 
 Regras para quem mexer no store:
 

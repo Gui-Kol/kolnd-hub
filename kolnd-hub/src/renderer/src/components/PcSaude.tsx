@@ -106,19 +106,37 @@ const SAUDE_SECTIONS: SaudeSection[] = [
 interface PcSaudeProps {
   /** Leva a uma aba de Meu PC fora de Saúde (Monitor). */
   onNavigateTab: (tab: PcSaudeTab) => void
+  /** Seção inicial vinda do clique da notificação de saúde. */
+  initialSection?: 'visao' | 'discos'
+  /** Muda a cada pedido; reaplica a seção mesmo sendo a mesma. */
+  sectionRequestKey?: number
 }
 
-export function PcSaude({ onNavigateTab }: PcSaudeProps): JSX.Element {
+export function PcSaude({
+  onNavigateTab,
+  initialSection,
+  sectionRequestKey
+}: PcSaudeProps): JSX.Element {
   const reduced = useReducedMotion()
-  const [activeSection, setActiveSection] = useState<SaudeSectionId>('visao')
+  const [activeSection, setActiveSection] = useState<SaudeSectionId>(initialSection ?? 'visao')
+  // Pedido de notificação: derivamos a seção em vez de setar estado num efeito.
+  // `requestHandledKey` guarda a última chave aplicada; assim o usuário pode
+  // trocar de seção manualmente sem ser puxado de volta pelo mesmo pedido.
+  const [requestHandledKey, setRequestHandledKey] = useState<number | undefined>(undefined)
+  const selectedSection: SaudeSectionId =
+    sectionRequestKey !== undefined && sectionRequestKey !== requestHandledKey && initialSection
+      ? initialSection
+      : activeSection
   // Atualizações só é montada na primeira visita — e fica montada (oculta)
   // depois disso, para não desmontar a fila em andamento ao trocar de seção.
   const [atualizacoesMounted, setAtualizacoesMounted] = useState(false)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
-  const active = SAUDE_SECTIONS.find((section) => section.id === activeSection) ?? SAUDE_SECTIONS[0]
+  const active =
+    SAUDE_SECTIONS.find((section) => section.id === selectedSection) ?? SAUDE_SECTIONS[0]
 
   const goToSection = (id: SaudeSectionId): void => {
+    if (sectionRequestKey !== undefined) setRequestHandledKey(sectionRequestKey)
     if (id === 'atualizacoes') setAtualizacoesMounted(true)
     setActiveSection(id)
   }
@@ -173,7 +191,7 @@ export function PcSaude({ onNavigateTab }: PcSaudeProps): JSX.Element {
             className="grid grid-cols-2 gap-1 rounded-control border border-[var(--border-subtle)] bg-surface-2 p-1 sm:grid-cols-4"
           >
             {SAUDE_SECTIONS.map(({ id, label, icon: Icon }, index) => {
-              const selected = activeSection === id
+              const selected = selectedSection === id
               return (
                 <button
                   key={id}
@@ -201,7 +219,7 @@ export function PcSaude({ onNavigateTab }: PcSaudeProps): JSX.Element {
         </Card>
       </motion.div>
 
-      {activeSection !== 'atualizacoes' && (
+      {selectedSection !== 'atualizacoes' && (
         <section
           role="tabpanel"
           id={`saude-panel-${active.id}`}
@@ -219,7 +237,7 @@ export function PcSaude({ onNavigateTab }: PcSaudeProps): JSX.Element {
           role="tabpanel"
           id="saude-panel-atualizacoes"
           aria-labelledby="saude-tab-atualizacoes"
-          className={activeSection === 'atualizacoes' ? 'space-y-4' : 'hidden'}
+          className={selectedSection === 'atualizacoes' ? 'space-y-4' : 'hidden'}
         >
           <Suspense fallback={null}>
             <PcUpdates />

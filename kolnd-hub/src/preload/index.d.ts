@@ -37,6 +37,7 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type { SaudeAlertasPrefs, SaudeAmostra, SaudeOpenPayload } from '../shared/saudeTendencia'
 import type {
   AnaliseEspacoCancelResult,
   AnaliseEspacoOpenPathResult,
@@ -279,6 +280,16 @@ declare global {
       // Tipos canônicos em `src/shared/saude-discos.ts`; UAC só com `elevated: true`.
       saudeDiscosGet: (params?: SaudeDiscosGetParams) => Promise<SaudeDiscosSnapshot>
       saudeDiscosRefresh: () => Promise<SaudeDiscosSnapshot>
+
+      // ── Tendência e alertas de saúde (Meu PC → Saúde) ──
+      /** Histórico local agregado (sem dado pessoal); mais recente primeiro. */
+      saudeTendenciaGetHistory: () => Promise<SaudeAmostra[]>
+      saudeTendenciaClearHistory: () => Promise<{ success: boolean }>
+      /** Opt-in das notificações (default desligado) + estado de dedupe. */
+      saudeTendenciaGetAlertas: () => Promise<SaudeAlertasPrefs>
+      saudeTendenciaSetAlertas: (value: boolean) => Promise<{ success: boolean; error?: string }>
+      /** Clique da notificação nativa: abre Meu PC → Saúde na seção. */
+      onSaudeOpen: (callback: (payload: SaudeOpenPayload) => void) => () => void
 
       // ── Análise de espaço (Meu PC → Saúde → Discos) ──
       // Varredura somente leitura; `open-path` só aceita caminhos da última raiz.

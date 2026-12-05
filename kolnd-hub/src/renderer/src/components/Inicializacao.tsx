@@ -22,7 +22,8 @@ import {
   IMPORTANCE_LABELS,
   STARTUP_ORIGIN_LABEL,
   STARTUP_SCOPE_LABEL,
-  STARTUP_STATUS_LABEL
+  STARTUP_STATUS_LABEL,
+  SaudeOpenPayload
 } from '../types'
 import { AppConfig } from '../types'
 import { classifyImportance } from '../lib/startup'
@@ -79,6 +80,8 @@ interface InicializacaoProps {
   onReload: () => Promise<void>
   appsNotInStartup: AppConfig[]
   loading: boolean
+  /** Pedido vindo de `saude:open` (clique da notificação nativa). */
+  saudeOpenRequest?: { section: SaudeOpenPayload['section']; seq: number } | null
 }
 
 export function Inicializacao({
@@ -93,7 +96,8 @@ export function Inicializacao({
   onToggle,
   onReload,
   appsNotInStartup,
-  loading
+  loading,
+  saudeOpenRequest
 }: InicializacaoProps): JSX.Element {
   // Entradas decorativas (header, seções, itens de lista) viram fade curto com reduce.
   const reduced = useReducedMotion()
@@ -110,6 +114,13 @@ export function Inicializacao({
   } | null>(null)
 
   const [activeTab, setActiveTab] = useState<PcTab>('inicializacao')
+  // Clique da notificação de saúde: deriva a aba visível em vez de setar estado
+  // num efeito. `saudeRequestHandled` evita puxar o usuário de volta para Saúde
+  // depois que ele troca de aba manualmente.
+  const [saudeRequestHandled, setSaudeRequestHandled] = useState<number | null>(null)
+  const saudeRequestSeq = saudeOpenRequest?.seq ?? null
+  const activeTabView: PcTab =
+    saudeRequestSeq !== null && saudeRequestSeq !== saudeRequestHandled ? 'saude' : activeTab
   // Vídeo e energia: montar uma vez evita recompilar o C# do script a cada troca de aba.
   const [telaMounted, setTelaMounted] = useState(false)
 
@@ -208,6 +219,7 @@ export function Inicializacao({
   }
 
   const goToTab = (tab: PcTab): void => {
+    if (saudeRequestSeq !== null) setSaudeRequestHandled(saudeRequestSeq)
     setActiveTab(tab)
     if (tab === 'tela') setTelaMounted(true)
   }
@@ -239,7 +251,7 @@ export function Inicializacao({
           <p className="text-[13px] text-ink-secondary">Manutenção e inicialização do seu PC</p>
         </div>
 
-        {activeTab === 'inicializacao' && (
+        {activeTabView === 'inicializacao' && (
           <Button
             variant="primary"
             size="md"
@@ -260,7 +272,7 @@ export function Inicializacao({
         className="flex flex-col gap-1 rounded-card border border-[var(--border-subtle)] bg-surface-1 p-1.5 sm:flex-row sm:flex-wrap"
       >
         {PC_TABS.map(({ id, label, icon: Icon }) => {
-          const active = activeTab === id
+          const active = activeTabView === id
           return (
             <button
               key={id}
@@ -281,7 +293,7 @@ export function Inicializacao({
       </div>
 
       {/* ── Aba: Inicialização (conteúdo original, intacto) ── */}
-      {activeTab === 'inicializacao' && (
+      {activeTabView === 'inicializacao' && (
         <>
           {/* ── Seção: iniciam com o PC ──────────────────── */}
           <motion.section {...entranceProps(reduced, { y: 10 })} className="space-y-3">
@@ -671,7 +683,7 @@ export function Inicializacao({
 
       {/* ── Aba: Vídeo e energia (escala/resolução + desligamento) — 1ª visita ── */}
       {telaMounted && (
-        <div className={activeTab === 'tela' ? '' : 'hidden'}>
+        <div className={activeTabView === 'tela' ? '' : 'hidden'}>
           <Suspense fallback={null}>
             <PcDisplay />
           </Suspense>
@@ -679,21 +691,25 @@ export function Inicializacao({
       )}
 
       {/* ── Aba: Programas (registro Uninstall + lote + resíduos) ── */}
-      {activeTab === 'programas' && (
+      {activeTabView === 'programas' && (
         <Suspense fallback={null}>
           <PcProgramas />
         </Suspense>
       )}
 
       {/* ── Aba: Saúde — visão geral, discos, integridade e manutenção ── */}
-      {activeTab === 'saude' && (
+      {activeTabView === 'saude' && (
         <Suspense fallback={null}>
-          <PcSaude onNavigateTab={goToTab} />
+          <PcSaude
+            onNavigateTab={goToTab}
+            initialSection={saudeOpenRequest?.section}
+            sectionRequestKey={saudeOpenRequest?.seq}
+          />
         </Suspense>
       )}
 
       {/* ── Aba: Monitor de hardware ─────────────────────── */}
-      {activeTab === 'monitor' && (
+      {activeTabView === 'monitor' && (
         <Suspense fallback={null}>
           <PcMonitor />
         </Suspense>

@@ -131,6 +131,20 @@ export type {
   SaudeDiscosSnapshot
 } from '../../shared/saude-discos'
 
+// Tendência e alertas de saúde (aba Meu PC → Saúde) — `src/shared/saudeTendencia.ts`.
+export type {
+  SaudeAlertaEstado,
+  SaudeAlertaTipo,
+  SaudeAlertasPrefs,
+  SaudeAmostra,
+  SaudeAmostraDisco,
+  SaudeAmostraVolume,
+  SaudeOpenPayload,
+  SaudeOpenSection,
+  SaudePonto,
+  SaudeSerieResumo
+} from '../../shared/saudeTendencia'
+
 // Análise de espaço (aba Meu PC → Saúde → Discos) — `src/shared/analiseEspaco.ts`.
 export type {
   AnaliseEspacoArquivo,

@@ -14,6 +14,14 @@ import {
 } from 'lucide-react'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import { AnaliseEspacoModal } from './AnaliseEspacoModal'
+import {
+  buildSerieDisco,
+  calcularFaixaY,
+  construirPolilinha,
+  resumirSerie,
+  type SaudeAmostra,
+  type SaudePonto
+} from '../../../shared/saudeTendencia'
 import type {
   SaudeDisco,
   SaudeDiscoNivel,
@@ -141,8 +149,74 @@ function VolumeLinha({ volume }: { volume: SaudeDiscoVolume }): JSX.Element {
   )
 }
 
-function DiscoCard({ disco }: { disco: SaudeDisco }): JSX.Element {
+function MiniSerie({
+  label,
+  pontos,
+  faixa,
+  unidade,
+  className
+}: {
+  label: string
+  pontos: SaudePonto[]
+  faixa: { min: number; max: number }
+  unidade: string
+  className: string
+}): JSX.Element {
+  const resumo = resumirSerie(pontos)
+  const primeiro = pontos[0]?.valor
+  const ultimo = pontos[pontos.length - 1]?.valor
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-1 text-[10px] text-ink-tertiary">
+        <span className="font-semibold uppercase tracking-wider">{label}</span>
+        {resumo && primeiro !== undefined && ultimo !== undefined && (
+          <span>
+            {formatNumber(primeiro)}
+            {unidade} → {formatNumber(ultimo)}
+            {unidade} em {resumo.total} {resumo.total === 1 ? 'leitura' : 'leituras'}
+          </span>
+        )}
+      </div>
+      <svg
+        viewBox="0 0 240 48"
+        role="img"
+        aria-label={`${label}: ${resumo ? `${formatNumber(primeiro ?? 0)}${unidade} a ${formatNumber(ultimo ?? 0)}${unidade} em ${resumo.total} leituras` : 'sem leituras'}`}
+        className="h-12 w-full text-ink-tertiary"
+      >
+        <title>{`Histórico de ${label.toLowerCase()}`}</title>
+        <line
+          x1={0}
+          y1={47}
+          x2={240}
+          y2={47}
+          stroke="currentColor"
+          strokeWidth={1}
+          opacity={0.35}
+        />
+        <polyline
+          points={construirPolilinha(pontos, 240, 44, faixa)}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.8}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          className={className}
+        />
+      </svg>
+    </div>
+  )
+}
+
+function DiscoCard({
+  disco,
+  historico
+}: {
+  disco: SaudeDisco
+  historico: SaudeAmostra[]
+}): JSX.Element {
   const saude = SAUDE_META[disco.saude]
+  const serie = buildSerieDisco(historico, disco.id)
+  const temHistorico = serie.desgaste.length >= 2 || serie.temperatura.length >= 2
   return (
     <Card className="space-y-4 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -189,6 +263,32 @@ function DiscoCard({ disco }: { disco: SaudeDisco }): JSX.Element {
         </Stat>
       </div>
 
+      {temHistorico && (
+        <div className="space-y-3 rounded-control border border-[var(--border-subtle)] bg-surface-2/40 p-3">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary">
+            Histórico local (leituras autorizadas)
+          </p>
+          {serie.desgaste.length >= 2 && (
+            <MiniSerie
+              label="Desgaste"
+              pontos={serie.desgaste}
+              faixa={{ min: 0, max: 100 }}
+              unidade="%"
+              className="text-accent"
+            />
+          )}
+          {serie.temperatura.length >= 2 && (
+            <MiniSerie
+              label="Temperatura"
+              pontos={serie.temperatura}
+              faixa={calcularFaixaY(serie.temperatura, { folga: 2 })}
+              unidade=" °C"
+              className="text-warn"
+            />
+          )}
+        </div>
+      )}
+
       <div className="space-y-2">
         <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary">
           Volumes
@@ -218,6 +318,7 @@ export function PcSaudeDiscos(): JSX.Element {
   const [elevating, setElevating] = useState(false)
   const [analiseAberta, setAnaliseAberta] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [historico, setHistorico] = useState<SaudeAmostra[]>([])
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -233,16 +334,26 @@ export function PcSaudeDiscos(): JSX.Element {
     }
   }, [])
 
+  const loadHistorico = useCallback(async (): Promise<void> => {
+    try {
+      const hist = await window.api.saudeTendenciaGetHistory()
+      if (mountedRef.current) setHistorico(hist)
+    } catch {
+      // Histórico é complementar: falha não esconde a saúde atual dos discos.
+    }
+  }, [])
+
   useEffect(() => {
     mountedRef.current = true
     const initial = window.setTimeout(() => {
       void load()
+      void loadHistorico()
     }, 0)
     return () => {
       mountedRef.current = false
       window.clearTimeout(initial)
     }
-  }, [load])
+  }, [load, loadHistorico])
 
   const handleRefresh = async (): Promise<void> => {
     if (refreshing || elevating) return
@@ -265,6 +376,9 @@ export function PcSaudeDiscos(): JSX.Element {
     try {
       const next = await window.api.saudeDiscosGet({ elevated: true })
       if (mountedRef.current) setSnapshot(next)
+      // A leitura elevada (autorizada) grava uma amostra de disco no main;
+      // recarrega o histórico para os mini-gráficos refletirem o novo ponto.
+      void loadHistorico()
     } catch {
       if (mountedRef.current) {
         setError('Não foi possível concluir a leitura com administrador.')
@@ -349,6 +463,10 @@ export function PcSaudeDiscos(): JSX.Element {
               Os contadores SMART (desgaste, horas, temperatura e erros) só aparecem na leitura com
               administrador. Sem ela, o campo mostra “—” e o motivo.
             </p>
+            <p className="text-[11px] leading-relaxed text-ink-tertiary">
+              O histórico de desgaste/temperatura por disco só é gravado com leituras autorizadas
+              com administrador. O amostrador nunca abre UAC sozinho.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -426,7 +544,7 @@ export function PcSaudeDiscos(): JSX.Element {
         <div className="space-y-3">
           {disks.map((disco) => (
             <motion.div key={disco.id} {...entranceProps(reduced, { y: 10 })}>
-              <DiscoCard disco={disco} />
+              <DiscoCard disco={disco} historico={historico} />
             </motion.div>
           ))}
         </div>

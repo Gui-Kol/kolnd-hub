@@ -108,6 +108,12 @@ let getChatPrefs: typeof import('./store').getChatPrefs
 let setChatLastPath: typeof import('./store').setChatLastPath
 let setChatAdBlock: typeof import('./store').setChatAdBlock
 let setChatWhatsAppPrefs: typeof import('./store').setChatWhatsAppPrefs
+let getSaudeHistory: typeof import('./store').getSaudeHistory
+let appendSaudeHistorySample: typeof import('./store').appendSaudeHistorySample
+let clearSaudeHistory: typeof import('./store').clearSaudeHistory
+let getSaudeAlertas: typeof import('./store').getSaudeAlertas
+let setSaudeAlertasPrefs: typeof import('./store').setSaudeAlertasPrefs
+let setSaudeAlertasHabilitado: typeof import('./store').setSaudeAlertasHabilitado
 
 beforeAll(async () => {
   storeMod = await import('./store')
@@ -176,6 +182,12 @@ beforeAll(async () => {
   setChatLastPath = storeMod.setChatLastPath
   setChatAdBlock = storeMod.setChatAdBlock
   setChatWhatsAppPrefs = storeMod.setChatWhatsAppPrefs
+  getSaudeHistory = storeMod.getSaudeHistory
+  appendSaudeHistorySample = storeMod.appendSaudeHistorySample
+  clearSaudeHistory = storeMod.clearSaudeHistory
+  getSaudeAlertas = storeMod.getSaudeAlertas
+  setSaudeAlertasPrefs = storeMod.setSaudeAlertasPrefs
+  setSaudeAlertasHabilitado = storeMod.setSaudeAlertasHabilitado
 })
 
 const holder = (): StoreMock => (globalThis as any).__kolndStore
@@ -2568,5 +2580,142 @@ describe('store indisponível (construtor do electron-store lança)', () => {
       vi.doUnmock('./logger')
       vi.resetModules()
     }
+  })
+})
+
+// ── tendência e alertas de saúde ───────────────────────────────
+
+describe('saudeHistory / saudeAlertas', () => {
+  const agora = new Date(2026, 11, 4, 12, 0, 0).getTime()
+  const amostra = (at = new Date(agora).toISOString()) => ({
+    at,
+    cpuTempC: 60,
+    gpuTempC: null,
+    ramUsedPercent: 40,
+    discos: [
+      {
+        id: '0',
+        saude: 'ok',
+        desgaste: 12,
+        temperaturaC: null,
+        volumes: [{ letra: 'C:', livrePercent: 50 }]
+      }
+    ]
+  })
+
+  it('getSaudeHistory default [] e normaliza o que estiver no store', () => {
+    expect(getSaudeHistory(agora)).toEqual([])
+    holder().get.mockImplementation((key: string, def: unknown) =>
+      key === 'saudeHistory' ? [{ ...amostra(), serial: 'XYZ', nome: 'Disco' }, 'lixo'] : def
+    )
+    const out = getSaudeHistory(agora)
+    expect(out).toHaveLength(1)
+    expect(JSON.stringify(out)).not.toContain('XYZ')
+    expect(JSON.stringify(out)).not.toContain('Disco')
+  })
+
+  it('appendSaudeHistorySample normaliza, grava e recusa inválida', () => {
+    const h = holder()
+    expect(appendSaudeHistorySample({ lixo: true }, agora)).toBe(false)
+    expect(h.set).not.toHaveBeenCalled()
+
+    expect(appendSaudeHistorySample(amostra(), agora)).toBe(true)
+    const salvo = h.set.mock.calls.find((call) => call[0] === 'saudeHistory')?.[1]
+    expect(Array.isArray(salvo)).toBe(true)
+    expect((salvo as unknown[]).length).toBe(1)
+  })
+
+  it('clearSaudeHistory grava []', () => {
+    const h = holder()
+    expect(clearSaudeHistory()).toBe(true)
+    expect(h.set).toHaveBeenCalledWith('saudeHistory', [])
+  })
+
+  it('getSaudeAlertas default desligado e normaliza lixo', () => {
+    expect(getSaudeAlertas()).toEqual({ habilitado: false, estados: {} })
+    holder().get.mockImplementation((key: string, def: unknown) =>
+      key === 'saudeAlertas'
+        ? { habilitado: true, estados: { 'cpu-temp-alta': { ativo: true, ultimoEnvio: 'x' } } }
+        : def
+    )
+    expect(getSaudeAlertas()).toEqual({
+      habilitado: true,
+      estados: { 'cpu-temp-alta': { ativo: true, ultimoEnvio: null } }
+    })
+  })
+
+  it('setSaudeAlertasPrefs persiste normalizado', () => {
+    const h = holder()
+    expect(setSaudeAlertasPrefs({ habilitado: 'sim' })).toBe(true)
+    expect(h.set).toHaveBeenCalledWith('saudeAlertas', { habilitado: false, estados: {} })
+  })
+
+  it('setSaudeAlertasHabilitado exige booleano', () => {
+    expect(setSaudeAlertasHabilitado('sim')).toEqual({
+      success: false,
+      error: 'Valor inválido para os alertas de saúde.'
+    })
+  })
+
+  it('ao ligar, zera `ativo` preservando `ultimoEnvio`; ao desligar mantém', () => {
+    const h = holder()
+    let salvo: unknown = {
+      habilitado: false,
+      estados: {
+        'cpu-temp-alta': { ativo: true, ultimoEnvio: '2026-12-03' },
+        'disco-livre-baixo': { ativo: true, ultimoEnvio: null }
+      }
+    }
+    h.get.mockImplementation((key: string, def: unknown) => (key === 'saudeAlertas' ? salvo : def))
+    h.set.mockImplementation((key: string, value: unknown) => {
+      if (key === 'saudeAlertas') salvo = value
+    })
+
+    expect(setSaudeAlertasHabilitado(true)).toEqual({ success: true })
+    expect(salvo).toEqual({
+      habilitado: true,
+      estados: {
+        'cpu-temp-alta': { ativo: false, ultimoEnvio: '2026-12-03' },
+        'disco-livre-baixo': { ativo: false, ultimoEnvio: null }
+      }
+    })
+
+    h.get.mockImplementation((key: string, def: unknown) =>
+      key === 'saudeAlertas'
+        ? {
+            habilitado: true,
+            estados: { 'cpu-temp-alta': { ativo: true, ultimoEnvio: '2026-12-03' } }
+          }
+        : def
+    )
+    expect(setSaudeAlertasHabilitado(false)).toEqual({ success: true })
+    expect(h.set).toHaveBeenLastCalledWith('saudeAlertas', {
+      habilitado: false,
+      estados: { 'cpu-temp-alta': { ativo: true, ultimoEnvio: '2026-12-03' } }
+    })
+  })
+
+  it('schema novo tem default frouxo e NENHUMA migração nova', () => {
+    const options = (
+      globalThis as {
+        __kolndStoreOptions?: {
+          schema?: {
+            saudeHistory?: Record<string, unknown>
+            saudeAlertas?: Record<string, unknown>
+          }
+          migrations?: Record<string, unknown>
+        }
+      }
+    ).__kolndStoreOptions
+    expect(options?.schema?.saudeHistory).toEqual({ type: 'array', default: [] })
+    expect(options?.schema?.saudeAlertas).toEqual({
+      type: 'object',
+      default: { habilitado: false, estados: {} },
+      additionalProperties: true
+    })
+    // Chaves novas não entram em migração: a mais recente continua 1.15.0.
+    const versions = Object.keys(options?.migrations ?? {})
+    expect(versions).not.toContain('1.16.0')
+    expect(options?.migrations && '1.15.0' in options.migrations).toBe(true)
   })
 })

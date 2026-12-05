@@ -27,6 +27,7 @@ import type {
 } from '../types'
 import { Badge, Button, Card } from './ui'
 import type { BadgeTone } from './ui'
+import { PcSaudeTendencia } from './PcSaudeTendencia'
 
 /** Tempo máximo por fonte: as atualizações (winget) podem demorar, mas não travam o resto. */
 const FONTE_TIMEOUT_MS = 20_000
@@ -136,6 +137,8 @@ export function PcSaudeVisaoGeral({
   const reduced = useReducedMotion()
   const mountedRef = useRef(true)
   const [fontes, setFontes] = useState<Fontes>(FONTES_INICIAIS)
+  // Incrementa a cada atualização para a seção Tendência recarregar o histórico.
+  const [refreshKey, setRefreshKey] = useState(0)
 
   const updateFonte = useCallback(
     <K extends FonteId>(id: K, patch: Partial<FonteState<K>>): void => {
@@ -162,6 +165,7 @@ export function PcSaudeVisaoGeral({
   )
 
   const loadAll = useCallback((): void => {
+    setRefreshKey((prev) => prev + 1)
     setFontes((prev) => ({
       discos: { ...prev.discos, loading: true, error: false },
       windows: { ...prev.windows, loading: true, error: false },
@@ -304,6 +308,8 @@ export function PcSaudeVisaoGeral({
           )
         })}
       </div>
+
+      <PcSaudeTendencia onNavigateSection={onNavigateSection} reloadKey={refreshKey} />
     </div>
   )
 }

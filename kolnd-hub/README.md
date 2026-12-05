@@ -237,6 +237,14 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 - Volumes removíveis, de rede e caminhos UNC pedem confirmação antes de começar, porque podem ser lentos ou ficar indisponíveis no meio da leitura.
 - **Abrir no Explorer** só funciona para caminhos da última raiz analisada: o main revalida o caminho, abre pastas e apenas revela arquivos — nunca executa o arquivo. Nenhum caminho, nome de arquivo ou resultado é enviado para fora da máquina ou gravado no store.
 
+### Tendência e alertas de saúde
+
+- Em **Meu PC → Saúde → Visão geral**, a seção **Tendência** mostra o histórico local de temperatura de CPU/GPU e de desgaste dos discos, com gráficos SVG acessíveis (resumo textual e tabela em “Ver dados”) e o botão **Limpar histórico**. O Hub coleta **uma amostra a cada 30 minutos** (e uma imediatamente ao abrir), só enquanto está aberto.
+- O histórico é **agregado e limitado**: no máximo **500 amostras ou 30 dias**, com poda em toda gravação. Ficam apenas métricas (temperaturas, uso de RAM, id do disco/DeviceId, saúde, desgaste, temperatura e letra/percentual livre dos volumes). **Nunca** são gravados nome do PC/usuário, serial, nome do disco, rótulo do volume, IP ou MAC, e nada é enviado para fora da máquina.
+- **Desgaste/temperatura de disco** só entram no histórico quando já existe uma leitura **autorizada com administrador** (o clique em “Detalhes com administrador” grava uma amostra). O amostrador automático usa só a leitura básica/cache e **nunca abre UAC sozinho**.
+- **Alertas nativos opt-in** (default **desligado**): CPU/GPU ≥ 85 °C, desgaste ≥ 80% (crítico ≥ 90%) e volume com menos de 10% livre. Há histerese para não repetir o aviso todo dia, no máximo **1 notificação por dia por tipo**, e a notificação é agregada. O clique abre **Meu PC → Saúde** na seção certa (Visão geral para CPU/GPU, Discos para qualquer alerta de disco). Durante uma desinstalação ou no modo foco, nada é notificado.
+- Em **Meu PC → Saúde → Discos**, cada card mostra o histórico de desgaste/temperatura daquele disco (mini-gráfico e “82% → 84% em N leituras”) quando existem pelo menos duas leituras autorizadas; sem elas, nada é inventado. Com o jogo em execução (suspensão opt-in), a coleta é adiada e acontece imediatamente ao retomar.
+
 ### Rede e DNS
 
 - Em **Meu PC → Saúde → Rede e DNS**, clique em **Testar** para medir o gateway padrão (latência, perda e jitter), a conectividade TCP neutra (1.1.1.1 e 8.8.8.8 na porta 443) e o tempo de resolução DNS.
