@@ -9,6 +9,7 @@ import { app } from 'electron'
 import type { Dirent } from 'fs'
 import { lstat, readdir, rm } from 'fs/promises'
 import { join, resolve } from 'path'
+import { measureDirectory } from './directorySize'
 import { logger } from './logger'
 import { resolveProgramaEntryById } from './programas'
 import {
@@ -20,13 +21,6 @@ import {
   type ProgramaResidue,
   type ProgramasResiduesResult
 } from '../shared/programas'
-
-/** Limite de tempo por candidato na medição de tamanho. */
-const SIZE_TIME_LIMIT_MS = 3000
-/** Profundidade máxima dentro de uma pasta de resíduo. */
-const SIZE_MAX_DEPTH = 8
-/** Teto de entradas visitadas por candidato. */
-const SIZE_MAX_ENTRIES = 20_000
 
 function safeAppData(): string {
   try {
@@ -109,76 +103,6 @@ async function isSafeDirectory(target: string): Promise<boolean> {
   }
 }
 
-interface DirectorySize {
-  sizeBytes: number | null
-  truncated: boolean
-}
-
-/**
- * Mede o tamanho de uma pasta com teto de tempo, profundidade e entradas.
- * Falha de leitura não lança: a medição fica marcada como parcial.
- */
-async function measureDirectorySize(root: string): Promise<DirectorySize> {
-  const startedAt = Date.now()
-  const pending: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }]
-  let total = 0
-  let visited = 0
-  let truncated = false
-
-  while (pending.length > 0) {
-    if (Date.now() - startedAt > SIZE_TIME_LIMIT_MS) {
-      truncated = true
-      break
-    }
-
-    const current = pending.pop()!
-    let entries: Dirent[]
-    try {
-      entries = await readdir(current.dir, { withFileTypes: true })
-    } catch {
-      truncated = true
-      continue
-    }
-
-    for (const entry of entries) {
-      visited += 1
-      if (visited > SIZE_MAX_ENTRIES) {
-        truncated = true
-        break
-      }
-
-      const fullPath = join(current.dir, entry.name)
-      if (entry.isSymbolicLink()) continue
-
-      if (entry.isDirectory()) {
-        if (current.depth >= SIZE_MAX_DEPTH) {
-          truncated = true
-          continue
-        }
-        pending.push({ dir: fullPath, depth: current.depth + 1 })
-        continue
-      }
-
-      if (!entry.isFile()) continue
-      try {
-        const stats = await lstat(fullPath)
-        if (stats.isSymbolicLink()) continue
-        total += stats.size
-      } catch {
-        truncated = true
-      }
-    }
-
-    if (truncated && visited > SIZE_MAX_ENTRIES) break
-    if (Date.now() - startedAt > SIZE_TIME_LIMIT_MS) {
-      truncated = true
-      break
-    }
-  }
-
-  return { sizeBytes: total, truncated }
-}
-
 /** Procura resíduos (pastas) de um programa pelo id opaco. */
 export async function findProgramaResidues(id: string): Promise<ProgramasResiduesResult> {
   // `true` = aceita o cache em memória: o app pode ter acabado de ser
@@ -207,7 +131,7 @@ export async function findProgramaResidues(id: string): Promise<ProgramasResidue
 
     const residues: ProgramaResidue[] = await Promise.all(
       candidates.map(async (path) => {
-        const size = await measureDirectorySize(path)
+        const size = await measureDirectory(path)
         return { path, sizeBytes: size.sizeBytes, truncated: size.truncated }
       })
     )

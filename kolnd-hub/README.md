@@ -223,6 +223,15 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 - Adaptadores **ZeroTier, Hyper-V, VPN, TAP e loopback** são listados como ignorados e nunca recebem DNS — o acesso remoto e o Kloud Games continuam funcionando. Com mais de um adaptador físico, um seletor define onde aplicar.
 - **Privacidade**: o teste consulta somente os domínios neutros acima; nenhum domínio seu, histórico ou URL é lido, logado ou enviado. Depois de aplicar, apenas as consultas normais do sistema passam pelo provedor escolhido. Não há speedtest de download nem DoH nesta versão.
 
+### Caches de jogos
+
+- Em **Meu PC → Saúde → Limpeza**, abaixo dos arquivos temporários, a seção **Caches de jogos** pré-visualiza os caches conhecidos e seguros: DirectX (`%LOCALAPPDATA%\D3DSCache`), NVIDIA (`DXCache` e `GLCache`), AMD (`DxCache`) e o shadercache de todas as bibliotecas Steam descobertas.
+- O preview mostra o caminho com marcadores (`%LOCALAPPDATA%`/`%USERPROFILE%`), o tamanho, a quantidade de arquivos e se o cache está em uso. A medição pode ser parcial (`≥`) quando estoura os limites de tempo/profundidade/entradas — o tamanho exibido nunca é inventado.
+- A seleção é sempre explícita (checkboxes desmarcados) e a limpeza só começa depois de um **modal de confirmação próprio**. O renderer envia somente **ids da allowlist**; o main resolve os caminhos, revalida raiz/prefixo e nunca apaga a pasta raiz — apenas o conteúdo.
+- Arquivos **em uso ou sem permissão** são mantidos e contados no resultado; o Hub **não pede UAC** nesta feature. Saves, `Documents`, `Saved Games`, `steamapps\common`, `steamapps\workshop`, `userdata`, configurações de jogos, `Windows`, `Prefetch` e o registro ficam fora do escopo por construção.
+- **Steam**: o shadercache só é liberado quando nenhum jogo da biblioteca está em execução e a checagem de processos funcionou. Com jogo aberto ou checagem indisponível, o alvo fica bloqueado com o motivo. Só diretórios de appid numéricos são limpos; `temp` e symlinks/junctions são ignorados. O modal avisa que o jogo pode engasgar na primeira execução enquanto recompila os shaders.
+- Nada é enviado para fora da máquina, não há telemetria nem persistência nova e os logs registram apenas ids/contadores agregados — nunca o caminho completo do usuário.
+
 Caminhos aceitam:
 
 - caminhos relativos (resolvidos a partir do diretório do Hub), ex.: `../Absolem`

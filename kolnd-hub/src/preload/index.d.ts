@@ -71,6 +71,11 @@ import type {
   ProgramasResiduesResult,
   ProgramasUninstallResult
 } from '../shared/programas'
+import type {
+  GameCacheCleanResult,
+  GameCachePreviewResult,
+  GameCacheTargetId
+} from '../shared/gameCaches'
 
 declare global {
   interface Window {
@@ -243,6 +248,10 @@ declare global {
         paths?: string[]
         error?: string
       }>
+
+      // ── Caches de jogos (Meu PC → Saúde → Limpeza) ───
+      previewGameCaches: () => Promise<GameCachePreviewResult>
+      cleanGameCaches: (alvos: GameCacheTargetId[]) => Promise<GameCacheCleanResult>
 
       // ── Saúde do Windows (Meu PC) ────────────────────
       // Tipos canônicos em `src/shared/saude-windows.ts`.

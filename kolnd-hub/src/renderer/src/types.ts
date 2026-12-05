@@ -2,6 +2,15 @@ import type { GpuBenchmarkResult } from '../../shared/benchmarkGpu'
 import type { BenchmarkProfileId, BenchmarkProfiles } from '../../shared/benchmarkProfiles'
 import type { StartupItem } from '../../shared/startup'
 export type {
+  GameCacheCleanRequest,
+  GameCacheCleanResult,
+  GameCacheCleanTargetResult,
+  GameCachePreviewResult,
+  GameCacheTargetId,
+  GameCacheTargetPreview,
+  GameCacheUsage
+} from '../../shared/gameCaches'
+export type {
   BenchmarkComponentId,
   BenchmarkProfileId,
   BenchmarkProfiles

@@ -22,6 +22,7 @@ import { registerFirstRunIpc as registerFirstRunInstallerIpc } from './firstRunI
 import { registerConfigIpc, registerPrefsIpc, getConfigSnapshot, getUsageLogPrefs } from './store'
 import { registerWingetIpc } from './wingetUpdater'
 import { registerTempCleanerIpc } from './tempCleaner'
+import { registerGameCachesIpc } from './ipc/gameCaches'
 import { registerRamMonitorIpc } from './ramMonitor'
 import { registerRamOptimizerIpc } from './ramOptimizer'
 import { registerRamHistoryIpc } from './ramHistory'
@@ -407,6 +408,9 @@ app.whenReady().then(() => {
 
   // Registra os canais IPC da limpeza de arquivos temporários.
   registerTempCleanerIpc()
+
+  // Registra os canais IPC dos caches de jogos (Meu PC → Saúde → Limpeza).
+  registerGameCachesIpc()
 
   // Registra o canal IPC do monitor de memória (aba Memória em Meu PC).
   registerRamMonitorIpc()

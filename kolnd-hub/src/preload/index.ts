@@ -73,6 +73,11 @@ import type {
   ProgramasResiduesResult,
   ProgramasUninstallResult
 } from '../shared/programas'
+import type {
+  GameCacheCleanResult,
+  GameCachePreviewResult,
+  GameCacheTargetId
+} from '../shared/gameCaches'
 
 // Handler único do seletor de tela do Chat. O renderer chama `off` ao
 // desmontar; trocar de assinatura remove a anterior para nunca duplicar.
@@ -381,6 +386,14 @@ const api = {
     paths?: string[]
     error?: string
   }> => ipcRenderer.invoke('system:clean-temp'),
+
+  // ── Caches de jogos (Meu PC → Saúde → Limpeza) ───
+  // O renderer envia somente ids da allowlist — nunca caminho/raiz/appid.
+  previewGameCaches: (): Promise<GameCachePreviewResult> =>
+    ipcRenderer.invoke('game-caches:preview'),
+
+  cleanGameCaches: (alvos: GameCacheTargetId[]): Promise<GameCacheCleanResult> =>
+    ipcRenderer.invoke('game-caches:clean', { alvos }),
 
   // ── Saúde do Windows (Meu PC) ────────────────────
   // DISM (CheckHealth → ScanHealth → RestoreHealth) + `sfc /scannow`, com UAC
