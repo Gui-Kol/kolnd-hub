@@ -24,6 +24,7 @@ import {
 } from 'electron'
 import {
   buildChatContextMenuModel,
+  buildWhatsAppUserAgent,
   CHAT_DISPLAY_REQUEST_TIMEOUT_MS,
   CHAT_DISPLAY_THUMBNAIL_HEIGHT,
   CHAT_DISPLAY_THUMBNAIL_WIDTH,
@@ -65,6 +66,18 @@ import { getChatPrefs, setChatAdBlock as setChatAdBlockPreference, setChatLastPa
 
 let chatSessionConfigured = false
 let whatsAppSessionConfigured = false
+
+/**
+ * UA de Chrome puro da sessão do WhatsApp. Calculado uma vez a partir do
+ * Chromium embutido (`process.versions.chrome`) e reutilizado no attach do
+ * guest. É local da sessão: o UA do Go Live e o fallback global não mudam.
+ */
+let whatsAppUserAgent = ''
+
+function resolveWhatsAppUserAgent(): string {
+  if (!whatsAppUserAgent) whatsAppUserAgent = buildWhatsAppUserAgent(process.versions.chrome)
+  return whatsAppUserAgent
+}
 
 /**
  * Estado vivo do bloqueador de anúncios do Chat. Lido de `chatPrefs` ao
@@ -645,6 +658,11 @@ export function configureWhatsAppSession(getMainWindow: () => BrowserWindow | nu
 
   const whatsAppSession = session.fromPartition(WHATSAPP_PARTITION)
 
+  // O WhatsApp recusa o UA padrão do Electron ("só funciona no Chrome 100 ou
+  // posterior"). O Chrome puro vale só para esta partição e é aplicado antes
+  // do primeiro load; o Go Live e o `userAgentFallback` global ficam intactos.
+  whatsAppSession.setUserAgent(resolveWhatsAppUserAgent())
+
   whatsAppSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     const origin = details.securityOrigin ?? details.requestingUrl
     const granted = isWhatsAppPermissionAllowed(permission, origin)
@@ -1065,6 +1083,10 @@ function handleWhatsAppGuestNavigation(event: ElectronEvent, url: string): void 
  * site é o contador numérico do título.
  */
 function attachWhatsAppGuest(window: BrowserWindow, guest: WebContents): void {
+  // O webview pode manter um UA próprio mesmo com a sessão já configurada;
+  // reforça o mesmo Chrome puro antes de qualquer navegação.
+  guest.setUserAgent(resolveWhatsAppUserAgent())
+
   guest.setWindowOpenHandler(({ url }) => {
     const decision = resolveWhatsAppPopup(url)
     if (decision === 'guest') {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildChatContextMenuModel,
+  buildWhatsAppUserAgent,
   CHAT_ALLOWED_PERMISSIONS,
   CHAT_CONTEXT_MENU_MAX_LINK_BYTES,
   CHAT_DISPLAY_MAX_REQUEST_ID,
@@ -51,6 +52,7 @@ import {
   WHATSAPP_HOST,
   WHATSAPP_PARTITION,
   WHATSAPP_PREFS_DEFAULT,
+  WHATSAPP_UA_FALLBACK_CHROME_MAJOR,
   WHATSAPP_URL
 } from './chat'
 
@@ -1419,6 +1421,33 @@ describe('WhatsApp: constantes e URLs', () => {
     expect(chatGuestKindForUrl('https://web.whatsapp.com.evil.com/')).toBeNull()
     expect(chatGuestKindForUrl('http://web.whatsapp.com/')).toBeNull()
     expect(chatGuestKindForUrl('')).toBeNull()
+  })
+})
+
+describe('buildWhatsAppUserAgent', () => {
+  it('usa a maior versão do Chromium embutido e não expõe Electron/KolndHub', () => {
+    const ua = buildWhatsAppUserAgent('128.0.6613.186')
+    expect(ua).toContain('Chrome/128.0.0.0')
+    expect(ua).toBe(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
+    )
+    expect(ua).not.toContain('Electron')
+    expect(ua).not.toContain('KolndHub')
+  })
+
+  it('aceita espaços, versão só com a maior parte e ignora o resto', () => {
+    expect(buildWhatsAppUserAgent(' 120.0.6099.109 ')).toContain('Chrome/120.0.0.0')
+    expect(buildWhatsAppUserAgent('131')).toContain('Chrome/131.0.0.0')
+  })
+
+  it('usa 120 para versão inválida, vazia ou de outro tipo', () => {
+    expect(WHATSAPP_UA_FALLBACK_CHROME_MAJOR).toBe(120)
+    for (const value of ['', '   ', 'abc', '0.0.0.0', '-120', '120abc']) {
+      expect(buildWhatsAppUserAgent(value), JSON.stringify(value)).toContain('Chrome/120.0.0.0')
+    }
+    for (const value of [null, undefined, 120, {}, ['120.1']]) {
+      expect(buildWhatsAppUserAgent(value)).toContain('Chrome/120.0.0.0')
+    }
   })
 })
 

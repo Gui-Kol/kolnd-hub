@@ -15,6 +15,37 @@ export const WHATSAPP_URL = 'https://web.whatsapp.com/'
 export const WHATSAPP_HOST = 'web.whatsapp.com'
 export const WHATSAPP_PARTITION = 'persist:whatsapp'
 
+/** Maior versão usada no UA do WhatsApp quando o Chromium embutido não informa. */
+export const WHATSAPP_UA_FALLBACK_CHROME_MAJOR = 120
+
+/**
+ * Maior versão do Chromium embutido exposta em `process.versions.chrome`.
+ * Só a parte numérica importa; qualquer valor sem uma versão maior positiva
+ * cai no fallback.
+ */
+function parseChromeMajor(chromeVersion: unknown): number {
+  if (typeof chromeVersion !== 'string') return WHATSAPP_UA_FALLBACK_CHROME_MAJOR
+
+  const match = /^\s*(\d{1,4})(?:\.|$)/.exec(chromeVersion)
+  if (!match) return WHATSAPP_UA_FALLBACK_CHROME_MAJOR
+
+  const major = Number(match[1])
+  return Number.isInteger(major) && major > 0 ? major : WHATSAPP_UA_FALLBACK_CHROME_MAJOR
+}
+
+/**
+ * UA de Chrome "puro" para o WhatsApp Web no Windows.
+ *
+ * O UA padrão do Electron carrega `Electron/<versão>` e o WhatsApp o recusa
+ * ("só funciona no Chrome 100 ou posterior"). A maior versão vem do Chromium
+ * embutido para o UA continuar coerente com o motor real; nada de identificar
+ * o Hub (`KolndHub`) nem o Electron.
+ */
+export function buildWhatsAppUserAgent(chromeVersion: unknown): string {
+  const major = parseChromeMajor(chromeVersion)
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
+}
+
 /** Teto do caminho persistido da última sala (config.json não infla). */
 export const CHAT_LAST_PATH_MAX_LENGTH = 300
 
