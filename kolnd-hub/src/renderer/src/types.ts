@@ -131,6 +131,20 @@ export type {
   SaudeDiscosSnapshot
 } from '../../shared/saude-discos'
 
+// Análise de espaço (aba Meu PC → Saúde → Discos) — `src/shared/analiseEspaco.ts`.
+export type {
+  AnaliseEspacoArquivo,
+  AnaliseEspacoCancelResult,
+  AnaliseEspacoContagens,
+  AnaliseEspacoLimites,
+  AnaliseEspacoOpenPathResult,
+  AnaliseEspacoParams,
+  AnaliseEspacoPasta,
+  AnaliseEspacoProgress,
+  AnaliseEspacoResultado,
+  AnaliseEspacoStartResult
+} from '../../shared/analiseEspaco'
+
 // Checklist pré-jogo (Dashboard) — `src/shared/pre-jogo.ts`.
 export type {
   PreJogoCheckParams,

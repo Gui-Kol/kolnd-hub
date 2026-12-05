@@ -8,10 +8,12 @@ import {
   HardDrive,
   Loader2,
   RefreshCw,
+  Search,
   ShieldAlert,
   Thermometer
 } from 'lucide-react'
 import { entranceProps, useReducedMotion } from '../lib/motion'
+import { AnaliseEspacoModal } from './AnaliseEspacoModal'
 import type {
   SaudeDisco,
   SaudeDiscoNivel,
@@ -214,6 +216,7 @@ export function PcSaudeDiscos(): JSX.Element {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [elevating, setElevating] = useState(false)
+  const [analiseAberta, setAnaliseAberta] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async (): Promise<void> => {
@@ -302,6 +305,16 @@ export function PcSaudeDiscos(): JSX.Element {
   const suportado = snapshot?.supported !== false
   const semDisco = snapshot?.volumesSemDisco ?? []
 
+  // Volumes analisáveis: os anexados a discos + os sem disco, só com letra e
+  // deduplicados. A lista alimenta os chips do modal de análise de espaço.
+  const volumesAnalisaveis: SaudeDiscoVolume[] = []
+  const letrasVistas = new Set<string>()
+  for (const volume of [...disks.flatMap((disco) => disco.volumes), ...semDisco]) {
+    if (!volume.letra || letrasVistas.has(volume.letra)) continue
+    letrasVistas.add(volume.letra)
+    volumesAnalisaveis.push(volume)
+  }
+
   return (
     <div data-testid="pc-saude-discos" className="space-y-4">
       <motion.div {...entranceProps(reduced, { y: 10 })}>
@@ -351,6 +364,15 @@ export function PcSaudeDiscos(): JSX.Element {
                 <RefreshCw size={14} aria-hidden="true" />
               )}
               {refreshing ? 'Atualizando…' : 'Atualizar'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setAnaliseAberta(true)}
+              disabled={!suportado}
+            >
+              <Search size={14} aria-hidden="true" />
+              Analisar espaço
             </Button>
             <Button
               variant="secondary"
@@ -430,6 +452,10 @@ export function PcSaudeDiscos(): JSX.Element {
             </div>
           </Card>
         </motion.div>
+      )}
+
+      {analiseAberta && (
+        <AnaliseEspacoModal volumes={volumesAnalisaveis} onClose={() => setAnaliseAberta(false)} />
       )}
     </div>
   )

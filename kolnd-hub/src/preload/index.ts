@@ -32,6 +32,13 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type {
+  AnaliseEspacoCancelResult,
+  AnaliseEspacoOpenPathResult,
+  AnaliseEspacoParams,
+  AnaliseEspacoProgress,
+  AnaliseEspacoStartResult
+} from '../shared/analiseEspaco'
 import type { HardwareReportExportResult, HardwareReportFormat } from '../shared/hardwareReport'
 import type { PreJogoCheckParams, PreJogoSettingsKey, PreJogoSnapshot } from '../shared/pre-jogo'
 import type {
@@ -425,6 +432,25 @@ const api = {
 
   saudeDiscosRefresh: (): Promise<SaudeDiscosSnapshot> =>
     ipcRenderer.invoke('saude-discos:refresh'),
+
+  // ── Análise de espaço (Meu PC → Saúde → Discos) ──
+  // Varredura somente leitura; o progresso é um evento do main para a janela
+  // que iniciou o `start`. Tipos canônicos em `src/shared/analiseEspaco.ts`.
+  analiseEspacoStart: (params: AnaliseEspacoParams): Promise<AnaliseEspacoStartResult> =>
+    ipcRenderer.invoke('analise-espaco:start', params),
+
+  analiseEspacoCancel: (): Promise<AnaliseEspacoCancelResult> =>
+    ipcRenderer.invoke('analise-espaco:cancel'),
+
+  analiseEspacoOpenPath: (path: string): Promise<AnaliseEspacoOpenPathResult> =>
+    ipcRenderer.invoke('analise-espaco:open-path', { path }),
+
+  onAnaliseEspacoProgress: (callback: (progress: AnaliseEspacoProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: AnaliseEspacoProgress): void =>
+      callback(progress)
+    ipcRenderer.on('analise-espaco:progress', handler)
+    return () => ipcRenderer.removeListener('analise-espaco:progress', handler)
+  },
 
   // ── Checklist pré-jogo (Dashboard) ───────────────
   // Somente leitura: `check` pode usar cache de 30 s; `open-settings` recebe

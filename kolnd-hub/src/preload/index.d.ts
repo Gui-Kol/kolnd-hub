@@ -30,6 +30,13 @@ import type {
   SaudeWindowsStartResult
 } from '../shared/saude-windows'
 import type { SaudeDiscosGetParams, SaudeDiscosSnapshot } from '../shared/saude-discos'
+import type {
+  AnaliseEspacoCancelResult,
+  AnaliseEspacoOpenPathResult,
+  AnaliseEspacoParams,
+  AnaliseEspacoProgress,
+  AnaliseEspacoStartResult
+} from '../shared/analiseEspaco'
 import type { HardwareReportExportResult, HardwareReportFormat } from '../shared/hardwareReport'
 import type { PreJogoCheckParams, PreJogoSettingsKey, PreJogoSnapshot } from '../shared/pre-jogo'
 import type {
@@ -265,6 +272,13 @@ declare global {
       // Tipos canônicos em `src/shared/saude-discos.ts`; UAC só com `elevated: true`.
       saudeDiscosGet: (params?: SaudeDiscosGetParams) => Promise<SaudeDiscosSnapshot>
       saudeDiscosRefresh: () => Promise<SaudeDiscosSnapshot>
+
+      // ── Análise de espaço (Meu PC → Saúde → Discos) ──
+      // Varredura somente leitura; `open-path` só aceita caminhos da última raiz.
+      analiseEspacoStart: (params: AnaliseEspacoParams) => Promise<AnaliseEspacoStartResult>
+      analiseEspacoCancel: () => Promise<AnaliseEspacoCancelResult>
+      analiseEspacoOpenPath: (path: string) => Promise<AnaliseEspacoOpenPathResult>
+      onAnaliseEspacoProgress: (callback: (progress: AnaliseEspacoProgress) => void) => () => void
 
       // ── Checklist pré-jogo (Dashboard) ───────────────
       // Somente leitura; `openSettings` aceita só as chaves fixas do contrato.

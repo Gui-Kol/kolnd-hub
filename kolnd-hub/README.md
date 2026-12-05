@@ -215,6 +215,15 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 - As ações abrem os modais existentes: **Corrigir** abre **Editar Game**; **Definir capa** abre o mesmo modal já focado na capa; **Remover** (inclusive duplicata) passa pelo **modal de confirmação** e remove só o jogo confirmado. O modo de seleção em lote continua removendo exatamente os itens marcados.
 - **Verificar de novo** relê os executáveis e o espaço em disco **sem UAC** e sem rede. Se a leitura de discos falhar, o painel avisa que o check de espaço ficou de fora, em vez de considerar os jogos saudáveis ou doentes por omissão. O painel é somente leitura por padrão e não persiste histórico.
 
+### Análise de espaço (treemap)
+
+- Em **Meu PC → Saúde → Discos**, o botão **Analisar espaço** abre um modal para escolher um volume ou outra pasta. A varredura é **somente leitura**: lê nomes e tamanhos de arquivos, nunca o conteúdo, e não apaga, move, renomeia nem altera nada — também não pede administrador (UAC).
+- O resultado mostra o total lido, as maiores pastas filhas em um **treemap** (com a alternativa acessível **Ver como lista**), os maiores arquivos e as contagens de itens sem acesso, pastas protegidas e links ignorados. A navegação permite analisar uma pasta filha ou a pasta acima, além de **Abrir no Explorer**.
+- A análise é **cancelável** e tem limites explícitos: profundidade de 12 níveis, 250.000 entradas e 60 segundos, com progresso atualizado no máximo a cada 150 ms. Ao atingir um limite ou cancelar, o que já foi lido é preservado e a tela marca o resultado como **Parcial** ou **Cancelada** — nunca apresenta um total incompleto como definitivo.
+- Pastas do sistema (`Windows`, `$Recycle.Bin` e `System Volume Information`) não são varridas e aparecem contadas no resumo; se a própria raiz escolhida for uma delas, a análise é recusada. Links e junctions nunca são seguidos.
+- Volumes removíveis, de rede e caminhos UNC pedem confirmação antes de começar, porque podem ser lentos ou ficar indisponíveis no meio da leitura.
+- **Abrir no Explorer** só funciona para caminhos da última raiz analisada: o main revalida o caminho, abre pastas e apenas revela arquivos — nunca executa o arquivo. Nenhum caminho, nome de arquivo ou resultado é enviado para fora da máquina ou gravado no store.
+
 ### Rede e DNS
 
 - Em **Meu PC → Saúde → Rede e DNS**, clique em **Testar** para medir o gateway padrão (latência, perda e jitter), a conectividade TCP neutra (1.1.1.1 e 8.8.8.8 na porta 443) e o tempo de resolução DNS.
