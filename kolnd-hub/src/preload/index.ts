@@ -72,6 +72,7 @@ import type {
   RemoteStatus,
   ZeroTierPowerResult
 } from '../shared/remote'
+import type { ProntidaoCheckParams, ProntidaoSnapshot } from '../shared/prontidao-streaming'
 import type {
   ChatDisplayRequestPayload,
   ChatDisplayResponsePayload,
@@ -142,6 +143,11 @@ const api = {
     dir: string
     running: boolean
   }> => ipcRenderer.invoke('kloud-games:status'),
+
+  // ── Prontidão para streaming (Kloud Games) ──────
+  // Somente leitura: o alvo (`gateway` ou IPv4 manual) não é persistido.
+  prontidaoStreamingCheck: (params?: ProntidaoCheckParams): Promise<ProntidaoSnapshot> =>
+    ipcRenderer.invoke('prontidao-streaming:check', params),
 
   // ── Acesso remoto (ZeroTier) ────────────────────
   remoteStatus: (): Promise<RemoteStatus> => ipcRenderer.invoke('remote:status'),

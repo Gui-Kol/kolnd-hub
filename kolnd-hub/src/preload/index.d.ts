@@ -70,6 +70,7 @@ import type {
   RemoteStatus,
   ZeroTierPowerResult
 } from '../shared/remote'
+import type { ProntidaoCheckParams, ProntidaoSnapshot } from '../shared/prontidao-streaming'
 import type {
   ChatDisplayRequestPayload,
   ChatDisplayResponsePayload,
@@ -121,6 +122,9 @@ declare global {
         dir: string
         running: boolean
       }>
+
+      // ── Prontidão para streaming (Kloud Games) ──────
+      prontidaoStreamingCheck: (params?: ProntidaoCheckParams) => Promise<ProntidaoSnapshot>
 
       // ── Acesso remoto (ZeroTier) ────────────────────
       remoteStatus: () => Promise<RemoteStatus>

@@ -108,6 +108,7 @@ flowchart LR
 - Botão **?** em cada card com o modal **Sobre a ferramenta**, incluindo dicas de uso e atalhos.
 - Busca global e página de detalhes com pasta, comando, logs e opção de remover programas personalizados.
 - **Checklist pré-jogo** no dashboard: confere taxa de atualização do monitor, plano de energia, Game Mode, agendamento de GPU (HAGS), idade do driver de vídeo, espaço no disco do jogo escolhido e reinício pendente. É **somente leitura** — o Hub não altera nada; quando existe tela nativa, o botão apenas abre as Configurações do Windows. VRR/G-Sync aparece como desconhecido nesta versão.
+- **Prontidão para streaming (Kloud Games)** no card do Kloud em Ferramentas: um modal **somente leitura** confere o serviço `KLOUD_GAMESsvc` (por código), o processo `KLOUD_GAMES.exe`, as portas TCP 47984/47989/48010 em `127.0.0.1`, resolução/refresh do monitor primário, espaço no disco do sistema e temperatura de CPU/GPU. A rede é medida até o **gateway local** ou um **IPv4 manual** (o IP fica só no modal: não é salvo, logado nem enviado) e o encoder é **inferido** pelo fabricante da GPU (NVENC/AMF/QSV), com geração/capacidade **A CONFIRMAR**. UDP 47998–48002 é sempre declarado **não verificável** — o Hub nunca exibe “UDP ok” — e a tabela de bitrate é só referência. Nada é alterado: sem firewall, serviço, resolução, UAC ou persistência.
 
 ### Biblioteca de jogos
 

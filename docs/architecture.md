@@ -319,11 +319,14 @@ mais handlers inline em `index.ts`:
 | `registerPowerScheduleIpc`               | `powerSchedule.ts`                                                             | `power:get-schedule`, `power:schedule-shutdown`, `power:cancel-shutdown`, `power:shutdown-now` (desligamento imediato, sem argumentos)                                                                                                               |
 | `registerGameImportIpc`                  | `gameImport.ts` (+ `steamScanner.ts`, `epicScanner.ts`, `minecraftScanner.ts`) | `games:import-all`                                                                                                                                                                                                                                   |
 | `registerRemoteAccessIpc`                | `ipc/remoteAccess.ts`                                                          | `remote:status`/`get-mode`/`set-mode`/`public-ip`/`install-zerotier`/`open-zerotier`/`set-zerotier-open`/`open-kloud-web`/`copy`                                                                                                                     |
+| `registerProntidaoStreamingIpc`          | `ipc/prontidaoStreaming.ts`                                                    | `prontidao-streaming:check` (somente leitura; `gateway` ou IPv4 manual; sem chave no store)                                                                                                                                                          |
 | `registerUpdatesIpc`                     | `ipc/updates.ts`                                                               | `updates:check`, `updates:install`, `updates:cancel` + evento `update:progress`                                                                                                                                                                      |
 | `registerUninstallIpc`                   | `uninstaller.ts` (barrel; domínio em `uninstall/{shared,kloud,hub}.ts`)        | `uninstall:kloud-status`/`kloud-games`/`kloud-orphan`/`remove-kloud-service`, `uninstall:hub-status`, `uninstall:backup-data`, `uninstall:open-logs` + eventos `uninstall:progress/log/complete`                                                     |
 | inline em `index.ts`                     | —                                                                              | `app:launch`/`stop`/`status`/`all-status`/`logs`/`shutdown`/`preview-icon`, `kloud-games:launch`/`status`, `window:*`, `shell:*`, `system:*`, `startup:*`, `dialog:pick-path`, `diagnostic:export`, `firstRun:check`/`markComplete`, `uninstall:hub` |
 
 O checklist pré-jogo é somente leitura e **não cria chave no store** (nem migração): o cache é em memória por 30 s. `pre-jogo:check` aceita no máximo `{ force?: boolean, gameId?: string }`, validado por `normalizePreJogoCheckParams`; `pre-jogo:open-settings` só aceita as chaves fixas do contrato e o main resolve a URI `ms-settings:` — nenhuma URI vinda do renderer atravessa o IPC.
+
+A prontidão para streaming também é somente leitura e **não cria chave no store** (nem migração). `prontidao-streaming:check` aceita no máximo `{ alvo?: { tipo: 'gateway' } | { tipo: 'manual'; ip: IPv4 } }`, validado por `normalizeProntidaoCheckParams`; o IP manual existe apenas no estado do modal, o main devolve só o agregado de rede (nunca o endereço) e o log registra apenas a contagem de itens. UDP 47998–48002 é sempre `nao_verificado` — o Hub nunca declara UDP aberto.
 
 **Big Picture:** `bigPicture:set-prefs` recebe `unknown` e passa por
 `normalizeBigPictureConfig` (`shared/bigPicture.ts`) antes de gravar — só
@@ -422,7 +425,7 @@ Chaves do schema (`HubStoreSchema`):
 | `bigPicture`         | `{ monitorId, hudButton, sounds }` do Big Picture (monitor, atalho do HUD) |
 | `gameSuspension`     | `{ enabled, notifyOnEnter }` da suspensão durante o jogo (opt-in)          |
 | `saudeHistory`       | série local de amostras de saúde (máx. 500 / 30 dias, sem dado pessoal)    |
-| `saudeAlertas`       | `{ habilitado, estados }` do opt-in de alertas + dedupe por tipo/dia      |
+| `saudeAlertas`       | `{ habilitado, estados }` do opt-in de alertas + dedupe por tipo/dia       |
 
 Migrações lançadas (`migrations` em `store.ts`) — a mais recente é **`'1.15.0'`**:
 
@@ -602,6 +605,10 @@ janela e o `app:shutdown` ficam travados (`lockMainWindowForUninstall` /
   preload expõe só `window.api` tipado (`src/preload/index.d.ts`).
 - **CSP** no `index.html`: `default-src 'self'; script-src 'self'; object-src 'none';
 base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`/`data:`).
+- **Prontidão para streaming**: o alvo manual (IPv4) vive só no estado do modal; o IPC
+  devolve apenas o agregado de rede (sem o IP) e o log registra no máximo a contagem de
+  itens. UDP 47998–48002 permanece sempre `nao_verificado` — nenhum código tenta conectar
+  UDP nem promete porta aberta; o encoder é inferência pelo fabricante, não capacidade medida.
 - **Navegação**: `will-navigate` bloqueado (dev: só origem do dev server);
   `window.open` sempre negado, abrindo no navegador só `https:`/`http:`/`mailto:`.
 - **`<webview>` do Chat (Go Live + WhatsApp Web)**: `webviewTag: true` **só** na janela principal. O

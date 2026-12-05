@@ -168,6 +168,17 @@ export type {
   PreJogoStatus
 } from '../../shared/pre-jogo'
 
+// Prontidão para streaming do Kloud Games — `src/shared/prontidao-streaming.ts`.
+export type {
+  ProntidaoAlvo,
+  ProntidaoCheckParams,
+  ProntidaoGeral,
+  ProntidaoItem,
+  ProntidaoItemId,
+  ProntidaoSnapshot,
+  ProntidaoStatus
+} from '../../shared/prontidao-streaming'
+
 // Rede e DNS (aba Meu PC) — `src/shared/redeDns.ts`.
 export type {
   RedeDnsAcaoResultado,

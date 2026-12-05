@@ -59,6 +59,7 @@ import { registerWindowIpc } from './ipc/window'
 import { registerAppIpc } from './ipc/app'
 import { registerKloudGamesIpc } from './ipc/kloudGames'
 import { registerRemoteAccessIpc } from './ipc/remoteAccess'
+import { registerProntidaoStreamingIpc } from './ipc/prontidaoStreaming'
 import { registerUpdatesIpc } from './ipc/updates'
 import { registerUninstallHubIpc } from './ipc/uninstall'
 import { registerProgramasIpc } from './ipc/programas'
@@ -542,6 +543,9 @@ app.whenReady().then(() => {
 
   // Registra os canais IPC do acesso remoto (status/instalar/abrir/copiar).
   registerRemoteAccessIpc(ctx)
+
+  // Registra o canal da prontidão para streaming (somente leitura, sem alvo persistido).
+  registerProntidaoStreamingIpc(ctx)
 
   // Registra os canais IPC de atualização do app (GitHub Releases).
   registerUpdatesIpc(ctx)

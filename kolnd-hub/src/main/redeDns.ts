@@ -230,7 +230,9 @@ interface LeituraRede {
 }
 
 /** Lê adaptadores + rotas padrão. Sem UAC; null quando o PowerShell falha. */
-async function lerAdaptadoresERotas(): Promise<LeituraRede | null> {
+async function lerAdaptadoresERotas(
+  timeoutMs = REDE_DNS_READ_TIMEOUT_MS
+): Promise<LeituraRede | null> {
   const resultado = await runPowerShell(
     [
       '-NoProfile',
@@ -240,7 +242,7 @@ async function lerAdaptadoresERotas(): Promise<LeituraRede | null> {
       '-EncodedCommand',
       encodePowerShellCommand(buildRedeDnsReadScript())
     ],
-    REDE_DNS_READ_TIMEOUT_MS
+    timeoutMs
   )
   if (resultado.timedOut) {
     logger.warn('rede-dns', 'leitura de adaptadores excedeu o tempo limite')
@@ -252,6 +254,28 @@ async function lerAdaptadoresERotas(): Promise<LeituraRede | null> {
     return null
   }
   return leitura
+}
+
+/**
+ * Gateway IPv4 do adaptador físico principal — SOMENTE LEITURA.
+ *
+ * Reaproveita a leitura de adaptadores/rotas já existente, sem UAC e sem
+ * aplicar/desfazer DNS. É usada pela prontidão de streaming como alvo padrão.
+ * Qualquer falha devolve `null` (nunca um gateway inventado).
+ */
+export async function getGatewayLocal(
+  timeoutMs = REDE_DNS_READ_TIMEOUT_MS
+): Promise<string | null> {
+  try {
+    const leitura = await lerAdaptadoresERotas(timeoutMs)
+    if (!leitura) return null
+    const principal = escolherAdaptadorPrincipal(leitura.adapters, leitura.routes)
+    if (!principal) return null
+    const gateway = escolherGateway(leitura.routes, principal.index)
+    return gateway !== null && isValidIpv4(gateway) ? gateway : null
+  } catch {
+    return null
+  }
 }
 
 /** Ping do gateway via PowerShell; null quando não há script válido. */
