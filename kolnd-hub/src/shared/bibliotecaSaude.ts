@@ -79,6 +79,12 @@ export const LIMIAR_LIVRE_BYTES = 10 * GIB
 /** Abaixo de 5% livres o volume entra em atenção (mesmo com bytes acima do limite). */
 export const LIMIAR_LIVRE_PERCENT = 5
 
+/**
+ * Mesmo limite de `EXE_PATH_MAX_LENGTH` (`main/games/naming.ts`). Duplicado
+ * porque este motor não pode importar `main/`.
+ */
+export const BIBLIOTECA_SAUDE_EXE_PATH_MAX_LENGTH = 1024
+
 const CHECK_ORDER: Record<BibliotecaSaudeCheckId, number> = {
   'exe-ausente': 0,
   'pouco-espaco': 1,
@@ -124,10 +130,14 @@ function normalizeGame(raw: unknown): BibliotecaSaudeGame | null {
   const name = asNonEmptyString(raw.name, 200)
   if (!id || !name) return null
   const appid = asSteamAppId(raw.steamAppId)
+  const exePath =
+    typeof raw.exePath === 'string'
+      ? raw.exePath.trim().slice(0, BIBLIOTECA_SAUDE_EXE_PATH_MAX_LENGTH)
+      : ''
   return {
     id,
     name,
-    exePath: typeof raw.exePath === 'string' ? raw.exePath.trim() : '',
+    exePath,
     ...(appid !== null ? { steamAppId: appid } : {}),
     origin: asNonEmptyString(raw.origin, 80) ?? ''
   }
@@ -173,19 +183,33 @@ export function findVolumeForGame(
 export function isPoucoEspaco(volume: SaudeDiscoVolume | null | undefined): boolean {
   if (!isRecord(volume)) return false
   const livreBytes = isRecord(volume.livreBytes) ? volume.livreBytes.valor : null
+  const tamanhoBytes = isRecord(volume.tamanhoBytes) ? volume.tamanhoBytes.valor : null
   const livrePercent = isRecord(volume.livrePercent) ? volume.livrePercent.valor : null
-  const poucoBytes =
+  const pocoBytes =
     typeof livreBytes === 'number' &&
     Number.isFinite(livreBytes) &&
     livreBytes >= 0 &&
     livreBytes < LIMIAR_LIVRE_BYTES
-  const poucoPercent =
-    typeof livrePercent === 'number' &&
-    Number.isFinite(livrePercent) &&
-    livrePercent >= 0 &&
-    livrePercent <= 100 &&
-    livrePercent < LIMIAR_LIVRE_PERCENT
-  return poucoBytes || poucoPercent
+
+  const bytesValidos =
+    typeof livreBytes === 'number' &&
+    Number.isFinite(livreBytes) &&
+    livreBytes >= 0 &&
+    typeof tamanhoBytes === 'number' &&
+    Number.isFinite(tamanhoBytes) &&
+    tamanhoBytes > 0
+  // O percentual vem da razão bruta quando há os dois tamanhos: o valor
+  // arredondado a 0 casas escondia 4,6% e exibia "5%".
+  const percentual = bytesValidos
+    ? (livreBytes / tamanhoBytes) * 100
+    : typeof livrePercent === 'number' &&
+        Number.isFinite(livrePercent) &&
+        livrePercent >= 0 &&
+        livrePercent <= 100
+      ? livrePercent
+      : null
+  const poucoPercent = percentual !== null && percentual < LIMIAR_LIVRE_PERCENT
+  return pocoBytes || poucoPercent
 }
 
 /** Caminho comparável no Windows: minúsculo, barras iguais, sem barra final. */
@@ -255,7 +279,13 @@ interface DuplicateAccumulator {
   possivel: boolean
 }
 
-function buildStrongDuplicateGroups(games: BibliotecaSaudeGame[]): DuplicateAccumulator[] {
+interface StrongDuplicateBuild {
+  groups: DuplicateAccumulator[]
+  /** Grupos da mesma pasta com nomes diferentes: sinal fraco, não união forte. */
+  weakFolders: number[][]
+}
+
+function buildStrongDuplicateGroups(games: BibliotecaSaudeGame[]): StrongDuplicateBuild {
   const parent = games.map((_, index) => index)
 
   function find(index: number): number {
@@ -292,10 +322,26 @@ function buildStrongDuplicateGroups(games: BibliotecaSaudeGame[]): DuplicateAccu
     if (folder) folderGroups.set(folder, [...(folderGroups.get(folder) ?? []), index])
   })
 
+  // Pasta sozinha não prova duplicata (emulador e launcher podem dividir o
+  // diretório). Só vira sinal forte quando TODOS os membros têm o mesmo nome
+  // normalizado; caso contrário, fica para o grupo fraco "possível duplicata".
+  const folderStrongGroups = new Map<string, number[]>()
+  const weakFolders: number[][] = []
+  for (const [folder, indexes] of folderGroups) {
+    if (indexes.length < 2) continue
+    const names = indexes.map((index) => nameKey(games[index].name))
+    const firstName = names[0]
+    if (firstName && names.every((name) => name === firstName)) {
+      folderStrongGroups.set(folder, indexes)
+    } else {
+      weakFolders.push(indexes)
+    }
+  }
+
   for (const indexes of [
     ...appidGroups.values(),
     ...exeGroups.values(),
-    ...folderGroups.values()
+    ...folderStrongGroups.values()
   ]) {
     for (let i = 1; i < indexes.length; i += 1) union(indexes[0], indexes[i])
   }
@@ -318,15 +364,13 @@ function buildStrongDuplicateGroups(games: BibliotecaSaudeGame[]): DuplicateAccu
       ? 'appid'
       : hasSignal(exeGroups)
         ? 'exePath'
-        : hasSignal(folderGroups)
-          ? 'pasta'
-          : 'exePath'
+        : 'pasta'
     const gameIds = indexes.map((index) => games[index].id).sort((a, b) => collator.compare(a, b))
     groups.push({ gameIds, motivo, possivel: false })
   }
 
   groups.sort((a, b) => collator.compare(a.gameIds.join('+'), b.gameIds.join('+')))
-  return groups
+  return { groups, weakFolders }
 }
 
 /**
@@ -348,7 +392,7 @@ export function groupDuplicates(
     }
   }
 
-  const groups = buildStrongDuplicateGroups(normalized)
+  const { groups, weakFolders } = buildStrongDuplicateGroups(normalized)
 
   // Sinal fraco: mesmo nome normalizado + mesma origem. Um grupo já coberto
   // inteiro por um componente forte não é repetido.
@@ -367,16 +411,27 @@ export function groupDuplicates(
   })
 
   const result: BibliotecaSaudeDuplicataGrupo[] = [...groups]
-  for (const indexes of weakGroups.values()) {
-    if (indexes.length < 2) continue
+  const seenWeak = new Set<string>()
+
+  const addWeakGroup = (
+    indexes: number[],
+    motivo: BibliotecaSaudeDuplicataGrupo['motivo']
+  ): void => {
+    if (indexes.length < 2) return
     const ids = indexes.map((index) => normalized[index].id).sort((a, b) => collator.compare(a, b))
-    const sameStrongGroup = ids.every((id) => strongMembership.has(id))
-    if (sameStrongGroup) {
+    const key = ids.join('+')
+    if (seenWeak.has(key)) return
+    // Já coberto inteiro por um único componente forte: não repete o item.
+    if (ids.every((id) => strongMembership.has(id))) {
       const groupIndexes = new Set(ids.map((id) => strongMembership.get(id)))
-      if (groupIndexes.size === 1) continue
+      if (groupIndexes.size === 1) return
     }
-    result.push({ gameIds: ids, motivo: 'nome-origem', possivel: true })
+    seenWeak.add(key)
+    result.push({ gameIds: ids, motivo, possivel: true })
   }
+
+  for (const indexes of weakFolders) addWeakGroup(indexes, 'pasta')
+  for (const indexes of weakGroups.values()) addWeakGroup(indexes, 'nome-origem')
 
   result.sort((a, b) => collator.compare(a.gameIds.join('+'), b.gameIds.join('+')))
   return result
@@ -458,9 +513,12 @@ export function buildBibliotecaSaude(input: BibliotecaSaudeInput): BibliotecaSau
     })
   }
 
-  // 3) Capa/banner — só `null` (carregou e não há). `undefined` é desconhecido.
+  // 3) Capa/banner — `undefined` é desconhecido e fica de fora. Qualquer outro
+  // valor só conta como capa se for string não vazia; null/número = ausente.
   for (const game of games) {
-    if (covers[game.id] !== null) continue
+    const cover = covers[game.id]
+    if (cover === undefined) continue
+    if (typeof cover === 'string' && cover.trim() !== '') continue
     const hasBanner = asSteamAppId(game.steamAppId) !== null
     issues.push({
       id: `arte-ausente:${game.id}`,

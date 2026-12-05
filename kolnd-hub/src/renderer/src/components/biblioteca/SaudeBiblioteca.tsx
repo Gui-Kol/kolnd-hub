@@ -62,13 +62,21 @@ const SEVERIDADE_META: Record<
   info: { label: 'Informativo', tone: 'neutral', icon: Info }
 }
 
-function estadoMeta(resumo: BibliotecaSaudeResumo): {
+function estadoMeta(
+  resumo: BibliotecaSaudeResumo,
+  discoParcial: boolean
+): {
   label: string
   tone: 'success' | 'warning' | 'danger'
   icon: typeof ShieldCheck
 } {
   if (resumo.estado === 'critico') {
     return { label: 'Problemas críticos', tone: 'danger', icon: ShieldAlert }
+  }
+  // Sem a leitura de discos a verificação está incompleta: nunca exibir o
+  // selo verde de "saudável" enquanto o check de espaço ficou de fora.
+  if (discoParcial) {
+    return { label: 'Parcial', tone: 'warning', icon: AlertTriangle }
   }
   if (resumo.estado === 'atencao') {
     return { label: 'Atenção', tone: 'warning', icon: AlertTriangle }
@@ -98,11 +106,21 @@ function GameRow({
           Em execução
         </Badge>
       )}
-      <Button variant="ghost" size="sm" onClick={() => onEdit(game)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => onEdit(game)}
+        aria-label={`Editar ${game.name}`}
+      >
         <Wrench size={12} aria-hidden="true" />
         Editar
       </Button>
-      <Button variant="subtle-danger" size="sm" onClick={() => onRemove([game])}>
+      <Button
+        variant="subtle-danger"
+        size="sm"
+        onClick={() => onRemove([game])}
+        aria-label={`Remover ${game.name}`}
+      >
         <Trash2 size={12} aria-hidden="true" />
         Remover
       </Button>
@@ -152,11 +170,21 @@ function IssueActions({
   if (issue.check === 'exe-ausente') {
     return (
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button variant="secondary" size="sm" onClick={() => onEdit(game)}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onEdit(game)}
+          aria-label={`Corrigir ${game.name}`}
+        >
           <Wrench size={12} aria-hidden="true" />
           Corrigir
         </Button>
-        <Button variant="subtle-danger" size="sm" onClick={() => onRemove([game])}>
+        <Button
+          variant="subtle-danger"
+          size="sm"
+          onClick={() => onRemove([game])}
+          aria-label={`Remover ${game.name}`}
+        >
           <Trash2 size={12} aria-hidden="true" />
           Remover
         </Button>
@@ -167,7 +195,12 @@ function IssueActions({
   if (issue.check === 'arte-ausente') {
     return (
       <div className="mt-2">
-        <Button variant="secondary" size="sm" onClick={() => onDefineCover(game)}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onDefineCover(game)}
+          aria-label={`Definir capa de ${game.name}`}
+        >
           <ImageOff size={12} aria-hidden="true" />
           Definir capa
         </Button>
@@ -304,40 +337,15 @@ export function SaudeBiblioteca({
     }
   }, [])
 
-  // Leitura inicial sem `setState` síncrono no corpo do efeito: o estado já
-  // nasce "ocupado" e só é atualizado quando a resposta chega.
+  // Montagem e refresh usam a mesma função; o estado nasce "ocupado" e só é
+  // atualizado quando a resposta chega.
   useEffect(() => {
-    let cancelled = false
-    const requestId = requestRef.current + 1
-    requestRef.current = requestId
-    window.api
-      .saudeDiscosGet()
-      .then((result) => {
-        if (cancelled || !mountedRef.current || requestId !== requestRef.current) return
-        if (!result.supported) {
-          setSnapshot(null)
-          setDiscosError('Leitura de discos não está disponível neste sistema.')
-        } else if (result.error) {
-          setSnapshot(null)
-          setDiscosError(result.error)
-        } else {
-          setSnapshot(result)
-        }
-      })
-      .catch(() => {
-        if (cancelled || !mountedRef.current || requestId !== requestRef.current) return
-        setSnapshot(null)
-        setDiscosError('Espaço em disco indisponível agora.')
-      })
-      .finally(() => {
-        if (!cancelled && mountedRef.current && requestId === requestRef.current) {
-          setDiscosBusy(false)
-        }
-      })
-    return (): void => {
-      cancelled = true
-    }
-  }, [])
+    // Fora do corpo síncrono: a função atualiza estado só quando a resposta
+    // chega (mesmo padrão do modal pré-jogo).
+    queueMicrotask(() => {
+      if (mountedRef.current) void loadDisks(false)
+    })
+  }, [loadDisks])
 
   const handleRefresh = useCallback((): void => {
     onRefreshExes()
@@ -378,7 +386,9 @@ export function SaudeBiblioteca({
   const hasCritical = result.resumo.estado === 'critico'
   const listOpen = listOpenChoice ?? hasCritical
   const returning = exesChecking || discosBusy
-  const estado = estadoMeta(result.resumo)
+  // Sem snapshot não há leitura de disco (carregando, erro ou não suportado):
+  // o selo verde só aparece depois de uma leitura concluída.
+  const estado = estadoMeta(result.resumo, discosError !== null || snapshot === null)
   const EstadoIcon = estado.icon
 
   const statusMessage = returning

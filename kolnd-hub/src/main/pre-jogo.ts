@@ -1,4 +1,5 @@
 import { execFile } from 'child_process'
+import { join } from 'path'
 import { shell } from 'electron'
 import { logger } from './logger'
 import { readDisplayInfo } from './displaySettings'
@@ -60,6 +61,16 @@ interface ExecFailure {
 
 type ExecResult = ExecSuccess | ExecFailure
 
+/**
+ * Caminho absoluto de um binário do sistema. O PATH pode estar adulterado por
+ * um processo do usuário; `%SystemRoot%\System32` é fixo (fallback `C:\Windows`).
+ */
+function system32Binary(fileName: string): string {
+  const root = process.env.SystemRoot?.trim()
+  const base = root && /^[A-Za-z]:[\\/]/.test(root) ? root : 'C:\\Windows'
+  return join(base, 'System32', fileName)
+}
+
 /** `execFile` assíncrono com timeout — nunca bloqueia o main. */
 function runExec(file: string, args: string[]): Promise<ExecResult> {
   return new Promise((resolve) => {
@@ -84,41 +95,43 @@ function runExec(file: string, args: string[]): Promise<ExecResult> {
 }
 
 async function readPowerSchemeGuid(): Promise<string | null> {
-  const result = await runExec('powercfg.exe', ['/getactivescheme'])
+  const result = await runExec(system32Binary('powercfg.exe'), ['/getactivescheme'])
   return result.ok ? parsePowerSchemeGuid(result.stdout) : null
 }
 
 async function readRegDword(key: string, valueName: string): Promise<number | null> {
-  const result = await runExec('reg.exe', ['query', key, '/v', valueName])
+  const result = await runExec(system32Binary('reg.exe'), ['query', key, '/v', valueName])
   if (!result.ok) return null
   return parseRegDword(result.stdout, valueName)
 }
 
 /** Existência de uma chave: exit 1 = ausente; outro erro = leitura desconhecida. */
 async function readKeyPending(key: string): Promise<boolean | null> {
-  const result = await runExec('reg.exe', ['query', key])
+  const result = await runExec(system32Binary('reg.exe'), ['query', key])
   if (result.ok) return true
   return result.code === 1 ? false : null
 }
 
 /**
  * `PendingFileRenameOperations` é REG_MULTI_SZ. A chave existe sempre, então o
- * que importa é o valor estar presente e com dados.
+ * que importa é o valor estar presente e com dados. O nome precisa casar
+ * inteiro: `PendingFileRenameOperationsBackup` não pode responder pelo valor
+ * real, por isso linhas que não casam continuam a busca.
  */
-function regValueHasData(stdout: string, valueName: string): boolean {
+export function regValueHasData(stdout: string, valueName: string): boolean {
+  if (typeof stdout !== 'string' || !valueName) return false
   const wanted = valueName.toLowerCase()
   for (const line of stdout.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed.toLowerCase().startsWith(wanted)) continue
-    const rest = trimmed.slice(valueName.length).trim()
-    const match = /^REG_(?:MULTI_SZ|SZ|EXPAND_SZ)\s+(.+)$/i.exec(rest)
-    return match !== null && match[1].trim().length > 0
+    const match = /^\s*(\S+)\s+(REG_[A-Z0-9_]+)(?:\s+(.*))?$/i.exec(line)
+    if (!match || match[1].toLowerCase() !== wanted) continue
+    if (!/^REG_(?:MULTI_SZ|SZ|EXPAND_SZ)$/i.test(match[2])) return false
+    return (match[3] ?? '').trim().length > 0
   }
   return false
 }
 
 async function readPendingRenames(): Promise<boolean | null> {
-  const result = await runExec('reg.exe', [
+  const result = await runExec(system32Binary('reg.exe'), [
     'query',
     PRE_JOGO_REBOOT_PENDING_RENAMES_KEY,
     '/v',
@@ -219,11 +232,51 @@ interface CacheEntry {
   storedAt: number
 }
 
-const cache = new Map<string, CacheEntry>()
+/** Limite por `gameId` (mais '' sem jogo): evita crescer sem teto. */
+export const PRE_JOGO_CACHE_MAX_ENTRIES = 24
 
-/** Apenas para testes: descarta o cache em memória. */
+const cache = new Map<string, CacheEntry>()
+const inFlight = new Map<string, Promise<PreJogoSnapshot>>()
+
+function pruneExpiredCache(now: number): void {
+  for (const [key, entry] of cache) {
+    if (now - entry.storedAt >= PRE_JOGO_CACHE_TTL_MS) cache.delete(key)
+  }
+}
+
+/** Lê e marca como recém-usada (LRU por ordem de inserção no Map). */
+function readCache(key: string): PreJogoSnapshot | null {
+  const entry = cache.get(key)
+  if (!entry) return null
+  if (Date.now() - entry.storedAt >= PRE_JOGO_CACHE_TTL_MS) {
+    cache.delete(key)
+    return null
+  }
+  cache.delete(key)
+  cache.set(key, entry)
+  return entry.snapshot
+}
+
+function writeCache(key: string, snapshot: PreJogoSnapshot): void {
+  pruneExpiredCache(Date.now())
+  cache.delete(key)
+  cache.set(key, { snapshot, storedAt: Date.now() })
+  while (cache.size > PRE_JOGO_CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
+
+/** Apenas para testes: descarta cache e requisições em voo. */
 export function clearPreJogoCacheForTests(): void {
   cache.clear()
+  inFlight.clear()
+}
+
+/** Apenas para testes: tamanho atual do cache (LRU). */
+export function getPreJogoCacheSizeForTests(): number {
+  return cache.size
 }
 
 const DISPLAY_FALLBACK = buildMonitorItems({
@@ -233,20 +286,10 @@ const DISPLAY_FALLBACK = buildMonitorItems({
 })
 
 /**
- * Executa o checklist. Cada probe é independente: uma falha isolada não
- * derruba os demais. `force` ignora e substitui o cache de 30 s.
+ * Executa os probes. Cada um é independente: uma falha isolada não derruba os
+ * demais.
  */
-export async function checkPreJogo(params: PreJogoCheckParams = {}): Promise<PreJogoSnapshot> {
-  const supported = process.platform === 'win32'
-  const at = new Date().toISOString()
-  if (!supported) return { supported: false, at, items: [] }
-
-  const cacheKey = params.gameId ?? ''
-  if (!params.force) {
-    const cached = cache.get(cacheKey)
-    if (cached && Date.now() - cached.storedAt < PRE_JOGO_CACHE_TTL_MS) return cached.snapshot
-  }
-
+async function runPreJogoChecks(params: PreJogoCheckParams, at: string): Promise<PreJogoSnapshot> {
   const [monitors, power, gameMode, hags, vrr, driver, disk, reboot] = await Promise.all([
     safe('monitor', async () => buildMonitorItems(await readDisplayInfo()), DISPLAY_FALLBACK),
     safe(
@@ -284,7 +327,6 @@ export async function checkPreJogo(params: PreJogoCheckParams = {}): Promise<Pre
     items,
     ...(disk.game ? { game: disk.game } : {})
   }
-  cache.set(cacheKey, { snapshot, storedAt: Date.now() })
 
   const attention = items.filter((item) => item.status === 'atencao').length
   const unknown = items.filter((item) => item.status === 'desconhecido').length
@@ -293,6 +335,36 @@ export async function checkPreJogo(params: PreJogoCheckParams = {}): Promise<Pre
     `checklist executado: ${items.length} itens, ${attention} atenção, ${unknown} desconhecidos`
   )
   return snapshot
+}
+
+/**
+ * Executa o checklist. `force` ignora cache e requisição em voo e sempre refaz
+ * a leitura; sem `force`, respostas concorrentes para o mesmo jogo são
+ * coalescidas no mesmo Promise. O cache é LRU de até 24 chaves.
+ */
+export async function checkPreJogo(params: PreJogoCheckParams = {}): Promise<PreJogoSnapshot> {
+  const supported = process.platform === 'win32'
+  const at = new Date().toISOString()
+  if (!supported) return { supported: false, at, items: [] }
+
+  const cacheKey = params.gameId ?? ''
+  if (!params.force) {
+    const cached = readCache(cacheKey)
+    if (cached) return cached
+    const pending = inFlight.get(cacheKey)
+    if (pending) return pending
+  }
+
+  const task = runPreJogoChecks(params, at)
+  if (!params.force) inFlight.set(cacheKey, task)
+
+  try {
+    const snapshot = await task
+    writeCache(cacheKey, snapshot)
+    return snapshot
+  } finally {
+    if (inFlight.get(cacheKey) === task) inFlight.delete(cacheKey)
+  }
 }
 
 /** Mapa fixo de chaves → telas nativas. Nunca aceita URI vinda do renderer. */

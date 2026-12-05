@@ -100,6 +100,26 @@ describe('requestIconsForIds', () => {
     expect(apply).not.toHaveBeenCalled()
     expect(onSettled).toHaveBeenCalledWith('a', 'data:a')
   })
+
+  it('com keepUnknownOnError, falha não grava null (desconhecido ≠ sem capa)', async () => {
+    const apply = vi.fn()
+    const onSettled = vi.fn()
+    await requestIconsForIds(['a', 'b'], {
+      fetchIcon: async (id) => {
+        if (id === 'a') throw new Error('falhou')
+        return null
+      },
+      apply,
+      onSettled,
+      keepUnknownOnError: true,
+      isMounted: () => true
+    })
+    expect(onSettled).toHaveBeenCalledWith('a', null)
+    expect(onSettled).toHaveBeenCalledWith('b', null)
+    // Só a resposta bem-sucedida sem capa aplica `null`.
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledWith('b', null)
+  })
 })
 
 describe('nextIconRetryIds', () => {

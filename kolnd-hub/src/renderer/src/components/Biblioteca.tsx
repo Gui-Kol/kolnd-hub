@@ -514,6 +514,9 @@ export function Biblioteca(): JSX.Element {
       onSettled: (id, dataUrl) => {
         if (!dataUrl) coverRequests.current.delete(id)
       },
+      // Falha de leitura = desconhecido: só `null` (sucesso sem capa) entra no
+      // cache e vira "sem capa" na Saúde da biblioteca.
+      keepUnknownOnError: true,
       isMounted: () => mountedRef.current
     })
   }, [games, covers])

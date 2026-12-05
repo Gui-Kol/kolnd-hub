@@ -921,8 +921,9 @@ export async function readDisplayInfo(): Promise<DisplayInfo> {
   try {
     const result = await runPowerShellCommand(buildDisplayCommand('Info'), TIMEOUT_MS)
     return parseDisplayProbe(result.stdout)
-  } catch (err) {
-    logger.warn('display', `falha inesperada na leitura de tela: ${String(err)}`)
+  } catch {
+    // Quem chamou (`display:get`) já loga a falha uma única vez; aqui só
+    // traduzimos para o retorno seguro.
     return { ok: false, displays: [], error: GENERIC_PROBE_ERROR }
   }
 }

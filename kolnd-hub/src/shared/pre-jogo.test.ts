@@ -204,6 +204,47 @@ describe('buildMonitorItems', () => {
     const items = buildMonitorItems({ ok: true, displays: [] })
     expect(items[0].status).toBe('desconhecido')
   })
+
+  it('ignora taxas NaN/zero e não escreve "até NaN Hz"', () => {
+    const nan = buildMonitorItems(
+      info([
+        display({
+          refreshHz: 60,
+          resolutions: [
+            { width: 1920, height: 1080, recommended: true, refreshRates: [Number.NaN, 0] }
+          ]
+        })
+      ])
+    )
+    expect(nan[0].status).toBe('desconhecido')
+    expect(nan[0].motivo).not.toContain('NaN')
+
+    const empty = buildMonitorItems(
+      info([
+        display({
+          refreshHz: 60,
+          resolutions: [{ width: 1920, height: 1080, recommended: true, refreshRates: [] }]
+        })
+      ])
+    )
+    expect(empty[0].status).toBe('desconhecido')
+    expect(empty[0].motivo).not.toContain('NaN')
+  })
+
+  it('compara apenas as taxas válidas quando há mistura', () => {
+    const items = buildMonitorItems(
+      info([
+        display({
+          refreshHz: 165,
+          resolutions: [
+            { width: 1920, height: 1080, recommended: true, refreshRates: [Number.NaN, 165, 60] }
+          ]
+        })
+      ])
+    )
+    expect(items[0].status).toBe('ok')
+    expect(items[0].motivo).toContain('165 Hz')
+  })
 })
 
 describe('evaluatePowerScheme', () => {
@@ -222,6 +263,12 @@ describe('evaluatePowerScheme', () => {
     expect(evaluatePowerScheme(PRE_JOGO_POWER_SCHEME_GUIDS.balanced.toUpperCase()).status).toBe(
       'atencao'
     )
+  })
+
+  it('Economia de energia vira atenção com motivo próprio', () => {
+    const item = evaluatePowerScheme(PRE_JOGO_POWER_SCHEME_GUIDS.powerSaver)
+    expect(item.status).toBe('atencao')
+    expect(item.motivo).toContain('Economia de energia')
   })
 })
 
@@ -261,6 +308,14 @@ describe('evaluateDriverAge', () => {
     expect(evaluateDriverAge('2026-02-30', now).status).toBe('desconhecido')
     expect(evaluateDriverAge('data-qualquer', now).status).toBe('desconhecido')
     expect(evaluateDriverAge('2027-01-01', now).status).toBe('desconhecido')
+    // Sem tolerância de 24 h: amanhã já é futuro.
+    expect(evaluateDriverAge('2026-12-05', now).status).toBe('desconhecido')
+  })
+
+  it('a data de hoje não é tratada como futura', () => {
+    const item = evaluateDriverAge('2026-12-04', now)
+    expect(item.status).toBe('ok')
+    expect(item.motivo).toContain('0 meses')
   })
 
   it('respeita o limite publicado', () => {
@@ -301,6 +356,21 @@ describe('evaluateDiskFree', () => {
       'desconhecido'
     )
   })
+
+  it('livre maior que o total é leitura incoerente → desconhecido', () => {
+    expect(evaluateDiskFree({ drive: 'C:', freeBytes: total + 1, totalBytes: total }).status).toBe(
+      'desconhecido'
+    )
+  })
+
+  it('9,99% não aparece como "10%" e usa vírgula no pt-BR', () => {
+    const free = total * 0.0999
+    const item = evaluateDiskFree({ drive: 'C:', freeBytes: free, totalBytes: total })
+    expect(item.status).toBe('atencao')
+    expect(item.motivo).not.toMatch(/\b10%/)
+    expect(item.motivo).toContain('9,9%')
+    expect(item.motivo).toContain('99,9 GB')
+  })
 })
 
 describe('evaluateReboot', () => {
@@ -329,6 +399,18 @@ describe('evaluateReboot', () => {
     expect(
       evaluateReboot({ windowsUpdate: true, servicing: null, pendingRenames: null }).status
     ).toBe('atencao')
+  })
+
+  it('campo ausente/undefined nunca vira ok', () => {
+    const incomplete = {} as { windowsUpdate: boolean; servicing: boolean; pendingRenames: boolean }
+    expect(evaluateReboot(incomplete).status).toBe('desconhecido')
+    expect(
+      evaluateReboot({
+        windowsUpdate: false,
+        servicing: undefined as unknown as boolean,
+        pendingRenames: false
+      }).status
+    ).toBe('desconhecido')
   })
 })
 

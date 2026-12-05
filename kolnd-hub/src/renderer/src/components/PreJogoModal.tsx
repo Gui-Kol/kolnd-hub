@@ -30,10 +30,15 @@ export function PreJogoModal({ onClose }: PreJogoModalProps): JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [games, setGames] = useState<JogoOption[]>([])
   const [gameId, setGameId] = useState('')
+  const [settingsError, setSettingsError] = useState<string | null>(null)
   const gameSelectId = useId()
   const alive = useRef(true)
+  const requestIdRef = useRef(0)
 
   const runCheck = useCallback(async (force: boolean, selectedGameId: string): Promise<void> => {
+    const requestId = requestIdRef.current + 1
+    requestIdRef.current = requestId
+    const isCurrent = (): boolean => alive.current && requestIdRef.current === requestId
     setLoading(true)
     setError(null)
     try {
@@ -45,14 +50,15 @@ export function PreJogoModal({ onClose }: PreJogoModalProps): JSX.Element {
             }
           : undefined
       const next = await window.api.preJogoCheck(params)
-      if (!alive.current) return
+      // Resposta de uma verificação anterior não pode sobrescrever a atual.
+      if (!isCurrent()) return
       setSnapshot(next)
       if (next.error) setError(next.error)
     } catch {
-      if (!alive.current) return
+      if (!isCurrent()) return
       setError('Não foi possível executar o checklist. Tente novamente.')
     } finally {
-      if (alive.current) setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }, [])
 
@@ -86,10 +92,18 @@ export function PreJogoModal({ onClose }: PreJogoModalProps): JSX.Element {
   }, [runCheck])
 
   const openSettings = useCallback(async (key: PreJogoSettingsKey): Promise<void> => {
+    setSettingsError(null)
     try {
-      await window.api.preJogoOpenSettings(key)
+      const result = await window.api.preJogoOpenSettings(key)
+      if (!result.ok) {
+        setSettingsError(
+          'Não foi possível abrir as Configurações do Windows. Abra manualmente pelo menu Iniciar.'
+        )
+      }
     } catch {
-      // Abrir Configurações é opcional; a lista continua utilizável.
+      setSettingsError(
+        'Não foi possível abrir as Configurações do Windows. Abra manualmente pelo menu Iniciar.'
+      )
     }
   }, [])
 
@@ -181,6 +195,12 @@ export function PreJogoModal({ onClose }: PreJogoModalProps): JSX.Element {
             <p className="text-xs text-ink-secondary">Nenhuma verificação executada ainda.</p>
           )}
         </div>
+
+        {settingsError && (
+          <p role="status" className="text-[11px] leading-relaxed text-ink-tertiary">
+            {settingsError}
+          </p>
+        )}
 
         {snapshot?.at && (
           <p className="text-[11px] text-ink-tertiary">

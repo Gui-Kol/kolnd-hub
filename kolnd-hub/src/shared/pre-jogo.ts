@@ -62,6 +62,7 @@ export const PRE_JOGO_GAME_ID_MAX_LENGTH = 200
  * idioma; só o GUID é estável.
  */
 export const PRE_JOGO_POWER_SCHEME_GUIDS = {
+  powerSaver: 'a1841308-3541-4fab-bc81-f71556f20b4a',
   balanced: '381b4222-f694-41f0-9685-ff5bb260df2e',
   highPerformance: '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c',
   ultimate: 'e9a42b02-d5df-448d-aa00-03f14749eb61'
@@ -210,7 +211,11 @@ export function buildMonitorItems(info: DisplayInfo): PreJogoItem[] {
     const resolution = display.resolutions.find(
       (entry) => entry.width === display.width && entry.height === display.height
     )
-    const rates = resolution?.refreshRates ?? []
+    // Taxa inválida na lista não pode virar "até NaN Hz": só entram números
+    // finitos e positivos; sem nenhum, a taxa máxima é desconhecida.
+    const rates = (resolution?.refreshRates ?? []).filter(
+      (rate): rate is number => typeof rate === 'number' && Number.isFinite(rate) && rate > 0
+    )
     const maxHz = rates.length > 0 ? Math.max(...rates) : null
     const currentHz = display.refreshHz
 
@@ -259,6 +264,13 @@ export function evaluatePowerScheme(guid: string | null): PreJogoItem {
   }
 
   const normalized = guid.toLowerCase()
+  if (normalized === PRE_JOGO_POWER_SCHEME_GUIDS.powerSaver) {
+    return {
+      ...base,
+      status: 'atencao',
+      motivo: 'O plano Economia de energia reduz o desempenho em jogos.'
+    }
+  }
   if (normalized === PRE_JOGO_POWER_SCHEME_GUIDS.balanced) {
     return {
       ...base,
@@ -391,7 +403,8 @@ export function evaluateDriverAge(driverDate: string | null, nowMs: number): Pre
   const now = new Date(nowMs)
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
   const driverDay = Date.UTC(parts.year, parts.month - 1, parts.day)
-  if (driverDay > today + 24 * 60 * 60 * 1000) {
+  // Qualquer data futura é leitura inválida — sem tolerância de 24 h.
+  if (driverDay > today) {
     return {
       ...base,
       status: 'desconhecido',
@@ -425,7 +438,16 @@ export interface PreJogoDiskFreeInput {
 }
 
 function formatGb(bytes: number): string {
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1).replace('.', ',')} GB`
+}
+
+/**
+ * Percentual com no máximo uma casa e **truncado**, nunca arredondado para
+ * cima: 9,99% não pode aparecer como "10%" num item de atenção.
+ */
+function formatPercent(percent: number): string {
+  const truncated = Math.floor(percent * 10) / 10
+  return `${truncated.toFixed(1).replace('.', ',').replace(/,0$/, '')}%`
 }
 
 /**
@@ -457,7 +479,8 @@ export function evaluateDiskFree(input: PreJogoDiskFreeInput): PreJogoItem {
     free >= 0 &&
     typeof total === 'number' &&
     Number.isFinite(total) &&
-    total > 0
+    total > 0 &&
+    free <= total
   if (!valid) {
     return {
       ...base,
@@ -467,18 +490,18 @@ export function evaluateDiskFree(input: PreJogoDiskFreeInput): PreJogoItem {
   }
 
   const percent = (free / total) * 100
-  const percentText = Math.round(percent)
+  const percentText = formatPercent(percent)
   if (percent < PRE_JOGO_DISK_FREE_MIN_PERCENT) {
     return {
       ...base,
       status: 'atencao',
-      motivo: `O disco ${drive} tem ${formatGb(free)} livres (${percentText}%).`
+      motivo: `O disco ${drive} tem ${formatGb(free)} livres (${percentText}).`
     }
   }
   return {
     ...base,
     status: 'ok',
-    motivo: `O disco ${drive} tem ${formatGb(free)} livres (${percentText}%).`
+    motivo: `O disco ${drive} tem ${formatGb(free)} livres (${percentText}).`
   }
 }
 
@@ -493,12 +516,32 @@ export interface PreJogoRebootSources {
  * Reinício pendente por três fontes. Qualquer fonte pendente → `atencao`;
  * erro em qualquer fonte (sem pendência confirmada) → `desconhecido`.
  */
+function isRebootSource(value: unknown): value is boolean | null {
+  return value === true || value === false || value === null
+}
+
 export function evaluateReboot(sources: PreJogoRebootSources): PreJogoItem {
   const base = {
     id: 'reinicio',
     titulo: 'Reinício pendente',
     comoCorrigir: 'Conclua o reinício do Windows antes de jogar.',
     settings: 'windows-update' as const
+  }
+
+  // Campo ausente/undefined não é "sem pendência": qualquer fonte precisa ter
+  // sido lida (true/false) ou declarada como erro (null) para não virar `ok`.
+  if (
+    !sources ||
+    typeof sources !== 'object' ||
+    !isRebootSource(sources.windowsUpdate) ||
+    !isRebootSource(sources.servicing) ||
+    !isRebootSource(sources.pendingRenames)
+  ) {
+    return {
+      ...base,
+      status: 'desconhecido',
+      motivo: 'Não foi possível confirmar se há reinício pendente.'
+    }
   }
 
   if (

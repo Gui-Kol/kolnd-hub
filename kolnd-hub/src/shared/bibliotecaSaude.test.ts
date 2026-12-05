@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SaudeDiscoVolume } from './saude-discos'
 import {
+  BIBLIOTECA_SAUDE_EXE_PATH_MAX_LENGTH,
   buildBibliotecaSaude,
   driveLetterFromExePath,
   findVolumeForGame,
@@ -67,16 +68,35 @@ describe('findVolumeForGame', () => {
 describe('isPoucoEspaco', () => {
   it('marca abaixo do limite de bytes ou de percentual', () => {
     expect(isPoucoEspaco(volume({ livreBytes: { valor: 9 * GIB } }))).toBe(true)
+    // Sem o tamanho do volume, o percentual informado é a única fonte.
     expect(
-      isPoucoEspaco(volume({ livreBytes: { valor: 100 * GIB }, livrePercent: { valor: 4 } }))
+      isPoucoEspaco(
+        volume({
+          tamanhoBytes: { valor: null },
+          livreBytes: { valor: 100 * GIB },
+          livrePercent: { valor: 4 }
+        })
+      )
     ).toBe(true)
   })
 
   it('não marca exatamente no limite', () => {
-    expect(isPoucoEspaco(volume({ livreBytes: { valor: LIMIAR_LIVRE_BYTES } }))).toBe(false)
     expect(
       isPoucoEspaco(
-        volume({ livreBytes: { valor: 100 * GIB }, livrePercent: { valor: LIMIAR_LIVRE_PERCENT } })
+        volume({
+          tamanhoBytes: { valor: null },
+          livreBytes: { valor: LIMIAR_LIVRE_BYTES },
+          livrePercent: { valor: null }
+        })
+      )
+    ).toBe(false)
+    expect(
+      isPoucoEspaco(
+        volume({
+          tamanhoBytes: { valor: null },
+          livreBytes: { valor: 100 * GIB },
+          livrePercent: { valor: LIMIAR_LIVRE_PERCENT }
+        })
       )
     ).toBe(false)
   })
@@ -96,6 +116,30 @@ describe('isPoucoEspaco', () => {
     expect(isPoucoEspaco(volume({ livreBytes: { valor: null }, livrePercent: { valor: 2 } }))).toBe(
       true
     )
+  })
+
+  it('calcula 4,6% pela razão livre/tamanho mesmo com livrePercent arredondado', () => {
+    expect(
+      isPoucoEspaco(
+        volume({
+          tamanhoBytes: { valor: 1000 * GIB },
+          livreBytes: { valor: 46 * GIB },
+          livrePercent: { valor: 5 }
+        })
+      )
+    ).toBe(true)
+  })
+
+  it('a razão em bytes tem precedência sobre um percentual enganoso', () => {
+    expect(
+      isPoucoEspaco(
+        volume({
+          tamanhoBytes: { valor: 1000 * GIB },
+          livreBytes: { valor: 200 * GIB },
+          livrePercent: { valor: 4 }
+        })
+      )
+    ).toBe(false)
   })
 })
 
@@ -120,10 +164,18 @@ describe('groupDuplicates', () => {
     expect(groups[0]).toMatchObject({ gameIds: ['a', 'b'], possivel: false })
   })
 
-  it('agrupa pela pasta do executável', () => {
+  it('pasta sozinha é só possível duplicata quando os nomes diferem', () => {
     const groups = groupDuplicates([
-      game({ id: 'a', name: 'A', exePath: 'C:\\Games\\X\\launcher.exe' }),
-      game({ id: 'b', name: 'B', exePath: 'C:\\Games\\X\\game.exe' })
+      game({ id: 'a', name: 'Emulador', exePath: 'C:\\Games\\X\\launcher.exe' }),
+      game({ id: 'b', name: 'Jogo Distinto', exePath: 'C:\\Games\\X\\game.exe' })
+    ])
+    expect(groups).toEqual([{ gameIds: ['a', 'b'], motivo: 'pasta', possivel: true }])
+  })
+
+  it('pasta + mesmo nome normalizado continua sinal forte', () => {
+    const groups = groupDuplicates([
+      game({ id: 'a', name: 'Portal 2', exePath: 'C:\\Games\\X\\launcher.exe' }),
+      game({ id: 'b', name: 'pÓrtal  2', exePath: 'C:\\Games\\X\\game.exe' })
     ])
     expect(groups).toEqual([{ gameIds: ['a', 'b'], motivo: 'pasta', possivel: false }])
   })
@@ -145,7 +197,7 @@ describe('groupDuplicates', () => {
     ).toEqual([])
   })
 
-  it('não agrupa caminhos vazios, UNC iguais por raiz ou volumes diferentes', () => {
+  it('não agrupa caminhos vazios, raiz do volume ou volumes diferentes', () => {
     expect(
       groupDuplicates([
         game({ id: 'a', name: 'A', exePath: '' }),
@@ -167,13 +219,24 @@ describe('groupDuplicates', () => {
     ).toEqual([])
   })
 
-  it('grupo com 3 itens e componentes fortes que se sobrepõem são unidos', () => {
+  it('normaliza UNC real: mesmo executável continua duplicata forte', () => {
+    const groups = groupDuplicates([
+      game({ id: 'a', name: 'A', exePath: '\\\\servidor\\share\\Jogo\\game.exe' }),
+      game({ id: 'b', name: 'B', exePath: '\\\\SERVIDOR\\Share\\Jogo\\GAME.EXE' })
+    ])
+    expect(groups).toEqual([{ gameIds: ['a', 'b'], motivo: 'exePath', possivel: false }])
+  })
+
+  it('appid une o componente forte e a pasta com nome distinto vira sinal fraco', () => {
     const groups = groupDuplicates([
       game({ id: 'a', name: 'A', exePath: 'C:\\A\\a.exe', steamAppId: 10 }),
       game({ id: 'b', name: 'B', exePath: 'C:\\B\\b.exe', steamAppId: 10 }),
       game({ id: 'c', name: 'C', exePath: 'C:\\B\\c.exe' })
     ])
-    expect(groups).toEqual([{ gameIds: ['a', 'b', 'c'], motivo: 'appid', possivel: false }])
+    expect(groups).toEqual([
+      { gameIds: ['a', 'b'], motivo: 'appid', possivel: false },
+      { gameIds: ['b', 'c'], motivo: 'pasta', possivel: true }
+    ])
   })
 
   it('sinal fraco já coberto por um grupo forte não duplica o item', () => {
@@ -396,6 +459,45 @@ describe('buildBibliotecaSaude', () => {
       covers: { a: 'data:image/png;base64,abc' }
     })
     expect(result.itens).toEqual([])
+  })
+
+  it('capa não-string ou string vazia é ausente, não "tem capa"', () => {
+    const result = buildBibliotecaSaude({
+      games: [
+        game({ id: 'numero', name: 'Numero', exePath: 'C:\\A\\a.exe' }),
+        game({ id: 'vazia', name: 'Vazia', exePath: 'C:\\B\\b.exe' })
+      ],
+      covers: { numero: 42, vazia: '   ' } as unknown as Record<string, string | null>
+    })
+    expect(result.itens.filter((item) => item.check === 'arte-ausente')).toHaveLength(2)
+  })
+
+  it('capa string sem espaços nas pontas conta como presente', () => {
+    const result = buildBibliotecaSaude({
+      games: [game({ id: 'a', name: 'A', exePath: 'C:\\A\\a.exe' })],
+      covers: { a: '  data:image/png;base64,abc  ' }
+    })
+    expect(result.itens.filter((item) => item.check === 'arte-ausente')).toEqual([])
+  })
+
+  it('buildBibliotecaSaude(null) não lança e devolve resumo zerado', () => {
+    const result = buildBibliotecaSaude(
+      null as unknown as Parameters<typeof buildBibliotecaSaude>[0]
+    )
+    expect(result.resumo.totalJogos).toBe(0)
+    expect(result.resumo.estado).toBe('ok')
+    expect(result.itens).toEqual([])
+  })
+
+  it('exePath é limitado ao mesmo teto do store e não quebra o agrupamento', () => {
+    expect(BIBLIOTECA_SAUDE_EXE_PATH_MAX_LENGTH).toBe(1024)
+    const longTail = 'a'.repeat(2000)
+    expect(() =>
+      groupDuplicates([
+        game({ id: 'a', name: 'A', exePath: `C:\\Games\\X\\${longTail}\\game.exe` }),
+        game({ id: 'b', name: 'B', exePath: 'C:\\Games\\Y\\game.exe' })
+      ])
+    ).not.toThrow()
   })
 
   it('caminho UNC/relativo/vazio não gera pouco espaço nem duplicata', () => {
