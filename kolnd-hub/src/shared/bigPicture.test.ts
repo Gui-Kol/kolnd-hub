@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  BIG_PICTURE_CAPTURE_MAX_BYTES,
   BIG_PICTURE_DEFAULT_HUD_BUTTON,
   BIG_PICTURE_DEFAULT_PREFS,
+  isValidBigPictureCapture,
   isValidHudButton,
   normalizeBigPictureConfig,
   resolveBigPictureMonitor
@@ -85,6 +87,27 @@ describe('normalizeBigPictureConfig', () => {
 
   it('BIG_PICTURE_DEFAULT_PREFS é o default do normalizador', () => {
     expect(normalizeBigPictureConfig({})).toEqual(BIG_PICTURE_DEFAULT_PREFS)
+  })
+})
+
+describe('isValidBigPictureCapture', () => {
+  it('aceita somente data URL PNG base64 dentro do teto', () => {
+    expect(isValidBigPictureCapture('data:image/png;base64,YWJj')).toBe(true)
+  })
+
+  it('recusa formatos, vazio e valores acima de 4 MB', () => {
+    expect(isValidBigPictureCapture(null)).toBe(false)
+    expect(isValidBigPictureCapture(undefined)).toBe(false)
+    expect(isValidBigPictureCapture(42)).toBe(false)
+    expect(isValidBigPictureCapture('')).toBe(false)
+    expect(isValidBigPictureCapture('data:image/png;base64,')).toBe(false)
+    expect(isValidBigPictureCapture('data:image/jpeg;base64,YWJj')).toBe(false)
+    expect(isValidBigPictureCapture('https://exemplo/imagem.png')).toBe(false)
+    expect(
+      isValidBigPictureCapture(
+        'data:image/png;base64,'.padEnd(BIG_PICTURE_CAPTURE_MAX_BYTES + 1, 'A')
+      )
+    ).toBe(false)
   })
 })
 

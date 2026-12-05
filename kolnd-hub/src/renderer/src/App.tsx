@@ -16,6 +16,7 @@ import { LoadingScreen } from './components/LoadingScreen'
 import { apps as defaultApps } from './config/apps'
 import type { ReleaseInfo, UpdateCheckResult } from '../../shared/updates'
 import { DEFAULT_FOCUS_MODE, type FocusModeConfig } from '../../shared/shortcuts'
+import { isValidBigPictureCapture } from '../../shared/bigPicture'
 import { CHAT_UNREAD_MAX, CHAT_UNREAD_NONE, type ChatUnread } from '../../shared/chat'
 import {
   AppConfig,
@@ -191,6 +192,10 @@ function App(): JSX.Element {
   // Big Picture: overlay fixo sobre o shell. O Layout (e o <webview> do Chat)
   // continua montado atrás — sem display:none, preservando login/sala.
   const [bigPicture, setBigPicture] = useState<BigPictureState>('hidden')
+  // Captura efêmera da janela para a desintegração de entrada. Vive só em
+  // memória, é validada aqui (o renderer não confia no IPC) e some ao entrar
+  // de fato no modo ou ao sair.
+  const [bigPictureCapture, setBigPictureCapture] = useState<string | null>(null)
   // Chat (Go Live): monta na primeira visita e nunca desmonta — trocar de aba
   // esconde o guest em vez de destruí-lo, preservando login/posição no site.
   const [chatStarted, setChatStarted] = useState<boolean>(false)
@@ -266,6 +271,9 @@ function App(): JSX.Element {
         })
         return
       }
+      setBigPictureCapture(
+        isValidBigPictureCapture(result.captureDataUrl) ? result.captureDataUrl : null
+      )
       setBigPicture('entering')
     } catch (err) {
       setNotice({
@@ -290,10 +298,14 @@ function App(): JSX.Element {
 
   const handleBigPictureEntered = useCallback((): void => {
     setBigPicture((current) => (current === 'entering' ? 'active' : current))
+    // A transição já consumiu a captura; não segura ~4 MB em memória durante
+    // toda a sessão do Big Picture.
+    setBigPictureCapture(null)
   }, [])
 
   const handleBigPictureExited = useCallback((): void => {
     setBigPicture('hidden')
+    setBigPictureCapture(null)
     // Restaura bounds/tela cheia no main; falha nunca prende a UI no overlay.
     void Promise.resolve()
       .then(() => window.api.bigPictureExit())
@@ -368,10 +380,13 @@ function App(): JSX.Element {
   useEffect(() => {
     const subscribe = window.api.onBigPictureEnterRequested
     if (typeof subscribe !== 'function') return
-    return subscribe(() => {
+    return subscribe((event) => {
       if (isFirstRun || isLoading || bigPictureRef.current !== 'hidden') return
       setSearchOpen(false)
       setExitModalOpen(false)
+      setBigPictureCapture(
+        isValidBigPictureCapture(event?.captureDataUrl) ? event.captureDataUrl : null
+      )
       setBigPicture('entering')
     })
   }, [isFirstRun, isLoading])
@@ -1343,6 +1358,7 @@ function App(): JSX.Element {
                 onEntered={handleBigPictureEntered}
                 onExited={handleBigPictureExited}
                 onRequestExit={handleExitBigPicture}
+                captureDataUrl={bigPictureCapture}
               />
             )}
           </>

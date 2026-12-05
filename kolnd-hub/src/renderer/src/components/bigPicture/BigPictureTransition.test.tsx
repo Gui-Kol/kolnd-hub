@@ -6,9 +6,11 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { BigPictureTransition } from './BigPictureTransition'
 import type { BigPictureTransitionProps } from './BigPictureTransition'
+import { PARTICLE_TOTAL_MS } from '../../lib/bigPictureParticles'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const CAPTURE_DATA_URL = 'data:image/png;base64,Y2FwdHVyYQ=='
 const reducedMotion = vi.hoisted(() => ({ value: false }))
 
 // Mesmo mock de framer-motion dos outros testes de Big Picture: mantém a
@@ -73,6 +75,7 @@ vi.mock('../../lib/motion', () => ({
 
 let container: HTMLDivElement
 let root: Root
+let originalGetContext: typeof HTMLCanvasElement.prototype.getContext
 
 function render(overrides: Partial<BigPictureTransitionProps> = {}): BigPictureTransitionProps {
   const props: BigPictureTransitionProps = {
@@ -100,6 +103,11 @@ function animateOf(testId: string): { x?: number; y?: number; scale?: number } {
 
 beforeEach(() => {
   reducedMotion.value = false
+  // jsdom não implementa canvas 2D: o caminho de partículas só precisa montar o
+  // canvas e deixar o timer independente concluir (o desenho puro é testado no
+  // modelo `bigPictureParticles`).
+  originalGetContext = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as never
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -108,12 +116,13 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  HTMLCanvasElement.prototype.getContext = originalGetContext
   vi.useRealTimers()
   reducedMotion.value = false
 })
 
 describe('BigPictureTransition', () => {
-  it('renderiza as camadas e os testids estáveis da entrada', () => {
+  it('sem captura, renderiza o fallback cinematográfico com os testids estáveis', () => {
     render()
 
     for (const testId of [
@@ -133,7 +142,51 @@ describe('BigPictureTransition', () => {
     }
   })
 
-  it('chama onComplete só depois de 1180 ms na entrada', () => {
+  // A captura válida troca a coreografia antiga pelo canvas de partículas.
+  // Sem captura, o fallback abaixo continua idêntico (justificativa: falha de
+  // captura nunca pode bloquear/alterar a entrada).
+  it('com captura válida desenha as partículas num canvas acessível', () => {
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+
+    const canvas = container.querySelector<HTMLCanvasElement>(
+      '[data-testid="bp-transition-particles"]'
+    )
+    expect(canvas).not.toBeNull()
+    expect(canvas?.getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelector('[data-testid="bp-transition-bar-top"]')).toBeNull()
+    expect(container.querySelector('[data-testid="bp-transition-ring-0"]')).toBeNull()
+  })
+
+  it('a entrada com partículas completa em ~1300 ms', () => {
+    vi.useFakeTimers()
+    const props = render({ phase: 'entering', captureDataUrl: CAPTURE_DATA_URL })
+
+    act(() => vi.advanceTimersByTime(PARTICLE_TOTAL_MS - 1))
+    expect(props.onComplete).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(props.onComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('captura inválida mantém o fallback cinematográfico', () => {
+    render({ captureDataUrl: 'data:image/jpeg;base64,YWJj' })
+
+    expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
+    expect(container.querySelector('[data-testid="bp-transition-bar-top"]')).not.toBeNull()
+  })
+
+  it('reduce com captura continua no fade de 150 ms, sem canvas', () => {
+    vi.useFakeTimers()
+    reducedMotion.value = true
+    const props = render({ phase: 'entering', captureDataUrl: CAPTURE_DATA_URL })
+
+    expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
+    act(() => vi.advanceTimersByTime(149))
+    expect(props.onComplete).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(props.onComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('o fallback sem captura completa em 1180 ms', () => {
     vi.useFakeTimers()
     const props = render({ phase: 'entering' })
 

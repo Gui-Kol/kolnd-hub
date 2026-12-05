@@ -17,6 +17,7 @@ import type {
   ShortcutSetResult
 } from '../shared/shortcuts'
 import type {
+  BigPictureEnterRequestedEvent,
   BigPictureEnterResult,
   BigPictureFullscreenEvent,
   BigPictureMonitor,
@@ -831,9 +832,15 @@ const api = {
   },
 
   // Entrada pelo atalho global: o main já está em tela cheia; o renderer só
-  // precisa montar o overlay (não chamar `bigPictureEnter` de novo).
-  onBigPictureEnterRequested: (callback: () => void): (() => void) => {
-    const handler = (): void => callback()
+  // precisa montar o overlay (não chamar `bigPictureEnter` de novo). A captura
+  // viaja no evento porque este caminho não tem um `invoke` para devolver.
+  onBigPictureEnterRequested: (
+    callback: (event: BigPictureEnterRequestedEvent) => void
+  ): (() => void) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: BigPictureEnterRequestedEvent
+    ): void => callback(payload)
     ipcRenderer.on('bigPicture:enter-requested', handler)
     return () => ipcRenderer.removeListener('bigPicture:enter-requested', handler)
   },

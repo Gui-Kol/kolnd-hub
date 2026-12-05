@@ -44,6 +44,8 @@ export interface BigPictureProps {
   onExited: () => void
   /** Esc/B/botão de canto: o App conduz a saída. */
   onRequestExit: () => void
+  /** Captura PNG da janela (data URL) feita pelo main antes do fullscreen. */
+  captureDataUrl?: string | null
 }
 
 interface LocalToast {
@@ -59,7 +61,8 @@ export function BigPicture({
   phase,
   onEntered,
   onExited,
-  onRequestExit
+  onRequestExit,
+  captureDataUrl
 }: BigPictureProps): JSX.Element {
   const {
     games,
@@ -743,6 +746,7 @@ export function BigPicture({
           icon={focused ? (icons[focused.id] ?? null) : null}
           gameName={focused?.name}
           neighborIcons={neighborIcons}
+          captureDataUrl={captureDataUrl}
         />
       )}
 

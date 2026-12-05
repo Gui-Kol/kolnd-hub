@@ -2,20 +2,22 @@
 //
 // A camada é puramente decorativa (aria-hidden, pointer-events-none): quem
 // controla o modo escuta o primeiro input e chama `onComplete` (skip). Mesmo
-// sem skip, o timer encerra a transição em ~1,18 s na entrada e ~500 ms na
-// saída, então ela nunca bloqueia a interação por mais que isso.
+// sem skip, o timer encerra a transição em ~1,3 s na entrada com partículas e
+// ~500 ms na saída, então ela nunca bloqueia a interação por mais que isso.
 //
-// A entrada é uma coreografia em camadas (backdrop, letterbox com fio accent,
-// feixe, anéis, foco e vizinhos) que termina EXATAMENTE na geometria do
-// carrossel já montado atrás. O título da transição sai antes do reveal e o
-// foco/vizinhos fazem crossfade sobre as mesmas posições: a passagem vira um
-// match cut invisível, sem pulo de tamanho nem texto duplicado. A saída usa a
-// mesma composição, começando do lugar exato onde o carrossel está.
+// A entrada padrão captura a janela no main e desintegra a captura em uma
+// grade de partículas (canvas 2D): fase 1 com ruído/rotação, fase 2 de
+// convergência para a moldura do Big Picture e fade. Sem captura (ou com
+// captura inválida), cai na coreografia antiga — backdrop, letterbox, feixe,
+// anéis, foco e vizinhos — que termina na geometria exata do carrossel e é um
+// match cut invisível. A saída continua usando a composição antiga, começando
+// do lugar exato onde o carrossel está.
 // Com `prefers-reduced-motion`, tudo vira um fade único de 150 ms.
 
 import { useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Gamepad2 } from 'lucide-react'
+import { isValidBigPictureCapture } from '../../../../shared/bigPicture'
 import {
   BIG_PICTURE_FOCUS_SIZE,
   BIG_PICTURE_NEIGHBOR_SCALE,
@@ -23,6 +25,16 @@ import {
   BIG_PICTURE_SLOT_WIDTH,
   gameInitials
 } from '../../lib/bigPicture'
+import {
+  PARTICLE_CONVERGE_MS,
+  PARTICLE_DISINTEGRATE_MS,
+  PARTICLE_TOTAL_MS,
+  createParticles,
+  particleStateAt,
+  resolveParticleFrame,
+  resolveParticleGrid,
+  type Particle
+} from '../../lib/bigPictureParticles'
 import { useReducedMotion } from '../../lib/motion'
 
 export type BigPictureTransitionPhase = 'entering' | 'exiting'
@@ -37,6 +49,8 @@ export interface BigPictureTransitionProps {
   gameName?: string
   /** Ícones dos vizinhos (±1), na ordem esquerda/direita. */
   neighborIcons?: ReadonlyArray<string | null>
+  /** Captura PNG da janela (data URL) feita pelo main antes do fullscreen. */
+  captureDataUrl?: string | null
 }
 
 /** Duração da entrada/saída em ms (antes do reduce). */
@@ -187,12 +201,17 @@ export function BigPictureTransition({
   onComplete,
   icon,
   gameName,
-  neighborIcons = []
+  neighborIcons = [],
+  captureDataUrl
 }: BigPictureTransitionProps): JSX.Element {
   const reduced = useReducedMotion() === true
   const entering = phase === 'entering'
   const onCompleteRef = useRef(onComplete)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const neighbors = neighborIcons.slice(0, 2)
+  // Só a entrada com captura válida usa o canvas; reduce, saída e falha de
+  // captura continuam no caminho antigo (fade/cinematográfico), sem bloquear.
+  const useParticles = entering && !reduced && isValidBigPictureCapture(captureDataUrl)
 
   // O callback sempre fresco não pode reiniciar o timer a cada render.
   useEffect(() => {
@@ -200,10 +219,189 @@ export function BigPictureTransition({
   }, [onComplete])
 
   useEffect(() => {
-    const duration = reduced ? REDUCED_DURATION_MS : entering ? ENTER_DURATION_MS : EXIT_DURATION_MS
+    const duration = reduced
+      ? REDUCED_DURATION_MS
+      : entering
+        ? useParticles
+          ? PARTICLE_TOTAL_MS
+          : ENTER_DURATION_MS
+        : EXIT_DURATION_MS
     const timer = window.setTimeout(() => onCompleteRef.current(), duration)
     return (): void => window.clearTimeout(timer)
-  }, [entering, reduced])
+  }, [entering, reduced, useParticles])
+
+  // Canvas 2D da desintegração/remontagem. O efeito só roda quando há uma
+  // captura validada; o timer de `onComplete` acima é independente para que
+  // nenhuma falha de imagem prenda a interface.
+  useEffect(() => {
+    if (!useParticles || !isValidBigPictureCapture(captureDataUrl)) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const capture = captureDataUrl
+
+    let stopped = false
+    let raf = 0
+    let animationStart: number | null = null
+    let pausedElapsed = 0
+    let context: CanvasRenderingContext2D | null = null
+    let layout: { width: number; height: number; particles: Particle[] } | null = null
+    let accent = '#a78bfa'
+
+    const image = new Image()
+    image.decoding = 'async'
+    image.src = capture
+
+    const rebuild = (): void => {
+      const width = Math.max(1, canvas.clientWidth || window.innerWidth || 1920)
+      const height = Math.max(1, canvas.clientHeight || window.innerHeight || 1080)
+      const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2)
+      canvas.width = Math.round(width * dpr)
+      canvas.height = Math.round(height * dpr)
+      try {
+        context = canvas.getContext('2d')
+      } catch {
+        // Canvas indisponível (driver/teste): o timer conclui a entrada sem
+        // desenhar e a interface real aparece atrás.
+        context = null
+      }
+      if (!context) return
+      context.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const grid = resolveParticleGrid(width, height)
+      layout = {
+        width,
+        height,
+        particles: createParticles(grid, resolveParticleFrame(width, height), 7)
+      }
+      try {
+        const color = window
+          .getComputedStyle(document.documentElement)
+          .getPropertyValue('--accent')
+          .trim()
+        if (color) accent = color
+      } catch {
+        // Sem CSS computado (teste/raro): mantém o acento de fallback.
+      }
+    }
+
+    const draw = (elapsed: number): void => {
+      if (!context || !layout) return
+      const ctx = context
+      ctx.clearRect(0, 0, layout.width, layout.height)
+
+      // Backdrop preto que some na convergência: os vãos entre os blocos não
+      // mostram a interface real antes da hora, e o reveal final é suave.
+      const converge = Math.min(
+        Math.max((elapsed - PARTICLE_DISINTEGRATE_MS) / PARTICLE_CONVERGE_MS, 0),
+        1
+      )
+      // O preto entra junto com os primeiros blocos (sem flash) e some na
+      // convergência, deixando a interface real aparecer no reveal.
+      const introRaw = Math.min(Math.max(elapsed / 160, 0), 1)
+      const intro = introRaw * introRaw * (3 - 2 * introRaw)
+      const backdrop = 0.88 * intro * (1 - converge * converge * (3 - 2 * converge))
+      ctx.globalAlpha = backdrop
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, layout.width, layout.height)
+      ctx.globalAlpha = 1
+
+      if (!image.complete || image.naturalWidth === 0) return
+
+      // A captura é da janela ANTES do fullscreen; ela pode ter outro tamanho
+      // (e outro DPR) que o canvas atual. Mapeamos o retângulo de origem para
+      // os pixels naturais da imagem em vez de assumir 1:1.
+      const sourceScaleX = image.naturalWidth / layout.width
+      const sourceScaleY = image.naturalHeight / layout.height
+
+      for (const particle of layout.particles) {
+        const state = particleStateAt(particle, elapsed)
+        if (state.alpha <= 0.002) continue
+        const width = particle.sourceWidth * state.scale
+        const height = particle.sourceHeight * state.scale
+        ctx.save()
+        ctx.globalAlpha = state.alpha
+        ctx.translate(state.x, state.y)
+        ctx.rotate(state.rotation)
+        ctx.drawImage(
+          image,
+          particle.sourceX * sourceScaleX,
+          particle.sourceY * sourceScaleY,
+          particle.sourceWidth * sourceScaleX,
+          particle.sourceHeight * sourceScaleY,
+          -width / 2,
+          -height / 2,
+          width,
+          height
+        )
+        if (state.accentMix > 0) {
+          // Variação determinística por partícula evita um bloco de acento
+          // uniforme; sem blur por partícula (custo alto no canvas).
+          ctx.globalAlpha = state.alpha * state.accentMix * (0.35 + particle.accent * 0.45)
+          ctx.fillStyle = accent
+          ctx.fillRect(-width / 2, -height / 2, width, height)
+        }
+        ctx.restore()
+      }
+    }
+
+    const tick = (now: number): void => {
+      if (stopped) return
+      // Janela oculta: não agenda novos quadros; o listener de visibilidade
+      // retoma do ponto em que parou.
+      if (document.hidden) {
+        if (animationStart !== null) {
+          pausedElapsed = Math.min(now - animationStart, PARTICLE_TOTAL_MS)
+        }
+        raf = 0
+        return
+      }
+      if (animationStart === null) animationStart = now - pausedElapsed
+      const elapsed = Math.min(Math.max(now - animationStart, 0), PARTICLE_TOTAL_MS)
+      draw(elapsed)
+      if (elapsed < PARTICLE_TOTAL_MS) raf = window.requestAnimationFrame(tick)
+    }
+
+    const onVisibility = (): void => {
+      if (stopped) return
+      if (document.hidden) {
+        if (raf) window.cancelAnimationFrame(raf)
+        raf = 0
+        if (animationStart !== null) {
+          pausedElapsed = Math.min(performance.now() - animationStart, PARTICLE_TOTAL_MS)
+        }
+        return
+      }
+      if (context && !raf) raf = window.requestAnimationFrame(tick)
+    }
+
+    const onResize = (): void => {
+      rebuild()
+      if (animationStart !== null) {
+        draw(Math.min(Math.max(performance.now() - animationStart, 0), PARTICLE_TOTAL_MS))
+      }
+    }
+
+    rebuild()
+    // O decode da captura é assíncrono, mas o backdrop já pode começar a
+    // aparecer; quando a imagem fica pronta o próximo quadro a desenha. Sem
+    // contexto 2D, não agenda quadros — o timer conclui a entrada mesmo assim.
+    if (context) raf = window.requestAnimationFrame(tick)
+    window.addEventListener('resize', onResize)
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return (): void => {
+      stopped = true
+      if (raf) window.cancelAnimationFrame(raf)
+      window.removeEventListener('resize', onResize)
+      document.removeEventListener('visibilitychange', onVisibility)
+      image.onload = null
+      image.onerror = null
+      image.src = ''
+      layout = null
+      context = null
+      canvas.width = 0
+      canvas.height = 0
+    }
+  }, [useParticles, captureDataUrl])
 
   // Geometria compartilhada do foco/vizinhos (idêntica ao carrossel).
   const focusStyle = {
@@ -211,6 +409,25 @@ export function BigPictureTransition({
     height: BIG_PICTURE_FOCUS_SIZE,
     marginLeft: -BIG_PICTURE_FOCUS_SIZE / 2,
     marginTop: -BIG_PICTURE_FOCUS_SIZE / 2
+  }
+
+  // Entrada com captura válida: a própria captura se desintegra e remonta a
+  // moldura no canvas. O desenho é decorativo e não altera o texto do diálogo.
+  if (useParticles) {
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="big-picture-transition"
+        className="pointer-events-none absolute inset-0 z-40 overflow-hidden"
+      >
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          data-testid="bp-transition-particles"
+          className="absolute inset-0 h-full w-full"
+        />
+      </div>
+    )
   }
 
   // Com reduce não há zoom/deslocamento: só o fade único de 150 ms.

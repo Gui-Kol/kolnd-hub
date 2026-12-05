@@ -24,11 +24,41 @@ export interface BigPictureMonitor {
   height: number
 }
 
+/**
+ * Teto da captura usada na transição de entrada (data URL PNG em base64).
+ * A imagem é efêmera: só viaja main → renderer nesta chamada e não é
+ * persistida nem enviada para fora. Acima do teto, a transição cai no fade.
+ */
+export const BIG_PICTURE_CAPTURE_MAX_BYTES = 4 * 1024 * 1024
+
+const CAPTURE_DATA_URL_PREFIX = 'data:image/png;base64,'
+
+/**
+ * Valida a captura recebida do main (o renderer não confia no que chega por
+ * IPC). Aceita somente PNG em data URL dentro do teto de tamanho.
+ */
+export function isValidBigPictureCapture(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > CAPTURE_DATA_URL_PREFIX.length &&
+    value.length <= BIG_PICTURE_CAPTURE_MAX_BYTES &&
+    value.startsWith(CAPTURE_DATA_URL_PREFIX)
+  )
+}
+
 /** Resultado de `bigPicture:enter`. */
 export interface BigPictureEnterResult {
   ok: boolean
   monitorId?: string
   error?: string
+  /** Captura da janela antes do fullscreen; null quando indisponível. */
+  captureDataUrl?: string | null
+}
+
+/** Payload do push `bigPicture:enter-requested` (entrada pelo atalho global). */
+export interface BigPictureEnterRequestedEvent {
+  /** Captura da janela antes do fullscreen; null quando indisponível. */
+  captureDataUrl: string | null
 }
 
 /** Resultado de `bigPicture:get-prefs` / `bigPicture:set-prefs`. */

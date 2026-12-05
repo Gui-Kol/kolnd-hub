@@ -15,6 +15,7 @@ import type {
   ShortcutSetResult
 } from '../shared/shortcuts'
 import type {
+  BigPictureEnterRequestedEvent,
   BigPictureEnterResult,
   BigPictureFullscreenEvent,
   BigPictureMonitor,
@@ -488,7 +489,9 @@ declare global {
       onBigPictureFullscreenChanged: (
         callback: (event: BigPictureFullscreenEvent) => void
       ) => () => void
-      onBigPictureEnterRequested: (callback: () => void) => () => void
+      onBigPictureEnterRequested: (
+        callback: (event: BigPictureEnterRequestedEvent) => void
+      ) => () => void
 
       // ── Faixa de FPS do HUD ──────────────────────────
       // Tipos canônicos em `src/shared/fps.ts`.

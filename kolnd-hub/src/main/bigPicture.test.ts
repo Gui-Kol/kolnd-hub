@@ -41,12 +41,23 @@ vi.mock('./logger', () => ({
 import { registerBigPictureIpc, toggleBigPicture } from './bigPicture'
 import type { IpcContext } from './ipc/lifecycle'
 
+const CAPTURE_DATA_URL = 'data:image/png;base64,Y2FwdHVyYQ=='
+
 class FakeWindow extends EventEmitter {
   bounds = { x: 40, y: 50, width: 1000, height: 700 }
   maximized = false
   fullScreen = false
   destroyed = false
-  webContents = { send: vi.fn() }
+  webContents = {
+    send: vi.fn(),
+    isDestroyed: vi.fn(() => false),
+    capturePage: vi.fn<() => Promise<{ isEmpty: () => boolean; toDataURL: () => string }>>(
+      async () => ({
+        isEmpty: () => false,
+        toDataURL: () => CAPTURE_DATA_URL
+      })
+    )
+  }
   getBounds = vi.fn(() => ({ ...this.bounds }))
   isMaximized = vi.fn(() => this.maximized)
   isFullScreen = vi.fn(() => this.fullScreen)
@@ -138,15 +149,39 @@ describe('prefs e monitores', () => {
 })
 
 describe('bigPicture:enter', () => {
-  it('salva o snapshot antes e posiciona a janela no monitor configurado', () => {
+  it('captura a janela uma vez antes do fullscreen e devolve a data URL', async () => {
+    const order: string[] = []
+    current.webContents.capturePage.mockImplementationOnce(async () => {
+      order.push('capture')
+      return { isEmpty: () => false, toDataURL: () => CAPTURE_DATA_URL }
+    })
+    current.setFullScreen.mockImplementation((value: boolean) => {
+      if (value) order.push('fullscreen')
+      current.fullScreen = value
+    })
+
+    const result = await call('bigPicture:enter')
+
+    expect(result).toEqual({ ok: true, monitorId: '20', captureDataUrl: CAPTURE_DATA_URL })
+    expect(order).toEqual(['capture', 'fullscreen'])
+    expect(current.webContents.capturePage).toHaveBeenCalledTimes(1)
+  })
+
+  it('salva o snapshot antes e posiciona a janela no monitor configurado', async () => {
     mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '30', hudButton: 11, sounds: true })
     const original = { ...current.bounds }
 
-    expect(call('bigPicture:enter')).toEqual({ ok: true, monitorId: '30' })
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '30',
+      captureDataUrl: CAPTURE_DATA_URL
+    })
 
     expect(current.setBounds).toHaveBeenCalledWith(LEFT.bounds)
     expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
-    expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested')
+    expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested', {
+      captureDataUrl: CAPTURE_DATA_URL
+    })
     expect(call('bigPicture:status')).toEqual({ active: true })
 
     // Exit restaura o snapshot tirado ANTES de setBounds.
@@ -156,19 +191,52 @@ describe('bigPicture:enter', () => {
     expect(call('bigPicture:status')).toEqual({ active: false })
   })
 
-  it('sem monitor configurado usa o primário', () => {
-    expect(call('bigPicture:enter')).toEqual({ ok: true, monitorId: '20' })
+  it('sem monitor configurado usa o primário', async () => {
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      captureDataUrl: CAPTURE_DATA_URL
+    })
     expect(current.setBounds).toHaveBeenCalledWith(PRIMARY.bounds)
   })
 
-  it('já ativo é idempotente e não sobrescreve o snapshot', () => {
-    mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '30', hudButton: 11, sounds: true })
-    call('bigPicture:enter')
-    expect(current.getBounds).toHaveBeenCalledTimes(1)
+  it('falha de captura vira null e nunca bloqueia a entrada', async () => {
+    current.webContents.capturePage.mockRejectedValueOnce(new Error('sem compositor'))
 
-    expect(call('bigPicture:enter')).toEqual({ ok: true, monitorId: '30' })
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      captureDataUrl: null
+    })
+    expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
+    expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested', {
+      captureDataUrl: null
+    })
+  })
+
+  it('formato/tamanho inválido da captura também cai em null', async () => {
+    current.webContents.capturePage.mockResolvedValueOnce({
+      isEmpty: () => false,
+      toDataURL: () => 'data:image/jpeg;base64,YWJj'
+    })
+
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      captureDataUrl: null
+    })
+  })
+
+  it('já ativo é idempotente e não sobrescreve o snapshot', async () => {
+    mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '30', hudButton: 11, sounds: true })
+    await call('bigPicture:enter')
+    expect(current.getBounds).toHaveBeenCalledTimes(1)
+    expect(current.webContents.capturePage).toHaveBeenCalledTimes(1)
+
+    expect(await call('bigPicture:enter')).toEqual({ ok: true, monitorId: '30' })
     expect(current.getBounds).toHaveBeenCalledTimes(1)
     expect(current.setBounds).toHaveBeenCalledTimes(1)
+    expect(current.webContents.capturePage).toHaveBeenCalledTimes(1)
     // Entrada repetida (handler ou atalho) não pode duplicar o evento de montagem.
     expect(
       current.webContents.send.mock.calls.filter(
@@ -177,36 +245,43 @@ describe('bigPicture:enter', () => {
     ).toHaveLength(1)
   })
 
-  it('toggleBigPicture (atalho global) passa pela mesma entrada e avisa o renderer', () => {
+  it('toggleBigPicture (atalho global) passa pela mesma entrada e avisa o renderer', async () => {
     mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
 
-    expect(toggleBigPicture(ctx as never)).toEqual({ ok: true, monitorId: '20' })
+    expect(await toggleBigPicture(ctx as never)).toEqual({
+      ok: true,
+      monitorId: '20',
+      captureDataUrl: CAPTURE_DATA_URL
+    })
     expect(current.setBounds).toHaveBeenCalledWith(PRIMARY.bounds)
     expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
-    expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested')
+    expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested', {
+      captureDataUrl: CAPTURE_DATA_URL
+    })
   })
 
-  it('durante desinstalação falha sem tocar na janela', () => {
+  it('durante desinstalação falha sem tocar na janela', async () => {
     mocks.isAnyUninstallInProgress.mockReturnValue(true)
-    expect(call('bigPicture:enter')).toEqual({
+    expect(await call('bigPicture:enter')).toEqual({
       ok: false,
       error: 'Não é possível abrir o Big Picture durante a desinstalação.'
     })
     expect(current.getBounds).not.toHaveBeenCalled()
     expect(current.setFullScreen).not.toHaveBeenCalled()
+    expect(current.webContents.capturePage).not.toHaveBeenCalled()
   })
 
-  it('sem janela devolve erro', () => {
+  it('sem janela devolve erro', async () => {
     current = null as unknown as FakeWindow
-    expect(call('bigPicture:enter')).toEqual({
+    expect(await call('bigPicture:enter')).toEqual({
       ok: false,
       error: 'Janela principal indisponível.'
     })
   })
 
-  it('sem monitores devolve erro', () => {
+  it('sem monitores devolve erro', async () => {
     mocks.displays = []
-    expect(call('bigPicture:enter')).toEqual({
+    expect(await call('bigPicture:enter')).toEqual({
       ok: false,
       error: 'Nenhum monitor disponível para o Big Picture.'
     })
@@ -214,10 +289,10 @@ describe('bigPicture:enter', () => {
 })
 
 describe('bigPicture:exit', () => {
-  it('restaura maximizado no leave-full-screen', () => {
+  it('restaura maximizado no leave-full-screen', async () => {
     mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
     current.maximized = true
-    call('bigPicture:enter')
+    await call('bigPicture:enter')
     current.maximize.mockClear()
     current.setBounds.mockClear()
 
@@ -229,10 +304,10 @@ describe('bigPicture:exit', () => {
     expect(current.setBounds).not.toHaveBeenCalled()
   })
 
-  it('restaura bounds quando não estava maximizado', () => {
+  it('restaura bounds quando não estava maximizado', async () => {
     mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
     const original = { ...current.bounds }
-    call('bigPicture:enter')
+    await call('bigPicture:enter')
     current.setBounds.mockClear()
 
     call('bigPicture:exit')
@@ -241,10 +316,10 @@ describe('bigPicture:exit', () => {
     expect(current.setBounds).toHaveBeenCalledWith(original)
   })
 
-  it('reaplica a tela cheia anterior (HTML do Chat)', () => {
+  it('reaplica a tela cheia anterior (HTML do Chat)', async () => {
     current.fullScreen = true
     mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
-    call('bigPicture:enter')
+    await call('bigPicture:enter')
     current.setFullScreen.mockClear()
 
     call('bigPicture:exit')
@@ -253,12 +328,12 @@ describe('bigPicture:exit', () => {
     expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
   })
 
-  it('fallback de 1 s restaura mesmo sem evento e executa uma vez', () => {
+  it('fallback de 1 s restaura mesmo sem evento e executa uma vez', async () => {
     vi.useFakeTimers()
     try {
       mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
       const original = { ...current.bounds }
-      call('bigPicture:enter')
+      await call('bigPicture:enter')
       call('bigPicture:exit')
 
       vi.advanceTimersByTime(1000)
@@ -273,17 +348,21 @@ describe('bigPicture:exit', () => {
     }
   })
 
-  it('nova entrada antes do restore cancela o restore antigo', () => {
+  it('nova entrada antes do restore cancela o restore antigo', async () => {
     vi.useFakeTimers()
     try {
       mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
       const original = { ...current.bounds }
 
-      call('bigPicture:enter')
+      await call('bigPicture:enter')
       call('bigPicture:exit')
 
       // Reentra antes do leave-full-screen/fallback de 1 s.
-      expect(call('bigPicture:enter')).toEqual({ ok: true, monitorId: '20' })
+      expect(await call('bigPicture:enter')).toEqual({
+        ok: true,
+        monitorId: '20',
+        captureDataUrl: CAPTURE_DATA_URL
+      })
       const sessionBounds = { ...current.bounds }
       current.setBounds.mockClear()
 
@@ -305,9 +384,9 @@ describe('bigPicture:exit', () => {
 })
 
 describe('saída de tela cheia pelo SO', () => {
-  it('emite bigPicture:fullscreen-changed com active=false', () => {
+  it('emite bigPicture:fullscreen-changed com active=false', async () => {
     mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
-    call('bigPicture:enter')
+    await call('bigPicture:enter')
 
     current.fullScreen = false
     current.emit('leave-full-screen')
@@ -318,20 +397,20 @@ describe('saída de tela cheia pelo SO', () => {
     expect(call('bigPicture:status')).toEqual({ active: false })
   })
 
-  it('não emite quando a janela ainda está em tela cheia', () => {
-    call('bigPicture:enter')
+  it('não emite quando a janela ainda está em tela cheia', async () => {
+    await call('bigPicture:enter')
     current.webContents.send.mockClear()
     current.fullScreen = true
     current.emit('leave-full-screen')
     expect(current.webContents.send).not.toHaveBeenCalled()
   })
 
-  it('closed limpa o estado; will-quit também', () => {
-    call('bigPicture:enter')
+  it('closed limpa o estado; will-quit também', async () => {
+    await call('bigPicture:enter')
     current.emit('closed')
     expect(call('bigPicture:status')).toEqual({ active: false })
 
-    call('bigPicture:enter')
+    await call('bigPicture:enter')
     const willQuit = mocks.appOnce.mock.calls
       .filter((entry) => entry[0] === 'will-quit')
       .at(-1)?.[1] as (() => void) | undefined

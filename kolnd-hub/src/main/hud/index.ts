@@ -323,7 +323,7 @@ function shortcutCallback(action: ShortcutAction): () => void {
   if (action === 'hud') return toggleHudFromShortcut
   if (action === 'bigPicture') {
     return () => {
-      if (context) toggleBigPicture(context)
+      if (context) void toggleBigPicture(context)
     }
   }
   return () => {

@@ -5,7 +5,9 @@ import { isAnyUninstallInProgress } from './uninstaller'
 import { getBigPicturePrefs, setBigPicturePrefs } from './store'
 import type { IpcContext } from './ipc/lifecycle'
 import {
+  isValidBigPictureCapture,
   resolveBigPictureMonitor,
+  type BigPictureEnterRequestedEvent,
   type BigPictureEnterResult,
   type BigPictureFullscreenEvent,
   type BigPictureMonitor,
@@ -75,11 +77,31 @@ function sendFullscreenChanged(win: BrowserWindow, event: BigPictureFullscreenEv
 /**
  * Avisa o renderer para montar o overlay quando a entrada veio do atalho
  * global (o clique via IPC já monta pelo retorno do handler). Idempotente: o
- * App ignora o evento se o overlay já estiver visível.
+ * App ignora o evento se o overlay já estiver visível. A captura acompanha o
+ * evento porque o atalho não tem um `invoke` para devolver o resultado.
  */
-function sendEnterRequested(win: BrowserWindow): void {
+function sendEnterRequested(win: BrowserWindow, captureDataUrl: string | null): void {
   if (win.isDestroyed()) return
-  win.webContents.send('bigPicture:enter-requested')
+  const event: BigPictureEnterRequestedEvent = { captureDataUrl }
+  win.webContents.send('bigPicture:enter-requested', event)
+}
+
+/**
+ * Captura a janela UMA vez, antes do fullscreen, para a desintegração em
+ * partículas. Qualquer falha/estouro vira `null` (o renderer cai no fade) —
+ * a entrada do Big Picture nunca pode ser bloqueada pela captura.
+ */
+async function captureWindowFrame(win: BrowserWindow): Promise<string | null> {
+  try {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return null
+    const image = await win.webContents.capturePage()
+    if (win.isDestroyed() || image.isEmpty()) return null
+    const dataUrl = image.toDataURL()
+    return isValidBigPictureCapture(dataUrl) ? dataUrl : null
+  } catch (err) {
+    logger.warn('bigPicture', 'falha ao capturar a janela para a transição', err)
+    return null
+  }
 }
 
 /**
@@ -145,7 +167,7 @@ function listBigPictureMonitors(): BigPictureMonitor[] {
   })
 }
 
-function enterBigPicture(ctx: IpcContext): BigPictureEnterResult {
+async function enterBigPicture(ctx: IpcContext): Promise<BigPictureEnterResult> {
   // Durante a desinstalação destrutiva a janela fica travada (mesma regra dos
   // controles de janela) — entrar em tela cheia esconderia o fluxo.
   if (isAnyUninstallInProgress()) {
@@ -166,6 +188,15 @@ function enterBigPicture(ctx: IpcContext): BigPictureEnterResult {
   cancelPendingRestore()
   attachWindowListeners(win)
 
+  // Captura ANTES de mexer na janela: depois do fullscreen a imagem já seria
+  // da tela cheia, não do app no momento do clique. A promise pode demorar
+  // alguns quadros; a falha vira null e o fluxo segue normalmente.
+  const captureDataUrl = await captureWindowFrame(win)
+
+  // A janela pode ter sido fechada durante a captura: nesse caso não há o que
+  // posicionar e o renderer não deve montar o overlay órfão.
+  if (win.isDestroyed()) return { ok: false, error: 'Janela principal indisponível.' }
+
   // O snapshot PRECISA ser tirado antes de unmaximize/setBounds/setFullScreen:
   // em Windows o fullscreen pode ser assíncrono e já teria perdido o estado
   // anterior se fosse lido depois.
@@ -181,9 +212,9 @@ function enterBigPicture(ctx: IpcContext): BigPictureEnterResult {
 
   active = true
   activeMonitorId = String(monitor.id)
-  sendEnterRequested(win)
+  sendEnterRequested(win, captureDataUrl)
   logger.info('bigPicture', `modo Big Picture ativado no monitor ${activeMonitorId}`)
-  return { ok: true, monitorId: activeMonitorId }
+  return { ok: true, monitorId: activeMonitorId, captureDataUrl }
 }
 
 /**
@@ -191,7 +222,7 @@ function enterBigPicture(ctx: IpcContext): BigPictureEnterResult {
  * fluxo. O evento `bigPicture:enter-requested` é o que faz o renderer montar
  * o overlay (o clique via IPC já o monta pelo retorno do handler).
  */
-export function toggleBigPicture(ctx: IpcContext): BigPictureEnterResult {
+export async function toggleBigPicture(ctx: IpcContext): Promise<BigPictureEnterResult> {
   return enterBigPicture(ctx)
 }
 
