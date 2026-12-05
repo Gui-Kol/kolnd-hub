@@ -50,6 +50,8 @@ import { buildHardwareReport, collectHardwareReportData } from './hardwareReport
 const FORBIDDEN = [
   'PC-FICTICIO',
   'Fulano',
+  'Backup do João',
+  'João',
   '192.168.0.42',
   '2001:db8::1',
   'AA:BB:CC:DD:EE:FF',
@@ -142,7 +144,7 @@ function disk(overrides: Partial<SaudeDisco> = {}): SaudeDisco {
     volumes: [
       {
         letra: 'C:',
-        rotulo: 'fulano@example.com',
+        rotulo: 'Backup do João',
         sistemaArquivos: 'NTFS',
         tamanhoBytes: { valor: 100 },
         livreBytes: { valor: 45 },
@@ -274,7 +276,6 @@ describe('collectHardwareReportData', () => {
     expect(data.discos.itens[0].motivos).toContain('não disponível (requer administrador)')
     expect(data.discos.itens[0].volumes[0]).toEqual({
       letra: 'C:',
-      rotulo: 'fulano@example.com',
       livrePercent: 45
     })
 
@@ -283,6 +284,29 @@ describe('collectHardwareReportData', () => {
     expect(data.benchmark.ultimas[0].gpu).toEqual({ score: 8400 })
     expect(data.benchmark.ultimas[0].profiles.games).toBeGreaterThan(0)
     expect(data.saude.windows?.status).toBe('ok')
+  })
+
+  it('não exporta o rótulo do volume e mantém letra/percentual legíveis', async () => {
+    const data = await collectHardwareReportData(50)
+
+    // O rótulo "Backup do João" existe na fonte (SaudeDisco), mas não no
+    // contrato exportado: nem a chave, nem o valor, nem o nome do usuário.
+    expect(data.discos.itens[0].volumes[0]).toEqual({ letra: 'C:', livrePercent: 45 })
+    expect(data.discos.itens[0].volumes[0]).not.toHaveProperty('rotulo')
+
+    const txt = buildHardwareReport('txt', data)
+    const json = buildHardwareReport('json', data)
+    expect(txt).not.toContain('Backup do João')
+    expect(txt).not.toContain('João')
+    expect(json).not.toContain('Backup do João')
+    expect(json).not.toContain('João')
+
+    // O restante do disco continua legível.
+    expect(txt).toContain('SSD')
+    expect(txt).toContain('C: — 45% livre')
+    const parsed = JSON.parse(json) as HardwareReportData
+    expect(parsed.discos.itens[0].volumes).toEqual([{ letra: 'C:', livrePercent: 45 }])
+    expect(parsed.discos.itens[0].tipo).toBe('nvme')
   })
 
   it('não inclui DeviceId do disco nem o modelo do benchmark (fora da whitelist)', async () => {

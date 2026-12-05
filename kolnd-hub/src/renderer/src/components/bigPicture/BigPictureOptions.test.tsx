@@ -120,14 +120,15 @@ describe('BigPictureOptions', () => {
     expect(container.textContent).toContain('É a mesma capa da Biblioteca')
   })
 
-  it('só oferece Remover banner quando o jogo em foco tem capa', () => {
+  it('só oferece Remover capa/banner quando o jogo em foco tem capa', () => {
     render({ hasCover: true })
     expect(optionIds()).toContain('remove-banner')
-    expect(container.textContent).toContain('Remover banner')
+    expect(container.textContent).toContain('Remover capa/banner')
+    expect(container.textContent).toContain('Remove também a capa da Biblioteca')
 
     render({ hasCover: false })
     expect(optionIds()).not.toContain('remove-banner')
-    expect(container.textContent).not.toContain('Remover banner')
+    expect(container.textContent).not.toContain('Remover capa/banner')
   })
 
   it('clique em Definir banner chama o callback e mantém o overlay aberto', () => {
@@ -141,12 +142,25 @@ describe('BigPictureOptions', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('clique em Remover banner chama o callback e mantém o overlay aberto', () => {
+  it('Remover capa/banner confirma dentro do menu antes de chamar o callback', () => {
     const onClose = vi.fn()
     const onRemoveBanner = vi.fn()
     render({ hasCover: true, onClose, onRemoveBanner })
 
-    click(buttonByText('Remover banner'))
+    click(buttonByText('Remover capa/banner'))
+
+    // Avisa o alcance e não chama nada antes da confirmação.
+    expect(onRemoveBanner).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('A capa da Biblioteca deste jogo também será apagada')
+    expect(optionIds()).toEqual(['confirm', 'cancel'])
+    expect(document.activeElement).toBe(buttonByText('Não, voltar'))
+
+    click(buttonByText('Não, voltar'))
+    expect(onRemoveBanner).not.toHaveBeenCalled()
+    expect(optionIds()).toContain('remove-banner')
+
+    click(buttonByText('Remover capa/banner'))
+    click(buttonByText('Sim, remover capa/banner'))
 
     expect(onRemoveBanner).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()

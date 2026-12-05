@@ -10,6 +10,12 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ### Corrigido
 
+- **Fila de atualizações resiliente**: a orquestração saiu do componente para `lib/updateQueue.ts` (puro, testado) com `try/catch/finally` por item. Rejeição do IPC agora marca o item como erro, segue para o próximo e **sempre** desliga o estado “rodando”, limpa o progresso e mostra o resumo; cancelar também trata rejeição do `killUpgrade` e não deixa a aba presa
+
+- **Relatório de hardware sem rótulo de volume**: o rótulo do volume (que pode conter nome pessoal, ex. “Backup do João”) foi removido do contrato, do TXT e do JSON; ficam apenas letra e percentual livre. Teste com rótulo pessoal prova que nem o rótulo nem o nome aparecem no arquivo
+
+- **“Remover capa/banner” com confirmação**: o item do menu do Big Picture foi renomeado, ganhou o aviso “Remove também a capa da Biblioteca” e passou a exigir confirmação dentro do próprio menu antes de apagar (`coverPath: null`); cancelar não altera nada
+
 - **Dashboard sem métricas fictícias**: o chip de latência fixo (“12 ms”) foi removido e a faixa de status passou a ser derivada do estado real das ferramentas (`appStates`): erro tem prioridade, depois “N ativos” e, sem nada aberto, “Nenhum app ativo”. Nada de afirmar “todos os sistemas operacionais” sem verificar; o helper `dashboardStatus` é puro e testado
 
 - **Visão geral de Saúde honesta com leitura parcial**: quando alguma fonte não pôde ser lida, o selo deixa de ser “Bom” verde pleno e passa a **“Bom (parcial)”** em tom de atenção, com “N fontes não puderam ser lidas”; atenção/crítico continuam valendo e também recebem o aviso, e se todas as fontes falharem o estado é “Desconhecido”. Coberto por teste com 4 fontes desconhecidas + 1 ok

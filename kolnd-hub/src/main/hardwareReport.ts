@@ -89,9 +89,10 @@ function mapDisk(disk: SaudeDisco): HardwareReportDisk {
     if (volume.livrePercent.valor === null) {
       motivos.add(missingReason(volume.livrePercent.motivo))
     }
+    // Só letra e percentual: o rótulo é nome escolhido pelo usuário e não
+    // faz parte da whitelist exportada.
     return {
       letra: volume.letra,
-      rotulo: volume.rotulo,
       livrePercent: volume.livrePercent.valor
     }
   })

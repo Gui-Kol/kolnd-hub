@@ -126,7 +126,7 @@ flowchart LR
 
 - Modo **tela cheia** para jogar, aberto pelo botão da topbar, pelo mega menu **Mais** ou pelo card em Configurações. A janela principal é usada como está — o Chat, se aberto, continua montado atrás do overlay com login e sala preservados.
 - **Carrossel da Biblioteca** com um jogo em foco por vez (ícone em foco 10% maior), transição cinematográfica de entrada/saída e estado vazio amigável (com dica para adicionar jogos). A entrada captura a janela e **desintegra a tela em partículas** que se remontam formando o Big Picture (fade com `prefers-reduced-motion`).
-- Navegação por **D-pad/analógico/teclado/setas/roda do mouse**; **A/Enter** joga, **B** sai e **Esc/Menu/Start** abrem o **menu de opções** (Continuar, HUD, Configurações do Big Picture, Definir/Remover banner, Sair do Big Picture, **Desligar o PC** e **Fechar o Kolnd Hub** — as duas últimas com confirmação dentro do menu).
+- Navegação por **D-pad/analógico/teclado/setas/roda do mouse**; **A/Enter** joga, **B** sai e **Esc/Menu/Start** abrem o **menu de opções** (Continuar, HUD, Configurações do Big Picture, Definir/Remover capa/banner, Sair do Big Picture, **Desligar o PC** e **Fechar o Kolnd Hub** — as duas últimas com confirmação dentro do menu).
 - No menu, as setas **↑/↓/←/→** e as teclas **A/D** movem o item ativo; **Esc/B** voltam um nível.
 - **Fundo com banner**: a capa do jogo em foco aparece com blur leve; sem capa e sem banner online, o ícone desfocado de sempre. O banner é a mesma capa da Biblioteca, trocada pelo próprio menu, e o fundo atualiza na hora. Sem capa escolhida, jogos com `steamAppId` usam a arte horizontal da Steam por appid.
 - Nada no overlay pode ser arrastado nem selecionado (sem "fantasma" de imagem ao clicar e arrastar).

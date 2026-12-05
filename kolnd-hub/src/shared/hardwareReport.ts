@@ -14,9 +14,13 @@ export type HardwareReportFormat = 'txt' | 'json'
 export const HARDWARE_REPORT_NOTICE =
   'Relatório sanitizado: dados pessoais (nome do PC, usuário, caminhos, IP, MAC, e-mail, GUID e chaves) foram removidos. Nada foi enviado para fora deste PC.'
 
+/**
+ * Volume sem rótulo: o nome escolhido pelo usuário ("Backup do João") é dado
+ * pessoal fora da redação e nunca entra no relatório exportado. Letra e
+ * percentual livre bastam para identificar o volume.
+ */
 export interface HardwareReportVolume {
   letra: string | null
-  rotulo: string | null
   livrePercent: number | null
 }
 
@@ -185,8 +189,7 @@ export function renderHardwareReportTxt(data: HardwareReportData): string {
         const volumes = disk.volumes
           .map((volume) => {
             const letra = volume.letra ?? 'sem letra'
-            const rotulo = volume.rotulo ? ` (${volume.rotulo})` : ''
-            return `${letra}${rotulo} — ${percentOr(volume.livrePercent)} livre`
+            return `${letra} — ${percentOr(volume.livrePercent)} livre`
           })
           .join('; ')
         lines.push(`   Volumes: ${volumes}`)

@@ -472,7 +472,7 @@ describe('BigPicture', () => {
     expect(updateGame).toHaveBeenCalledWith('a', { coverPath: 'C:\\capas\\a.png' })
     expect(library.refreshCover).toHaveBeenCalledWith('a')
     expect(container.textContent).toContain('Banner de Hades atualizado')
-    // O menu continua aberto para o usuário ver o novo item "Remover banner".
+    // O menu continua aberto para o usuário ver o novo item "Remover capa/banner".
     expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
   })
 
@@ -525,7 +525,7 @@ describe('BigPicture', () => {
     expect(container.querySelector('[data-testid="big-picture-options"]')).not.toBeNull()
   })
 
-  it('Remover banner só aparece depois de existir capa e limpa o coverPath', async () => {
+  it('Remover capa/banner só aparece com capa, confirma e limpa o coverPath', async () => {
     const pickGameCover = vi.fn(async () => ({
       success: true,
       dataUrl: 'data:image/png;base64,nova'
@@ -544,16 +544,25 @@ describe('BigPicture', () => {
     render()
     press('m')
 
-    expect(container.textContent).not.toContain('Remover banner')
+    expect(container.textContent).not.toContain('Remover capa/banner')
 
     await act(async () => {
       clickOption('Definir banner…')
     })
-    expect(container.textContent).toContain('Remover banner')
+    expect(container.textContent).toContain('Remover capa/banner')
+    expect(container.textContent).toContain('Remove também a capa da Biblioteca')
 
     library.refreshCover.mockClear()
     await act(async () => {
-      clickOption('Remover banner')
+      clickOption('Remover capa/banner')
+    })
+
+    // Aviso de alcance + confirmação: nada é apagado antes do "Sim".
+    expect(container.textContent).toContain('A capa da Biblioteca deste jogo também será apagada')
+    expect(updateGame).not.toHaveBeenCalledWith('a', { coverPath: null })
+
+    await act(async () => {
+      clickOption('Sim, remover capa/banner')
     })
 
     expect(updateGame).toHaveBeenLastCalledWith('a', { coverPath: null })

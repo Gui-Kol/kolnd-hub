@@ -10,12 +10,13 @@
 // `bigPicture:set-prefs`, sem store novo.
 //
 // Os itens são data-driven: cada um carrega o próprio `id` e a própria ação,
-// então a lista pode crescer/encolher (o "Remover banner" só existe quando o
-// jogo em foco tem capa) sem nenhum índice fixo para manter em sincronia.
+// então a lista pode crescer/encolher (o "Remover capa/banner" só existe quando
+// o jogo em foco tem capa) sem nenhum índice fixo para manter em sincronia.
 //
-// "Desligar o PC" e "Fechar o Kolnd Hub" são destrutivos: a confirmação é um
-// segundo passo DENTRO do próprio menu (dois itens, navegáveis pelas mesmas
-// teclas, Esc/B volta), e só a confirmação chama o IPC no shell.
+// "Remover capa/banner", "Desligar o PC" e "Fechar o Kolnd Hub" são destrutivos:
+// a confirmação é um segundo passo DENTRO do próprio menu (dois itens,
+// navegáveis pelas mesmas teclas, Esc/B volta), e só a confirmação chama o
+// callback/IPC no shell.
 //
 // O teclado usa o padrão nativo dos botões (Enter/Espaço acionam o item focado);
 // ↑/↓, ←/→ e A/D movem o foco e Esc volta um nível. O gamepad chega pelo ref
@@ -60,7 +61,7 @@ export type BigPictureOptionsScreen = 'main' | 'settings'
 export interface BigPictureOptionsProps {
   /** Estado atual do HUD, vindo de `hudGet`/`hudToggle`. */
   hudVisible: boolean
-  /** O jogo em foco tem capa/banner (habilita "Remover banner"). */
+  /** O jogo em foco tem capa/banner (habilita "Remover capa/banner"). */
   hasCover?: boolean
   /** Tela inicial; o botão "Configurações" do canto abre direto no submenu. */
   initialScreen?: BigPictureOptionsScreen
@@ -109,7 +110,7 @@ export type BigPictureOptionId =
   | 'settings-back'
 
 /** Ação destrutiva aguardando confirmação dentro do próprio menu. */
-type PendingConfirmation = 'shutdown-pc' | 'close-hub'
+type PendingConfirmation = 'shutdown-pc' | 'close-hub' | 'remove-banner'
 
 interface OptionItem {
   id: BigPictureOptionId
@@ -141,7 +142,8 @@ const ITEM_IDLE_DANGER =
 
 const CONFIRM_QUESTION: Record<PendingConfirmation, string> = {
   'shutdown-pc': 'Desligar o PC agora? O Windows fecha os aplicativos abertos.',
-  'close-hub': 'Fechar o Kolnd Hub? Os aplicativos abertos pelo Hub são encerrados.'
+  'close-hub': 'Fechar o Kolnd Hub? Os aplicativos abertos pelo Hub são encerrados.',
+  'remove-banner': 'Remover a capa/banner? A capa da Biblioteca deste jogo também será apagada.'
 }
 
 export const BigPictureOptions = forwardRef<BigPictureOptionsHandle, BigPictureOptionsProps>(
@@ -388,13 +390,19 @@ export const BigPictureOptions = forwardRef<BigPictureOptionsHandle, BigPictureO
               {
                 id: 'confirm',
                 icon: Check,
-                label: pending === 'shutdown-pc' ? 'Sim, desligar o PC' : 'Sim, fechar o Kolnd Hub',
+                label:
+                  pending === 'shutdown-pc'
+                    ? 'Sim, desligar o PC'
+                    : pending === 'close-hub'
+                      ? 'Sim, fechar o Kolnd Hub'
+                      : 'Sim, remover capa/banner',
                 danger: true,
                 action: () => {
                   const target = pendingRef.current
                   setPending(null)
                   if (target === 'shutdown-pc') onShutdownPc?.()
                   else if (target === 'close-hub') onCloseHub?.()
+                  else if (target === 'remove-banner') onRemoveBanner?.()
                 }
               },
               { id: 'cancel', icon: X, label: 'Não, voltar', action: () => setPending(null) }
@@ -431,8 +439,9 @@ export const BigPictureOptions = forwardRef<BigPictureOptionsHandle, BigPictureO
                     {
                       id: 'remove-banner' as const,
                       icon: ImageOff,
-                      label: 'Remover banner',
-                      action: () => onRemoveBanner?.()
+                      label: 'Remover capa/banner',
+                      hint: 'Remove também a capa da Biblioteca',
+                      action: () => setPending('remove-banner')
                     }
                   ]
                 : []),

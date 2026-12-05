@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { WingetListResult } from '../types'
 import type { WingetUpgradePhase, WingetUpgradeProgress } from '../../../shared/winget'
+import { createUpdateQueue, type UpdateQueue, type UpdateQueueResult } from '../lib/updateQueue'
 import { Button, Card, EmptyState, ErrorState, LoadingState } from './ui'
 
 /** Link da página do App Installer na Microsoft Store (para quem não tem winget). */
@@ -199,7 +200,18 @@ export function PcUpdates(): JSX.Element {
   const [elapsedMs, setElapsedMs] = useState(0)
   const [summary, setSummary] = useState<SummaryState | null>(null)
   const [expandedLogs, setExpandedLogs] = useState<Set<string>>(new Set())
-  const cancelRef = useRef(false)
+
+  // Orquestração pura (lib/updateQueue): um IPC por vez, rejeições viram erro
+  // do item e o resumo final sempre chega. As funções de IPC são lidas no
+  // momento da chamada — o preload já está disponível quando a fila roda.
+  const queueRef = useRef<UpdateQueue | null>(null)
+  if (queueRef.current === null) {
+    queueRef.current = createUpdateQueue({
+      upgradeOne: (id) => window.api.upgradeOneUpdate(id),
+      kill: () => window.api.killUpgrade()
+    })
+  }
+  const queue: UpdateQueue = queueRef.current
 
   // Executa a busca e devolve o resultado (nunca lança — erros viram WingetListResult).
   // `force` falso usa o cache de 10 min do main; o botão manual passa `true`.
@@ -300,83 +312,71 @@ export function PcUpdates(): JSX.Element {
 
   const cancelQueue = async (): Promise<void> => {
     if (!running) return
-    cancelRef.current = true
-    await window.api.killUpgrade()
+    try {
+      await queue.cancel()
+    } catch {
+      // `cancel` já engole a rejeição do kill; nada mais a fazer aqui.
+    }
   }
 
   /**
    * Fila sequencial — nunca paralela (o winget disputa locks de instalador/fonte).
-   * O renderer chama o IPC um app por vez e aguarda o resultado antes do próximo.
+   * A orquestração vive em `lib/updateQueue`; o componente só espelha os
+   * eventos em estado e recarrega a lista no fim.
    */
   const runQueue = async (): Promise<void> => {
     if (running) return
-    const queue = items.filter((i) => selected.has(i.id))
-    if (queue.length === 0) return
+    const queueItems = items.filter((i) => selected.has(i.id))
+    if (queueItems.length === 0) return
 
-    cancelRef.current = false
     setRunning(true)
     setSummary(null)
-    setItemStates(Object.fromEntries(queue.map((i) => [i.id, { status: 'aguardando' }])))
+    setItemStates(Object.fromEntries(queueItems.map((i) => [i.id, { status: 'aguardando' }])))
     setExpandedLogs(new Set())
-    setProgress({ done: 0, total: queue.length })
+    setProgress({ done: 0, total: queueItems.length })
     setItemProgress({})
-    setQueueStartedAt(Date.now())
+    setQueueStartedAt(null)
     setElapsedMs(0)
 
-    let done = 0
-    let okCount = 0
-    let errCount = 0
-    let cancelledCount = 0
-
-    for (const item of queue) {
-      if (cancelRef.current) break // cancelamento antes de começar: demais ficam pendentes
-      setItemStates((prev) => ({ ...prev, [item.id]: { status: 'atualizando' } }))
-      const res = await window.api.upgradeOneUpdate(item.id)
-      done += 1
-
-      // Item encerrado (sucesso, erro ou cancelamento): some com a barra dele
-      // para não deixar progresso antigo na lista.
-      setItemProgress((prev) => {
-        const next = { ...prev }
-        delete next[item.id]
-        return next
-      })
-
-      if (cancelRef.current) {
-        // O item em curso foi interrompido pelo usuário: marca como cancelado.
-        cancelledCount += 1
-        setItemStates((prev) => ({
-          ...prev,
-          [item.id]: { status: 'cancelado', exitCode: res.exitCode, log: res.log }
-        }))
-        setProgress({ done, total: queue.length })
-        break
-      }
-
-      if (res.ok)
-        okCount += 1 // exit 0 → concluído
-      else errCount += 1 // erro por item não aborta a fila — prossegue
-      setItemStates((prev) => ({
-        ...prev,
-        [item.id]: { status: res.ok ? 'concluido' : 'erro', exitCode: res.exitCode, log: res.log }
-      }))
-      setProgress({ done, total: queue.length })
-    }
-
-    setRunning(false)
-
-    if (cancelledCount > 0) {
-      setSummary({
-        text: `${okCount} concluída(s)${errCount > 0 ? `, ${errCount} com erro` : ''} — atualização cancelada`,
-        tone: 'warn'
-      })
-    } else if (errCount > 0) {
-      setSummary({
-        text: `${okCount} concluída(s), ${errCount} com erro`,
-        tone: okCount > 0 ? 'warn' : 'error'
-      })
-    } else {
-      setSummary({ text: `${okCount} atualização(ões) concluída(s)`, tone: 'ok' })
+    let outcome: UpdateQueueResult | null = null
+    try {
+      outcome = await queue.run(
+        queueItems.map((item) => item.id),
+        {
+          onStarted: (startedAt) => {
+            setQueueStartedAt(startedAt)
+            setElapsedMs(0)
+          },
+          onItemState: (id, state) => {
+            setItemStates((prev) => ({ ...prev, [id]: state }))
+          },
+          onProgress: (next) => setProgress(next),
+          // Item encerrado (sucesso, erro ou cancelamento): some com a barra
+          // dele para não deixar progresso antigo na lista.
+          onItemSettled: (id) => {
+            setItemProgress((prev) => {
+              const next = { ...prev }
+              delete next[id]
+              return next
+            })
+          }
+        }
+      )
+    } finally {
+      // `finally` da UI: mesmo que algo inesperado escape, a aba volta ao
+      // estado normal e o resumo aparece.
+      setRunning(false)
+      setItemProgress({})
+      setProgress(null)
+      setQueueStartedAt(null)
+      setElapsedMs(0)
+      setExpandedLogs(new Set())
+      setSummary(
+        outcome?.summary ?? {
+          text: 'Não foi possível concluir a fila de atualizações.',
+          tone: 'error'
+        }
+      )
     }
 
     // Fim (ou cancelamento) da fila: recarrega a lista — itens que falharam e
@@ -387,11 +387,6 @@ export function PcUpdates(): JSX.Element {
     const res = await fetchOnce(false)
     setResult(res)
     setLoading(false)
-    setProgress(null)
-    setQueueStartedAt(null)
-    setElapsedMs(0)
-    setItemProgress({})
-    setExpandedLogs(new Set())
     setItemStates((prev) => {
       const next: Record<string, ItemState> = {}
       for (const item of res.ok ? (res.items ?? []) : []) {

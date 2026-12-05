@@ -72,7 +72,7 @@ function fixture(): HardwareReportData {
           horasLigado: 1234,
           temperaturaC: 38,
           motivos: ['não disponível (requer administrador)'],
-          volumes: [{ letra: 'C:', rotulo: 'fulano@example.com', livrePercent: 45 }]
+          volumes: [{ letra: 'C:', livrePercent: 45 }]
         }
       ]
     },
@@ -174,6 +174,7 @@ describe('redactPersonalData', () => {
     expect(txt).toContain('NVIDIA RTX 4070')
     expect(txt).toContain('B550M DS3H')
     expect(txt).toContain('SSD')
+    expect(txt).toContain('C: — 45% livre')
     expect(txt).toContain('## Benchmark')
     expect(txt).toContain('Games=910')
     expect(txt).toContain('BIOS: não disponível nesta versão')
@@ -182,6 +183,7 @@ describe('redactPersonalData', () => {
     expect(parsed.gpu.modelo).toContain('NVIDIA RTX 4070')
     expect(parsed.discos.itens[0].tipo).toBe('nvme')
     expect(parsed.discos.itens[0].tamanhoBytes).toBe(500_107_862_016)
+    expect(parsed.discos.itens[0].volumes).toEqual([{ letra: 'C:', livrePercent: 45 }])
     expect(parsed.benchmark.ultimas[0].single).toBe(620)
     expect(parsed.benchmark.ultimas[0].profiles.games).toBe(910)
   })
