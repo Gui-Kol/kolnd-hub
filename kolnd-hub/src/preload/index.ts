@@ -55,6 +55,7 @@ import type {
   RedeDnsStatus,
   RedeDnsTeste
 } from '../shared/redeDns'
+import type { SpeedTestCancelResult, SpeedTestProgress, SpeedTestResult } from '../shared/speedTest'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -514,6 +515,20 @@ const api = {
   redeDnsUndo: (): Promise<RedeDnsAcaoResultado> => ipcRenderer.invoke('rede-dns:undo'),
 
   redeDnsStatus: (): Promise<RedeDnsStatus> => ipcRenderer.invoke('rede-dns:status'),
+
+  // ── Teste de velocidade (Meu PC → Saúde → Rede e DNS) ──
+  // Só roda por ação explícita; o progresso chega por evento e o resultado
+  // final resolve a própria Promise. Tipos em `src/shared/speedTest.ts`.
+  speedTestStart: (): Promise<SpeedTestResult> => ipcRenderer.invoke('speedtest:start'),
+
+  speedTestCancel: (): Promise<SpeedTestCancelResult> => ipcRenderer.invoke('speedtest:cancel'),
+
+  onSpeedTestProgress: (callback: (progress: SpeedTestProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: SpeedTestProgress): void =>
+      callback(progress)
+    ipcRenderer.on('speedtest:progress', handler)
+    return () => ipcRenderer.removeListener('speedtest:progress', handler)
+  },
 
   // ── Memória do PC (Meu PC) ───────────────────────
   ramInfo: (): Promise<RamSnapshot> => ipcRenderer.invoke('ram:info'),

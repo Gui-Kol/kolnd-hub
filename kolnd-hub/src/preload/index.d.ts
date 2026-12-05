@@ -53,6 +53,7 @@ import type {
   RedeDnsStatus,
   RedeDnsTeste
 } from '../shared/redeDns'
+import type { SpeedTestCancelResult, SpeedTestProgress, SpeedTestResult } from '../shared/speedTest'
 import type { GameImportReport } from '../shared/gameImport'
 import type {
   ClearUsageResult,
@@ -315,6 +316,12 @@ declare global {
       redeDnsApply: (params: RedeDnsApplyParams) => Promise<RedeDnsAcaoResultado>
       redeDnsUndo: () => Promise<RedeDnsAcaoResultado>
       redeDnsStatus: () => Promise<RedeDnsStatus>
+
+      // ── Teste de velocidade (Meu PC → Saúde → Rede e DNS) ──
+      // Só roda por ação explícita; progresso por evento, resultado na Promise.
+      speedTestStart: () => Promise<SpeedTestResult>
+      speedTestCancel: () => Promise<SpeedTestCancelResult>
+      onSpeedTestProgress: (callback: (progress: SpeedTestProgress) => void) => () => void
 
       // ── Memória do PC (Meu PC) ───────────────────────
       ramInfo: () => Promise<RamSnapshot>

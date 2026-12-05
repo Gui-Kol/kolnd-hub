@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   AlertTriangle,
+  Download,
+  Gauge,
   Globe,
   Loader2,
   Play,
@@ -9,11 +11,26 @@ import {
   Server,
   ShieldCheck,
   Undo2,
-  Wifi
+  Upload,
+  Wifi,
+  X
 } from 'lucide-react'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import { Badge, Button, Card, EmptyState } from './ui'
-import type { RedeDnsBackup, RedeDnsResultado, RedeDnsStatus, RedeDnsTeste } from '../types'
+import type {
+  RedeDnsBackup,
+  RedeDnsResultado,
+  RedeDnsStatus,
+  RedeDnsTeste,
+  SpeedTestProgress,
+  SpeedTestResult
+} from '../types'
+import {
+  formatarBytes,
+  formatarMbps,
+  normalizeSpeedTestProgress,
+  normalizeSpeedTestResult
+} from '../../../shared/speedTest'
 
 function formatMs(valor: number | null): string {
   return valor === null ? '—' : `${valor.toLocaleString('pt-BR')} ms`
@@ -90,6 +107,196 @@ function ConnectionCards({ teste }: CardsProps): JSX.Element {
         </p>
       </Card>
     </div>
+  )
+}
+
+interface SpeedResultCardProps {
+  tipo: 'download' | 'upload'
+  mbps: number | null
+  bytes: number
+  duracaoMs: number | null
+}
+
+function SpeedResultCard({ tipo, mbps, bytes, duracaoMs }: SpeedResultCardProps): JSX.Element {
+  const Icone = tipo === 'download' ? Download : Upload
+  return (
+    <div className="rounded-control border border-[var(--border-subtle)] bg-surface-2/60 p-4">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-tertiary">
+          {tipo === 'download' ? 'Download' : 'Upload'}
+        </span>
+        <Icone size={16} className="text-ink-tertiary" aria-hidden="true" />
+      </div>
+      <p className="mt-1 text-2xl font-bold tracking-tight text-ink-primary">
+        {formatarMbps(mbps)}
+      </p>
+      <p className="text-[10px] text-ink-tertiary">
+        {bytes > 0 && duracaoMs !== null
+          ? `${formatarBytes(bytes)} em ${(duracaoMs / 1000).toFixed(1).replace('.', ',')} s`
+          : 'Sem medição.'}
+      </p>
+    </div>
+  )
+}
+
+interface SpeedTestCardProps {
+  running: boolean
+  confirming: boolean
+  progress: SpeedTestProgress | null
+  result: SpeedTestResult | null
+  error: string | null
+  notice: string | null
+  onAsk: () => void
+  onConfirm: () => void
+  onDismiss: () => void
+  onCancel: () => void
+}
+
+function SpeedTestCard({
+  running,
+  confirming,
+  progress,
+  result,
+  error,
+  notice,
+  onAsk,
+  onConfirm,
+  onDismiss,
+  onCancel
+}: SpeedTestCardProps): JSX.Element {
+  const baixando = progress?.phase !== 'upload'
+  const fase = baixando ? 'download' : 'upload'
+
+  return (
+    <Card className="space-y-4 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-accent-border bg-accent-muted text-accent">
+            <Gauge size={20} aria-hidden="true" />
+          </div>
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-semibold text-ink-primary">Velocidade da conexão</h3>
+            <p className="text-[11px] leading-relaxed text-ink-secondary">
+              Download e upload em Mbps, com aquecimento descartado e possibilidade de cancelar.
+            </p>
+          </div>
+        </div>
+        <Badge tone="accent">Sob demanda</Badge>
+      </div>
+
+      {confirming ? (
+        <div className="space-y-3 rounded-control border border-accent-border bg-accent-muted/40 p-4">
+          <p className="text-[11px] leading-relaxed text-ink-secondary">
+            O teste baixa e envia <strong className="text-ink-primary">bytes anônimos</strong> para
+            um servidor neutro (Cloudflare Speed). Nenhum dado pessoal é enviado ou salvo; seu IP e
+            a URL do teste não entram no log nem no resultado.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" size="md" onClick={onConfirm}>
+              <Play size={14} aria-hidden="true" />
+              Iniciar teste
+            </Button>
+            <Button variant="ghost" size="md" onClick={onDismiss}>
+              <X size={14} aria-hidden="true" />
+              Agora não
+            </Button>
+          </div>
+        </div>
+      ) : running ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p
+              role="status"
+              aria-live="polite"
+              className="text-[12px] font-semibold text-ink-primary"
+            >
+              {progress
+                ? `${baixando ? 'Baixando' : 'Enviando'}… ${progress.percent}% · ${formatarMbps(progress.mbps)}`
+                : 'Conectando ao servidor neutro…'}
+            </p>
+            <Button variant="ghost" size="md" onClick={onCancel}>
+              <X size={14} aria-hidden="true" />
+              Cancelar
+            </Button>
+          </div>
+
+          <div
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress?.percent ?? 0}
+            aria-label={`Progresso do ${fase}`}
+            className="h-2 overflow-hidden rounded-full bg-surface-2"
+          >
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-200"
+              style={{ width: `${progress?.percent ?? 0}%` }}
+            />
+          </div>
+
+          <p className="text-[10px] leading-relaxed text-ink-tertiary">
+            {progress
+              ? `${formatarBytes(progress.bytes)} de ${formatarBytes(progress.totalBytes)} · ${(progress.elapsedMs / 1000).toFixed(1).replace('.', ',')} s`
+              : 'O primeiro ~10% é descartado como aquecimento; nada é salvo.'}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <Button variant="secondary" size="md" onClick={onAsk}>
+            <Gauge size={14} aria-hidden="true" />
+            Testar velocidade
+          </Button>
+          <p className="text-[10px] leading-relaxed text-ink-tertiary">
+            Só roda quando você confirma. Download até 25 MB/10 s e upload até 10 MB/8 s (o que vier
+            primeiro).
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-control border border-danger-border bg-danger-bg p-3"
+        >
+          <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
+          <p className="text-[11px] leading-relaxed text-ink-secondary">{error}</p>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          role="status"
+          className="rounded-control border border-[var(--border-subtle)] bg-surface-2/60 p-3"
+        >
+          <p className="text-[11px] leading-relaxed text-ink-secondary">{notice}</p>
+        </div>
+      )}
+
+      {result && (result.downloadMbps !== null || result.uploadMbps !== null) && (
+        <div className="space-y-2">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SpeedResultCard
+              tipo="download"
+              mbps={result.downloadMbps}
+              bytes={result.downloadBytes}
+              duracaoMs={result.downloadMs}
+            />
+            <SpeedResultCard
+              tipo="upload"
+              mbps={result.uploadMbps}
+              bytes={result.uploadBytes}
+              duracaoMs={result.uploadMs}
+            />
+          </div>
+          {result.latencyMs !== null && (
+            <p className="text-[10px] text-ink-tertiary">
+              Latência (TTFB do download): {formatMs(result.latencyMs)}. O resultado é descartado ao
+              fechar a aba e não é salvo em disco.
+            </p>
+          )}
+        </div>
+      )}
+    </Card>
   )
 }
 
@@ -409,12 +616,29 @@ export function PcRedeDns(): JSX.Element {
   const [undoing, setUndoing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
+  const [speedConfirming, setSpeedConfirming] = useState(false)
+  const [speedRunning, setSpeedRunning] = useState(false)
+  const [speedProgress, setSpeedProgress] = useState<SpeedTestProgress | null>(null)
+  const [speedResult, setSpeedResult] = useState<SpeedTestResult | null>(null)
+  const [speedError, setSpeedError] = useState<string | null>(null)
+  const [speedNotice, setSpeedNotice] = useState<string | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      // Sair da aba no meio do teste derruba a transferência (nada em background).
+      void window.api.speedTestCancel().catch(() => undefined)
     }
+  }, [])
+
+  useEffect(() => {
+    const off = window.api.onSpeedTestProgress((raw) => {
+      if (!mountedRef.current) return
+      const progress = normalizeSpeedTestProgress(raw)
+      if (progress) setSpeedProgress(progress)
+    })
+    return off
   }, [])
 
   const loadStatus = useCallback(async (): Promise<void> => {
@@ -534,6 +758,58 @@ export function PcRedeDns(): JSX.Element {
     }
   }
 
+  const askSpeedTest = (): void => {
+    if (speedRunning) return
+    setSpeedConfirming(true)
+    setSpeedError(null)
+    setSpeedNotice(null)
+  }
+
+  const runSpeedTest = async (): Promise<void> => {
+    if (speedRunning) return
+    setSpeedConfirming(false)
+    setSpeedRunning(true)
+    setSpeedProgress(null)
+    setSpeedResult(null)
+    setSpeedError(null)
+    setSpeedNotice(null)
+    try {
+      const bruto = await window.api.speedTestStart()
+      const resultado = normalizeSpeedTestResult(bruto)
+      if (!mountedRef.current) return
+      if (!resultado) {
+        setSpeedError('O teste de velocidade respondeu em um formato inesperado.')
+        return
+      }
+      setSpeedResult(resultado)
+      if (resultado.cancelled) {
+        setSpeedNotice('Teste de velocidade cancelado; nenhum resultado foi salvo.')
+      } else if (!resultado.ok) {
+        setSpeedError(resultado.error ?? 'O teste de velocidade não foi concluído.')
+      }
+    } catch {
+      if (mountedRef.current) {
+        setSpeedError(
+          'Não foi possível concluir o teste de velocidade. Verifique a conexão e tente novamente.'
+        )
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSpeedRunning(false)
+        setSpeedProgress(null)
+      }
+    }
+  }
+
+  const cancelSpeedTest = async (): Promise<void> => {
+    if (!speedRunning) return
+    try {
+      await window.api.speedTestCancel()
+    } catch {
+      // O resultado da Promise principal explica o cancelamento.
+    }
+  }
+
   if (loading) {
     return (
       <Card className="flex items-center justify-center gap-2 p-8 text-[12px] text-ink-secondary">
@@ -629,6 +905,18 @@ export function PcRedeDns(): JSX.Element {
           )}
 
           <ConnectionCards teste={teste} />
+          <SpeedTestCard
+            running={speedRunning}
+            confirming={speedConfirming}
+            progress={speedProgress}
+            result={speedResult}
+            error={speedError}
+            notice={speedNotice}
+            onAsk={askSpeedTest}
+            onConfirm={() => void runSpeedTest()}
+            onDismiss={() => setSpeedConfirming(false)}
+            onCancel={() => void cancelSpeedTest()}
+          />
           <RankingTable ranking={teste?.ranking ?? null} melhor={teste?.melhor ?? null} />
           {status && <AdaptersCard status={status} />}
         </>
@@ -644,6 +932,11 @@ export function PcRedeDns(): JSX.Element {
           Nenhum domínio seu, histórico ou URL é lido, logado ou enviado. Depois de aplicar, apenas
           as consultas normais do sistema passam pelo provedor escolhido — nada além disso sai da
           máquina por causa do Hub.
+        </p>
+        <p className="text-[10px] leading-relaxed text-ink-tertiary">
+          O teste de velocidade também só roda por ação explícita: ele baixa e envia bytes anônimos
+          para a Cloudflare Speed, não usa cookies e não guarda o resultado. O Hub não registra seu
+          IP, a URL do teste nem a query — apenas Mbps, bytes, duração e o eventual erro.
         </p>
         <p className="text-[10px] leading-relaxed text-ink-tertiary">
           O backup do DNS anterior é local (electron-store) e só existe enquanto você pode desfazer.

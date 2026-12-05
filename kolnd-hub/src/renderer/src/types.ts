@@ -196,6 +196,14 @@ export type {
   RedeDnsTeste
 } from '../../shared/redeDns'
 
+// Teste de velocidade (Meu PC → Saúde → Rede e DNS) — `src/shared/speedTest.ts`.
+export type {
+  SpeedTestCancelResult,
+  SpeedTestPhase,
+  SpeedTestProgress,
+  SpeedTestResult
+} from '../../shared/speedTest'
+
 // Tipos da sobreposição (HUD) — fonte única em `src/shared/hud.ts`.
 export type { HudConfig, HudScale, HudSize, HudStatus, HudUpdate } from '../../shared/hud'
 

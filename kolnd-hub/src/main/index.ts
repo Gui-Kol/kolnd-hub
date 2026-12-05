@@ -19,6 +19,8 @@ import { startSaudeHistorySampler, stopSaudeHistorySampler } from './saudeHistor
 import { registerAnaliseEspacoIpc } from './ipc/analiseEspaco'
 import { registerPreJogoIpc } from './ipc/pre-jogo'
 import { registerRedeDnsIpc } from './ipc/redeDns'
+import { registerSpeedTestIpc } from './ipc/speedTest'
+import { cancelSpeedTest } from './speedTest'
 import { registerStartupIpc } from './ipc/startup'
 import { registerLoginItemIpc } from './loginItem'
 import { registerFirstRunIpc as registerFirstRunStatusIpc } from './ipc/firstRun'
@@ -520,6 +522,9 @@ app.whenReady().then(() => {
   // Registra os canais IPC da Rede e DNS (teste neutro + aplicar/desfazer com UAC).
   registerRedeDnsIpc()
 
+  // Teste de velocidade sob demanda (download/upload neutros; sem persistência).
+  registerSpeedTestIpc(ctx)
+
   // Registra os canais IPC de inicialização do PC (startup).
   registerStartupIpc(ctx)
 
@@ -626,6 +631,8 @@ if (gotSingleInstanceLock) {
   })
 
   app.on('before-quit', () => {
+    // Fecha o app no meio de um teste de velocidade: derruba a transferência.
+    cancelSpeedTest()
     // Cancela o timer da otimização automática antes de qualquer limpeza.
     stopRamAutoOptimizer()
     // Para o amostrador de saúde (timer + assinatura de suspensão por jogo).
