@@ -18,6 +18,7 @@ import {
   createWebglTransition,
   isWebgl2Available,
   mixAt,
+  normalizeV3Progress,
   resolveV3Grid,
   type V3Grid,
   type V3Instance
@@ -151,7 +152,10 @@ function makeFakeCanvas(gl: any = makeFakeGl()): FakeCanvasHarness {
   }
 }
 
-function createHarness(gl: any = makeFakeGl()): {
+function createHarness(
+  gl: any = makeFakeGl(),
+  options: { direction?: 'enter' | 'exit'; durationMs?: number } = {}
+): {
   harness: FakeCanvasHarness
   transition: NonNullable<ReturnType<typeof createWebglTransition>>
 } {
@@ -160,51 +164,52 @@ function createHarness(gl: any = makeFakeGl()): {
     imageA: { width: 1920, height: 1080 } as unknown as TexImageSource,
     canvasB: { width: 1920, height: 1080 } as unknown as TexImageSource,
     dpr: 1,
-    seed: V3_DEFAULT_SEED
+    seed: V3_DEFAULT_SEED,
+    ...options
   })
   if (!transition) throw new Error('esperava um renderer WebGL válido')
   return { harness, transition }
 }
 
 describe('resolveV3Grid', () => {
-  it('faz 192×108 = 20.736 blocos de 10 px em 1080p', () => {
+  it('faz 240×135 = 32.400 blocos de 8 px em 1080p', () => {
     const grid = resolveV3Grid(1920, 1080)
-    expect(grid.columns).toBe(192)
-    expect(grid.rows).toBe(108)
-    expect(grid.count).toBe(20736)
+    expect(grid.columns).toBe(240)
+    expect(grid.rows).toBe(135)
+    expect(grid.count).toBe(32400)
     expect(grid.count).toBeLessThanOrEqual(V3_MAX_PARTICLES)
     expect(grid.cellWidth).toBeCloseTo(V3_CELL_PX, 5)
     expect(grid.cellHeight).toBeCloseTo(V3_CELL_PX, 5)
     expect(grid.cellPx).toBe(V3_CELL_PX)
   })
 
-  it('cresce a célula em 4K para respeitar o cap de 24k sem perder o aspecto', () => {
+  it('cresce a célula em 4K para respeitar o cap de 48k sem perder o aspecto', () => {
     const grid = resolveV3Grid(3840, 2160)
     expect(grid.count).toBeLessThanOrEqual(V3_MAX_PARTICLES)
-    expect(grid.count).toBeGreaterThan(20000)
+    expect(grid.count).toBeGreaterThan(40000)
     expect(grid.cellPx).toBeGreaterThan(V3_CELL_PX)
     expect(grid.columns / grid.rows).toBeCloseTo(16 / 9, 1)
     expect(grid.cellWidth).toBeCloseTo(grid.cellHeight, 1)
   })
 
-  it('usa célula 16–18 px e no máximo 8k no tier low', () => {
+  it('usa célula 14–16 px e no máximo 14k no tier low', () => {
     const grid = resolveV3Grid(1920, 1080, {
       cellPx: V3_LOW_CELL_PX,
       maxParticles: V3_LOW_MAX_PARTICLES
     })
     expect(grid.count).toBeLessThanOrEqual(V3_LOW_MAX_PARTICLES)
-    expect(grid.count).toBeGreaterThan(6000)
-    expect(grid.cellWidth).toBeGreaterThanOrEqual(16)
-    expect(grid.cellWidth).toBeLessThanOrEqual(18)
-    expect(grid.cellHeight).toBeGreaterThanOrEqual(16)
-    expect(grid.cellHeight).toBeLessThanOrEqual(18)
+    expect(grid.count).toBeGreaterThan(9000)
+    expect(grid.cellWidth).toBeGreaterThanOrEqual(14)
+    expect(grid.cellWidth).toBeLessThanOrEqual(16)
+    expect(grid.cellHeight).toBeGreaterThanOrEqual(14)
+    expect(grid.cellHeight).toBeLessThanOrEqual(16)
   })
 
   it('normaliza dimensões inválidas e nunca devolve menos de 1 bloco', () => {
     const fallback = resolveV3Grid(0, Number.NaN)
     expect(fallback.width).toBe(1920)
     expect(fallback.height).toBe(1080)
-    expect(fallback.count).toBe(20736)
+    expect(fallback.count).toBe(32400)
 
     const tiny = resolveV3Grid(-10, -10, { cellPx: 0, maxParticles: 0 })
     expect(tiny.columns).toBe(1)
@@ -326,6 +331,24 @@ describe('mixAt', () => {
   })
 })
 
+describe('normalizeV3Progress', () => {
+  it('mapeia 1100 ms e 1700 ms no mesmo progresso 0–1', () => {
+    expect(normalizeV3Progress(0, 1100)).toBe(0)
+    expect(normalizeV3Progress(550, 1100)).toBeCloseTo(0.5, 5)
+    expect(normalizeV3Progress(1100, 1100)).toBe(1)
+    expect(normalizeV3Progress(850, 1700)).toBeCloseTo(0.5, 5)
+    expect(normalizeV3Progress(1700)).toBe(1)
+  })
+
+  it('satura tempo fora da duração e cai em 1700 com duração inválida', () => {
+    expect(normalizeV3Progress(2000, 1100)).toBe(1)
+    expect(normalizeV3Progress(-50, 1100)).toBe(0)
+    expect(normalizeV3Progress(Number.NaN, 1100)).toBe(0)
+    expect(normalizeV3Progress(850, 0)).toBeCloseTo(850 / PARTICLE_TOTAL_MS, 5)
+    expect(normalizeV3Progress(850, Number.NaN)).toBeCloseTo(850 / PARTICLE_TOTAL_MS, 5)
+  })
+})
+
 describe('alphaAt', () => {
   it('sobe no foco, fica cheio no meio e zera em 1700 ms', () => {
     expect(alphaAt(0)).toBe(0)
@@ -380,7 +403,7 @@ describe('isWebgl2Available', () => {
 })
 
 describe('createWebglTransition', () => {
-  it('compila os shaders, sobe A/B e desenha 20.736 instâncias', () => {
+  it('compila os shaders, sobe A/B e desenha 32.400 instâncias', () => {
     const { harness, transition } = createHarness()
     const { gl, canvas } = harness
 
@@ -419,13 +442,17 @@ describe('createWebglTransition', () => {
     )
     expect(instanceUpload).toBeTruthy()
     expect(instanceUpload[1]).toBeInstanceOf(Float32Array)
-    expect((instanceUpload[1] as Float32Array).length).toBe(20736 * 10)
+    expect((instanceUpload[1] as Float32Array).length).toBe(32400 * 10)
 
     transition.draw(0)
     expect(gl.viewport).toHaveBeenLastCalledWith(0, 0, 1920, 1080)
     expect(gl.clear).toHaveBeenLastCalledWith(gl.COLOR_BUFFER_BIT)
-    expect(gl.drawArraysInstanced).toHaveBeenLastCalledWith(gl.TRIANGLE_STRIP, 0, 4, 20736)
+    expect(gl.drawArraysInstanced).toHaveBeenLastCalledWith(gl.TRIANGLE_STRIP, 0, 4, 32400)
     expect(gl.uniform1f).toHaveBeenCalledWith(expect.objectContaining({ name: 'u_time' }), 0)
+    expect(gl.uniform1f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'u_duration' }),
+      PARTICLE_TOTAL_MS / 1000
+    )
     expect(gl.uniform2f).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'u_resolution' }),
       1920,
@@ -451,10 +478,58 @@ describe('createWebglTransition', () => {
 
     transition.draw(400)
     expect(gl.viewport).toHaveBeenLastCalledWith(0, 0, 1280, 720)
-    expect(gl.drawArraysInstanced).toHaveBeenLastCalledWith(gl.TRIANGLE_STRIP, 0, 4, 9216)
+    expect(gl.drawArraysInstanced).toHaveBeenLastCalledWith(gl.TRIANGLE_STRIP, 0, 4, 14400)
   })
 
-  it('usa ~8k instâncias no tier low', () => {
+  it('mantém A→B no enter e inverte para B→A no exit', () => {
+    const enter = createHarness()
+    const enterTextures = enter.harness.gl.createTexture.mock.results.map(
+      (result: { value: unknown }) => result.value
+    )
+    enter.harness.gl.bindTexture.mockClear()
+    enter.transition.draw(850)
+    expect(enter.harness.gl.bindTexture.mock.calls.map((call: unknown[]) => call[1])).toEqual([
+      enterTextures[0],
+      enterTextures[1]
+    ])
+    enter.transition.dispose()
+
+    const exit = createHarness(makeFakeGl(), { direction: 'exit' })
+    const exitTextures = exit.harness.gl.createTexture.mock.results.map(
+      (result: { value: unknown }) => result.value
+    )
+    exit.harness.gl.bindTexture.mockClear()
+    exit.transition.draw(850)
+    expect(exit.harness.gl.bindTexture.mock.calls.map((call: unknown[]) => call[1])).toEqual([
+      exitTextures[1],
+      exitTextures[0]
+    ])
+    exit.transition.dispose()
+  })
+
+  it('normaliza a duração de 1100 ms no uniform e satura no fim', () => {
+    const { harness, transition } = createHarness(makeFakeGl(), { durationMs: 1100 })
+    const { gl } = harness
+    const lastUniform = (name: string): unknown => {
+      const calls = gl.uniform1f.mock.calls.filter(
+        (call: unknown[]) => (call[0] as { name?: string }).name === name
+      )
+      return calls.at(-1)?.[1]
+    }
+
+    transition.draw(550)
+    expect(lastUniform('u_time')).toBeCloseTo(0.55, 5)
+    expect(lastUniform('u_duration')).toBeCloseTo(1.1, 5)
+
+    transition.draw(5000)
+    expect(lastUniform('u_time')).toBeCloseTo(1.1, 5)
+
+    transition.draw(Number.NaN)
+    expect(lastUniform('u_time')).toBe(0)
+    transition.dispose()
+  })
+
+  it('usa ~10,5k instâncias no tier low', () => {
     const harness = makeFakeCanvas()
     const transition = createWebglTransition(harness.canvas, {
       imageA: { width: 100, height: 100 } as unknown as TexImageSource,
@@ -466,7 +541,7 @@ describe('createWebglTransition', () => {
     transition?.draw(0)
     const [, , , count] = harness.gl.drawArraysInstanced.mock.calls.at(-1)
     expect(count).toBeLessThanOrEqual(V3_LOW_MAX_PARTICLES)
-    expect(count).toBeGreaterThan(6000)
+    expect(count).toBeGreaterThan(9000)
   })
 
   it('aceita instâncias prontas sem derivar a grade', () => {
@@ -664,6 +739,7 @@ describe('shader sources', () => {
   it('declara os uniforms, atributos e o mix A/B esperados', () => {
     for (const token of [
       'u_time',
+      'u_duration',
       'u_resolution',
       'u_dpr',
       'a_corner',
@@ -680,6 +756,7 @@ describe('shader sources', () => {
     for (const token of ['u_texA', 'u_texB', 'v_mix', 'v_alpha', 'texture(']) {
       expect(V3_FRAGMENT_SHADER).toContain(token)
     }
+    expect(V3_VERTEX_SHADER).toContain('u_time / max(u_duration')
   })
 })
 

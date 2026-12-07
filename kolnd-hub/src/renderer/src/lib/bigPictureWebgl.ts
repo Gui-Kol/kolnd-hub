@@ -10,8 +10,10 @@
 // e chama `draw(elapsedMs)` no rAF. `draw`/`resize`/`dispose` são tolerantes a
 // contexto perdido — a integração só precisa consultar `lost` e cair no fade.
 //
-// As fases/durações vêm do modelo v2 (140/680/660/220 = 1700 ms) para o áudio
-// e o timer continuarem sincronizados; o alvo em moldura da v2 não é usado.
+// As fases/durações vêm do modelo v2 (140/680/660/220 = 1700 ms) e formam a
+// linha do tempo nominal do shader. `durationMs` comprime/estica a animação
+// sobre essa linha (a saída usa 1100 ms) sem mexer nas janelas por instância;
+// o alvo em moldura da v2 não é usado.
 
 import {
   PARTICLE_DISINTEGRATE_END_MS,
@@ -21,14 +23,14 @@ import {
 } from './bigPictureParticles'
 import { resolveCanvasDpr, type RenderQuality } from './bigPictureRender'
 
-/** Célula alvo do tier `high` (~10 px rende 20.736 partículas em 1080p). */
-export const V3_CELL_PX = 10
-/** Teto de instâncias do tier `high`. */
-export const V3_MAX_PARTICLES = 24000
-/** Célula do tier `low` (16–18 px) para ~8k instâncias em 1080p. */
-export const V3_LOW_CELL_PX = 17
+/** Célula alvo do tier `high` (8 px rende 32.400 partículas em 1080p). */
+export const V3_CELL_PX = 8
+/** Teto de instâncias do tier `high` (4K/8K re-gridam para caber). */
+export const V3_MAX_PARTICLES = 48000
+/** Célula do tier `low` (14–16 px) para ~10,5k instâncias em 1080p. */
+export const V3_LOW_CELL_PX = 14
 /** Teto de instâncias do tier `low`. */
-export const V3_LOW_MAX_PARTICLES = 8000
+export const V3_LOW_MAX_PARTICLES = 14000
 /** Semente padrão; trocar só muda a coreografia, nunca a grade. */
 export const V3_DEFAULT_SEED = 7
 
@@ -79,12 +81,18 @@ export interface V3Instance {
   seed: number
 }
 
+export type V3Direction = 'enter' | 'exit'
+
 export interface WebglTransitionOptions {
   /** Captura da tela antiga (textura A). */
   imageA: TexImageSource
   /** Canvas-alvo do Big Picture (textura B). */
   canvasB: TexImageSource
   quality?: RenderQuality
+  /** `enter` vai de A para B (padrão); `exit` vai de B para A. */
+  direction?: V3Direction
+  /** Duração da animação em ms; default = `PARTICLE_TOTAL_MS` (1700). */
+  durationMs?: number
   /** Instâncias prontas; sem elas, a grade é derivada do canvas/qualidade. */
   instances?: readonly V3Instance[]
   /** DPR explícito (testes); sem ele, usa `window.devicePixelRatio` limitado a 2. */
@@ -263,6 +271,19 @@ function resolveElapsed(t: number): number {
 }
 
 /**
+ * Progresso 0–1 do relógio na duração pedida. O shader faz a mesma conta
+ * (`u_time / u_duration`) e reexpande para a linha nominal de 1700 ms, onde
+ * vivem as janelas de mistura por instância.
+ */
+export function normalizeV3Progress(
+  elapsedMs: number,
+  durationMs: number = PARTICLE_TOTAL_MS
+): number {
+  const duration = positive(durationMs, PARTICLE_TOTAL_MS)
+  return clamp(finiteOr(elapsedMs, 0), 0, duration) / duration
+}
+
+/**
  * Janela de mistura em ms. Instâncias geradas usam ms; uma instância com os
  * dois valores em 0–1 é tratada como normalizada e convertida.
  */
@@ -361,6 +382,7 @@ layout(location = 6) in vec2 a_mix;
 layout(location = 7) in float a_seed;
 
 uniform float u_time;
+uniform float u_duration;
 uniform vec2 u_resolution;
 uniform float u_dpr;
 
@@ -380,7 +402,10 @@ float easeOutQuint(float t) {
 }
 
 void main() {
-  float ms = clamp(u_time * 1000.0, 0.0, TOTAL_MS);
+  // u_time e u_duration chegam em segundos; a razão é o progresso 0–1 na
+  // duração escolhida e as fases abaixo continuam no relógio nominal de 1700 ms.
+  float progress = clamp(u_time / max(u_duration, 0.001), 0.0, 1.0);
+  float ms = progress * TOTAL_MS;
   float focusT = clamp(ms / FOCUS_END_MS, 0.0, 1.0);
   float burstT = clamp((ms - FOCUS_END_MS) / (BURST_END_MS - FOCUS_END_MS), 0.0, 1.0);
   float local = clamp((burstT - a_delay) / max(1.0 - a_delay, 0.001), 0.0, 1.0);
@@ -466,6 +491,16 @@ function readDeviceDpr(): number {
     return resolveCanvasDpr(window.devicePixelRatio)
   }
   return 1
+}
+
+/** Só `exit` inverte o sentido; qualquer valor fora do tipo cai em `enter`. */
+function resolveDirection(direction?: V3Direction): V3Direction {
+  return direction === 'exit' ? 'exit' : 'enter'
+}
+
+/** Duração em ms com fallback seguro para a linha nominal de 1700 ms. */
+function resolveDuration(durationMs?: number): number {
+  return positive(durationMs ?? PARTICLE_TOTAL_MS, PARTICLE_TOTAL_MS)
 }
 
 /** Tamanho lógico do canvas, com fallback para o próprio buffer/1080p. */
@@ -574,6 +609,8 @@ export function createWebglTransition(
 
   const context = gl
   const quality: RenderQuality = options.quality ?? 'high'
+  const direction = resolveDirection(options.direction)
+  const durationMs = resolveDuration(options.durationMs)
   const explicitDpr = options.dpr !== undefined ? resolveCanvasDpr(options.dpr) : null
   let dpr = explicitDpr ?? readDeviceDpr()
 
@@ -603,6 +640,7 @@ export function createWebglTransition(
   let textureA: WebGLTexture | null = null
   let textureB: WebGLTexture | null = null
   let uniformTime: WebGLUniformLocation | null = null
+  let uniformDuration: WebGLUniformLocation | null = null
   let uniformResolution: WebGLUniformLocation | null = null
   let uniformDpr: WebGLUniformLocation | null = null
   let uniformTexA: WebGLUniformLocation | null = null
@@ -708,6 +746,7 @@ export function createWebglTransition(
     }
 
     uniformTime = context.getUniformLocation(program, 'u_time')
+    uniformDuration = context.getUniformLocation(program, 'u_duration')
     uniformResolution = context.getUniformLocation(program, 'u_resolution')
     uniformDpr = context.getUniformLocation(program, 'u_dpr')
     uniformTexA = context.getUniformLocation(program, 'u_texA')
@@ -764,6 +803,11 @@ export function createWebglTransition(
       return null
     }
 
+    // A direção só troca qual textura ocupa o início do mix: em `exit` o
+    // primeiro quadro é a composição B e o último é a captura A.
+    const fromTexture = direction === 'exit' ? textureB : textureA
+    const toTexture = direction === 'exit' ? textureA : textureB
+
     context.useProgram(program)
     context.enable(context.BLEND)
     // Saída premultiplicada (o fragment já multiplica o RGB pelo alpha).
@@ -781,18 +825,19 @@ export function createWebglTransition(
         lost = true
         return
       }
-      const elapsed = clamp(finiteOr(elapsedMs, 0), 0, PARTICLE_TOTAL_MS)
+      const elapsed = clamp(finiteOr(elapsedMs, 0), 0, durationMs)
       context.viewport(0, 0, renderWidth, renderHeight)
       context.clearColor(0, 0, 0, 0)
       context.clear(context.COLOR_BUFFER_BIT)
       context.useProgram(program)
       context.activeTexture(context.TEXTURE0)
-      context.bindTexture(context.TEXTURE_2D, textureA)
+      context.bindTexture(context.TEXTURE_2D, fromTexture)
       context.uniform1i(uniformTexA, 0)
       context.activeTexture(context.TEXTURE1)
-      context.bindTexture(context.TEXTURE_2D, textureB)
+      context.bindTexture(context.TEXTURE_2D, toTexture)
       context.uniform1i(uniformTexB, 1)
       context.uniform1f(uniformTime, elapsed / 1000)
+      context.uniform1f(uniformDuration, durationMs / 1000)
       context.uniform2f(uniformResolution, renderWidth, renderHeight)
       context.uniform1f(uniformDpr, dpr)
       context.bindVertexArray(vertexArray)
