@@ -213,7 +213,7 @@ CPU/RAM/spawns por cenário, FCP das aberturas, frames e B7. Sem dependências.
   consolidada (a pasta `gerente/tasks/` é ignorada).
 - Nada em `out/perf/` deve ser commitado.
 
-## 6. Transição do Big Picture (v3)
+## 6. Transição do Big Picture (v3.1)
 
 Os números desta seção vêm das constantes de `src/renderer/src/lib/bigPictureWebgl.ts`,
 `bigPictureTarget.ts`, `bigPictureParticles.ts`, `bigPictureRender.ts`,
@@ -227,10 +227,11 @@ uma moldura** no centro da tela; só depois a interface do Big Picture (BP) apar
 resultado era a sensação de “tela nada a ver e depois o BP do nada”: o olho via a captura
 encolher para um espelho que não era o destino real.
 
-A v3 troca o alvo: mede o **DOM já montado do BP** (fundo, foco, vizinhos, textos e
-acento), desenha essa composição num canvas-alvo em tela cheia e anima cada bloco da
-captura até a célula correspondente do alvo. O reveal termina na própria tela do BP, **sem
-moldura e sem miniatura**.
+A v3 trocou o alvo e a v3.1 fechou o caminho de volta: a transição mede o **DOM já montado
+do BP** (fundo, foco, vizinhos, textos e acento), desenha essa composição num canvas-alvo em
+tela cheia e anima cada bloco da captura até a célula correspondente do alvo. O reveal
+termina na própria tela do BP, **sem moldura e sem miniatura**. Na saída o mesmo alvo é a
+origem e a captura do app é o destino, **sem fade para o BP**.
 
 ### Pipeline
 
@@ -246,8 +247,13 @@ moldura e sem miniatura**.
    cheia: quatro vértices por instância, um único `drawArraysInstanced` por quadro e nenhum
    `readPixels`. Cada instância amostra o **mesmo pedaço** da tela em A e em B (UV da casa),
    então os dois lados casam pixel a pixel.
-5. No selo, o overlay faz crossfade de **150 ms** para a UI real, que já está montada atrás
-   e é visualmente idêntica ao alvo.
+5. Na **entrada** (`direction: 'enter'`), o selo faz o crossfade de **150 ms** para a UI
+   real, que já está montada atrás e é visualmente idêntica ao alvo.
+6. Na **saída** (`direction: 'exit'`), as texturas trocam de papel: o primeiro quadro é o
+   alvo B (o BP real) e o último é a captura A (a tela do app). O canvas fica opaco até o
+   unmount, sem fade para o BP; no selo a captura A sobe por baixo do canvas e a última
+   frame é a tela do app. O mesmo `1100 ms` comprime a linha nominal de 1700 ms, então as
+   janelas de mistura por instância continuam válidas.
 
 ### Storyboard (entrada com captura)
 
@@ -258,12 +264,17 @@ moldura e sem miniatura**.
 | Vórtice    | 820–1480 ms  | cada bloco espirala com ângulo/raio próprios e volta à casa; a mistura A→B por instância começa em ~1000 ms e termina aqui | `vortex`       |
 | Selo       | 1480–1700 ms | o alpha cai a zero e o overlay faz o crossfade de 150 ms para a interface real, que assume exatamente no fim               | `seal`         |
 
-- **Duração total:** 1700 ms (`PARTICLE_TOTAL_MS` = 140 + 680 + 660 + 220), nunca maior
-  que isso mesmo no caminho `fade` decidido pelo guard de FPS.
-- **Saída:** 500 ms, começando da geometria exata do carrossel.
-- **Sem captura válida:** coreografia anterior de 1180 ms (backdrop, letterbox, feixe,
-  anéis, foco e vizinhos), que termina no match cut do carrossel — sem moldura/miniatura.
-- **Reduced motion:** fade único de 150 ms, sem partículas.
+- **Duração total da entrada:** 1700 ms (`PARTICLE_TOTAL_MS` = 140 + 680 + 660 + 220),
+  nunca maior que isso mesmo no caminho `fade` decidido pelo guard de FPS.
+- **Saída com captura:** **1100 ms** (`TRANSITION_EXIT_TOTAL_MS`), partindo do alvo B já
+  opaco (match cut) e remontando a captura A. O foco visível é pulado — o primeiro quadro
+  desenhado já é `disintegrate`; depois vêm `vortex` e `seal`.
+- **Sem captura válida na saída:** 500 ms, começando da geometria exata do carrossel
+  (backdrop, barras e foco), antes de restaurar a janela do app.
+- **Sem captura válida na entrada:** coreografia anterior de 1180 ms (backdrop, letterbox,
+  feixe, anéis, foco e vizinhos), que termina no match cut do carrossel — sem
+  moldura/miniatura.
+- **Reduced motion:** fade único de **150 ms**, na entrada e na saída, sem partículas.
 
 ### Captura da janela
 
@@ -272,51 +283,66 @@ moldura e sem miniatura**.
 - Orçamento de **220 ms** (`Promise.race`): se o compositor demorar, a promise do timer
   vence e a captura tardia é descartada. No pior caso o fullscreen espera esse orçamento
   antes de começar; a animação em si nunca espera a imagem.
-- Codificação JPEG **q92**; PNG só como plano B se o JPEG falhar ou estourar o teto. Aceita apenas
-  `data:image/png|jpeg;base64`, com a data URL até **4 MiB** de comprimento
+- Codificação JPEG **q92**; PNG só como plano B se o JPEG falhar ou estourar o teto. Aceita
+  apenas `data:image/png|jpeg;base64`, com a data URL até **4 MiB** de comprimento
   (`BIG_PICTURE_CAPTURE_MAX_BYTES`); dimensões até 16384 px.
 - Timeout, imagem vazia, encode inválido ou estouro do teto → `null`: a entrada cai na
-  coreografia antiga de 1180 ms e segue normalmente.
+  coreografia antiga de 1180 ms (e a saída, na de 500 ms), sem prender a interface.
 - A imagem não é gravada em disco, não vai para log e não é persistida; só viaja
-  main → renderer naquela entrada.
+  main → renderer. O App **mantém a captura** durante todo o modo e a usa de novo como
+  textura A na saída; a memória é liberada em `handleBigPictureExited`.
 
 ### Grade, tiers de qualidade e limites
 
-| Parâmetro         | Valor / regra                                                                | Efeito                                                                               |
-| ----------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| DPR do canvas     | 1 a **2** (`resolveCanvasDpr`)                                               | acima de 2 o custo dobra sem ganho; pixels = CSS × DPR                               |
-| Partículas `high` | célula **~10 px** (`V3_CELL_PX`), teto **24.000** (`V3_MAX_PARTICLES`)       | 1080p = 192×108 = **20.736** instâncias; 1440p/4K crescem a célula para caber no cap |
-| Partículas `low`  | célula **17 px** (`V3_LOW_CELL_PX`), teto **8.000** (`V3_LOW_MAX_PARTICLES`) | 1080p ≈ **7.056** (112×63), ~8k; recria a grade no mesmo canvas                      |
-| `low`             | média **< 48 fps** e ≥ 30 fps                                                | decide uma vez e recria o renderer; a animação continua do instante atual            |
-| `fade`            | média **< 30 fps**, sem WebGL2, `contextlost`, alvo/decode falhando          | remove o canvas e faz um fade limpo de 250 ms; conclui no mesmo 1700 ms              |
-| Decisão do guard  | 3 quadros de warm-up + 12 amostras válidas, **uma vez** por execução         | a ~60 fps decide em ~250 ms (≈15 quadros), já na desintegração                       |
-| Antes da decisão  | `high`                                                                       | nunca reinicia o relógio ao degradar                                                 |
-| `data-quality`    | `high` \| `low` \| `fade`                                                    | atributo de depuração/teste no container da transição                                |
-| `data-phase`      | `focus` \| `disintegrate` \| `vortex` \| `seal` \| `fade`                    | fase do relógio v3; reduced/sem captura expõe `entering`/`exiting`                   |
+| Parâmetro         | Valor / regra                                                                 | Efeito                                                                                    |
+| ----------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| DPR do canvas     | 1 a **2** (`resolveCanvasDpr`)                                                | acima de 2 o custo dobra sem ganho; pixels = CSS × DPR                                    |
+| Partículas `high` | célula **8 px** (`V3_CELL_PX`), teto **48.000** (`V3_MAX_PARTICLES`)          | 1080p = 240×135 = **32.400** instâncias; 1440p/4K crescem a célula para caber no cap      |
+| Partículas `low`  | célula **14 px** (`V3_LOW_CELL_PX`), teto **14.000** (`V3_LOW_MAX_PARTICLES`) | 1080p = 137×77 = **10.549** (~10,5k); recria a grade no mesmo canvas                      |
+| `low`             | média **< 48 fps** e ≥ 30 fps                                                 | decide uma vez e recria o renderer; a animação continua do instante atual                 |
+| `fade`            | média **< 30 fps**, sem WebGL2, `contextlost`, alvo/decode falhando           | remove o canvas e faz um fade limpo de 250 ms; conclui no mesmo prazo (1700 / 1100 ms)    |
+| Decisão do guard  | 3 quadros de warm-up + 12 amostras válidas, **uma vez** por execução          | a ~60 fps decide em ~250 ms (≈15 quadros), já na desintegração                            |
+| Antes da decisão  | `high`                                                                        | nunca reinicia o relógio ao degradar                                                      |
+| `data-quality`    | `high` \| `low` \| `fade`                                                     | atributo de depuração/teste no container da transição, nas duas direções                  |
+| `data-phase`      | `focus` \| `disintegrate` \| `vortex` \| `seal` \| `fade`                     | fase do relógio v3.1; a saída pula o foco; reduced/sem captura expõe `entering`/`exiting` |
 
 O `data-quality`/`data-phase` fica em `[data-testid="big-picture-transition"]`, que é
 `aria-hidden` e `pointer-events-none` (conteúdo puramente decorativo). `fade` aparece na
-captura ausente/inválida (coreografia de 1180 ms), no reduced e na captura válida que
-não pôde ser animada por GPU/alvo/FPS.
+captura ausente/inválida (coreografia legada de 1180 ms na entrada ou 500 ms na saída), no
+reduced e na captura válida que não pôde ser animada por GPU/alvo/FPS. Na saída, a medição
+do alvo precisa vir do DOM real: sem ele, a transição cai no fade em vez de reconstruir o BP
+por constantes.
 
 ### Áudio
 
-| Evento  | Janela       | Pico     | Observação                                             |
-| ------- | ------------ | -------- | ------------------------------------------------------ |
-| Whoosh  | 140–820 ms   | 0,15     | ruído filtrado acompanhando a desintegração            |
-| Impacto | 1480–1700 ms | 0,15     | seno grave curto no selo                               |
-| Soma    | —            | **0,30** | teto do mixer da transição (`TRANSITION_SFX_MAX_GAIN`) |
+Entrada (1700 ms):
+
+| Evento             | Janela       | Pico     | Observação                                     |
+| ------------------ | ------------ | -------- | ---------------------------------------------- |
+| Riser              | 140–820 ms   | 0,14     | ruído filtrado acompanhando a desintegração    |
+| Shimmer            | 1450–1640 ms | 0,05     | cluster de senos agudos “acendendo” com o selo |
+| Impacto            | 1480–1700 ms | 0,16     | seno grave curto no selo                       |
+| **Soma (entrada)** | —            | **0,35** | teto de `TRANSITION_SFX_MAX_GAIN`              |
+
+Saída (1100 ms):
+
+| Evento           | Janela      | Pico     | Observação                               |
+| ---------------- | ----------- | -------- | ---------------------------------------- |
+| Whoosh reverso   | 80–760 ms   | 0,14     | sweep descendente, como fita rebobinando |
+| Fechamento       | 860–1100 ms | 0,16     | seno grave curto no fim                  |
+| **Soma (saída)** | —           | **0,30** | abaixo do mesmo teto (sem shimmer)       |
 
 - O áudio é sintetizado por Web Audio, sem assets; o contexto é fechado no
-  `stop`/unmount (sem contexto órfão).
-- **Sons desligados** no Big Picture: nada toca. **Reduced motion:** só o impacto, a
-  **40%** do pico (0,06), sem whoosh.
-- Falha de áudio é silenciosa: nunca impede a entrada.
+  `stop`/unmount (sem contexto órfão). Um novo disparo para o áudio anterior antes de tocar.
+- **Sons desligados** no Big Picture: nada toca. **Reduced motion:** só o impacto da
+  direção, a **40%** do pico (≈0,064), sem whoosh/shimmer; na entrada ele começa junto do
+  fade de 150 ms.
+- Falha de áudio é silenciosa: nunca impede a entrada ou a saída.
 
 ### Reduced motion e acessibilidade
 
-- `prefers-reduced-motion`: fade único de 150 ms, sem canvas/partículas/zoom; a transição
-  mantém `aria-hidden="true"` e não recebe foco.
+- `prefers-reduced-motion`: fade único de 150 ms na entrada **e** na saída, sem
+  canvas/partículas/zoom; a transição mantém `aria-hidden="true"` e não recebe foco.
 - Qualquer input durante a entrada chama `onComplete` (skip); o timer de segurança encerra
   no prazo mesmo se canvas/GPU falharem.
 - Nada de conteúdo novo na árvore de acessibilidade: o overlay é decorativo e a interface
@@ -328,25 +354,26 @@ não pôde ser animada por GPU/alvo/FPS.
    jogos, gravações e outra sessão de e2e. Anote CPU/GPU/RAM, resolução, DPR, hora e carga
    da máquina.
 2. Abra o Big Picture **5 vezes** com o carrossel ativo, descartando a primeira (warm-up de
-   decode/compilação de shader).
+   decode/compilação de shader), e **feche** as mesmas 5 vezes.
 3. Meça com o painel **Performance** do DevTools (ou uma sonda de `requestAnimationFrame`)
-   e registre: FPS médio na janela de 1700 ms, **pior frame** (gap), long tasks > 50 ms,
-   uso de GPU no Gerenciador de Tarefas, `data-quality`/`data-phase` observados e se o alvo
-   foi medido do DOM ou veio das constantes.
+   e registre, **para cada direção**: FPS médio na janela de 1700 ms (entrada) e 1100 ms
+   (saída), **pior frame** (gap), long tasks > 50 ms, uso de GPU no Gerenciador de Tarefas,
+   `data-quality`/`data-phase` observados, a direção e se o alvo foi medido do DOM ou veio
+   das constantes.
 4. Repita a matriz:
 
-| Cenário         | Como preparar                                                     | O que deve acontecer                                                    |
-| --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 1080p           | monitor em 1920×1080                                              | `high` (20.736), entrada completa em ~1,7 s, sem engasgo; UI sem “pulo” |
-| 1440p           | monitor em 2560×1440                                              | re-grid dentro do cap; pode cair para `low`; ainda termina no tempo     |
-| 4K              | monitor em 3840×2160 (DPR 1–2)                                    | re-grid dentro do cap; pode cair para `low`; sem travar a entrada       |
-| iGPU/PC fraco   | force a GPU integrada nas Configurações de Vídeo do Windows       | `low` ou `fade`; a entrada nunca congela                                |
-| Alt+Tab         | troque de janela no meio da desintegração e volte                 | animação pausa e retoma do ponto; não reinicia                          |
-| Janela oculta   | minimize/oculte durante a entrada                                 | rAF para; ao voltar, retoma sem contar o tempo oculto                   |
-| Captura falha   | simule timeout/invalidez em dev (sem tocar no código de produção) | coreografia antiga de 1180 ms, sem moldura errada                       |
-| Alvo/GPU falha  | force `contextlost` ou um DOM parcial em dev                      | fade limpo de 250 ms; conclui no mesmo 1700 ms                          |
-| Reduced motion  | ligue a preferência no Windows                                    | fade de 150 ms, sem partículas; áudio só impacto a 40%                  |
-| Sons desligados | desligue **Sons** no Big Picture                                  | nenhum whoosh/impacto                                                   |
+| Cenário         | Como preparar                                                     | O que deve acontecer                                                       |
+| --------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| 1080p           | monitor em 1920×1080                                              | `high` (32.400), entrada ~1,7 s e saída ~1,1 s, sem engasgo; UI sem “pulo” |
+| 1440p           | monitor em 2560×1440                                              | re-grid dentro do cap; pode cair para `low`; ainda termina no tempo        |
+| 4K              | monitor em 3840×2160 (DPR 1–2)                                    | re-grid dentro do cap; pode cair para `low`; sem travar a entrada/saída    |
+| iGPU/PC fraco   | force a GPU integrada nas Configurações de Vídeo do Windows       | `low` ou `fade`; a transição nunca congela                                 |
+| Alt+Tab         | troque de janela no meio da desintegração e volte                 | animação pausa e retoma do ponto; não reinicia (entrada e saída)           |
+| Janela oculta   | minimize/oculte durante a transição                               | rAF para; ao voltar, retoma sem contar o tempo oculto                      |
+| Captura falha   | simule timeout/invalidez em dev (sem tocar no código de produção) | entrada em 1180 ms / saída em 500 ms, sem moldura errada                   |
+| Alvo/GPU falha  | force `contextlost` ou um DOM parcial em dev                      | fade limpo de 250 ms; conclui em 1700 ms (entrada) ou 1100 ms (saída)      |
+| Reduced motion  | ligue a preferência no Windows                                    | fade de 150 ms nas duas direções; áudio só impacto a 40%                   |
+| Sons desligados | desligue **Sons** no Big Picture                                  | nenhum riser/shimmer/impacto nem whoosh/fechamento                         |
 
 Critério prático: a percepção manda, mas o número precisa acompanhar — se o `data-quality`
 ficou `high` e houve hitch visível, o problema é render; se caiu para `low`/`fade`,
@@ -356,16 +383,20 @@ registre a máquina e compare com a próxima medição.
 
 1. **A tela reconstruída é a do BP, sem moldura/miniatura**: fundo, foco, vizinhos, textos
    e acento batem com a interface real no reveal.
-2. 1080p: 20.736 partículas, entrada completa em ~1,7 s, sem engasgo; a UI aparece sem
+2. **A saída é o caminho inverso**: o BP quebra e remonta a tela do app, sem fade para o
+   BP, em ~1,1 s; a última frame é a captura do app.
+3. 1080p: 32.400 partículas, entrada completa em ~1,7 s, sem engasgo; a UI aparece sem
    “pulo”.
-3. 1440p e 4K: re-grid dentro do cap (24k) e/ou `low`, mas termina no tempo.
-4. iGPU/PC fraco: `low` ou `fade`, nunca trava a entrada.
-5. Alt+Tab/janela oculta: a animação pausa e retoma; não reinicia.
-6. Reduced motion: fade de 150 ms, sem partículas/áudio exagerado.
-7. Captura falhando (simulada): coreografia antiga de 1180 ms, sem moldura errada.
-8. Sons desligados: nenhum whoosh/impacto; ligados: whoosh + impacto.
-9. Gamepad/teclado: abrir/fechar opções durante a entrada não quebra o foco.
-10. Sem screenshot em disco/log; sem processo/contexto/áudio órfão após sair.
+4. 1440p e 4K: re-grid dentro do cap (48k) e/ou `low`, mas termina no tempo.
+5. iGPU/PC fraco: `low` ou `fade`, nunca trava a entrada nem a saída.
+6. Alt+Tab/janela oculta: a animação pausa e retoma; não reinicia.
+7. Reduced motion: fade de 150 ms nas duas direções, sem partículas/áudio exagerado.
+8. Captura falhando (simulada): entrada em 1180 ms e saída em 500 ms, sem moldura errada;
+   sem WebGL/alvo, fade de 250 ms coerente.
+9. Sons desligados: nenhum efeito; ligados: entrada (riser + shimmer + impacto) e saída
+   (whoosh reverso + fechamento) soam distintos e sem clipping.
+10. Gamepad/teclado: abrir/fechar opções durante a entrada não quebra o foco; sem
+    screenshot em disco/log; sem processo/contexto/áudio órfão após sair.
 
 > Smoke visual e de áudio não são cobertos pelo `npm run verify` (Vitest/jsdom não desenha
 > canvas nem toca Web Audio). Esses itens precisam de validação manual no app empacotado.
