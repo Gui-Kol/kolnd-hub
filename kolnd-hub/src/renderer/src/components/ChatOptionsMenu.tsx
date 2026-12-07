@@ -5,7 +5,7 @@
 // sessão/cache da partição do Chat. O menu não executa nada no guest — quem age
 // é o main pelos IPCs já validados. Fecha com Esc/clique fora e devolve o foco
 // ao botão que o abriu.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   Bell,
   BellOff,
@@ -55,6 +55,14 @@ export function ChatOptionsMenu({
 }: ChatOptionsMenuProps): JSX.Element {
   const [open, setOpen] = useState(false)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  // Ao abrir, leva o foco ao primeiro item habilitado. Setas/Home/End circulam
+  // entre os itens; os itens ficam fora da ordem de Tab para o Tab sair do menu.
+  useEffect(() => {
+    if (!open) return
+    menuRef.current?.querySelector<HTMLButtonElement>('[role^="menuitem"]:not([disabled])')?.focus()
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -67,6 +75,35 @@ export function ChatOptionsMenu({
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [open])
+
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not([disabled])') ??
+        []
+    )
+    if (items.length === 0) return
+    const current = items.indexOf(document.activeElement as HTMLButtonElement)
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        items[current === -1 ? 0 : (current + 1) % items.length]?.focus()
+        break
+      case 'ArrowUp':
+        event.preventDefault()
+        items[
+          current === -1 ? items.length - 1 : (current - 1 + items.length) % items.length
+        ]?.focus()
+        break
+      case 'Home':
+        event.preventDefault()
+        items[0]?.focus()
+        break
+      case 'End':
+        event.preventDefault()
+        items[items.length - 1]?.focus()
+        break
+    }
+  }
 
   const closeAndFocus = (): void => {
     setOpen(false)
@@ -93,19 +130,25 @@ export function ChatOptionsMenu({
         <>
           <button
             type="button"
+            tabIndex={-1}
             aria-label="Fechar menu do Chat"
             className="fixed inset-0 z-10 cursor-default bg-transparent"
             onClick={() => setOpen(false)}
           />
           <div
+            ref={menuRef}
             role="menu"
+            tabIndex={-1}
+            aria-label="Mais opções do Chat"
             data-testid="chat-options-menu"
+            onKeyDown={handleMenuKeyDown}
             className="absolute right-0 z-dropdown mt-2 w-60 overflow-hidden rounded-card border border-[var(--border-subtle)] bg-surface-1 shadow-elevation-3"
           >
             <button
               type="button"
               role="menuitemcheckbox"
               aria-checked={adBlockEnabled}
+              tabIndex={-1}
               data-testid="chat-options-adblock"
               onClick={() => onToggleAdBlock(!adBlockEnabled)}
               className="flex w-full items-start gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
@@ -141,6 +184,7 @@ export function ChatOptionsMenu({
               type="button"
               role="menuitemcheckbox"
               aria-checked={whatsAppEnabled}
+              tabIndex={-1}
               data-testid="chat-options-whatsapp"
               onClick={() => onToggleWhatsApp(!whatsAppEnabled)}
               className="flex w-full items-start gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
@@ -166,6 +210,7 @@ export function ChatOptionsMenu({
                   type="button"
                   role="menuitemcheckbox"
                   aria-checked={whatsAppSound}
+                  tabIndex={-1}
                   data-testid="chat-options-whatsapp-sound"
                   onClick={() => onToggleWhatsAppSound(!whatsAppSound)}
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
@@ -184,6 +229,7 @@ export function ChatOptionsMenu({
                   type="button"
                   role="menuitemcheckbox"
                   aria-checked={whatsAppMuted}
+                  tabIndex={-1}
                   data-testid="chat-options-whatsapp-muted"
                   onClick={() => onToggleWhatsAppMuted(!whatsAppMuted)}
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
@@ -200,6 +246,7 @@ export function ChatOptionsMenu({
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               data-testid="chat-options-open-browser"
               onClick={() => {
                 closeAndFocus()
@@ -214,6 +261,7 @@ export function ChatOptionsMenu({
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               data-testid="chat-options-clear-session"
               onClick={() => {
                 closeAndFocus()

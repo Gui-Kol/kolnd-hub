@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense } from 'react'
+import { useState, useRef, lazy, Suspense, type KeyboardEvent } from 'react'
 import { motion } from 'framer-motion'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import {
@@ -127,6 +127,8 @@ export function Inicializacao({
     saudeRequestSeq !== null && saudeRequestSeq !== saudeRequestHandled ? 'saude' : activeTab
   // Vídeo e energia: montar uma vez evita recompilar o C# do script a cada troca de aba.
   const [telaMounted, setTelaMounted] = useState(false)
+  // Roving tabIndex: só a aba ativa entra na ordem de Tab; as setas movem o foco.
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   // Somente itens gerenciáveis entram em remoção em lote; UWP e itens
   // `editable: false` ficam fora da seleção e ocultos até o toggle ser ligado.
@@ -231,6 +233,36 @@ export function Inicializacao({
     if (tab === 'tela') setTelaMounted(true)
   }
 
+  // Uma única função para clique e teclado: ativa a aba e leva o foco até ela,
+  // com wrap-around nas extremidades.
+  const activateAt = (index: number): void => {
+    const total = PC_TABS.length
+    const nextIndex = (index + total) % total
+    goToTab(PC_TABS[nextIndex].id)
+    tabRefs.current[nextIndex]?.focus()
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    switch (event.key) {
+      case 'ArrowRight':
+        event.preventDefault()
+        activateAt(index + 1)
+        break
+      case 'ArrowLeft':
+        event.preventDefault()
+        activateAt(index - 1)
+        break
+      case 'Home':
+        event.preventDefault()
+        activateAt(0)
+        break
+      case 'End':
+        event.preventDefault()
+        activateAt(PC_TABS.length - 1)
+        break
+    }
+  }
+
   const clearSelectAdd = (): void => {
     setSelectedToAdd(new Set())
   }
@@ -278,14 +310,21 @@ export function Inicializacao({
         aria-label="Seções do PC"
         className="flex flex-col gap-1 rounded-card border border-[var(--border-subtle)] bg-surface-1 p-1.5 sm:flex-row sm:flex-wrap"
       >
-        {PC_TABS.map(({ id, label, icon: Icon }) => {
+        {PC_TABS.map(({ id, label, icon: Icon }, index) => {
           const active = activeTabView === id
           return (
             <button
               key={id}
+              ref={(node) => {
+                tabRefs.current[index] = node
+              }}
               role="tab"
+              id={`pc-tab-${id}`}
               aria-selected={active}
+              aria-controls={`pc-tabpanel-${id}`}
+              tabIndex={active ? 0 : -1}
               onClick={() => goToTab(id)}
+              onKeyDown={(event) => handleKeyDown(event, index)}
               className={`flex flex-1 items-center justify-center gap-2.5 rounded-control border px-5 py-2.5 text-xs font-semibold uppercase tracking-wider transition-colors duration-2 ${
                 active
                   ? 'border-accent-border bg-accent-muted text-accent'
@@ -301,7 +340,12 @@ export function Inicializacao({
 
       {/* ── Aba: Inicialização (conteúdo original, intacto) ── */}
       {activeTabView === 'inicializacao' && (
-        <>
+        <div
+          role="tabpanel"
+          id="pc-tabpanel-inicializacao"
+          aria-labelledby="pc-tab-inicializacao"
+          className="space-y-6"
+        >
           {/* ── Seção: iniciam com o PC ──────────────────── */}
           <motion.section {...entranceProps(reduced, { y: 10 })} className="space-y-3">
             {/* Cabeçalho com controles de lote */}
@@ -722,12 +766,17 @@ export function Inicializacao({
               </p>
             </Modal>
           )}
-        </>
+        </div>
       )}
 
       {/* ── Aba: Vídeo e energia (escala/resolução + desligamento) — 1ª visita ── */}
       {telaMounted && (
-        <div className={activeTabView === 'tela' ? '' : 'hidden'}>
+        <div
+          role="tabpanel"
+          id="pc-tabpanel-tela"
+          aria-labelledby="pc-tab-tela"
+          className={activeTabView === 'tela' ? '' : 'hidden'}
+        >
           <Suspense fallback={null}>
             <PcDisplay />
           </Suspense>
@@ -736,27 +785,33 @@ export function Inicializacao({
 
       {/* ── Aba: Programas (registro Uninstall + lote + resíduos) ── */}
       {activeTabView === 'programas' && (
-        <Suspense fallback={null}>
-          <PcProgramas />
-        </Suspense>
+        <div role="tabpanel" id="pc-tabpanel-programas" aria-labelledby="pc-tab-programas">
+          <Suspense fallback={null}>
+            <PcProgramas />
+          </Suspense>
+        </div>
       )}
 
       {/* ── Aba: Saúde — visão geral, discos, integridade e manutenção ── */}
       {activeTabView === 'saude' && (
-        <Suspense fallback={null}>
-          <PcSaude
-            onNavigateTab={goToTab}
-            initialSection={saudeOpenRequest?.section}
-            sectionRequestKey={saudeOpenRequest?.seq}
-          />
-        </Suspense>
+        <div role="tabpanel" id="pc-tabpanel-saude" aria-labelledby="pc-tab-saude">
+          <Suspense fallback={null}>
+            <PcSaude
+              onNavigateTab={goToTab}
+              initialSection={saudeOpenRequest?.section}
+              sectionRequestKey={saudeOpenRequest?.seq}
+            />
+          </Suspense>
+        </div>
       )}
 
       {/* ── Aba: Monitor de hardware ─────────────────────── */}
       {activeTabView === 'monitor' && (
-        <Suspense fallback={null}>
-          <PcMonitor />
-        </Suspense>
+        <div role="tabpanel" id="pc-tabpanel-monitor" aria-labelledby="pc-tab-monitor">
+          <Suspense fallback={null}>
+            <PcMonitor />
+          </Suspense>
+        </div>
       )}
     </div>
   )

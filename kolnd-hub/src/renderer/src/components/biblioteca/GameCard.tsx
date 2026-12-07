@@ -64,35 +64,47 @@ export const GameCard = memo(function GameCard({
   const iconVisible = Boolean(icon) && icon !== failedSrc
 
   return (
-    <button
-      type="button"
-      onClick={() => {
-        if (selectable) onToggleSelect?.(game)
-        else void onLaunch(game)
-      }}
-      title={
-        selectable
-          ? selected
-            ? `Desmarcar ${game.name}`
-            : `Selecionar ${game.name}`
-          : `Jogar ${game.name}`
-      }
-      aria-label={
-        selectable ? (selected ? `Desmarcar ${game.name}` : `Selecionar ${game.name}`) : undefined
-      }
-      aria-pressed={selectable ? selected : undefined}
+    <div
       className={`group relative flex flex-col items-center gap-3 rounded-card border bg-surface-1 p-5 pt-6 text-center shadow-elevation-1 transition-all duration-2 ease-standard hover:bg-surface-2 hover:shadow-elevation-2 ${
         selected
           ? 'border-accent-border ring-2 ring-accent-border'
           : 'border-[var(--border-subtle)] hover:border-[var(--accent-border)]'
       }`}
     >
+      {/* Ação principal em <button> sobreposto: a raiz é <div> para que os
+          controles internos (favoritar/editar/encerrar) sejam filhos legítimos
+          e não elementos interativos aninhados dentro de outro. Como o conteúdo
+          do card fica FORA do botão, o `aria-label` é sempre explícito — o nome
+          acessível não pode depender do texto visual. */}
+      <button
+        type="button"
+        onClick={() => {
+          if (selectable) onToggleSelect?.(game)
+          else void onLaunch(game)
+        }}
+        title={
+          selectable
+            ? selected
+              ? `Desmarcar ${game.name}`
+              : `Selecionar ${game.name}`
+            : `Jogar ${game.name}`
+        }
+        aria-label={
+          selectable
+            ? selected
+              ? `Desmarcar ${game.name}`
+              : `Selecionar ${game.name}`
+            : `Jogar ${game.name}`
+        }
+        aria-pressed={selectable ? selected : undefined}
+        className="absolute inset-0 z-0 rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-border"
+      />
       {/* Modo seleção: o card inteiro é o toggle; controles próprios somem para
           não haver clique cruzado (favoritar/editar/encerrar continuam fora). */}
       {selectable && (
         <span
           aria-hidden="true"
-          className={`absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border shadow-elevation-1 ${
+          className={`pointer-events-none absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border shadow-elevation-1 ${
             selected
               ? 'border-accent bg-accent text-accent-contrast'
               : 'border-[var(--border-strong)] bg-surface-1 text-transparent'
@@ -105,11 +117,10 @@ export const GameCard = memo(function GameCard({
       {/* Encerramento pelo Hub — só fica habilitado com o jogo aberto */}
       {!selectable && <StopGameButton game={game} running={running} onStopped={onStopped} />}
 
-      {/* Favorito — botão próprio (span com role para não aninhar <button>). */}
+      {/* Favorito — <button> real (a raiz agora é <div>, sem aninhamento inválido). */}
       {!selectable && (
-        <span
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
           aria-pressed={game.favorite === true}
           aria-label={
             game.favorite
@@ -117,75 +128,43 @@ export const GameCard = memo(function GameCard({
               : `Adicionar ${game.name} aos favoritos`
           }
           title={game.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
-          onClick={(event) => {
-            event.stopPropagation()
-            onToggleFavorite(game)
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
-              event.stopPropagation()
-              onToggleFavorite(game)
-            }
-          }}
+          onClick={() => onToggleFavorite(game)}
           className={`absolute left-2 top-2 z-10 rounded-sm p-2 transition-colors hover:bg-surface-3 ${
             game.favorite ? 'text-warn' : 'text-ink-tertiary hover:text-ink-primary'
           }`}
         >
           <Star size={15} aria-hidden="true" fill={game.favorite ? 'currentColor' : 'none'} />
-        </span>
+        </button>
       )}
 
       {/* Edição (T9) — abre o modal "Editar Game" */}
       {!selectable && (
-        <span
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
           title="Editar jogo"
           aria-label={`Editar ${game.name}`}
-          onClick={(event) => {
-            event.stopPropagation()
-            onEdit(game)
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
-              event.stopPropagation()
-              onEdit(game)
-            }
-          }}
-          className="absolute right-2 top-2 rounded-sm p-2 text-ink-tertiary transition-colors hover:bg-surface-3 hover:text-ink-primary"
+          onClick={() => onEdit(game)}
+          className="absolute right-2 top-2 z-10 rounded-sm p-2 text-ink-tertiary transition-colors hover:bg-surface-3 hover:text-ink-primary"
         >
           <Pencil size={14} aria-hidden="true" />
-        </span>
+        </button>
       )}
 
       {/* Selo discreto quando o executável não existe mais no disco (é um atalho
           para editar — também some no modo seleção). */}
       {exeMissing && !selectable && (
-        <span
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
           title="O executável configurado não foi encontrado no disco — clique para editar"
           aria-label="Executável não encontrado — editar jogo"
-          onClick={(event) => {
-            event.stopPropagation()
-            onEdit(game)
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
-              event.stopPropagation()
-              onEdit(game)
-            }
-          }}
-          className="absolute left-2 top-11 cursor-pointer"
+          onClick={() => onEdit(game)}
+          className="absolute left-2 top-11 z-10 cursor-pointer"
         >
           <Badge tone="warning" className="transition-colors hover:border-[var(--warning)]">
             <AlertTriangle size={12} aria-hidden="true" />
             .exe não encontrado
           </Badge>
-        </span>
+        </button>
       )}
 
       {coverVisible ? (
@@ -250,6 +229,6 @@ export const GameCard = memo(function GameCard({
                 : 'Custom'}
         </Badge>
       </div>
-    </button>
+    </div>
   )
 })

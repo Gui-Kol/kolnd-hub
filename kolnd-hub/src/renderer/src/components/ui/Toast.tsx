@@ -5,7 +5,8 @@
 // (mesma posição/comportamento do noticeToast do App.tsx).
 //
 // Comportamento: auto-dismiss configurável via `duration` (padrão 7000 ms; 0 desliga);
-// botão fechar com aria-label="Fechar aviso"; role="status" + aria-live="polite".
+// botão fechar com aria-label="Fechar aviso". Erro usa role="alert" + aria-live="assertive"
+// (interrompe o leitor de tela); sucesso/info usam role="status" + aria-live="polite".
 // Entrada: fade + slide curto (180 ms); desligado com prefers-reduced-motion.
 //
 // O pai controla a visibilidade condicionalmente ({toast && <Toast …/>}); a saída é
@@ -47,6 +48,12 @@ export function Toast({
   const [visible, setVisible] = useState(false)
   const { border, icon: Icon, iconColor } = KIND_STYLES[kind]
 
+  // Semântica por tom: erro é urgente (anunciado na hora), sucesso/info são
+  // corteses. `aria-atomic` garante que a mensagem inteira seja lida, não só o nó alterado.
+  const isError = kind === 'error'
+  const role = isError ? 'alert' : 'status'
+  const ariaLive = isError ? 'assertive' : 'polite'
+
   // Entrada animada: revela no próximo frame.
   useEffect(() => {
     const raf = requestAnimationFrame(() => setVisible(true))
@@ -72,7 +79,7 @@ export function Toast({
     .join(' ')
 
   return (
-    <div role="status" aria-live="polite" className={classes}>
+    <div role={role} aria-live={ariaLive} aria-atomic="true" className={classes}>
       <Icon size={16} aria-hidden="true" className={`mt-0.5 shrink-0 ${iconColor}`} />
       <p className="text-xs leading-relaxed text-ink-primary">{message}</p>
       <IconButton
