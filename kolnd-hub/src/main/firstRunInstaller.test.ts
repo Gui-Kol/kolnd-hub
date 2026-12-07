@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   installPython: vi.fn(),
   installKloudGames: vi.fn(),
   deployPrograms: vi.fn(),
-  markFirstRunComplete: vi.fn()
+  markFirstRunComplete: vi.fn(),
+  kloudGamesConfigExists: vi.fn(),
+  writeKloudHubPathElevated: vi.fn(),
+  packaged: false
 }))
 
 vi.mock('electron', () => ({
@@ -16,6 +19,12 @@ vi.mock('electron', () => ({
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
       mocks.handlers.set(channel, handler)
     }
+  },
+  app: {
+    get isPackaged() {
+      return mocks.packaged
+    },
+    getPath: () => 'C:\\fake\\Kolnd Hub\\Kolnd Hub.exe'
   }
 }))
 vi.mock('./dependencyChecker', () => ({
@@ -25,6 +34,10 @@ vi.mock('./dependencyChecker', () => ({
 vi.mock('./silentInstaller', () => ({
   installPython: mocks.installPython,
   installKloudGames: mocks.installKloudGames
+}))
+vi.mock('./kloudGames', () => ({
+  kloudGamesConfigExists: mocks.kloudGamesConfigExists,
+  writeKloudHubPathElevated: mocks.writeKloudHubPathElevated
 }))
 vi.mock('./programsDeployer', () => ({
   deployPrograms: mocks.deployPrograms,
@@ -94,6 +107,9 @@ beforeEach(() => {
     { id: 'absolem', name: 'Absolem', installed: true }
   ])
   mocks.markFirstRunComplete.mockReset()
+  mocks.packaged = false
+  mocks.kloudGamesConfigExists.mockReset().mockReturnValue(true)
+  mocks.writeKloudHubPathElevated.mockReset().mockResolvedValue({ success: true })
 })
 
 afterEach(() => {
@@ -185,6 +201,64 @@ describe('firstRunInstaller.install — caminho feliz', () => {
       events.some(
         (e) =>
           e.type === 'log' && String(e.payload.error).includes('Aviso: Kloud Games não puderam')
+      )
+    ).toBe(true)
+    expect(events.at(-1)?.payload).toEqual({ success: true })
+  })
+})
+
+describe('firstRunInstaller — hub-path.txt do Kloud Games', () => {
+  it('build empacotado com config existente grava o caminho real do Hub', async () => {
+    mocks.packaged = true
+    const { events } = await runInstall()
+
+    expect(mocks.kloudGamesConfigExists).toHaveBeenCalled()
+    expect(mocks.writeKloudHubPathElevated).toHaveBeenCalledWith(
+      'C:\\fake\\Kolnd Hub\\Kolnd Hub.exe'
+    )
+    expect(events.at(-1)?.payload).toEqual({ success: true })
+  })
+
+  it('config ausente no first-run não dispara elevação nem cria a pasta', async () => {
+    mocks.packaged = true
+    mocks.kloudGamesConfigExists.mockReturnValue(false)
+    await runInstall()
+
+    expect(mocks.writeKloudHubPathElevated).not.toHaveBeenCalled()
+  })
+
+  it('em dev (!app.isPackaged) o electron.exe nunca é gravado', async () => {
+    mocks.packaged = false
+    await runInstall()
+
+    expect(mocks.writeKloudHubPathElevated).not.toHaveBeenCalled()
+  })
+
+  it('falha na gravação é logada e não bloqueia a instalação', async () => {
+    mocks.packaged = true
+    mocks.writeKloudHubPathElevated.mockResolvedValue({ success: false, error: 'UAC negado' })
+    const { events } = await runInstall()
+
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'log' &&
+          String(e.payload.error).includes('hub-path.txt') &&
+          String(e.payload.error).includes('UAC negado')
+      )
+    ).toBe(true)
+    expect(progressOf(events, 'kloud-games', 'done')).toBe(true)
+    expect(events.at(-1)?.payload).toEqual({ success: true })
+  })
+
+  it('exceção na gravação também é não fatal', async () => {
+    mocks.packaged = true
+    mocks.writeKloudHubPathElevated.mockRejectedValue(new Error('boom'))
+    const { events } = await runInstall()
+
+    expect(
+      events.some(
+        (e) => e.type === 'log' && String(e.payload.error).includes('hub-path.txt (não fatal)')
       )
     ).toBe(true)
     expect(events.at(-1)?.payload).toEqual({ success: true })

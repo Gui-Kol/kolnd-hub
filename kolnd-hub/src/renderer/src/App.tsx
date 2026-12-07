@@ -90,6 +90,16 @@ function isFirstRunFromQuery(): boolean {
   }
 }
 
+/** `--bigpicture`: o main abre a janela com a query e o App pede a entrada. */
+function isBigPictureFromQuery(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('bigpicture') === '1'
+  } catch {
+    return false
+  }
+}
+
 /** O renderer não confia no IPC: valida o estado de foco antes de aplicar. */
 function isFocusModeConfig(value: unknown): value is FocusModeConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -214,6 +224,10 @@ function App(): JSX.Element {
   // esperar um novo render, e o clique duplo na topbar não pode chamar o IPC 2×.
   const bigPictureRef = useRef<BigPictureState>('hidden')
   const bigPicturePendingRef = useRef(false)
+  // Entrada automática por --bigpicture: a query é lida uma vez no mount e o
+  // guard garante uma única chamada (StrictMode/re-renders não duplicam).
+  const bigPictureFromCliRef = useRef(isBigPictureFromQuery())
+  const bigPictureAutoEnterRef = useRef(false)
   // Wrapper do Layout: recebe inert/aria-hidden/pointer-events enquanto o
   // overlay está montado (o Layout em si nunca desmonta).
   const shellRef = useRef<HTMLDivElement | null>(null)
@@ -389,6 +403,16 @@ function App(): JSX.Element {
       setBigPicture('entering')
     })
   }, [isFirstRun, isLoading])
+
+  // Cold start com --bigpicture: o main só passou a query; a entrada é pedida
+  // UMA vez, depois que o shell carregou e fora do first-run (o próprio handler
+  // ignora overlay já aberto/pendente, então a chamada é idempotente).
+  useEffect(() => {
+    if (!bigPictureFromCliRef.current || isFirstRun || isLoading) return
+    if (bigPictureAutoEnterRef.current) return
+    bigPictureAutoEnterRef.current = true
+    void handleEnterBigPicture()
+  }, [isFirstRun, isLoading, handleEnterBigPicture])
 
   // Shell inerte enquanto o overlay está montado. O foco vai para o overlay
   // ANTES do aria-hidden/inert (o Chromium reclama de foco em subtree oculta).

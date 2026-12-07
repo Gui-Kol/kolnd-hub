@@ -21,6 +21,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <nlohmann/json.hpp>
 
 // local includes
 #include "config.h"
@@ -1060,6 +1061,53 @@ namespace config {
     return true;
   }
 
+  bool apps_json_equals_legacy_default(const std::string &current, const std::string &legacy) {
+    try {
+      return nlohmann::json::parse(current) == nlohmann::json::parse(legacy);
+    } catch (const nlohmann::json::exception &) {
+      return false;
+    }
+  }
+
+  void migrate_legacy_default_apps(const fs::path &file_apps) {
+    migrate_legacy_default_apps(
+      file_apps,
+      KLOUD_GAMES_ASSETS_DIR "/apps-legacy.json",
+      KLOUD_GAMES_ASSETS_DIR "/apps.json"
+    );
+  }
+
+  void migrate_legacy_default_apps(
+    const fs::path &file_apps,
+    const fs::path &legacy_apps,
+    const fs::path &default_apps
+  ) {
+    const auto legacy = file_handler::read_file(legacy_apps.string().c_str());
+    if (legacy.empty()) {
+      BOOST_LOG(warning) << "config: Unable to read legacy applications default: "sv << legacy_apps.string();
+      return;
+    }
+
+    const auto current = file_handler::read_file(file_apps.string().c_str());
+    if (!apps_json_equals_legacy_default(current, legacy)) {
+      return;
+    }
+
+    try {
+      fs::copy_file(default_apps, file_apps, fs::copy_options::overwrite_existing);
+      fs::permissions(
+        file_apps,
+        fs::perms::owner_read | fs::perms::owner_write,
+        fs::perm_options::add
+      );
+    } catch (const fs::filesystem_error &e) {
+      BOOST_LOG(warning) << "config: Failed to migrate legacy applications default: "sv << e.what();
+      return;
+    }
+
+    BOOST_LOG(info) << "config: Migrated legacy applications default to "sv << file_apps.string();
+  }
+
   bool select_all_gamepad_drivers_if_licensed(const bool virtualhid_licensed) {
     if (!virtualhid_licensed || !input.gamepad_driver.empty() || !persist_config_option_if_missing("gamepad_driver", GAMEPAD_DRIVER_ALL)) {
       return false;
@@ -1864,6 +1912,12 @@ namespace config {
         fs::perms::owner_read | fs::perms::owner_write,
         fs::perm_options::add
       );
+    } else {
+#ifdef _WIN32
+      // O novo padrão (Big Picture do Hub) só existe no pacote Windows; em
+      // Linux/macOS o apps-legacy.json não é embarcado e nada deve ser tocado.
+      migrate_legacy_default_apps(stream.file_apps);
+#endif
     }
 #endif
 

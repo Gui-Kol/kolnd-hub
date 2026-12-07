@@ -7,6 +7,7 @@
 // standard includes
 #include <bitset>
 #include <chrono>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -455,6 +456,41 @@ namespace config {
    * @return True when the option was appended successfully; otherwise, false.
    */
   bool persist_config_option_if_missing(std::string_view name, std::string_view value);
+
+  /**
+   * @brief Determine whether an applications file matches the legacy bundled default.
+   *
+   * Both documents are parsed as JSON before comparison, so whitespace and object
+   * key order do not affect the result.
+   *
+   * @param current Current applications file contents.
+   * @param legacy Legacy bundled applications file contents.
+   * @return True when both documents are valid JSON and structurally equal; otherwise, false.
+   */
+  bool apps_json_equals_legacy_default(const std::string &current, const std::string &legacy);
+
+  /**
+   * @brief Migrate an unmodified legacy applications file to the current bundled default.
+   *
+   * The migration reads the legacy and current defaults from `KLOUD_GAMES_ASSETS_DIR`
+   * and leaves user-edited, invalid, or unreadable applications files untouched.
+   *
+   * @param file_apps Applications file to migrate.
+   */
+  void migrate_legacy_default_apps(const std::filesystem::path &file_apps);
+
+  /**
+   * @brief Migrate an unmodified applications file using explicit asset paths.
+   *
+   * @param file_apps Applications file to migrate.
+   * @param legacy_apps Legacy bundled applications file used for comparison.
+   * @param default_apps Current bundled applications file copied when migration applies.
+   */
+  void migrate_legacy_default_apps(
+    const std::filesystem::path &file_apps,
+    const std::filesystem::path &legacy_apps,
+    const std::filesystem::path &default_apps
+  );
 
   /**
    * @brief Select all available gamepad drivers when a licensed user has not made a choice.

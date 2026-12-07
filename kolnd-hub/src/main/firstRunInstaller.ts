@@ -1,6 +1,7 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { EventEmitter } from 'events'
 import { checkDependencies, formatDependencyReport } from './dependencyChecker'
+import { kloudGamesConfigExists, writeKloudHubPathElevated } from './kloudGames'
 import { installPython, installKloudGames } from './silentInstaller'
 import { deployPrograms, formatDeployReport } from './programsDeployer'
 import { markFirstRunComplete } from './firstRun'
@@ -193,6 +194,7 @@ class FirstRunInstaller extends EventEmitter {
           return
         }
         this.emit('log', '[kloud-games] Kloud Games instalado/disponível.\n')
+        await this.writeKloudHubPathBestEffort()
         this.emit('progress', {
           stepId: 'kloud-games',
           status: 'done',
@@ -220,6 +222,35 @@ class FirstRunInstaller extends EventEmitter {
         progress: 0,
         message: `Erro: ${message}`
       })
+    }
+  }
+
+  /**
+   * Grava `config\hub-path.txt` (token `{{KOLND_HUB}}`) logo após instalar o
+   * Kloud Games. Só roda em build empacotado (em dev `app.getPath('exe')` é o
+   * `electron.exe`) e quando a pasta `config\` já existe — no first-run não
+   * criamos pasta vazia em Program Files. Best-effort: falha só é logada e
+   * nunca bloqueia a instalação.
+   */
+  private async writeKloudHubPathBestEffort(): Promise<void> {
+    if (!app.isPackaged || !kloudGamesConfigExists()) return
+
+    try {
+      const outcome = await writeKloudHubPathElevated(app.getPath('exe'))
+      if (!outcome.success) {
+        this.emit(
+          'log',
+          `[kloud-games] Aviso: não foi possível gravar hub-path.txt (não fatal): ${
+            outcome.error ?? 'erro desconhecido'
+          }\n`
+        )
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      this.emit(
+        'log',
+        `[kloud-games] Aviso: falha ao gravar hub-path.txt (não fatal): ${message}\n`
+      )
     }
   }
 

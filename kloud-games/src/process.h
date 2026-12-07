@@ -13,7 +13,11 @@
 #endif
 
 // standard includes
+#include <filesystem>
+#include <functional>
+#include <map>
 #include <optional>
+#include <string>
 #include <unordered_map>
 
 // local includes
@@ -197,6 +201,40 @@ namespace proc {
    * @param index Zero-based index of the item being addressed.
    */
   std::tuple<std::string, std::string> calculate_app_id(const std::string &app_name, std::string app_image_path, int index);
+
+#ifdef _WIN32
+  /**
+   * @brief Resolve the Kolnd Hub executable used by the `{{KOLND_HUB}}` command token.
+   *
+   * Resolution order: the executable path recorded in the Hub-provided `hub-path.txt` file (only when the
+   * recorded path exists), then `%ProgramFiles%\Kolnd Hub\Kolnd Hub.exe`, then
+   * `%ProgramFiles(x86)%\Kolnd Hub\Kolnd Hub.exe`.
+   *
+   * @param hub_path_file File written by the Hub containing the absolute executable path, one line.
+   * @param exists Predicate used to verify a candidate executable path exists.
+   * @param read_hub_path Reader used to obtain the raw `hub-path.txt` contents, or `std::nullopt` when unreadable.
+   * @param env Environment variables used for the Program Files fallbacks.
+   * @return Absolute path to the Kolnd Hub executable, or `std::nullopt` when it cannot be resolved.
+   */
+  std::optional<std::string> resolve_kolnd_hub_exe(
+    const std::filesystem::path &hub_path_file,
+    const std::function<bool(const std::filesystem::path &)> &exists,
+    const std::function<std::optional<std::string>(const std::filesystem::path &)> &read_hub_path,
+    const std::map<std::string, std::string> &env
+  );
+
+  /**
+   * @brief Expand the `{{KOLND_HUB}}` token in a configured command line.
+   *
+   * The replacement always inserts the executable path wrapped in quotes, whether the token appears quoted or not.
+   * When no executable path is available the command is returned unchanged so the launch fails visibly.
+   *
+   * @param command Configured command line.
+   * @param hub_exe Resolved Kolnd Hub executable path, or `std::nullopt` when unavailable.
+   * @return Command line with the token expanded, or the original command when it contains no token or cannot resolve.
+   */
+  std::string expand_kolnd_hub_token(const std::string &command, const std::optional<std::string> &hub_exe);
+#endif
 
   /**
    * @brief Prepare a configured command for execution.

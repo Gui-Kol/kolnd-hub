@@ -285,14 +285,29 @@ function walkForExe(dir: string, depth = 0): string | null {
   return null
 }
 
+/** Pasta per-machine onde o MSI instala o Kloud Games (Program Files). */
+function getKloudGamesProgramFilesDir(): string {
+  const programFiles = process.env['ProgramFiles'] ?? 'C:\\Program Files'
+  return join(programFiles, 'KLOUD_GAMES')
+}
+
+/** Pasta `config\` do Kloud Games (estado, `apps.json`, certificados e `hub-path.txt`). */
+export function getKloudGamesConfigDir(): string {
+  return join(getKloudGamesProgramFilesDir(), 'config')
+}
+
+/** true quando a pasta `config\` do Kloud Games já existe no disco. */
+export function kloudGamesConfigExists(): boolean {
+  return existsSync(getKloudGamesConfigDir())
+}
+
 /** Candidatos conhecidos de instalação per-machine (MSI instala em Program Files). */
 function programFilesCandidates(): string[] {
   const candidates: string[] = []
-  const programFiles = process.env['ProgramFiles'] ?? 'C:\\Program Files'
   const programFilesX86 = process.env['ProgramFiles(x86)']
   const programW6432 = process.env['ProgramW6432']
 
-  candidates.push(join(programFiles, 'KLOUD_GAMES', EXE_NAME))
+  candidates.push(join(getKloudGamesProgramFilesDir(), EXE_NAME))
   if (programW6432) candidates.push(join(programW6432, 'KLOUD_GAMES', EXE_NAME))
   if (programFilesX86) candidates.push(join(programFilesX86, 'KLOUD_GAMES', EXE_NAME))
 
@@ -748,6 +763,48 @@ function runElevatedPowerShell(command: string): Promise<ElevatedKloudGamesOutco
 }
 
 /**
+ * Monta o trecho de PowerShell que grava `config\hub-path.txt` (token
+ * `{{KOLND_HUB}}` do Kloud Games) ao lado do executável informado. A pasta
+ * `config\` é criada se necessário e a escrita falha em silêncio: é
+ * best-effort e nunca pode impedir a abertura do Kloud Games.
+ *
+ * UTF-8 sem BOM: o parser do Kloud lê o arquivo como uma linha crua e não
+ * remove a assinatura `EF BB BF`.
+ */
+function buildHubPathWriteScript(exeDir: string, hubExePath: string): string {
+  return (
+    `$cfg = Join-Path ${psStringLiteral(exeDir)} 'config'; ` +
+    `New-Item -ItemType Directory -Force -Path $cfg | Out-Null; ` +
+    `try { [System.IO.File]::WriteAllText((Join-Path $cfg 'hub-path.txt'), ` +
+    `${psStringLiteral(hubExePath)}, (New-Object System.Text.UTF8Encoding($false))) } catch { }`
+  )
+}
+
+/**
+ * Monta o comando elevado de abertura do Kloud Games. Sem `hubExePath`, o
+ * comando é exatamente o de antes (só `Start-Process`); com ele, o arquivo
+ * `hub-path.txt` é gravado no mesmo processo elevado — um único UAC.
+ */
+export function buildKloudLaunchCommand(exePath: string, hubExePath?: string): string {
+  const exe = exePath.trim()
+  const parts: string[] = []
+
+  if (hubExePath) {
+    parts.push(buildHubPathWriteScript(dirname(exe), hubExePath))
+  }
+
+  // `-ErrorAction Stop` faz o cancelamento do UAC virar exceção; o catch sai
+  // com 1223 (ERROR_CANCELLED) para o Hub reconhecer o cancelamento.
+  parts.push(
+    `try { Start-Process -FilePath ${psStringLiteral(exe)} ` +
+      `-WorkingDirectory ${psStringLiteral(dirname(exe))} -Verb RunAs -ErrorAction Stop } ` +
+      `catch { Write-Error $_.Exception.Message; exit 1223 }`
+  )
+
+  return parts.join('; ')
+}
+
+/**
  * Abre o KLOUD_GAMES **sempre elevado** (UAC), para qualquer conta do Windows.
  *
  * Motivo: o MSI instala em `C:\Program Files\KLOUD_GAMES` e o app guarda todo o
@@ -756,21 +813,38 @@ function runElevatedPowerShell(command: string): Promise<ElevatedKloudGamesOutco
  * que usuários comuns não conseguem nem ler os `.pem`; sem elevação o app morre
  * em `use_certificate_chain_file: Acesso negado` ao subir o HTTPS. Elevar em
  * toda abertura mantém o comportamento idêntico para usuários novos.
+ *
+ * `hubExePath` é o caminho do próprio Hub (`app.getPath('exe')`): quando
+ * informado, `config\hub-path.txt` é gravado no mesmo processo elevado, sem um
+ * segundo UAC. Em dev (`!app.isPackaged`) o chamador não passa o caminho, para
+ * não gravar o `electron.exe`.
  */
-export function launchKloudGamesElevated(exePath: string): Promise<ElevatedKloudGamesOutcome> {
+export function launchKloudGamesElevated(
+  exePath: string,
+  hubExePath?: string
+): Promise<ElevatedKloudGamesOutcome> {
   const exe = exePath.trim()
   if (!exe) {
     return Promise.resolve({ success: false, error: 'Caminho do Kloud Games vazio.' })
   }
 
-  // `-ErrorAction Stop` faz o cancelamento do UAC virar exceção; o catch sai
-  // com 1223 (ERROR_CANCELLED) para o Hub reconhecer o cancelamento.
-  const command =
-    `try { Start-Process -FilePath ${psStringLiteral(exe)} ` +
-    `-WorkingDirectory ${psStringLiteral(dirname(exe))} -Verb RunAs -ErrorAction Stop } ` +
-    `catch { Write-Error $_.Exception.Message; exit 1223 }`
+  return runElevatedPowerShell(buildKloudLaunchCommand(exe, hubExePath))
+}
 
-  return runElevatedPowerShell(command)
+/**
+ * Grava `config\hub-path.txt` de forma elevada (UAC) para o token
+ * `{{KOLND_HUB}}` do Kloud Games resolver o caminho real do Hub. Usado no
+ * first-run quando a pasta `config\` já existe; a abertura normal grava no
+ * mesmo comando do `Start-Process` (um único UAC). Best-effort: o resultado do
+ * runner é devolvido sem lançar.
+ */
+export function writeKloudHubPathElevated(hubExe: string): Promise<ElevatedKloudGamesOutcome> {
+  const hub = hubExe.trim()
+  if (!hub) {
+    return Promise.resolve({ success: false, error: 'Caminho do Hub vazio.' })
+  }
+
+  return runElevatedPowerShell(buildHubPathWriteScript(getKloudGamesProgramFilesDir(), hub))
 }
 
 /**

@@ -7,7 +7,11 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <map>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -161,6 +165,80 @@ namespace proc {
     return cmd_path.parent_path();
   }
 
+#ifdef _WIN32
+  std::optional<std::string> resolve_kolnd_hub_exe(
+    const std::filesystem::path &hub_path_file,
+    const std::function<bool(const std::filesystem::path &)> &exists,
+    const std::function<std::optional<std::string>(const std::filesystem::path &)> &read_hub_path,
+    const std::map<std::string, std::string> &env
+  ) {
+    if (const auto recorded = read_hub_path(hub_path_file); recorded.has_value()) {
+      const auto candidate = boost::trim_copy(*recorded);
+      if (!candidate.empty() && exists(std::filesystem::path {candidate})) {
+        return candidate;
+      }
+    }
+
+    for (const auto *name : {"ProgramFiles", "ProgramFiles(x86)"}) {
+      const auto program_files = env.find(name);
+      if (program_files == env.end() || program_files->second.empty()) {
+        continue;
+      }
+
+      const auto candidate = std::filesystem::path {program_files->second} / "Kolnd Hub" / "Kolnd Hub.exe";
+      if (exists(candidate)) {
+        return candidate.string();
+      }
+    }
+
+    return std::nullopt;
+  }
+
+  std::string expand_kolnd_hub_token(const std::string &command, const std::optional<std::string> &hub_exe) {
+    constexpr std::string_view token = "{{KOLND_HUB}}";
+    if (!command.contains(token)) {
+      return command;
+    }
+
+    if (!hub_exe.has_value() || hub_exe->empty()) {
+      BOOST_LOG(warning) << "The "sv << token << " token is used, but the Kolnd Hub executable could not be resolved. Leaving the command unchanged."sv;
+      return command;
+    }
+
+    const std::string quoted_exe = '"' + *hub_exe + '"';
+    std::string expanded;
+    expanded.reserve(command.size() + quoted_exe.size());
+
+    std::size_t pos = 0;
+    while (pos < command.size()) {
+      const auto found = command.find(token, pos);
+      if (found == std::string::npos) {
+        expanded.append(command, pos, std::string::npos);
+        break;
+      }
+
+      expanded.append(command, pos, found - pos);
+
+      // The replacement is always quoted. When the token itself is quoted, drop the configured quotes
+      // instead of producing a doubled quote pair.
+      const bool token_is_quoted = found > 0 && command[found - 1] == '"' &&
+                                   found + token.size() < command.size() && command[found + token.size()] == '"';
+      if (token_is_quoted) {
+        if (!expanded.empty() && expanded.back() == '"') {
+          expanded.pop_back();
+        }
+        expanded.append(quoted_exe);
+        pos = found + token.size() + 1;
+      } else {
+        expanded.append(quoted_exe);
+        pos = found + token.size();
+      }
+    }
+
+    return expanded;
+  }
+#endif
+
   std::string prepare_command(const std::string &command) {
 #ifdef KLOUD_GAMES_BUILD_FLATPAK
     constexpr auto host_command_prefix = "flatpak-spawn --host "sv;
@@ -174,6 +252,41 @@ namespace proc {
 
     return std::string {host_command_prefix} + stripped_command;
 #else
+  #ifdef _WIN32
+    if (command.contains("{{KOLND_HUB}}")) {
+      std::map<std::string, std::string> env;
+      for (const auto *name : {"ProgramFiles", "ProgramFiles(x86)"}) {
+        if (const auto *value = std::getenv(name)) {
+          env.emplace(name, value);
+        }
+      }
+
+      const auto hub_exe = resolve_kolnd_hub_exe(
+        platf::appdata() / "hub-path.txt",
+        [](const std::filesystem::path &path) {
+          std::error_code ec;
+          return std::filesystem::exists(path, ec);
+        },
+        [](const std::filesystem::path &path) -> std::optional<std::string> {
+          std::ifstream file(path, std::ios::binary);
+          if (!file) {
+            return std::nullopt;
+          }
+
+          std::string line;
+          std::getline(file, line);
+          return line;
+        },
+        env
+      );
+
+      if (hub_exe.has_value()) {
+        BOOST_LOG(info) << "Resolved the Kolnd Hub executable to ["sv << *hub_exe << ']';
+      }
+
+      return expand_kolnd_hub_token(command, hub_exe);
+    }
+  #endif
     return command;
 #endif
   }

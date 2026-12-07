@@ -102,6 +102,15 @@ Processo Node completo. Responsabilidades principais:
   `config\credentials`), que usuários comuns não conseguem escrever nem ler; sem UAC o
   app morre com `use_certificate_chain_file: Acesso negado`. Como o processo elevado não
   é filho do Hub, o status vem do `tasklist` e o `app:stop` também eleva (`taskkill`).
+- **Aplicações padrão do Kloud** (`kloud-games/src_assets/windows/assets/apps.json`): a lista
+  abre o **Kolnd Hub em Big Picture** como primeira opção, seguida de **Desktop** e **Steam Big
+  Picture** (mantida para Steam Deck/Link). O `cmd` usa o token `{{KOLND_HUB}}`, resolvido no
+  Kloud por `config\hub-path.txt` (escrito pelo Hub na mesma elevação do `kloud-games:launch`,
+  UTF-8 sem BOM) → `%ProgramFiles%` → `%ProgramFiles(x86)%`; sem caminho resolvido o Kloud loga
+  e mantém a linha original, nunca executa outro binário. O arquivo só é copiado para
+  `config\apps.json` na primeira execução; numa atualização, o Kloud troca o arquivo pelo novo
+  padrão **apenas** quando ele ainda é semanticamente igual ao `apps-legacy.json` embarcado —
+  JSON editado pelo usuário é preservado.
 
 ### Preload (`src/preload/`)
 
@@ -343,6 +352,11 @@ overlay; `bigPicture:status` permite reidratar o modo após um reload. O handler
 bloqueado durante a desinstalação destrutiva. Quando a entrada acontece pelo
 atalho global, `toggleBigPicture(ctx)` chama a **mesma** `enterBigPicture` e o
 main emite `bigPicture:enter-requested` para o renderer montar o overlay.
+`--bigpicture` (`main/cliArgs.ts`, parse puro testado): no cold start o main carrega a
+janela com `?bigpicture=1` e o `App.tsx` pede a entrada **uma vez**, depois do shell
+carregar; numa segunda instância, o handler foca a janela existente e chama
+`toggleBigPicture`, ou recria a janela já com a query. A flag vence `--hidden` e é
+ignorada na primeira execução (o assistente sempre aparece).
 
 **Atalhos globais e modo foco:** `hud/index.ts` é o **único** dono de
 `globalShortcut` — a tabela cobre `hud`, `bigPicture` e `focus`, com conflito

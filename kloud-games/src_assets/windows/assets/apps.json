@@ -2,6 +2,11 @@
   "env": {},
   "apps": [
     {
+      "name": "Kolnd Hub — Big Picture",
+      "cmd": "{{KOLND_HUB}} --bigpicture",
+      "image-path": "kolnd-hub.png"
+    },
+    {
       "name": "Desktop",
       "image-path": "desktop.png"
     },

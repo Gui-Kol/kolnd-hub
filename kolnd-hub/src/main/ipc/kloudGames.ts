@@ -1,5 +1,5 @@
 import { dirname } from 'path'
-import { ipcMain } from 'electron'
+import { app, ipcMain } from 'electron'
 import {
   ensureKloudGamesInstalled,
   getKloudGamesStatus,
@@ -26,7 +26,10 @@ export function registerKloudGamesIpc(_ctx: IpcContext): void {
     }
 
     const exePath = ensured.exePath
-    const launch = await launchKloudGamesElevated(exePath)
+    // Em produção o caminho do Hub vem de app.getPath('exe') (per-user em
+    // %LOCALAPPDATA%\Programs); em dev é electron.exe, então não gravamos nada.
+    const hubExePath = app.isPackaged ? app.getPath('exe') : undefined
+    const launch = await launchKloudGamesElevated(exePath, hubExePath)
     if (launch.success) {
       invalidateKloudGamesRunningCache()
     }

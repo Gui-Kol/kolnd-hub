@@ -47,7 +47,7 @@ import {
 import { registerDisplayIpc } from './displaySettings'
 import { registerPowerScheduleIpc } from './powerSchedule'
 import { registerHudIpc } from './hud'
-import { registerBigPictureIpc } from './bigPicture'
+import { registerBigPictureIpc, toggleBigPicture } from './bigPicture'
 import { registerFocusModeIpc } from './focusMode'
 import { registerFpsIpc, startFpsCapture } from './fps'
 import { registerUninstallIpc, isAnyUninstallInProgress } from './uninstaller'
@@ -85,6 +85,7 @@ import type { IpcContext } from './ipc/lifecycle'
 import { isQuitting, markQuitting } from './quitState'
 import { logger } from './logger'
 import { isEventLoopWatchdogEnabled, startEventLoopWatchdog } from './eventLoopWatchdog'
+import { parseHubCliArgs } from './cliArgs'
 
 /**
  * Hook de teste (E2E, task 04-4.1): isola o diretório userData (%APPDATA%\\kolnd-hub)
@@ -154,17 +155,68 @@ const ctx: IpcContext = {
 // registrar handlers de limpeza/desinstalação e sem tocar no disco.
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (gotSingleInstanceLock) {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.show()
-      mainWindow.focus()
-    } else {
-      createWindow()
-    }
+  app.on('second-instance', (_event, argv) => {
+    // O parse é puro e barato; o handler nunca pode lançar (uma exceção aqui
+    // derrubaria o processo inteiro). Toda a parte assíncrona fica no IIFE.
+    const wantsBigPicture = parseHubCliArgs(argv).bigPicture
+    void (async (): Promise<void> => {
+      try {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          // Sem janela: recria já com a query `bigpicture=1` (o renderer entra
+          // sozinho depois de carregar, sem depender do evento abaixo).
+          createWindow(false, false, wantsBigPicture)
+          return
+        }
+        const win = mainWindow
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+        if (!wantsBigPicture) return
+
+        // Janela existente: normalmente o renderer já está montado e recebe o
+        // evento. Se ainda estiver carregando (boot logo após o primeiro
+        // clique), espera a carga; a reidratação por `bigPicture:status` cobre
+        // o caso raro de o evento chegar antes da assinatura do React.
+        await waitForWindowReady(win, false)
+        const result = await toggleBigPicture(ctx)
+        if (!result.ok) {
+          logger.warn('bigPicture', `--bigpicture na segunda instância: ${result.error ?? 'falha'}`)
+        }
+      } catch (err) {
+        logger.warn('bigPicture', 'falha ao abrir o Big Picture na segunda instância', err)
+      }
+    })()
   })
 } else {
   app.quit()
+}
+
+/**
+ * Espera a janela estar pronta para receber o evento do Big Picture. Janela
+ * recém-criada também aguarda o primeiro `ready-to-show`; fechar/destruir
+ * resolve para o handler nunca ficar pendurado esperando uma janela morta.
+ */
+function waitForWindowReady(win: BrowserWindow, waitForFirstShow: boolean): Promise<void> {
+  if (win.isDestroyed() || win.webContents.isDestroyed()) return Promise.resolve()
+  const loading = win.webContents.isLoadingMainFrame()
+  let remaining = (waitForFirstShow ? 1 : 0) + (loading ? 1 : 0)
+  if (remaining === 0) return Promise.resolve()
+
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (): void => {
+      if (done) return
+      done = true
+      resolve()
+    }
+    const settleOne = (): void => {
+      remaining -= 1
+      if (remaining <= 0) finish()
+    }
+    win.once('closed', finish)
+    if (waitForFirstShow) win.once('ready-to-show', settleOne)
+    if (loading) win.webContents.once('did-finish-load', settleOne)
+  })
 }
 
 let postWindowWorkDone = false
@@ -183,7 +235,11 @@ function runPostWindowWork(): void {
   })
 }
 
-function createWindow(isFirstRunMode = false, startHidden = false): void {
+function createWindow(
+  isFirstRunMode = false,
+  startHidden = false,
+  startBigPicture = false
+): BrowserWindow {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -286,15 +342,23 @@ function createWindow(isFirstRunMode = false, startHidden = false): void {
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     const url = new URL(process.env['ELECTRON_RENDERER_URL'])
     if (isFirstRunMode) url.searchParams.set('first-run', '1')
+    // --bigpicture: o renderer lê a query e pede a entrada uma única vez,
+    // depois que o shell terminou de carregar (ver App.tsx).
+    if (startBigPicture) url.searchParams.set('bigpicture', '1')
     mainWindow.loadURL(url.toString())
   } else {
     const htmlPath = join(__dirname, '../renderer/index.html')
-    if (isFirstRunMode) {
-      mainWindow.loadFile(htmlPath, { query: { 'first-run': '1' } })
+    const query: Record<string, string> = {}
+    if (isFirstRunMode) query['first-run'] = '1'
+    if (startBigPicture) query.bigpicture = '1'
+    if (Object.keys(query).length > 0) {
+      mainWindow.loadFile(htmlPath, { query })
     } else {
       mainWindow.loadFile(htmlPath)
     }
   }
+
+  return mainWindow
 }
 
 /**
@@ -609,17 +673,27 @@ app.whenReady().then(() => {
   configureWhatsAppSession(ctx.getMainWindow)
 
   const firstRun = isFirstRun()
+  const cli = parseHubCliArgs(process.argv)
   // --hidden: o Windows lança o Hub com essa flag (args registrados no Run,
   // ver loginItem.ts) para subir direto para a bandeja. Ignorado na primeira
   // execução — o wizard de onboarding sempre aparece.
-  const startHidden = process.argv.includes('--hidden') && !firstRun
+  // --bigpicture vence --hidden: a janela precisa aparecer para a tela cheia.
+  const startHidden = cli.hidden && !firstRun && !cli.bigPicture
+  // --bigpicture também é ignorado na primeira execução: o wizard de onboarding
+  // é a única tela válida antes de completar o setup.
+  const startBigPicture = cli.bigPicture && !firstRun
   if (startHidden) {
     logger.info('window', 'Iniciado com --hidden: janela oculta, apenas a bandeja')
+  }
+  if (startBigPicture) {
+    logger.info('window', 'Iniciado com --bigpicture: abrindo direto no Big Picture')
+  } else if (cli.bigPicture && firstRun) {
+    logger.info('window', '--bigpicture ignorado na primeira execução')
   }
 
   // A janela abre JÁ: o reparo de ícones roda depois do `ready-to-show`
   // (ver runPostWindowWork), fora do caminho da primeira pintura.
-  createWindow(firstRun, startHidden)
+  createWindow(firstRun, startHidden, startBigPicture)
   createTray()
 })
 

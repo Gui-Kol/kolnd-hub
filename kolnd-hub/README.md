@@ -205,6 +205,7 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
 ### Big Picture
 
 - Abra pelo botão **Big Picture** da topbar, pelo item do mega menu **Mais**, pelo card **Big Picture** em Configurações → **Abrir Big Picture** ou por um atalho global configurável em **Configurações → Atalhos e modo foco** (o atalho usa a mesma entrada do botão).
+- Também abre direto pela linha de comando: `Kolnd Hub.exe --bigpicture` inicia já no modo. Com o Hub aberto, uma segunda instância com a mesma flag foca a janela existente e entra no Big Picture em vez de abrir outro processo; a flag vence `--hidden` e é ignorada na primeira execução (o assistente de instalação sempre aparece).
 - A janela principal vai para **tela cheia** no monitor escolhido e o Hub fica coberto por um carrossel com um jogo em foco por vez. O `Layout` e o Chat continuam montados atrás do overlay — login e sala são preservados.
 - Navegue com **D-pad ←/→**, analógico esquerdo, teclado **←/→**, roda do mouse ou clique em um vizinho; **LB/RB** pulam 5 jogos.
 - O ícone em foco é 10% maior que antes (264 px) e os vizinhos continuam em 62,5%/50% do tamanho, sem sobrepor o foco nem serem cortados.
