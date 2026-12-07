@@ -51,6 +51,7 @@ import {
   trailAlpha,
   type RenderQuality
 } from '../../lib/bigPictureRender'
+import { playBigPictureTransition, stopBigPictureTransition } from '../../lib/bigPictureSfx'
 import { useReducedMotion } from '../../lib/motion'
 
 export type BigPictureTransitionPhase = 'entering' | 'exiting'
@@ -357,6 +358,20 @@ export function BigPictureTransition({
     onCompleteRef.current = onComplete
   }, [onComplete])
 
+  // Áudio da entrada: whoosh na desintegração e impacto no selo. O módulo
+  // consulta o espelho de “Sons” (`isSfxEnabled`) e ignora reduced para o
+  // whoosh. O cleanup garante que pular a animação não deixe som/contexto vivo.
+  useEffect(() => {
+    if (!entering) return
+    const duration = reduced
+      ? REDUCED_DURATION_MS
+      : hasCaptureIntent
+        ? CAPTURE_ENTER_DURATION_MS
+        : ENTER_DURATION_MS
+    playBigPictureTransition({ reduced, totalMs: duration })
+    return (): void => stopBigPictureTransition()
+  }, [entering, reduced, hasCaptureIntent])
+
   useEffect(() => {
     // Com captura a entrada dura o total do modelo; a coreografia antiga
     // mantém os 1180 ms. Reduced e saída têm durações próprias.
@@ -367,7 +382,11 @@ export function BigPictureTransition({
           ? CAPTURE_ENTER_DURATION_MS
           : ENTER_DURATION_MS
         : EXIT_DURATION_MS
-    const timer = window.setTimeout(() => onCompleteRef.current(), duration)
+    const timer = window.setTimeout(() => {
+      // Fim natural: encerra o áudio mesmo antes do unmount que o pai fará.
+      stopBigPictureTransition()
+      onCompleteRef.current()
+    }, duration)
     return (): void => window.clearTimeout(timer)
   }, [entering, reduced, hasCaptureIntent])
 

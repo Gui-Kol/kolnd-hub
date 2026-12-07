@@ -18,6 +18,17 @@ import {
 
 const CAPTURE_DATA_URL = 'data:image/png;base64,Y2FwdHVyYQ=='
 const reducedMotion = vi.hoisted(() => ({ value: false }))
+const transitionSfx = vi.hoisted(() => ({
+  play: vi.fn(),
+  stop: vi.fn()
+}))
+
+// O áudio real tem teste próprio; aqui só interessa se o componente inicia e
+// encerra o som no momento certo (entrada, fim natural e unmount).
+vi.mock('../../lib/bigPictureSfx', () => ({
+  playBigPictureTransition: transitionSfx.play,
+  stopBigPictureTransition: transitionSfx.stop
+}))
 
 // jsdom não carrega data URLs nem implementa canvas 2D. O mock devolve um
 // contexto que registra as chamadas de interesse (ghosting/glow/drawImage) e
@@ -245,6 +256,8 @@ function animateOf(testId: string): { x?: number; y?: number; scale?: number } {
 beforeEach(() => {
   reducedMotion.value = false
   mounted = false
+  transitionSfx.play.mockClear()
+  transitionSfx.stop.mockClear()
   canvasContext = null
   // jsdom não implementa canvas 2D: por padrão o caminho de partículas só
   // monta o canvas e o timer conclui. Testes de desenho trocam o contexto.
@@ -647,5 +660,52 @@ describe('BigPictureTransition', () => {
     render({ gameName: undefined })
 
     expect(container.querySelector('[data-testid="bp-transition-title"]')).toBeNull()
+  })
+
+  it('inicia o áudio da entrada com a duração da captura', () => {
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+
+    expect(transitionSfx.play).toHaveBeenCalledTimes(1)
+    expect(transitionSfx.play).toHaveBeenCalledWith({
+      reduced: false,
+      totalMs: PARTICLE_TOTAL_MS
+    })
+  })
+
+  it('inicia o áudio da entrada no fallback de 1180 ms', () => {
+    render()
+
+    expect(transitionSfx.play).toHaveBeenCalledWith({ reduced: false, totalMs: 1180 })
+  })
+
+  it('não inicia áudio na saída', () => {
+    render({ phase: 'exiting' })
+
+    expect(transitionSfx.play).not.toHaveBeenCalled()
+  })
+
+  it('em reduced pede só o impacto curto do áudio', () => {
+    reducedMotion.value = true
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+
+    expect(transitionSfx.play).toHaveBeenCalledWith({ reduced: true, totalMs: 150 })
+  })
+
+  it('para o áudio no fim natural da entrada', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const props = render({ captureDataUrl: CAPTURE_DATA_URL })
+
+    act(() => vi.advanceTimersByTime(PARTICLE_TOTAL_MS))
+    expect(props.onComplete).toHaveBeenCalledTimes(1)
+    expect(transitionSfx.stop).toHaveBeenCalled()
+  })
+
+  it('para o áudio no unmount', () => {
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+
+    act(() => root.unmount())
+    mounted = false
+
+    expect(transitionSfx.stop).toHaveBeenCalled()
   })
 })
