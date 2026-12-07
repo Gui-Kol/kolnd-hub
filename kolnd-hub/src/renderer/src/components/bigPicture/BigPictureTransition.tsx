@@ -2,8 +2,9 @@
 //
 // A camada é puramente decorativa (aria-hidden, pointer-events-none): quem
 // controla o modo escuta o primeiro input e chama `onComplete` (skip). Mesmo
-// sem skip, o timer encerra a transição em ~1,3 s na entrada com partículas e
-// ~500 ms na saída, então ela nunca bloqueia a interação por mais que isso.
+// sem skip, o timer encerra a transição em `PARTICLE_TOTAL_MS` (~1,7 s) na
+// entrada com partículas e ~500 ms na saída, então ela nunca bloqueia a
+// interação por mais que isso.
 //
 // A entrada padrão captura a janela no main e desintegra a captura em uma
 // grade de partículas (canvas 2D): fase 1 com ruído/rotação, fase 2 de
@@ -14,7 +15,7 @@
 // do lugar exato onde o carrossel está.
 // Com `prefers-reduced-motion`, tudo vira um fade único de 150 ms.
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Gamepad2 } from 'lucide-react'
 import { isValidBigPictureCapture } from '../../../../shared/bigPicture'
@@ -30,11 +31,21 @@ import {
   PARTICLE_DISINTEGRATE_MS,
   PARTICLE_TOTAL_MS,
   createParticles,
+  particlePhaseAt,
   particleStateAt,
   resolveParticleFrame,
   resolveParticleGrid,
   type Particle
 } from '../../lib/bigPictureParticles'
+import {
+  FPS_SAMPLE_COUNT,
+  LOW_PARTICLE_FACTOR,
+  resolveCanvasDpr,
+  resolveParticleLimit,
+  resolveRenderQuality,
+  trailAlpha,
+  type RenderQuality
+} from '../../lib/bigPictureRender'
 import { useReducedMotion } from '../../lib/motion'
 
 export type BigPictureTransitionPhase = 'entering' | 'exiting'
@@ -58,6 +69,11 @@ const ENTER_DURATION_MS = 1180
 const EXIT_DURATION_MS = 500
 /** Fade único quando `prefers-reduced-motion` está ativo. */
 const REDUCED_DURATION_MS = 150
+/**
+ * Quadros ignorados antes de medir FPS: os primeiros frames incluem o decode
+ * da captura/commit do React e não representam o custo do desenho.
+ */
+const FPS_WARMUP_FRAMES = 3
 
 const ENTER_DURATION_S = ENTER_DURATION_MS / 1000
 const EXIT_DURATION_S = EXIT_DURATION_MS / 1000
@@ -211,7 +227,31 @@ export function BigPictureTransition({
   const neighbors = neighborIcons.slice(0, 2)
   // Só a entrada com captura válida usa o canvas; reduce, saída e falha de
   // captura continuam no caminho antigo (fade/cinematográfico), sem bloquear.
-  const useParticles = entering && !reduced && isValidBigPictureCapture(captureDataUrl)
+  // `hasCaptureIntent` ignora a qualidade: mesmo se o guard de FPS desligar o
+  // canvas, a entrada mantém a duração cheia do modelo (nunca é cortada).
+  const hasCaptureIntent = entering && !reduced && isValidBigPictureCapture(captureDataUrl)
+  const captureKey = captureDataUrl ?? null
+  const initialQuality = resolveRenderQuality({
+    fpsSamples: [],
+    particleCount: 1,
+    reduced,
+    hasCapture: hasCaptureIntent
+  })
+  // A qualidade é vinculada à captura: uma nova execução/captura volta ao
+  // inicial sem precisar de setState dentro de efeito (que cascatearia).
+  const [qualityState, setQualityState] = useState<{
+    capture: string | null
+    quality: RenderQuality
+  }>(() => ({ capture: captureKey, quality: initialQuality }))
+  const quality = qualityState.capture === captureKey ? qualityState.quality : initialQuality
+  const qualityRef = useRef<RenderQuality>(quality)
+  const hasCanvas = hasCaptureIntent && quality !== 'fallback'
+
+  // O ref acompanha o estado para o loop de rAF ler a decisão sem reiniciar o
+  // efeito do canvas (que não depende de `quality`).
+  useEffect(() => {
+    qualityRef.current = quality
+  }, [quality])
 
   // O callback sempre fresco não pode reiniciar o timer a cada render.
   useEffect(() => {
@@ -222,19 +262,20 @@ export function BigPictureTransition({
     const duration = reduced
       ? REDUCED_DURATION_MS
       : entering
-        ? useParticles
+        ? hasCaptureIntent
           ? PARTICLE_TOTAL_MS
           : ENTER_DURATION_MS
         : EXIT_DURATION_MS
     const timer = window.setTimeout(() => onCompleteRef.current(), duration)
     return (): void => window.clearTimeout(timer)
-  }, [entering, reduced, useParticles])
+  }, [entering, reduced, hasCaptureIntent])
 
   // Canvas 2D da desintegração/remontagem. O efeito só roda quando há uma
-  // captura validada; o timer de `onComplete` acima é independente para que
-  // nenhuma falha de imagem prenda a interface.
+  // captura validada e o guard de FPS ainda não desligou o canvas; o timer de
+  // `onComplete` acima é independente para que nenhuma falha de imagem prenda
+  // a interface.
   useEffect(() => {
-    if (!useParticles || !isValidBigPictureCapture(captureDataUrl)) return
+    if (!hasCanvas || !isValidBigPictureCapture(captureDataUrl)) return
     const canvas = canvasRef.current
     if (!canvas) return
     const capture = captureDataUrl
@@ -246,6 +287,13 @@ export function BigPictureTransition({
     let context: CanvasRenderingContext2D | null = null
     let layout: { width: number; height: number; particles: Particle[] } | null = null
     let accent = '#a78bfa'
+    // Guard de FPS: warm-up + 12 amostras e decisão ÚNICA por execução. O
+    // canvas não é recriado quando a qualidade muda (o efeito não depende de
+    // `quality`); em `low` só refazemos o grid e em `fallback` o canvas desce.
+    let warmupFrames = 0
+    const fpsSamples: number[] = []
+    let lastFrameAt: number | null = null
+    let qualityDecided = false
 
     const image = new Image()
     image.decoding = 'async'
@@ -254,7 +302,7 @@ export function BigPictureTransition({
     const rebuild = (): void => {
       const width = Math.max(1, canvas.clientWidth || window.innerWidth || 1920)
       const height = Math.max(1, canvas.clientHeight || window.innerHeight || 1080)
-      const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2)
+      const dpr = resolveCanvasDpr(window.devicePixelRatio)
       canvas.width = Math.round(width * dpr)
       canvas.height = Math.round(height * dpr)
       try {
@@ -266,7 +314,14 @@ export function BigPictureTransition({
       }
       if (!context) return
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
-      const grid = resolveParticleGrid(width, height)
+      context.imageSmoothingEnabled = true
+      const baseLimit = resolveParticleLimit(width, height)
+      // `low` reduz o orçamento em 30% via re-grid (sem tocar no modelo).
+      const limit =
+        qualityRef.current === 'low'
+          ? Math.max(1, Math.round(baseLimit * LOW_PARTICLE_FACTOR))
+          : baseLimit
+      const grid = resolveParticleGrid(width, height, limit)
       layout = {
         width,
         height,
@@ -286,23 +341,36 @@ export function BigPictureTransition({
     const draw = (elapsed: number): void => {
       if (!context || !layout) return
       const ctx = context
-      ctx.clearRect(0, 0, layout.width, layout.height)
+      const currentQuality = qualityRef.current
+      const trail = trailAlpha(particlePhaseAt(elapsed), currentQuality)
 
-      // Backdrop preto que some na convergência: os vãos entre os blocos não
-      // mostram a interface real antes da hora, e o reveal final é suave.
-      const converge = Math.min(
-        Math.max((elapsed - PARTICLE_DISINTEGRATE_MS) / PARTICLE_CONVERGE_MS, 0),
-        1
-      )
-      // O preto entra junto com os primeiros blocos (sem flash) e some na
-      // convergência, deixando a interface real aparecer no reveal.
-      const introRaw = Math.min(Math.max(elapsed / 160, 0), 1)
-      const intro = introRaw * introRaw * (3 - 2 * introRaw)
-      const backdrop = 0.88 * intro * (1 - converge * converge * (3 - 2 * converge))
-      ctx.globalAlpha = backdrop
-      ctx.fillStyle = '#000'
-      ctx.fillRect(0, 0, layout.width, layout.height)
-      ctx.globalAlpha = 1
+      if (trail > 0) {
+        // Ghosting: escurece o quadro anterior em vez de limpar 100%. O
+        // backdrop já foi estabelecido no foco; os fills repetidos mantêm a
+        // interface escondida e deixam o rastro dos blocos na desintegração.
+        ctx.globalAlpha = trail
+        ctx.fillStyle = '#000'
+        ctx.fillRect(0, 0, layout.width, layout.height)
+        ctx.globalAlpha = 1
+      } else {
+        // Remontagem/reveal limpam normal para o rastro não virar "lama".
+        ctx.clearRect(0, 0, layout.width, layout.height)
+        // Backdrop preto que some na convergência: os vãos entre os blocos não
+        // mostram a interface real antes da hora, e o reveal final é suave.
+        const converge = Math.min(
+          Math.max((elapsed - PARTICLE_DISINTEGRATE_MS) / PARTICLE_CONVERGE_MS, 0),
+          1
+        )
+        // O preto entra junto com os primeiros blocos (sem flash) e some na
+        // convergência, deixando a interface real aparecer no reveal.
+        const introRaw = Math.min(Math.max(elapsed / 160, 0), 1)
+        const intro = introRaw * introRaw * (3 - 2 * introRaw)
+        const backdrop = 0.88 * intro * (1 - converge * converge * (3 - 2 * converge))
+        ctx.globalAlpha = backdrop
+        ctx.fillStyle = '#000'
+        ctx.fillRect(0, 0, layout.width, layout.height)
+        ctx.globalAlpha = 1
+      }
 
       if (!image.complete || image.naturalWidth === 0) return
 
@@ -315,8 +383,9 @@ export function BigPictureTransition({
       for (const particle of layout.particles) {
         const state = particleStateAt(particle, elapsed)
         if (state.alpha <= 0.002) continue
-        const width = particle.sourceWidth * state.scale
-        const height = particle.sourceHeight * state.scale
+        const width = particle.sourceWidth * state.scaleX
+        const height = particle.sourceHeight * state.scaleY
+        if (width <= 0 || height <= 0) continue
         ctx.save()
         ctx.globalAlpha = state.alpha
         ctx.translate(state.x, state.y)
@@ -333,13 +402,43 @@ export function BigPictureTransition({
           height
         )
         if (state.accentMix > 0) {
-          // Variação determinística por partícula evita um bloco de acento
-          // uniforme; sem blur por partícula (custo alto no canvas).
-          ctx.globalAlpha = state.alpha * state.accentMix * (0.35 + particle.accent * 0.45)
+          // Glow só em `high`: composite aditivo em vez de `shadowBlur` por
+          // partícula; alpha limitado para o `lighter` não estourar branco.
+          const glow = currentQuality === 'high' ? state.glow : 0
+          ctx.globalAlpha = Math.min(
+            0.82,
+            state.alpha * state.accentMix * (0.35 + particle.accent * 0.45) * (0.65 + glow * 0.35)
+          )
+          if (glow > 0) ctx.globalCompositeOperation = 'lighter'
           ctx.fillStyle = accent
           ctx.fillRect(-width / 2, -height / 2, width, height)
+          if (glow > 0) ctx.globalCompositeOperation = 'source-over'
         }
         ctx.restore()
+      }
+    }
+
+    /** Decide qualidade uma vez; `low` refaz o grid, `fallback` desliga o canvas. */
+    const decideQuality = (): void => {
+      qualityDecided = true
+      const next = resolveRenderQuality({
+        fpsSamples,
+        particleCount: layout?.particles.length ?? 0,
+        reduced,
+        hasCapture: true
+      })
+      if (next === qualityRef.current) return
+      qualityRef.current = next
+      setQualityState({ capture, quality: next })
+      if (next === 'low') {
+        // Mesmo canvas/efeito: só o orçamento de partículas muda.
+        rebuild()
+      } else if (next === 'fallback') {
+        // O React troca para a coreografia antiga no próximo render; limpa já
+        // para a captura não ficar congelada sobre a interface.
+        if (context && layout) context.clearRect(0, 0, layout.width, layout.height)
+        if (raf) window.cancelAnimationFrame(raf)
+        raf = 0
       }
     }
 
@@ -351,17 +450,36 @@ export function BigPictureTransition({
         if (animationStart !== null) {
           pausedElapsed = Math.min(now - animationStart, PARTICLE_TOTAL_MS)
         }
+        lastFrameAt = null
         raf = 0
         return
       }
       if (animationStart === null) animationStart = now - pausedElapsed
       const elapsed = Math.min(Math.max(now - animationStart, 0), PARTICLE_TOTAL_MS)
+
+      if (!qualityDecided) {
+        if (warmupFrames < FPS_WARMUP_FRAMES) {
+          warmupFrames += 1
+          lastFrameAt = now
+        } else {
+          if (lastFrameAt !== null) {
+            const delta = now - lastFrameAt
+            if (delta > 0) fpsSamples.push(1000 / delta)
+          }
+          lastFrameAt = now
+          if (fpsSamples.length >= FPS_SAMPLE_COUNT) decideQuality()
+        }
+      }
+
+      if (qualityRef.current === 'fallback') return
       draw(elapsed)
       if (elapsed < PARTICLE_TOTAL_MS) raf = window.requestAnimationFrame(tick)
     }
 
     const onVisibility = (): void => {
       if (stopped) return
+      // Retomar não pode contar o tempo oculto como um quadro lento.
+      lastFrameAt = null
       if (document.hidden) {
         if (raf) window.cancelAnimationFrame(raf)
         raf = 0
@@ -370,10 +488,13 @@ export function BigPictureTransition({
         }
         return
       }
-      if (context && !raf) raf = window.requestAnimationFrame(tick)
+      if (context && !raf && qualityRef.current !== 'fallback') {
+        raf = window.requestAnimationFrame(tick)
+      }
     }
 
     const onResize = (): void => {
+      if (qualityRef.current === 'fallback') return
       rebuild()
       if (animationStart !== null) {
         draw(Math.min(Math.max(performance.now() - animationStart, 0), PARTICLE_TOTAL_MS))
@@ -401,7 +522,7 @@ export function BigPictureTransition({
       canvas.width = 0
       canvas.height = 0
     }
-  }, [useParticles, captureDataUrl])
+  }, [hasCanvas, captureDataUrl, reduced])
 
   // Geometria compartilhada do foco/vizinhos (idêntica ao carrossel).
   const focusStyle = {
@@ -411,13 +532,15 @@ export function BigPictureTransition({
     marginTop: -BIG_PICTURE_FOCUS_SIZE / 2
   }
 
-  // Entrada com captura válida: a própria captura se desintegra e remonta a
-  // moldura no canvas. O desenho é decorativo e não altera o texto do diálogo.
-  if (useParticles) {
+  // Entrada com captura válida e canvas ativo: a própria captura se desintegra
+  // e remonta a moldura. O desenho é decorativo e não altera o texto do
+  // diálogo; `data-quality` expõe a decisão do guard para os testes.
+  if (hasCanvas) {
     return (
       <div
         aria-hidden="true"
         data-testid="big-picture-transition"
+        data-quality={quality}
         className="pointer-events-none absolute inset-0 z-40 overflow-hidden"
       >
         <canvas

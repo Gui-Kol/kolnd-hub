@@ -6,12 +6,92 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { BigPictureTransition } from './BigPictureTransition'
 import type { BigPictureTransitionProps } from './BigPictureTransition'
-import { PARTICLE_TOTAL_MS } from '../../lib/bigPictureParticles'
+import { PARTICLE_DISINTEGRATE_MS, PARTICLE_TOTAL_MS } from '../../lib/bigPictureParticles'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const CAPTURE_DATA_URL = 'data:image/png;base64,Y2FwdHVyYQ=='
 const reducedMotion = vi.hoisted(() => ({ value: false }))
+
+// jsdom não carrega data URLs nem implementa canvas 2D. O mock devolve um
+// contexto que registra as chamadas de interesse (ghosting/glow/drawImage) e
+// uma imagem já "decodificada" — o teste não depende de bitmap real.
+class FakeImage {
+  static instances: FakeImage[] = []
+  decoding = 'auto'
+  src = ''
+  complete = true
+  naturalWidth = 1920
+  naturalHeight = 1080
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+
+  constructor() {
+    FakeImage.instances.push(this)
+  }
+}
+
+interface FillCall {
+  args: number[]
+  alpha: number
+  fillStyle: string
+  composite: string
+}
+
+interface DrawCall {
+  args: unknown[]
+  alpha: number
+}
+
+interface CanvasContextMock {
+  globalAlpha: number
+  globalCompositeOperation: string
+  fillStyle: string
+  imageSmoothingEnabled: boolean
+  clearCalls: Array<{ width: number; height: number }>
+  fillCalls: FillCall[]
+  drawCalls: DrawCall[]
+  clearRect: ReturnType<typeof vi.fn>
+  fillRect: ReturnType<typeof vi.fn>
+  drawImage: ReturnType<typeof vi.fn>
+  save: ReturnType<typeof vi.fn>
+  restore: ReturnType<typeof vi.fn>
+  translate: ReturnType<typeof vi.fn>
+  rotate: ReturnType<typeof vi.fn>
+  setTransform: ReturnType<typeof vi.fn>
+}
+
+function createContextMock(): CanvasContextMock {
+  const ctx: CanvasContextMock = {
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    fillStyle: '#000',
+    imageSmoothingEnabled: false,
+    clearCalls: [],
+    fillCalls: [],
+    drawCalls: [],
+    clearRect: vi.fn((_x: number, _y: number, width: number, height: number) => {
+      ctx.clearCalls.push({ width, height })
+    }),
+    fillRect: vi.fn((x: number, y: number, width: number, height: number) => {
+      ctx.fillCalls.push({
+        args: [x, y, width, height],
+        alpha: ctx.globalAlpha,
+        fillStyle: String(ctx.fillStyle),
+        composite: ctx.globalCompositeOperation
+      })
+    }),
+    drawImage: vi.fn((...args: unknown[]) => {
+      ctx.drawCalls.push({ args, alpha: ctx.globalAlpha })
+    }),
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    setTransform: vi.fn()
+  }
+  return ctx
+}
 
 // Mesmo mock de framer-motion dos outros testes de Big Picture: mantém a
 // árvore (sem rAF) e expõe o `animate` como `data-animate` para ler a
@@ -76,6 +156,12 @@ vi.mock('../../lib/motion', () => ({
 let container: HTMLDivElement
 let root: Root
 let originalGetContext: typeof HTMLCanvasElement.prototype.getContext
+let canvasContext: CanvasContextMock | null
+let cancelRafMock: ReturnType<typeof vi.fn>
+let requestRafMock: ReturnType<typeof vi.fn>
+let rafCallbacks: Map<number, FrameRequestCallback>
+let nextRafId: number
+let mounted: boolean
 
 function render(overrides: Partial<BigPictureTransitionProps> = {}): BigPictureTransitionProps {
   const props: BigPictureTransitionProps = {
@@ -86,10 +172,27 @@ function render(overrides: Partial<BigPictureTransitionProps> = {}): BigPictureT
     neighborIcons: ['data:image/png;base64,esquerda', 'data:image/png;base64,direita'],
     ...overrides
   }
+  mounted = true
   act(() => {
     root.render(<BigPictureTransition {...props} />)
   })
   return props
+}
+
+/** Executa os callbacks de rAF pendentes com o timestamp informado. */
+function runFrame(now: number): void {
+  const callbacks = Array.from(rafCallbacks.values())
+  rafCallbacks.clear()
+  act(() => {
+    for (const callback of callbacks) callback(now)
+  })
+}
+
+/** Quadros espaçados (ms): usado para alimentar o guard de FPS. */
+function runFrames(start: number, count: number, deltaMs: number): void {
+  for (let index = 0; index < count; index += 1) {
+    runFrame(start + index * deltaMs)
+  }
 }
 
 function animateOf(testId: string): { x?: number; y?: number; scale?: number } {
@@ -103,20 +206,44 @@ function animateOf(testId: string): { x?: number; y?: number; scale?: number } {
 
 beforeEach(() => {
   reducedMotion.value = false
-  // jsdom não implementa canvas 2D: o caminho de partículas só precisa montar o
-  // canvas e deixar o timer independente concluir (o desenho puro é testado no
-  // modelo `bigPictureParticles`).
+  mounted = false
+  canvasContext = null
+  // jsdom não implementa canvas 2D: por padrão o caminho de partículas só
+  // monta o canvas e o timer conclui. Testes de desenho trocam o contexto.
   originalGetContext = HTMLCanvasElement.prototype.getContext
-  HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as never
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => canvasContext) as never
+  FakeImage.instances = []
+  vi.stubGlobal('Image', FakeImage)
+  rafCallbacks = new Map()
+  nextRafId = 1
+  requestRafMock = vi.fn((callback: FrameRequestCallback) => {
+    const id = nextRafId
+    nextRafId += 1
+    rafCallbacks.set(id, callback)
+    return id
+  })
+  cancelRafMock = vi.fn((id: number) => {
+    rafCallbacks.delete(id)
+  })
+  vi.stubGlobal('requestAnimationFrame', requestRafMock)
+  vi.stubGlobal('cancelAnimationFrame', cancelRafMock)
+  Object.defineProperty(window, 'innerWidth', { value: 1920, configurable: true })
+  Object.defineProperty(window, 'innerHeight', { value: 1080, configurable: true })
+  Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true })
+  Object.defineProperty(document, 'hidden', { value: false, configurable: true })
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
 })
 
 afterEach(() => {
-  act(() => root.unmount())
+  if (mounted) act(() => root.unmount())
+  mounted = false
   container.remove()
   HTMLCanvasElement.prototype.getContext = originalGetContext
+  Object.defineProperty(document, 'hidden', { value: false, configurable: true })
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   reducedMotion.value = false
 })
@@ -157,14 +284,164 @@ describe('BigPictureTransition', () => {
     expect(container.querySelector('[data-testid="bp-transition-ring-0"]')).toBeNull()
   })
 
-  it('a entrada com partículas completa em ~1300 ms', () => {
-    vi.useFakeTimers()
+  it('a entrada com partículas completa em PARTICLE_TOTAL_MS (~1700 ms)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const props = render({ phase: 'entering', captureDataUrl: CAPTURE_DATA_URL })
 
     act(() => vi.advanceTimersByTime(PARTICLE_TOTAL_MS - 1))
     expect(props.onComplete).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(1))
     expect(props.onComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('aplica DPR com teto 2 e liga o imageSmoothing', () => {
+    canvasContext = createContextMock()
+    Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true })
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+
+    const canvas = container.querySelector<HTMLCanvasElement>(
+      '[data-testid="bp-transition-particles"]'
+    )
+    expect(canvas?.width).toBe(Math.round(window.innerWidth * 2))
+    expect(canvas?.height).toBe(Math.round(window.innerHeight * 2))
+    expect(canvasContext?.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0)
+    expect(canvasContext?.imageSmoothingEnabled).toBe(true)
+  })
+
+  it('desenha a captura e só deixa ghosting na desintegração em high', () => {
+    canvasContext = createContextMock()
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+    const width = window.innerWidth
+    const height = window.innerHeight
+
+    runFrame(1000)
+    canvasContext?.clearCalls.splice(0)
+    runFrame(1000 + PARTICLE_DISINTEGRATE_MS / 2)
+    expect(canvasContext?.drawCalls.length).toBeGreaterThan(0)
+    expect(canvasContext?.clearCalls).toHaveLength(0)
+    const ghost = canvasContext?.fillCalls.find(
+      (call) =>
+        call.args[0] === 0 &&
+        call.args[1] === 0 &&
+        call.args[2] === width &&
+        call.args[3] === height &&
+        call.fillStyle === '#000' &&
+        call.alpha >= 0.1 &&
+        call.alpha <= 0.18
+    )
+    expect(ghost).toBeDefined()
+    // Brilho aditivo (`lighter`) só em high; sem shadowBlur por partícula.
+    expect(canvasContext?.fillCalls.some((call) => call.composite === 'lighter')).toBe(true)
+
+    // No vórtice a remontagem limpa normalmente (sem lama do rastro).
+    canvasContext?.clearCalls.splice(0)
+    canvasContext?.fillCalls.splice(0)
+    runFrame(1000 + PARTICLE_DISINTEGRATE_MS)
+    expect(canvasContext?.clearCalls.length).toBeGreaterThan(0)
+    const ghostAfter = canvasContext?.fillCalls.find(
+      (call) =>
+        call.args[0] === 0 &&
+        call.args[1] === 0 &&
+        call.args[2] === width &&
+        call.args[3] === height &&
+        call.alpha >= 0.1 &&
+        call.alpha <= 0.18
+    )
+    expect(ghostAfter).toBeUndefined()
+  })
+
+  it('guarda de FPS em low mantém o mesmo canvas e desliga ghosting/limita partículas', () => {
+    canvasContext = createContextMock()
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+    const canvas = container.querySelector<HTMLCanvasElement>(
+      '[data-testid="bp-transition-particles"]'
+    )
+
+    // 3 frames de warm-up + 12 amostras a 40 fps (25 ms).
+    runFrames(1000, 15, 25)
+    expect(
+      container
+        .querySelector('[data-testid="big-picture-transition"]')
+        ?.getAttribute('data-quality')
+    ).toBe('low')
+    // Decisão única, sem recriar o canvas.
+    expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBe(canvas)
+
+    canvasContext.clearCalls.splice(0)
+    canvasContext.fillCalls.splice(0)
+    canvasContext.drawCalls.splice(0)
+    runFrame(1000 + 14 * 25 + 25)
+    expect(canvasContext.clearCalls.length).toBeGreaterThan(0)
+    const ghost = canvasContext.fillCalls.find(
+      (call) =>
+        call.args[0] === 0 &&
+        call.args[1] === 0 &&
+        call.fillStyle === '#000' &&
+        call.alpha >= 0.1 &&
+        call.alpha <= 0.18
+    )
+    expect(ghost).toBeUndefined()
+    expect(canvasContext.fillCalls.some((call) => call.composite === 'lighter')).toBe(false)
+    // Re-grid ×0,7: ~1032 partículas em 1080p, bem abaixo das ~1508 em high.
+    expect(canvasContext.drawCalls.length).toBeGreaterThan(800)
+    expect(canvasContext.drawCalls.length).toBeLessThan(1200)
+  })
+
+  it('guarda de FPS em fallback desliga o canvas e ainda conclui em 1700 ms', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    canvasContext = createContextMock()
+    const props = render({ phase: 'entering', captureDataUrl: CAPTURE_DATA_URL })
+
+    // 3 frames de warm-up + 12 amostras a 20 fps (50 ms).
+    runFrames(1000, 15, 50)
+    expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
+    expect(container.querySelector('[data-testid="bp-transition-bar-top"]')).not.toBeNull()
+
+    act(() => vi.advanceTimersByTime(PARTICLE_TOTAL_MS - 1))
+    expect(props.onComplete).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(props.onComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('limpa rAF, listeners, imagem e canvas no unmount', () => {
+    canvasContext = createContextMock()
+    const windowRemove = vi.spyOn(window, 'removeEventListener')
+    const documentRemove = vi.spyOn(document, 'removeEventListener')
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+    const canvas = container.querySelector<HTMLCanvasElement>(
+      '[data-testid="bp-transition-particles"]'
+    )
+    const image = FakeImage.instances.at(-1)
+
+    act(() => root.unmount())
+    mounted = false
+
+    expect(cancelRafMock).toHaveBeenCalled()
+    expect(windowRemove).toHaveBeenCalledWith('resize', expect.any(Function))
+    expect(documentRemove).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+    expect(image?.src).toBe('')
+    expect(canvas?.width).toBe(0)
+    expect(canvas?.height).toBe(0)
+  })
+
+  it('pausa em hidden e retoma o rAF sem contar o tempo oculto', () => {
+    canvasContext = createContextMock()
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+    expect(rafCallbacks.size).toBe(1)
+
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(cancelRafMock).toHaveBeenCalled()
+    expect(rafCallbacks.size).toBe(0)
+
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true })
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(rafCallbacks.size).toBe(1)
+
+    runFrame(5000)
+    expect(canvasContext?.drawCalls).toHaveLength(0)
+    runFrame(5200)
+    expect(canvasContext?.drawCalls.length).toBeGreaterThan(0)
   })
 
   it('captura inválida mantém o fallback cinematográfico', () => {
@@ -176,7 +453,7 @@ describe('BigPictureTransition', () => {
   })
 
   it('reduce com captura continua no fade de 150 ms, sem canvas', () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     reducedMotion.value = true
     const props = render({ phase: 'entering', captureDataUrl: CAPTURE_DATA_URL })
 
@@ -188,7 +465,7 @@ describe('BigPictureTransition', () => {
   })
 
   it('o fallback sem captura completa em 1180 ms', () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const props = render({ phase: 'entering' })
 
     act(() => vi.advanceTimersByTime(1179))
@@ -198,7 +475,7 @@ describe('BigPictureTransition', () => {
   })
 
   it('com reduce termina no fade curto de 150 ms', () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     reducedMotion.value = true
     const props = render({ phase: 'entering' })
 
@@ -209,7 +486,7 @@ describe('BigPictureTransition', () => {
   })
 
   it('a saída mantém a duração de 500 ms', () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const props = render({ phase: 'exiting' })
 
     act(() => vi.advanceTimersByTime(499))
