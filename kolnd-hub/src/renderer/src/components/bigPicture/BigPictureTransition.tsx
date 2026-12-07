@@ -3,17 +3,18 @@
 // A camada é puramente decorativa (aria-hidden, pointer-events-none): quem
 // controla o modo escuta o primeiro input e chama `onComplete` (skip). Mesmo
 // sem skip, o timer encerra a transição em `PARTICLE_TOTAL_MS` (~1,7 s) na
-// entrada com partículas e ~500 ms na saída, então ela nunca bloqueia a
-// interação por mais que isso.
+// entrada com captura e ~500 ms na saída, então ela nunca bloqueia a interação
+// por mais que isso.
 //
-// A entrada padrão captura a janela no main e desintegra a captura em uma
-// grade de partículas (canvas 2D): fase 1 com ruído/rotação, fase 2 de
-// convergência para a moldura do Big Picture e fade. Sem captura (ou com
-// captura inválida), cai na coreografia antiga — backdrop, letterbox, feixe,
-// anéis, foco e vizinhos — que termina na geometria exata do carrossel e é um
-// match cut invisível. A saída continua usando a composição antiga, começando
-// do lugar exato onde o carrossel está.
-// Com `prefers-reduced-motion`, tudo vira um fade único de 150 ms.
+// A entrada v3 mostra a captura imediatamente, mede o Big Picture já montado
+// atrás e desenha esse alvo num canvas 2D. O WebGL2 (bigPictureWebgl) quebra a
+// captura (textura A) na grade de tela cheia e remonta cada bloco com a textura
+// do alvo (B) — sem moldura/miniatura. A UI real, idêntica ao alvo, assume no
+// crossfade final. Qualquer impossibilidade (sem WebGL, FPS baixo, contexto
+// perdido, alvo/captura falhando) cai num fade curto; captura inválida mantém
+// a coreografia antiga (barras/anéis) e reduced usa o fade de 150 ms.
+//
+// O áudio v2 continua dono do whoosh/impacto e é encerrado no fim/unmount.
 
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
@@ -27,34 +28,32 @@ import {
   gameInitials
 } from '../../lib/bigPicture'
 import {
-  PARTICLE_CONVERGE_MS,
-  PARTICLE_DISINTEGRATE_MS,
-  PARTICLE_FOCUS_MS,
-  PARTICLE_SEAL_MS,
+  PARTICLE_DISINTEGRATE_END_MS,
+  PARTICLE_FOCUS_END_MS,
   PARTICLE_TOTAL_MS,
-  PARTICLE_VORTEX_END_MS,
-  createParticles,
-  particlePhaseAt,
-  particleStateAt,
-  resolveParticleFrame,
-  resolveParticleGrid,
-  type Particle,
-  type ParticleFrame,
-  type ParticlePhase
+  PARTICLE_VORTEX_END_MS
 } from '../../lib/bigPictureParticles'
-import {
-  FPS_SAMPLE_COUNT,
-  LOW_PARTICLE_FACTOR,
-  resolveCanvasDpr,
-  resolveParticleLimit,
-  resolveRenderQuality,
-  trailAlpha,
-  type RenderQuality
-} from '../../lib/bigPictureRender'
+import { FPS_SAMPLE_COUNT, resolveCanvasDpr, shouldDegrade } from '../../lib/bigPictureRender'
 import { playBigPictureTransition, stopBigPictureTransition } from '../../lib/bigPictureSfx'
+import {
+  buildTargetSpecFromConstants,
+  measureBigPictureTarget,
+  renderBigPictureTarget,
+  type BigPictureTargetSpec
+} from '../../lib/bigPictureTarget'
+import {
+  createWebglTransition,
+  isWebgl2Available,
+  type WebglTransition
+} from '../../lib/bigPictureWebgl'
 import { useReducedMotion } from '../../lib/motion'
 
 export type BigPictureTransitionPhase = 'entering' | 'exiting'
+
+/** Qualidade exposta em `data-quality` (v3 nunca mostra a moldura v2). */
+export type BigPictureTransitionQuality = 'high' | 'low' | 'fade'
+/** Fases do relógio compartilhado com o renderer WebGL. */
+export type BigPictureTransitionStep = 'focus' | 'disintegrate' | 'vortex' | 'seal' | 'fade'
 
 export interface BigPictureTransitionProps {
   phase: BigPictureTransitionPhase
@@ -66,7 +65,7 @@ export interface BigPictureTransitionProps {
   gameName?: string
   /** Ícones dos vizinhos (±1), na ordem esquerda/direita. */
   neighborIcons?: ReadonlyArray<string | null>
-  /** Captura PNG da janela (data URL) feita pelo main antes do fullscreen. */
+  /** Captura PNG/JPEG da janela (data URL) feita pelo main antes do fullscreen. */
   captureDataUrl?: string | null
 }
 
@@ -77,103 +76,112 @@ const CAPTURE_ENTER_DURATION_MS = PARTICLE_TOTAL_MS
 const EXIT_DURATION_MS = 500
 /** Fade único quando `prefers-reduced-motion` está ativo. */
 const REDUCED_DURATION_MS = 150
+/** Fade limpo quando o WebGL/o alvo não estão disponíveis. */
+const FADE_DURATION_MS = 250
+/** Crossfade final (overlay → UI real) dentro dos 1700 ms do modelo. */
+const CROSSFADE_DURATION_MS = 150
 /**
  * Quadros ignorados antes de medir FPS: os primeiros frames incluem o decode
  * da captura/commit do React e não representam o custo do desenho.
  */
 const FPS_WARMUP_FRAMES = 3
+/** Teto do decode da captura: uma imagem corrompida nunca prende a entrada. */
+const CAPTURE_DECODE_TIMEOUT_MS = 3000
 
 const ENTER_DURATION_S = ENTER_DURATION_MS / 1000
 const EXIT_DURATION_S = EXIT_DURATION_MS / 1000
 const REDUCED_DURATION_S = REDUCED_DURATION_MS / 1000
+const FADE_DURATION_S = FADE_DURATION_MS / 1000
+const CROSSFADE_DURATION_S = CROSSFADE_DURATION_MS / 1000
 
 /** Converte um instante absoluto (ms) para o `times` normalizado do framer. */
 function enterAt(ms: number): number {
   return ms / ENTER_DURATION_MS
 }
 
-/** Progresso (0–1) do selo no instante global da animação. */
-function sealProgress(elapsed: number): number {
-  return Math.min(Math.max((elapsed - PARTICLE_VORTEX_END_MS) / PARTICLE_SEAL_MS, 0), 1)
+/** Fase do relógio v3 no instante `elapsed` (mesmas janelas do renderer). */
+function stepAt(elapsed: number): Exclude<BigPictureTransitionStep, 'fade'> {
+  if (elapsed < PARTICLE_FOCUS_END_MS) return 'focus'
+  if (elapsed < PARTICLE_DISINTEGRATE_END_MS) return 'disintegrate'
+  if (elapsed < PARTICLE_VORTEX_END_MS) return 'vortex'
+  return 'seal'
+}
+
+function clampElapsed(ms: number): number {
+  if (!Number.isFinite(ms)) return 0
+  return Math.min(Math.max(ms, 0), PARTICLE_TOTAL_MS)
 }
 
 /**
- * Brilho curto do foco (0–140 ms): a captura respira no modelo e ganha esta
- * luminosidade muito baixa por cima. Em `low` o efeito cai pela metade.
+ * Decodifica a captura como textura A. O decode é assíncrono e tem teto: uma
+ * data URL corrompida devolve `null` (o chamador cai no fade) em vez de
+ * segurar a transição.
  */
-function drawFocusBloom(
-  ctx: CanvasRenderingContext2D,
-  layout: { width: number; height: number },
-  elapsed: number,
-  quality: RenderQuality
-): void {
-  const t = Math.min(Math.max(elapsed / PARTICLE_FOCUS_MS, 0), 1)
-  if (t <= 0 || t >= 1) return
-  const eased = 1 - Math.pow(1 - t, 3)
-  const alpha = (quality === 'low' ? 0.02 : 0.045) * eased
-  if (alpha <= 0) return
-  ctx.save()
-  ctx.globalCompositeOperation = 'lighter'
-  ctx.globalAlpha = alpha
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, layout.width, layout.height)
-  ctx.restore()
+function decodeCapture(
+  src: string,
+  onImage: (image: HTMLImageElement) => void,
+  onTimer: (timer: number) => void
+): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    if (typeof Image === 'undefined') {
+      resolve(null)
+      return
+    }
+    let settled = false
+    const image = new Image()
+    image.decoding = 'async'
+    onImage(image)
+    let timer = 0
+    const finish = (value: HTMLImageElement | null): void => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      image.onload = null
+      image.onerror = null
+      resolve(value)
+    }
+    timer = window.setTimeout(() => finish(null), CAPTURE_DECODE_TIMEOUT_MS)
+    onTimer(timer)
+    image.onload = () => finish(image)
+    image.onerror = () => finish(null)
+    image.src = src
+  })
+}
+
+/** Mede o Big Picture montado; DOM parcial devolve `null` para o fallback. */
+function measureTarget(root: ParentNode | null): BigPictureTargetSpec | null {
+  try {
+    return root ? measureBigPictureTarget(root) : null
+  } catch {
+    return null
+  }
 }
 
 /**
- * Selo (1480–1700 ms): flash curto (alpha ≤ 0,12), varredura de borda no
- * acento e scanline vertical. Em `low` só sobra o contorno sem brilho/scanline.
- * Tudo é desenhado por cima dos blocos já travados, então o fade do canvas
- * termina junto com o overlay.
+ * Alvo determinístico quando a medição falha. Usa só o que a transição
+ * recebeu (foco/vizinhos/nome): nenhum texto de jogo é inventado.
  */
-function drawSealEffects(
-  ctx: CanvasRenderingContext2D,
-  layout: { width: number; height: number; frame: ParticleFrame },
-  elapsed: number,
-  quality: RenderQuality,
-  accent: string
-): void {
-  const t = sealProgress(elapsed)
-  if (t <= 0 || t >= 1) return
-  const reduced = quality === 'low'
-  const fade = 1 - t
-  const { frame } = layout
-
-  // Flash curto no começo do selo; o teto é 0,12 (0,05 em low).
-  if (t < 0.4) {
-    ctx.save()
-    ctx.globalAlpha = (reduced ? 0.05 : 0.12) * (1 - t / 0.4)
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(0, 0, layout.width, layout.height)
-    ctx.restore()
+function targetFromConstants(assets: {
+  icon: string | null | undefined
+  gameName: string | undefined
+  neighborIcons: ReadonlyArray<string | null>
+}): BigPictureTargetSpec {
+  const viewport = {
+    width: typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1920,
+    height: typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 1080
   }
-
-  // Contorno do frame com um trecho de acento que percorre o perímetro.
-  ctx.save()
-  ctx.strokeStyle = accent
-  ctx.lineWidth = reduced ? 1 : 2
-  ctx.globalAlpha = (reduced ? 0.3 : 0.7) * fade
-  if (!reduced) {
-    // O único `shadowBlur` da transição fica nesta varredura (1 stroke/quadro).
-    ctx.shadowColor = accent
-    ctx.shadowBlur = 16
-    const perimeter = 2 * (frame.width + frame.height)
-    ctx.setLineDash([perimeter * 0.22, perimeter])
-    ctx.lineDashOffset = -perimeter * t
-  }
-  ctx.strokeRect(frame.x + 0.5, frame.y + 0.5, frame.width - 1, frame.height - 1)
-  ctx.restore()
-
-  // Scanline horizontal descendo pela moldura (direção vertical).
-  if (!reduced) {
-    const lineY = frame.y + frame.height * t
-    ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
-    ctx.globalAlpha = 0.14 * fade
-    ctx.fillStyle = accent
-    ctx.fillRect(frame.x, lineY, frame.width, 1)
-    ctx.restore()
-  }
+  const icons = [
+    assets.neighborIcons[0] ?? null,
+    assets.icon ?? null,
+    assets.neighborIcons[1] ?? null
+  ]
+  const names = ['', assets.gameName ?? '', '']
+  return buildTargetSpecFromConstants(viewport, {
+    icons,
+    names,
+    focusIndex: 1,
+    title: assets.gameName
+  })
 }
 
 /** Arte do foco com a MESMA marcação do `GameArt` do carrossel (match cut). */
@@ -317,48 +325,56 @@ export function BigPictureTransition({
   const onCompleteRef = useRef(onComplete)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const neighbors = neighborIcons.slice(0, 2)
-  // Só a entrada com captura válida usa o canvas; reduce, saída e falha de
-  // captura continuam no caminho antigo (fade/cinematográfico), sem bloquear.
-  // `hasCaptureIntent` ignora a qualidade: mesmo se o guard de FPS desligar o
-  // canvas, a entrada mantém a duração cheia do modelo (nunca é cortada).
+  // Só a entrada com captura válida usa o WebGL; reduce, saída e captura
+  // inválida continuam no caminho antigo (fade/cinematográfico), sem bloquear.
+  // `hasCaptureIntent` ignora a qualidade: mesmo que o WebGL caia, a entrada
+  // mantém a duração cheia do modelo (nunca é cortada).
   const hasCaptureIntent = entering && !reduced && isValidBigPictureCapture(captureDataUrl)
   const captureKey = captureDataUrl ?? null
-  const initialQuality = resolveRenderQuality({
-    fpsSamples: [],
-    particleCount: 1,
-    reduced,
-    hasCapture: hasCaptureIntent
-  })
+
+  // Os assets do fallback vêm das props; o ref evita reiniciar o efeito do
+  // WebGL quando o pai re-renderiza por causa da fase exposta em `data-phase`.
+  const targetAssets = useRef({ icon, gameName, neighborIcons })
+  useEffect(() => {
+    targetAssets.current = { icon, gameName, neighborIcons }
+  }, [icon, gameName, neighborIcons])
+
   // A qualidade é vinculada à captura: uma nova execução/captura volta ao
-  // inicial sem precisar de setState dentro de efeito (que cascatearia).
+  // `high` sem precisar de setState dentro de efeito (que cascatearia).
   const [qualityState, setQualityState] = useState<{
     capture: string | null
-    quality: RenderQuality
-  }>(() => ({ capture: captureKey, quality: initialQuality }))
-  const quality = qualityState.capture === captureKey ? qualityState.quality : initialQuality
-  const qualityRef = useRef<RenderQuality>(quality)
-  const hasCanvas = hasCaptureIntent && quality !== 'fallback'
-  // Fase da coreografia exposta em `data-phase` (task 06) só muda quatro vezes
-  // por entrada; o estado é vinculado à captura para uma nova execução voltar
-  // ao foco sem reiniciar o efeito do canvas.
+    quality: BigPictureTransitionQuality
+  }>(() => ({ capture: captureKey, quality: 'high' }))
+  const quality: BigPictureTransitionQuality = !hasCaptureIntent
+    ? 'fade'
+    : qualityState.capture === captureKey
+      ? qualityState.quality
+      : 'high'
+
+  // `capture` = captura visível durante o decode/medição; `webgl` = texturas
+  // prontas; `fade` = fallback limpo. A imagem fica por cima do canvas até a
+  // GPU assumir, então o primeiro frame nunca some antes de A/B estarem prontas.
+  const [layerState, setLayerState] = useState<{
+    capture: string | null
+    layer: 'capture' | 'webgl' | 'fade'
+  }>(() => ({ capture: captureKey, layer: 'capture' }))
+  const layer = layerState.capture === captureKey ? layerState.layer : 'capture'
+
+  // A fase exposta só muda quatro vezes por entrada; o estado é vinculado à
+  // captura para uma nova execução voltar ao foco sem reiniciar o efeito.
   const [phaseState, setPhaseState] = useState<{
     capture: string | null
-    phase: ParticlePhase
+    phase: BigPictureTransitionStep
   }>(() => ({ capture: captureKey, phase: 'focus' }))
   const canvasPhase = phaseState.capture === captureKey ? phaseState.phase : 'focus'
-
-  // O ref acompanha o estado para o loop de rAF ler a decisão sem reiniciar o
-  // efeito do canvas (que não depende de `quality`).
-  useEffect(() => {
-    qualityRef.current = quality
-  }, [quality])
+  const exposedPhase: BigPictureTransitionStep = quality === 'fade' ? 'fade' : canvasPhase
 
   // O callback sempre fresco não pode reiniciar o timer a cada render.
   useEffect(() => {
     onCompleteRef.current = onComplete
   }, [onComplete])
 
-  // Áudio da entrada: whoosh na desintegração e impacto no selo. O módulo
+  // Áudio da entrada: whoosh na explosão e impacto no retorno. O módulo
   // consulta o espelho de “Sons” (`isSfxEnabled`) e ignora reduced para o
   // whoosh. O cleanup garante que pular a animação não deixe som/contexto vivo.
   useEffect(() => {
@@ -390,212 +406,97 @@ export function BigPictureTransition({
     return (): void => window.clearTimeout(timer)
   }, [entering, reduced, hasCaptureIntent])
 
-  // Canvas 2D da desintegração/remontagem. O efeito só roda quando há uma
-  // captura validada e o guard de FPS ainda não desligou o canvas; o timer de
-  // `onComplete` acima é independente para que nenhuma falha de imagem prenda
-  // a interface.
+  // Fonte da entrada v3: mostra a captura, mede o Big Picture já montado atrás
+  // (rAF garante o layout), desenha o alvo 2D e sobe as texturas A/B no WebGL.
+  // O timer de `onComplete` acima é independente: nenhuma falha de GPU/alvo/
+  // imagem prende a interface.
   useEffect(() => {
-    if (!hasCanvas || !isValidBigPictureCapture(captureDataUrl)) return
+    if (!hasCaptureIntent || !isValidBigPictureCapture(captureDataUrl)) return
     const canvas = canvasRef.current
     if (!canvas) return
     const capture = captureDataUrl
+    const mountedAt = performance.now()
 
     let stopped = false
+    let setupFrame = 0
     let raf = 0
-    let animationStart: number | null = null
-    let pausedElapsed = 0
-    let context: CanvasRenderingContext2D | null = null
-    let layout: {
-      width: number
-      height: number
-      particles: Particle[]
-      frame: ParticleFrame
-    } | null = null
-    let accent = '#a78bfa'
-    // Guard de FPS: warm-up + 12 amostras e decisão ÚNICA por execução. O
-    // canvas não é recriado quando a qualidade muda (o efeito não depende de
-    // `quality`); em `low` só refazemos o grid e em `fallback` o canvas desce.
-    let warmupFrames = 0
-    const fpsSamples: number[] = []
-    let lastFrameAt: number | null = null
+    let captureTimer = 0
+    let imageA: HTMLImageElement | null = null
+    let pendingImage: HTMLImageElement | null = null
+    let targetCanvas: HTMLCanvasElement | null = null
+    let transition: WebglTransition | null = null
+    let currentQuality: 'high' | 'low' = 'high'
     let qualityDecided = false
-    let exposedPhase: ParticlePhase = 'focus'
+    let warmupFrames = 0
+    let lastFrameAt: number | null = null
+    let exposedStep: BigPictureTransitionStep = 'focus'
+    const fpsSamples: number[] = []
 
-    const image = new Image()
-    image.decoding = 'async'
-    image.src = capture
-
-    const rebuild = (): void => {
-      const width = Math.max(1, canvas.clientWidth || window.innerWidth || 1920)
-      const height = Math.max(1, canvas.clientHeight || window.innerHeight || 1080)
-      const dpr = resolveCanvasDpr(window.devicePixelRatio)
-      canvas.width = Math.round(width * dpr)
-      canvas.height = Math.round(height * dpr)
-      try {
-        context = canvas.getContext('2d')
-      } catch {
-        // Canvas indisponível (driver/teste): o timer conclui a entrada sem
-        // desenhar e a interface real aparece atrás.
-        context = null
-      }
-      if (!context) return
-      context.setTransform(dpr, 0, 0, dpr, 0, 0)
-      context.imageSmoothingEnabled = true
-      const baseLimit = resolveParticleLimit(width, height)
-      // `low` reduz o orçamento em 30% via re-grid (sem tocar no modelo).
-      const limit =
-        qualityRef.current === 'low'
-          ? Math.max(1, Math.round(baseLimit * LOW_PARTICLE_FACTOR))
-          : baseLimit
-      const grid = resolveParticleGrid(width, height, limit)
-      const frame = resolveParticleFrame(width, height)
-      layout = {
-        width,
-        height,
-        particles: createParticles(grid, frame, 7),
-        frame
-      }
-      try {
-        const color = window
-          .getComputedStyle(document.documentElement)
-          .getPropertyValue('--accent')
-          .trim()
-        if (color) accent = color
-      } catch {
-        // Sem CSS computado (teste/raro): mantém o acento de fallback.
-      }
-    }
-
-    const draw = (elapsed: number): void => {
-      if (!context || !layout) return
-      const ctx = context
-      const currentQuality = qualityRef.current
-      const trail = trailAlpha(particlePhaseAt(elapsed), currentQuality)
-
-      if (trail > 0) {
-        // Ghosting: escurece o quadro anterior em vez de limpar 100%. O
-        // backdrop já foi estabelecido no foco; os fills repetidos mantêm a
-        // interface escondida e deixam o rastro dos blocos na desintegração.
-        ctx.globalAlpha = trail
-        ctx.fillStyle = '#000'
-        ctx.fillRect(0, 0, layout.width, layout.height)
-        ctx.globalAlpha = 1
-      } else {
-        // Remontagem/reveal limpam normal para o rastro não virar "lama".
-        ctx.clearRect(0, 0, layout.width, layout.height)
-        // Backdrop preto que some na convergência: os vãos entre os blocos não
-        // mostram a interface real antes da hora, e o reveal final é suave.
-        const converge = Math.min(
-          Math.max((elapsed - PARTICLE_DISINTEGRATE_MS) / PARTICLE_CONVERGE_MS, 0),
-          1
-        )
-        // O preto entra junto com os primeiros blocos (sem flash) e some na
-        // convergência, deixando a interface real aparecer no reveal.
-        const introRaw = Math.min(Math.max(elapsed / 160, 0), 1)
-        const intro = introRaw * introRaw * (3 - 2 * introRaw)
-        const backdrop = 0.88 * intro * (1 - converge * converge * (3 - 2 * converge))
-        ctx.globalAlpha = backdrop
-        ctx.fillStyle = '#000'
-        ctx.fillRect(0, 0, layout.width, layout.height)
-        ctx.globalAlpha = 1
-      }
-
-      if (image.complete && image.naturalWidth > 0) {
-        // A captura é da janela ANTES do fullscreen; ela pode ter outro tamanho
-        // (e outro DPR) que o canvas atual. Mapeamos o retângulo de origem para
-        // os pixels naturais da imagem em vez de assumir 1:1.
-        const sourceScaleX = image.naturalWidth / layout.width
-        const sourceScaleY = image.naturalHeight / layout.height
-
-        for (const particle of layout.particles) {
-          const state = particleStateAt(particle, elapsed)
-          if (state.alpha <= 0.002) continue
-          const width = particle.sourceWidth * state.scaleX
-          const height = particle.sourceHeight * state.scaleY
-          if (width <= 0 || height <= 0) continue
-          ctx.save()
-          ctx.globalAlpha = state.alpha
-          ctx.translate(state.x, state.y)
-          ctx.rotate(state.rotation)
-          ctx.drawImage(
-            image,
-            particle.sourceX * sourceScaleX,
-            particle.sourceY * sourceScaleY,
-            particle.sourceWidth * sourceScaleX,
-            particle.sourceHeight * sourceScaleY,
-            -width / 2,
-            -height / 2,
-            width,
-            height
-          )
-          if (state.accentMix > 0) {
-            // Glow só em `high`: composite aditivo em vez de `shadowBlur` por
-            // partícula; alpha limitado para o `lighter` não estourar branco.
-            const glow = currentQuality === 'high' ? state.glow : 0
-            ctx.globalAlpha = Math.min(
-              0.82,
-              state.alpha * state.accentMix * (0.35 + particle.accent * 0.45) * (0.65 + glow * 0.35)
-            )
-            if (glow > 0) ctx.globalCompositeOperation = 'lighter'
-            ctx.fillStyle = accent
-            ctx.fillRect(-width / 2, -height / 2, width, height)
-            if (glow > 0) ctx.globalCompositeOperation = 'source-over'
-          }
-          ctx.restore()
-        }
-      }
-
-      // Direção de arte por cima dos blocos: brilho do foco e selo final.
-      drawFocusBloom(ctx, layout, elapsed, currentQuality)
-      drawSealEffects(ctx, layout, elapsed, currentQuality, accent)
-    }
-
-    /** Decide qualidade uma vez; `low` refaz o grid, `fallback` desliga o canvas. */
-    const decideQuality = (): void => {
-      qualityDecided = true
-      const next = resolveRenderQuality({
-        fpsSamples,
-        particleCount: layout?.particles.length ?? 0,
-        reduced,
-        hasCapture: true
-      })
-      if (next === qualityRef.current) return
-      qualityRef.current = next
-      setQualityState({ capture, quality: next })
-      if (next === 'low') {
-        // Mesmo canvas/efeito: só o orçamento de partículas muda.
-        rebuild()
-      } else if (next === 'fallback') {
-        // O React troca para a coreografia antiga no próximo render; limpa já
-        // para a captura não ficar congelada sobre a interface.
-        if (context && layout) context.clearRect(0, 0, layout.width, layout.height)
-        if (raf) window.cancelAnimationFrame(raf)
+    const goFade = (): void => {
+      if (stopped) return
+      if (raf) {
+        window.cancelAnimationFrame(raf)
         raf = 0
       }
+      transition?.dispose()
+      transition = null
+      setQualityState({ capture, quality: 'fade' })
+      setLayerState({ capture, layer: 'fade' })
+    }
+
+    const buildRenderer = (quality: 'high' | 'low'): WebglTransition | null => {
+      if (!imageA || !targetCanvas) return null
+      return createWebglTransition(canvas, {
+        imageA,
+        canvasB: targetCanvas,
+        quality,
+        dpr: resolveCanvasDpr(window.devicePixelRatio)
+      })
+    }
+
+    const drawAt = (elapsed: number): void => {
+      if (!transition) return
+      if (transition.lost) {
+        goFade()
+        return
+      }
+      transition.draw(elapsed)
+      const step = stepAt(elapsed)
+      if (step !== exposedStep) {
+        exposedStep = step
+        setPhaseState({ capture, phase: step })
+      }
+    }
+
+    const decideQuality = (elapsed: number): void => {
+      qualityDecided = true
+      const degradation = shouldDegrade(fpsSamples)
+      if (!degradation) return
+      if (degradation === 'fallback') {
+        goFade()
+        return
+      }
+
+      // `low`: recria o renderer com a grade de ~8k. A troca acontece uma
+      // única vez, no mesmo canvas, e segue do instante atual (sem reiniciar).
+      currentQuality = 'low'
+      transition?.dispose()
+      transition = null
+      const next = buildRenderer('low')
+      if (!next) {
+        goFade()
+        return
+      }
+      transition = next
+      setQualityState({ capture, quality: 'low' })
+      drawAt(elapsed)
     }
 
     const tick = (now: number): void => {
       if (stopped) return
-      // Janela oculta: não agenda novos quadros; o listener de visibilidade
-      // retoma do ponto em que parou.
-      if (document.hidden) {
-        if (animationStart !== null) {
-          pausedElapsed = Math.min(now - animationStart, PARTICLE_TOTAL_MS)
-        }
-        lastFrameAt = null
-        raf = 0
-        return
-      }
-      if (animationStart === null) animationStart = now - pausedElapsed
-      const elapsed = Math.min(Math.max(now - animationStart, 0), PARTICLE_TOTAL_MS)
-
-      // `data-phase` acompanha o modelo sem re-render por quadro: só as 3
-      // viradas de fase atualizam o estado.
-      const nextPhase = particlePhaseAt(elapsed)
-      if (nextPhase !== exposedPhase) {
-        exposedPhase = nextPhase
-        setPhaseState({ capture, phase: nextPhase })
-      }
+      raf = 0
+      if (!transition) return
+      const elapsed = clampElapsed(now - mountedAt)
 
       if (!qualityDecided) {
         if (warmupFrames < FPS_WARMUP_FRAMES) {
@@ -607,62 +508,119 @@ export function BigPictureTransition({
             if (delta > 0) fpsSamples.push(1000 / delta)
           }
           lastFrameAt = now
-          if (fpsSamples.length >= FPS_SAMPLE_COUNT) decideQuality()
+          if (fpsSamples.length >= FPS_SAMPLE_COUNT) decideQuality(elapsed)
         }
       }
 
-      if (qualityRef.current === 'fallback') return
-      draw(elapsed)
+      if (!transition) return
+      drawAt(elapsed)
       if (elapsed < PARTICLE_TOTAL_MS) raf = window.requestAnimationFrame(tick)
     }
 
-    const onVisibility = (): void => {
+    const setup = async (): Promise<void> => {
       if (stopped) return
-      // Retomar não pode contar o tempo oculto como um quadro lento.
-      lastFrameAt = null
-      if (document.hidden) {
-        if (raf) window.cancelAnimationFrame(raf)
-        raf = 0
-        if (animationStart !== null) {
-          pausedElapsed = Math.min(performance.now() - animationStart, PARTICLE_TOTAL_MS)
-        }
+      // Sonda própria (nunca no canvas real, para não congelar os atributos que
+      // o renderer pede). Sem WebGL2 a entrada vira um fade limpo.
+      if (!isWebgl2Available()) {
+        goFade()
         return
       }
-      if (context && !raf && qualityRef.current !== 'fallback') {
-        raf = window.requestAnimationFrame(tick)
+
+      const root =
+        typeof document !== 'undefined'
+          ? document.querySelector<HTMLElement>('[data-testid="big-picture"]')
+          : null
+      let spec = measureTarget(root ?? (typeof document !== 'undefined' ? document : null))
+      if (!spec) {
+        try {
+          spec = targetFromConstants(targetAssets.current)
+        } catch {
+          spec = null
+        }
       }
+      if (!spec) {
+        goFade()
+        return
+      }
+
+      targetCanvas = document.createElement('canvas')
+      const dpr = resolveCanvasDpr(window.devicePixelRatio)
+      let rendered: boolean
+      try {
+        rendered = await renderBigPictureTarget(spec, targetCanvas, { dpr })
+      } catch {
+        rendered = false
+      }
+      if (stopped) return
+      if (!rendered || !targetCanvas) {
+        goFade()
+        return
+      }
+
+      const decoded = await decodeCapture(
+        capture,
+        (image) => {
+          pendingImage = image
+        },
+        (timer) => {
+          captureTimer = timer
+        }
+      )
+      if (stopped) return
+      if (!decoded) {
+        goFade()
+        return
+      }
+      imageA = decoded
+      pendingImage = null
+
+      const renderer = buildRenderer(currentQuality)
+      if (!renderer) {
+        goFade()
+        return
+      }
+      transition = renderer
+      setLayerState({ capture, layer: 'webgl' })
+      // A tela antiga fica visível até aqui; o primeiro quadro já usa o relógio
+      // desde o mount para nunca cortar o fim do modelo.
+      drawAt(clampElapsed(performance.now() - mountedAt))
+      raf = window.requestAnimationFrame(tick)
     }
 
-    const onResize = (): void => {
-      if (qualityRef.current === 'fallback') return
-      rebuild()
-      if (animationStart !== null) {
-        draw(Math.min(Math.max(performance.now() - animationStart, 0), PARTICLE_TOTAL_MS))
-      }
-    }
-
-    rebuild()
-    // O decode da captura é assíncrono, mas o backdrop já pode começar a
-    // aparecer; quando a imagem fica pronta o próximo quadro a desenha. Sem
-    // contexto 2D, não agenda quadros — o timer conclui a entrada mesmo assim.
-    if (context) raf = window.requestAnimationFrame(tick)
-    window.addEventListener('resize', onResize)
-    document.addEventListener('visibilitychange', onVisibility)
+    // Medir/desenhar só depois do layout do Big Picture (um rAF), nunca durante
+    // o commit do React em que o carrossel ainda pode estar no tamanho inicial.
+    setupFrame = window.requestAnimationFrame(() => {
+      void setup()
+    })
 
     return (): void => {
       stopped = true
+      if (setupFrame) window.cancelAnimationFrame(setupFrame)
       if (raf) window.cancelAnimationFrame(raf)
-      window.removeEventListener('resize', onResize)
-      document.removeEventListener('visibilitychange', onVisibility)
-      image.onload = null
-      image.onerror = null
-      image.src = ''
-      layout = null
-      context = null
+      if (captureTimer) window.clearTimeout(captureTimer)
+      transition?.dispose()
+      transition = null
+      if (pendingImage) {
+        pendingImage.onload = null
+        pendingImage.onerror = null
+        pendingImage.src = ''
+        pendingImage = null
+      }
+      if (imageA) {
+        imageA.onload = null
+        imageA.onerror = null
+        imageA.src = ''
+        imageA = null
+      }
+      if (targetCanvas) {
+        targetCanvas.width = 0
+        targetCanvas.height = 0
+        targetCanvas = null
+      }
       canvas.width = 0
       canvas.height = 0
     }
-  }, [hasCanvas, captureDataUrl, reduced])
+  }, [hasCaptureIntent, captureDataUrl])
 
   // Geometria compartilhada do foco/vizinhos (idêntica ao carrossel).
   const focusStyle = {
@@ -672,43 +630,63 @@ export function BigPictureTransition({
     marginTop: -BIG_PICTURE_FOCUS_SIZE / 2
   }
 
-  // Entrada com captura válida e canvas ativo: a própria captura se desintegra
-  // e remonta a moldura. O desenho é decorativo e não altera o texto do
+  // Entrada com captura válida: a própria captura (A) se desintegra e remonta
+  // a tela do Big Picture (B). O desenho é decorativo e não altera o texto do
   // diálogo; `data-quality`/`data-phase` expõem a decisão e a fase para testes.
-  if (hasCanvas) {
+  if (hasCaptureIntent) {
     return (
       <div
         aria-hidden="true"
         data-testid="big-picture-transition"
         data-quality={quality}
-        data-phase={canvasPhase}
+        data-phase={exposedPhase}
         className="pointer-events-none absolute inset-0 z-40 overflow-hidden"
       >
-        {/* O selo faz o crossfade do desenho para a interface real, que já está
-            montada atrás; o fim do fade coincide com o `onComplete`. */}
+        {/* No fim do modelo (selo) o overlay faz o crossfade para a UI real, que
+            já está montada e é idêntica ao alvo. O fallback usa o mesmo wrapper
+            para um fade limpo de 250 ms assim que a GPU/alvo falha. */}
         <motion.div
           data-testid="bp-transition-crossfade"
           initial={{ opacity: 1 }}
-          animate={{ opacity: canvasPhase === 'seal' ? 0 : 1 }}
-          transition={{ duration: PARTICLE_SEAL_MS / 1000, ease: 'easeInOut' }}
+          animate={{
+            opacity: quality === 'fade' ? 0 : exposedPhase === 'seal' ? 0 : 1
+          }}
+          transition={{
+            duration: quality === 'fade' ? FADE_DURATION_S : CROSSFADE_DURATION_S,
+            ease: 'easeInOut'
+          }}
           className="absolute inset-0"
         >
-          <canvas
-            ref={canvasRef}
-            aria-hidden="true"
-            data-testid="bp-transition-particles"
-            className="absolute inset-0 h-full w-full"
+          {/* Fundo preto atrás dos blocos: os vãos nunca mostram a UI real antes
+              do crossfade (a tela antiga não pode "vazar" entre as partículas). */}
+          <div className="absolute inset-0 bg-black" />
+          {quality !== 'fade' && (
+            <canvas
+              ref={canvasRef}
+              aria-hidden="true"
+              data-testid="bp-transition-particles"
+              className="absolute inset-0 h-full w-full"
+            />
+          )}
+          {/* Captura A imediatamente: evita o flash preto/layout enquanto o alvo
+              é medido/decodificado. No foco ela faz o crossfade com os blocos
+              (que nascem transparentes) e some antes da explosão. */}
+          <motion.img
+            data-testid="bp-transition-capture"
+            src={captureDataUrl ?? undefined}
+            alt=""
+            draggable={false}
+            initial={{ opacity: 1 }}
+            animate={{
+              opacity: quality === 'fade' ? 1 : layer === 'webgl' ? 0 : 1
+            }}
+            transition={{
+              duration: layer === 'webgl' ? PARTICLE_FOCUS_END_MS / 1000 : FADE_DURATION_S,
+              ease: 'easeInOut'
+            }}
+            className="absolute inset-0 h-full w-full object-fill"
           />
         </motion.div>
-        {/* Vinheta radial fria por cima da captura; em low fica mais fraca e
-            no selo some junto com o canvas. */}
-        <motion.div
-          data-testid="bp-transition-vignette"
-          initial={{ opacity: quality === 'low' ? 0.65 : 1 }}
-          animate={{ opacity: canvasPhase === 'seal' ? 0 : quality === 'low' ? 0.65 : 1 }}
-          transition={{ duration: PARTICLE_SEAL_MS / 1000, ease: 'easeInOut' }}
-          className="bp-transition-vignette pointer-events-none absolute inset-0"
-        />
       </div>
     )
   }
