@@ -29,13 +29,18 @@ import {
 import {
   PARTICLE_CONVERGE_MS,
   PARTICLE_DISINTEGRATE_MS,
+  PARTICLE_FOCUS_MS,
+  PARTICLE_SEAL_MS,
   PARTICLE_TOTAL_MS,
+  PARTICLE_VORTEX_END_MS,
   createParticles,
   particlePhaseAt,
   particleStateAt,
   resolveParticleFrame,
   resolveParticleGrid,
-  type Particle
+  type Particle,
+  type ParticleFrame,
+  type ParticlePhase
 } from '../../lib/bigPictureParticles'
 import {
   FPS_SAMPLE_COUNT,
@@ -64,8 +69,10 @@ export interface BigPictureTransitionProps {
   captureDataUrl?: string | null
 }
 
-/** Duração da entrada/saída em ms (antes do reduce). */
+/** Duração da coreografia antiga (sem captura/reduced), em ms. */
 const ENTER_DURATION_MS = 1180
+/** Entrada com captura: duração do modelo para o overlay nunca atrasar a UI. */
+const CAPTURE_ENTER_DURATION_MS = PARTICLE_TOTAL_MS
 const EXIT_DURATION_MS = 500
 /** Fade único quando `prefers-reduced-motion` está ativo. */
 const REDUCED_DURATION_MS = 150
@@ -82,6 +89,90 @@ const REDUCED_DURATION_S = REDUCED_DURATION_MS / 1000
 /** Converte um instante absoluto (ms) para o `times` normalizado do framer. */
 function enterAt(ms: number): number {
   return ms / ENTER_DURATION_MS
+}
+
+/** Progresso (0–1) do selo no instante global da animação. */
+function sealProgress(elapsed: number): number {
+  return Math.min(Math.max((elapsed - PARTICLE_VORTEX_END_MS) / PARTICLE_SEAL_MS, 0), 1)
+}
+
+/**
+ * Brilho curto do foco (0–140 ms): a captura respira no modelo e ganha esta
+ * luminosidade muito baixa por cima. Em `low` o efeito cai pela metade.
+ */
+function drawFocusBloom(
+  ctx: CanvasRenderingContext2D,
+  layout: { width: number; height: number },
+  elapsed: number,
+  quality: RenderQuality
+): void {
+  const t = Math.min(Math.max(elapsed / PARTICLE_FOCUS_MS, 0), 1)
+  if (t <= 0 || t >= 1) return
+  const eased = 1 - Math.pow(1 - t, 3)
+  const alpha = (quality === 'low' ? 0.02 : 0.045) * eased
+  if (alpha <= 0) return
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+  ctx.globalAlpha = alpha
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, layout.width, layout.height)
+  ctx.restore()
+}
+
+/**
+ * Selo (1480–1700 ms): flash curto (alpha ≤ 0,12), varredura de borda no
+ * acento e scanline vertical. Em `low` só sobra o contorno sem brilho/scanline.
+ * Tudo é desenhado por cima dos blocos já travados, então o fade do canvas
+ * termina junto com o overlay.
+ */
+function drawSealEffects(
+  ctx: CanvasRenderingContext2D,
+  layout: { width: number; height: number; frame: ParticleFrame },
+  elapsed: number,
+  quality: RenderQuality,
+  accent: string
+): void {
+  const t = sealProgress(elapsed)
+  if (t <= 0 || t >= 1) return
+  const reduced = quality === 'low'
+  const fade = 1 - t
+  const { frame } = layout
+
+  // Flash curto no começo do selo; o teto é 0,12 (0,05 em low).
+  if (t < 0.4) {
+    ctx.save()
+    ctx.globalAlpha = (reduced ? 0.05 : 0.12) * (1 - t / 0.4)
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, layout.width, layout.height)
+    ctx.restore()
+  }
+
+  // Contorno do frame com um trecho de acento que percorre o perímetro.
+  ctx.save()
+  ctx.strokeStyle = accent
+  ctx.lineWidth = reduced ? 1 : 2
+  ctx.globalAlpha = (reduced ? 0.3 : 0.7) * fade
+  if (!reduced) {
+    // O único `shadowBlur` da transição fica nesta varredura (1 stroke/quadro).
+    ctx.shadowColor = accent
+    ctx.shadowBlur = 16
+    const perimeter = 2 * (frame.width + frame.height)
+    ctx.setLineDash([perimeter * 0.22, perimeter])
+    ctx.lineDashOffset = -perimeter * t
+  }
+  ctx.strokeRect(frame.x + 0.5, frame.y + 0.5, frame.width - 1, frame.height - 1)
+  ctx.restore()
+
+  // Scanline horizontal descendo pela moldura (direção vertical).
+  if (!reduced) {
+    const lineY = frame.y + frame.height * t
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.globalAlpha = 0.14 * fade
+    ctx.fillStyle = accent
+    ctx.fillRect(frame.x, lineY, frame.width, 1)
+    ctx.restore()
+  }
 }
 
 /** Arte do foco com a MESMA marcação do `GameArt` do carrossel (match cut). */
@@ -246,6 +337,14 @@ export function BigPictureTransition({
   const quality = qualityState.capture === captureKey ? qualityState.quality : initialQuality
   const qualityRef = useRef<RenderQuality>(quality)
   const hasCanvas = hasCaptureIntent && quality !== 'fallback'
+  // Fase da coreografia exposta em `data-phase` (task 06) só muda quatro vezes
+  // por entrada; o estado é vinculado à captura para uma nova execução voltar
+  // ao foco sem reiniciar o efeito do canvas.
+  const [phaseState, setPhaseState] = useState<{
+    capture: string | null
+    phase: ParticlePhase
+  }>(() => ({ capture: captureKey, phase: 'focus' }))
+  const canvasPhase = phaseState.capture === captureKey ? phaseState.phase : 'focus'
 
   // O ref acompanha o estado para o loop de rAF ler a decisão sem reiniciar o
   // efeito do canvas (que não depende de `quality`).
@@ -259,11 +358,13 @@ export function BigPictureTransition({
   }, [onComplete])
 
   useEffect(() => {
+    // Com captura a entrada dura o total do modelo; a coreografia antiga
+    // mantém os 1180 ms. Reduced e saída têm durações próprias.
     const duration = reduced
       ? REDUCED_DURATION_MS
       : entering
         ? hasCaptureIntent
-          ? PARTICLE_TOTAL_MS
+          ? CAPTURE_ENTER_DURATION_MS
           : ENTER_DURATION_MS
         : EXIT_DURATION_MS
     const timer = window.setTimeout(() => onCompleteRef.current(), duration)
@@ -285,7 +386,12 @@ export function BigPictureTransition({
     let animationStart: number | null = null
     let pausedElapsed = 0
     let context: CanvasRenderingContext2D | null = null
-    let layout: { width: number; height: number; particles: Particle[] } | null = null
+    let layout: {
+      width: number
+      height: number
+      particles: Particle[]
+      frame: ParticleFrame
+    } | null = null
     let accent = '#a78bfa'
     // Guard de FPS: warm-up + 12 amostras e decisão ÚNICA por execução. O
     // canvas não é recriado quando a qualidade muda (o efeito não depende de
@@ -294,6 +400,7 @@ export function BigPictureTransition({
     const fpsSamples: number[] = []
     let lastFrameAt: number | null = null
     let qualityDecided = false
+    let exposedPhase: ParticlePhase = 'focus'
 
     const image = new Image()
     image.decoding = 'async'
@@ -322,10 +429,12 @@ export function BigPictureTransition({
           ? Math.max(1, Math.round(baseLimit * LOW_PARTICLE_FACTOR))
           : baseLimit
       const grid = resolveParticleGrid(width, height, limit)
+      const frame = resolveParticleFrame(width, height)
       layout = {
         width,
         height,
-        particles: createParticles(grid, resolveParticleFrame(width, height), 7)
+        particles: createParticles(grid, frame, 7),
+        frame
       }
       try {
         const color = window
@@ -372,50 +481,54 @@ export function BigPictureTransition({
         ctx.globalAlpha = 1
       }
 
-      if (!image.complete || image.naturalWidth === 0) return
+      if (image.complete && image.naturalWidth > 0) {
+        // A captura é da janela ANTES do fullscreen; ela pode ter outro tamanho
+        // (e outro DPR) que o canvas atual. Mapeamos o retângulo de origem para
+        // os pixels naturais da imagem em vez de assumir 1:1.
+        const sourceScaleX = image.naturalWidth / layout.width
+        const sourceScaleY = image.naturalHeight / layout.height
 
-      // A captura é da janela ANTES do fullscreen; ela pode ter outro tamanho
-      // (e outro DPR) que o canvas atual. Mapeamos o retângulo de origem para
-      // os pixels naturais da imagem em vez de assumir 1:1.
-      const sourceScaleX = image.naturalWidth / layout.width
-      const sourceScaleY = image.naturalHeight / layout.height
-
-      for (const particle of layout.particles) {
-        const state = particleStateAt(particle, elapsed)
-        if (state.alpha <= 0.002) continue
-        const width = particle.sourceWidth * state.scaleX
-        const height = particle.sourceHeight * state.scaleY
-        if (width <= 0 || height <= 0) continue
-        ctx.save()
-        ctx.globalAlpha = state.alpha
-        ctx.translate(state.x, state.y)
-        ctx.rotate(state.rotation)
-        ctx.drawImage(
-          image,
-          particle.sourceX * sourceScaleX,
-          particle.sourceY * sourceScaleY,
-          particle.sourceWidth * sourceScaleX,
-          particle.sourceHeight * sourceScaleY,
-          -width / 2,
-          -height / 2,
-          width,
-          height
-        )
-        if (state.accentMix > 0) {
-          // Glow só em `high`: composite aditivo em vez de `shadowBlur` por
-          // partícula; alpha limitado para o `lighter` não estourar branco.
-          const glow = currentQuality === 'high' ? state.glow : 0
-          ctx.globalAlpha = Math.min(
-            0.82,
-            state.alpha * state.accentMix * (0.35 + particle.accent * 0.45) * (0.65 + glow * 0.35)
+        for (const particle of layout.particles) {
+          const state = particleStateAt(particle, elapsed)
+          if (state.alpha <= 0.002) continue
+          const width = particle.sourceWidth * state.scaleX
+          const height = particle.sourceHeight * state.scaleY
+          if (width <= 0 || height <= 0) continue
+          ctx.save()
+          ctx.globalAlpha = state.alpha
+          ctx.translate(state.x, state.y)
+          ctx.rotate(state.rotation)
+          ctx.drawImage(
+            image,
+            particle.sourceX * sourceScaleX,
+            particle.sourceY * sourceScaleY,
+            particle.sourceWidth * sourceScaleX,
+            particle.sourceHeight * sourceScaleY,
+            -width / 2,
+            -height / 2,
+            width,
+            height
           )
-          if (glow > 0) ctx.globalCompositeOperation = 'lighter'
-          ctx.fillStyle = accent
-          ctx.fillRect(-width / 2, -height / 2, width, height)
-          if (glow > 0) ctx.globalCompositeOperation = 'source-over'
+          if (state.accentMix > 0) {
+            // Glow só em `high`: composite aditivo em vez de `shadowBlur` por
+            // partícula; alpha limitado para o `lighter` não estourar branco.
+            const glow = currentQuality === 'high' ? state.glow : 0
+            ctx.globalAlpha = Math.min(
+              0.82,
+              state.alpha * state.accentMix * (0.35 + particle.accent * 0.45) * (0.65 + glow * 0.35)
+            )
+            if (glow > 0) ctx.globalCompositeOperation = 'lighter'
+            ctx.fillStyle = accent
+            ctx.fillRect(-width / 2, -height / 2, width, height)
+            if (glow > 0) ctx.globalCompositeOperation = 'source-over'
+          }
+          ctx.restore()
         }
-        ctx.restore()
       }
+
+      // Direção de arte por cima dos blocos: brilho do foco e selo final.
+      drawFocusBloom(ctx, layout, elapsed, currentQuality)
+      drawSealEffects(ctx, layout, elapsed, currentQuality, accent)
     }
 
     /** Decide qualidade uma vez; `low` refaz o grid, `fallback` desliga o canvas. */
@@ -456,6 +569,14 @@ export function BigPictureTransition({
       }
       if (animationStart === null) animationStart = now - pausedElapsed
       const elapsed = Math.min(Math.max(now - animationStart, 0), PARTICLE_TOTAL_MS)
+
+      // `data-phase` acompanha o modelo sem re-render por quadro: só as 3
+      // viradas de fase atualizam o estado.
+      const nextPhase = particlePhaseAt(elapsed)
+      if (nextPhase !== exposedPhase) {
+        exposedPhase = nextPhase
+        setPhaseState({ capture, phase: nextPhase })
+      }
 
       if (!qualityDecided) {
         if (warmupFrames < FPS_WARMUP_FRAMES) {
@@ -534,20 +655,40 @@ export function BigPictureTransition({
 
   // Entrada com captura válida e canvas ativo: a própria captura se desintegra
   // e remonta a moldura. O desenho é decorativo e não altera o texto do
-  // diálogo; `data-quality` expõe a decisão do guard para os testes.
+  // diálogo; `data-quality`/`data-phase` expõem a decisão e a fase para testes.
   if (hasCanvas) {
     return (
       <div
         aria-hidden="true"
         data-testid="big-picture-transition"
         data-quality={quality}
+        data-phase={canvasPhase}
         className="pointer-events-none absolute inset-0 z-40 overflow-hidden"
       >
-        <canvas
-          ref={canvasRef}
-          aria-hidden="true"
-          data-testid="bp-transition-particles"
-          className="absolute inset-0 h-full w-full"
+        {/* O selo faz o crossfade do desenho para a interface real, que já está
+            montada atrás; o fim do fade coincide com o `onComplete`. */}
+        <motion.div
+          data-testid="bp-transition-crossfade"
+          initial={{ opacity: 1 }}
+          animate={{ opacity: canvasPhase === 'seal' ? 0 : 1 }}
+          transition={{ duration: PARTICLE_SEAL_MS / 1000, ease: 'easeInOut' }}
+          className="absolute inset-0"
+        >
+          <canvas
+            ref={canvasRef}
+            aria-hidden="true"
+            data-testid="bp-transition-particles"
+            className="absolute inset-0 h-full w-full"
+          />
+        </motion.div>
+        {/* Vinheta radial fria por cima da captura; em low fica mais fraca e
+            no selo some junto com o canvas. */}
+        <motion.div
+          data-testid="bp-transition-vignette"
+          initial={{ opacity: quality === 'low' ? 0.65 : 1 }}
+          animate={{ opacity: canvasPhase === 'seal' ? 0 : quality === 'low' ? 0.65 : 1 }}
+          transition={{ duration: PARTICLE_SEAL_MS / 1000, ease: 'easeInOut' }}
+          className="bp-transition-vignette pointer-events-none absolute inset-0"
         />
       </div>
     )
@@ -559,6 +700,8 @@ export function BigPictureTransition({
       <motion.div
         aria-hidden="true"
         data-testid="big-picture-transition"
+        data-quality={quality}
+        data-phase={phase}
         initial={{ opacity: entering ? 0 : 1 }}
         animate={{ opacity: entering ? 1 : 0 }}
         transition={{ duration: REDUCED_DURATION_S, ease: 'easeOut' }}
@@ -598,6 +741,8 @@ export function BigPictureTransition({
     <div
       aria-hidden="true"
       data-testid="big-picture-transition"
+      data-quality={quality}
+      data-phase={phase}
       className="pointer-events-none absolute inset-0 z-40 overflow-hidden"
     >
       {/* Backdrop preto: escurece o carrossel e se abre em fade no reveal. */}

@@ -482,6 +482,19 @@
   -webkit-user-select: none;
 }
 
+/* Vinheta da entrada em partículas: escurece as bordas da captura sem apagar
+   o centro (a interface real aparece no crossfade do selo). Usa a mesma cor
+   fria de --shadow-* (rgba(2,8,16)); o componente reduz a opacidade em low e
+   some com ela no selo. Com reduced motion a camada nem é montada. */
+.bp-transition-vignette {
+  background: radial-gradient(
+    ellipse at center,
+    transparent 46%,
+    rgba(2, 8, 16, 0.28) 72%,
+    rgba(2, 8, 16, 0.62) 100%
+  );
+}
+
 /* ─── 13.6 — Skeleton shimmer (components/ui/Skeleton.tsx) ───
    Shimmer SUTIL para o primitivo <Skeleton/>: gradiente frio superfície 2 → 3,
    1.6s. NÃO usar animate-pulse chapado. Desligado com prefers-reduced-motion

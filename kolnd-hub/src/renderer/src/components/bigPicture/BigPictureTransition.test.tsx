@@ -6,7 +6,13 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { BigPictureTransition } from './BigPictureTransition'
 import type { BigPictureTransitionProps } from './BigPictureTransition'
-import { PARTICLE_DISINTEGRATE_MS, PARTICLE_TOTAL_MS } from '../../lib/bigPictureParticles'
+import {
+  PARTICLE_DISINTEGRATE_MS,
+  PARTICLE_FOCUS_MS,
+  PARTICLE_SEAL_MS,
+  PARTICLE_TOTAL_MS,
+  PARTICLE_VORTEX_END_MS
+} from '../../lib/bigPictureParticles'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -43,17 +49,33 @@ interface DrawCall {
   alpha: number
 }
 
+interface StrokeCall {
+  args: number[]
+  alpha: number
+  strokeStyle: string
+  lineWidth: number
+  shadowBlur: number
+}
+
 interface CanvasContextMock {
   globalAlpha: number
   globalCompositeOperation: string
   fillStyle: string
+  strokeStyle: string
+  lineWidth: number
+  shadowBlur: number
+  shadowColor: string
+  lineDashOffset: number
   imageSmoothingEnabled: boolean
   clearCalls: Array<{ width: number; height: number }>
   fillCalls: FillCall[]
   drawCalls: DrawCall[]
+  strokeCalls: StrokeCall[]
   clearRect: ReturnType<typeof vi.fn>
   fillRect: ReturnType<typeof vi.fn>
   drawImage: ReturnType<typeof vi.fn>
+  strokeRect: ReturnType<typeof vi.fn>
+  setLineDash: ReturnType<typeof vi.fn>
   save: ReturnType<typeof vi.fn>
   restore: ReturnType<typeof vi.fn>
   translate: ReturnType<typeof vi.fn>
@@ -66,10 +88,16 @@ function createContextMock(): CanvasContextMock {
     globalAlpha: 1,
     globalCompositeOperation: 'source-over',
     fillStyle: '#000',
+    strokeStyle: '#000',
+    lineWidth: 1,
+    shadowBlur: 0,
+    shadowColor: '',
+    lineDashOffset: 0,
     imageSmoothingEnabled: false,
     clearCalls: [],
     fillCalls: [],
     drawCalls: [],
+    strokeCalls: [],
     clearRect: vi.fn((_x: number, _y: number, width: number, height: number) => {
       ctx.clearCalls.push({ width, height })
     }),
@@ -84,6 +112,16 @@ function createContextMock(): CanvasContextMock {
     drawImage: vi.fn((...args: unknown[]) => {
       ctx.drawCalls.push({ args, alpha: ctx.globalAlpha })
     }),
+    strokeRect: vi.fn((x: number, y: number, width: number, height: number) => {
+      ctx.strokeCalls.push({
+        args: [x, y, width, height],
+        alpha: ctx.globalAlpha,
+        strokeStyle: String(ctx.strokeStyle),
+        lineWidth: ctx.lineWidth,
+        shadowBlur: ctx.shadowBlur
+      })
+    }),
+    setLineDash: vi.fn(),
     save: vi.fn(),
     restore: vi.fn(),
     translate: vi.fn(),
@@ -252,6 +290,10 @@ describe('BigPictureTransition', () => {
   it('sem captura, renderiza o fallback cinematográfico com os testids estáveis', () => {
     render()
 
+    const transition = container.querySelector('[data-testid="big-picture-transition"]')
+    expect(transition?.getAttribute('data-quality')).toBe('fallback')
+    expect(transition?.getAttribute('data-phase')).toBe('entering')
+
     for (const testId of [
       'big-picture-transition',
       'bp-transition-backdrop',
@@ -292,6 +334,64 @@ describe('BigPictureTransition', () => {
     expect(props.onComplete).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(1))
     expect(props.onComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('expõe data-phase com as 4 fases do modelo durante a entrada', () => {
+    canvasContext = createContextMock()
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+    const transitionPhase = (): string | null =>
+      container
+        .querySelector('[data-testid="big-picture-transition"]')
+        ?.getAttribute('data-phase') ?? null
+
+    expect(transitionPhase()).toBe('focus')
+    runFrame(1000)
+    expect(transitionPhase()).toBe('focus')
+    runFrame(1000 + PARTICLE_FOCUS_MS + 1)
+    expect(transitionPhase()).toBe('disintegrate')
+    runFrame(1000 + PARTICLE_DISINTEGRATE_MS + 1)
+    expect(transitionPhase()).toBe('vortex')
+    runFrame(1000 + PARTICLE_VORTEX_END_MS + 1)
+    expect(transitionPhase()).toBe('seal')
+  })
+
+  it('no selo desenha flash, varredura de borda e scanline discretos', () => {
+    canvasContext = createContextMock()
+    render({ captureDataUrl: CAPTURE_DATA_URL })
+    const width = window.innerWidth
+    const height = window.innerHeight
+
+    runFrame(1000)
+    canvasContext.fillCalls.splice(0)
+    canvasContext.strokeCalls.splice(0)
+    runFrame(1000 + PARTICLE_VORTEX_END_MS + PARTICLE_SEAL_MS * 0.1)
+
+    const flash = canvasContext.fillCalls.find(
+      (call) =>
+        call.args[0] === 0 &&
+        call.args[1] === 0 &&
+        call.args[2] === width &&
+        call.args[3] === height &&
+        call.fillStyle === '#fff' &&
+        call.alpha > 0 &&
+        call.alpha <= 0.12
+    )
+    expect(flash).toBeDefined()
+
+    expect(canvasContext.strokeCalls.length).toBeGreaterThan(0)
+    const sweep = canvasContext.strokeCalls[0]
+    expect(sweep.alpha).toBeGreaterThan(0)
+    expect(sweep.alpha).toBeLessThanOrEqual(0.7)
+    expect(sweep.shadowBlur).toBeGreaterThan(0)
+
+    const scanline = canvasContext.fillCalls.find(
+      (call) =>
+        call.args[3] === 1 &&
+        call.fillStyle === sweep.strokeStyle &&
+        call.alpha > 0 &&
+        call.alpha <= 0.14
+    )
+    expect(scanline).toBeDefined()
   })
 
   it('aplica DPR com teto 2 e liga o imageSmoothing', () => {
@@ -385,6 +485,26 @@ describe('BigPictureTransition', () => {
     // Re-grid ×0,7: ~1032 partículas em 1080p, bem abaixo das ~1508 em high.
     expect(canvasContext.drawCalls.length).toBeGreaterThan(800)
     expect(canvasContext.drawCalls.length).toBeLessThan(1200)
+
+    // No selo em low: flash reduzido (≤ 0,05), contorno sem brilho e sem
+    // scanline — os efeitos caros ficam só em high.
+    canvasContext.fillCalls.splice(0)
+    canvasContext.strokeCalls.splice(0)
+    runFrame(1000 + PARTICLE_VORTEX_END_MS + PARTICLE_SEAL_MS * 0.1)
+    const flash = canvasContext.fillCalls.find(
+      (call) =>
+        call.args[0] === 0 &&
+        call.args[1] === 0 &&
+        call.args[2] === window.innerWidth &&
+        call.args[3] === window.innerHeight &&
+        call.fillStyle === '#fff'
+    )
+    expect(flash).toBeDefined()
+    expect(flash?.alpha).toBeLessThanOrEqual(0.05)
+    expect(canvasContext.strokeCalls[0]?.shadowBlur).toBe(0)
+    expect(
+      canvasContext.fillCalls.some((call) => call.args[3] === 1 && call.composite === 'lighter')
+    ).toBe(false)
   })
 
   it('guarda de FPS em fallback desliga o canvas e ainda conclui em 1700 ms', () => {
@@ -458,12 +578,17 @@ describe('BigPictureTransition', () => {
     const props = render({ phase: 'entering', captureDataUrl: CAPTURE_DATA_URL })
 
     expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
+    const transition = container.querySelector('[data-testid="big-picture-transition"]')
+    expect(transition?.getAttribute('data-quality')).toBe('fallback')
+    expect(transition?.getAttribute('data-phase')).toBe('entering')
     act(() => vi.advanceTimersByTime(149))
     expect(props.onComplete).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(1))
     expect(props.onComplete).toHaveBeenCalledTimes(1)
   })
 
+  // A coreografia antiga (barras/anéis) mantém a duração curta original:
+  // 1180 ms, sem a cauda parada de 1700 ms do caminho com captura.
   it('o fallback sem captura completa em 1180 ms', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const props = render({ phase: 'entering' })
