@@ -537,7 +537,7 @@ describe('BigPictureTransition — entrada v3', () => {
     expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBe(particles)
   })
 
-  it('guarda de FPS <30 cai no fade e ainda conclui no tempo do modelo', async () => {
+  it('guarda de FPS <30 cai no fade e conclui 250 ms depois da degradação', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const props = await start({ captureDataUrl: CAPTURE_DATA_URL })
 
@@ -550,8 +550,13 @@ describe('BigPictureTransition — entrada v3', () => {
     expect(captureImage()).not.toBeNull()
     expect(webgl.records[0].transition.dispose).toHaveBeenCalled()
     expect(animateOf('bp-transition-crossfade')).toMatchObject({ opacity: 0 })
+    // O áudio não reinicia com a degradação: mantém a duração da entrada.
+    expect(transitionSfx.play).toHaveBeenCalledTimes(1)
+    expect(transitionSfx.play).toHaveBeenCalledWith({ reduced: false, totalMs: PARTICLE_TOTAL_MS })
 
-    act(() => vi.advanceTimersByTime(PARTICLE_TOTAL_MS))
+    act(() => vi.advanceTimersByTime(249))
+    expect(props.onComplete).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
     expect(props.onComplete).toHaveBeenCalledTimes(1)
   })
 
@@ -568,15 +573,20 @@ describe('BigPictureTransition — entrada v3', () => {
     expect(captureImage()).not.toBeNull()
   })
 
-  it('sem WebGL2 cai no fade antes de renderizar o alvo', async () => {
+  it('sem WebGL2 cai no fade e conclui em 250 ms', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     webgl.available.mockReturnValue(false)
-    await start({ captureDataUrl: CAPTURE_DATA_URL })
+    const props = await start({ captureDataUrl: CAPTURE_DATA_URL })
 
     expect(webgl.available).toHaveBeenCalled()
     expect(target.render).not.toHaveBeenCalled()
     expect(webgl.create).not.toHaveBeenCalled()
     expect(quality()).toBe('fade')
     expect(captureImage()).not.toBeNull()
+    act(() => vi.advanceTimersByTime(249))
+    expect(props.onComplete).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(props.onComplete).toHaveBeenCalledTimes(1)
   })
 
   it('alvo que falha ao renderizar cai no fade', async () => {
@@ -671,7 +681,7 @@ describe('BigPictureTransition — saída v3', () => {
     expect(webgl.records[0].transition.draw).toHaveBeenCalled()
   })
 
-  it('sem WebGL2 na saída cai no fade de 250 ms e ainda conclui em 1100', async () => {
+  it('sem WebGL2 na saída cai no fade e conclui em 250 ms', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     webgl.available.mockReturnValue(false)
     const props = await start({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
@@ -683,7 +693,7 @@ describe('BigPictureTransition — saída v3', () => {
     expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
     expect(captureImage()).not.toBeNull()
     expect(animateOf('bp-transition-capture')).toMatchObject({ opacity: 1 })
-    act(() => vi.advanceTimersByTime(1099))
+    act(() => vi.advanceTimersByTime(249))
     expect(props.onComplete).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(1))
     expect(props.onComplete).toHaveBeenCalledTimes(1)

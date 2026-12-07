@@ -365,17 +365,6 @@ export function BigPictureTransition({
     ? 0
     : (PARTICLE_FOCUS_END_MS / PARTICLE_TOTAL_MS) * particleDurationMs
   const captureKey = captureDataUrl ?? null
-  // Duração do overlay: modelo cheio (entrada 1700 / saída 1100) quando há
-  // captura; coreografia antiga sem captura; fade único em reduced.
-  const duration = reduced
-    ? REDUCED_DURATION_MS
-    : entering
-      ? hasCaptureIntent
-        ? CAPTURE_ENTER_DURATION_MS
-        : ENTER_DURATION_MS
-      : hasCaptureIntent
-        ? CAPTURE_EXIT_DURATION_MS
-        : EXIT_DURATION_MS
 
   // Os assets do fallback vêm das props; o ref evita reiniciar o efeito do
   // WebGL quando o pai re-renderiza por causa da fase exposta em `data-phase`.
@@ -414,6 +403,35 @@ export function BigPictureTransition({
   const canvasPhase = phaseState.capture === captureKey ? phaseState.phase : 'focus'
   const exposedPhase: BigPictureTransitionStep = quality === 'fade' ? 'fade' : canvasPhase
 
+  // Duração do overlay: modelo cheio (entrada 1700 / saída 1100) quando há
+  // captura; fade curto se a captura existia mas o WebGL/alvo caiu (inclusive
+  // no meio da animação); coreografia antiga sem captura; fade único em reduced.
+  // Sem captura a qualidade também é `fade`, mas aí vale a coreografia antiga.
+  const captureFaded = hasCaptureIntent && quality === 'fade'
+  const duration = reduced
+    ? REDUCED_DURATION_MS
+    : captureFaded
+      ? FADE_DURATION_MS
+      : entering
+        ? hasCaptureIntent
+          ? CAPTURE_ENTER_DURATION_MS
+          : ENTER_DURATION_MS
+        : hasCaptureIntent
+          ? CAPTURE_EXIT_DURATION_MS
+          : EXIT_DURATION_MS
+
+  // O áudio não acompanha a degradação para fade: se o guard de FPS derrubar a
+  // animação, ele continua com a duração da direção e não reinicia no meio.
+  const audioDuration = reduced
+    ? REDUCED_DURATION_MS
+    : entering
+      ? hasCaptureIntent
+        ? CAPTURE_ENTER_DURATION_MS
+        : ENTER_DURATION_MS
+      : hasCaptureIntent
+        ? CAPTURE_EXIT_DURATION_MS
+        : EXIT_DURATION_MS
+
   // O callback sempre fresco não pode reiniciar o timer a cada render.
   useEffect(() => {
     onCompleteRef.current = onComplete
@@ -424,10 +442,12 @@ export function BigPictureTransition({
   // o whoosh. O cleanup garante que pular a animação não deixe som/contexto vivo.
   useEffect(() => {
     playBigPictureTransition(
-      entering ? { reduced, totalMs: duration } : { direction: 'exit', reduced, totalMs: duration }
+      entering
+        ? { reduced, totalMs: audioDuration }
+        : { direction: 'exit', reduced, totalMs: audioDuration }
     )
     return (): void => stopBigPictureTransition()
-  }, [entering, reduced, duration])
+  }, [entering, reduced, audioDuration])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
