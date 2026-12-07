@@ -168,7 +168,8 @@ describe('BigPictureTransition', () => {
   })
 
   it('captura inválida mantém o fallback cinematográfico', () => {
-    render({ captureDataUrl: 'data:image/jpeg;base64,YWJj' })
+    // JPEG/PNG são válidos no contrato da captura; webp fica fora da whitelist.
+    render({ captureDataUrl: 'data:image/webp;base64,YWJj' })
 
     expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
     expect(container.querySelector('[data-testid="bp-transition-bar-top"]')).not.toBeNull()

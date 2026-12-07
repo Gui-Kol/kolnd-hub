@@ -1,12 +1,16 @@
 import { app, ipcMain, screen } from 'electron'
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, NativeImage } from 'electron'
 import { logger } from './logger'
 import { isAnyUninstallInProgress } from './uninstaller'
 import { getBigPicturePrefs, setBigPicturePrefs } from './store'
 import type { IpcContext } from './ipc/lifecycle'
 import {
+  BIG_PICTURE_CAPTURE_JPEG_QUALITY,
+  BIG_PICTURE_CAPTURE_TIMEOUT_MS,
   isValidBigPictureCapture,
+  isValidBigPictureCaptureDimension,
   resolveBigPictureMonitor,
+  type BigPictureCapture,
   type BigPictureEnterRequestedEvent,
   type BigPictureEnterResult,
   type BigPictureFullscreenEvent,
@@ -75,32 +79,97 @@ function sendFullscreenChanged(win: BrowserWindow, event: BigPictureFullscreenEv
 }
 
 /**
+ * Campos da captura que viajam no retorno do IPC e no evento do atalho. Os
+ * dois fluxos usam este mesmo objeto para nunca divergirem; sem captura, os
+ * três campos vão `null` e o renderer cai no fade.
+ */
+interface CapturePayload {
+  captureDataUrl: string | null
+  captureWidth: number | null
+  captureHeight: number | null
+}
+
+function toCapturePayload(capture: BigPictureCapture | null): CapturePayload {
+  return {
+    captureDataUrl: capture?.dataUrl ?? null,
+    captureWidth: capture?.width ?? null,
+    captureHeight: capture?.height ?? null
+  }
+}
+
+/**
  * Avisa o renderer para montar o overlay quando a entrada veio do atalho
  * global (o clique via IPC já monta pelo retorno do handler). Idempotente: o
  * App ignora o evento se o overlay já estiver visível. A captura acompanha o
  * evento porque o atalho não tem um `invoke` para devolver o resultado.
  */
-function sendEnterRequested(win: BrowserWindow, captureDataUrl: string | null): void {
+function sendEnterRequested(win: BrowserWindow, payload: CapturePayload): void {
   if (win.isDestroyed()) return
-  const event: BigPictureEnterRequestedEvent = { captureDataUrl }
+  const event: BigPictureEnterRequestedEvent = { ...payload }
   win.webContents.send('bigPicture:enter-requested', event)
+}
+
+/**
+ * Codifica a imagem capturada: JPEG q92 (payload pequeno) e PNG só como
+ * fallback se o JPEG lançar ou estourar o teto de 4 MB. Devolve `null` quando
+ * as duas tentativas falham — a transição cai no fade.
+ */
+function encodeCapture(image: NativeImage): BigPictureCapture | null {
+  let dataUrl: string | null
+  try {
+    const jpeg = image.toJPEG(BIG_PICTURE_CAPTURE_JPEG_QUALITY)
+    dataUrl = `data:image/jpeg;base64,${jpeg.toString('base64')}`
+  } catch {
+    dataUrl = null
+  }
+
+  if (!isValidBigPictureCapture(dataUrl)) {
+    try {
+      dataUrl = image.toDataURL()
+    } catch {
+      dataUrl = null
+    }
+  }
+
+  if (!isValidBigPictureCapture(dataUrl)) return null
+
+  const size = image.getSize()
+  return {
+    dataUrl,
+    width: isValidBigPictureCaptureDimension(size.width) ? size.width : null,
+    height: isValidBigPictureCaptureDimension(size.height) ? size.height : null
+  }
 }
 
 /**
  * Captura a janela UMA vez, antes do fullscreen, para a desintegração em
  * partículas. Qualquer falha/estouro vira `null` (o renderer cai no fade) —
  * a entrada do Big Picture nunca pode ser bloqueada pela captura.
+ *
+ * O orçamento de `BIG_PICTURE_CAPTURE_TIMEOUT_MS` é um `Promise.race`: se o
+ * compositor demorar, a promise do timer vence e a captura tardia é descartada
+ * (o `Promise.race` já registrou o handler, então rejeição atrasada não vira
+ * unhandled rejection).
  */
-async function captureWindowFrame(win: BrowserWindow): Promise<string | null> {
+async function captureWindowFrame(win: BrowserWindow): Promise<BigPictureCapture | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null
   try {
     if (win.isDestroyed() || win.webContents.isDestroyed()) return null
-    const image = await win.webContents.capturePage()
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), BIG_PICTURE_CAPTURE_TIMEOUT_MS)
+    })
+    const image = await Promise.race([win.webContents.capturePage(), timeout])
+    if (!image) {
+      logger.debug('bigPicture', 'captura da janela estourou o orçamento de tempo')
+      return null
+    }
     if (win.isDestroyed() || image.isEmpty()) return null
-    const dataUrl = image.toDataURL()
-    return isValidBigPictureCapture(dataUrl) ? dataUrl : null
+    return encodeCapture(image)
   } catch (err) {
     logger.warn('bigPicture', 'falha ao capturar a janela para a transição', err)
     return null
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }
 
@@ -190,8 +259,13 @@ async function enterBigPicture(ctx: IpcContext): Promise<BigPictureEnterResult> 
 
   // Captura ANTES de mexer na janela: depois do fullscreen a imagem já seria
   // da tela cheia, não do app no momento do clique. A promise pode demorar
-  // alguns quadros; a falha vira null e o fluxo segue normalmente.
-  const captureDataUrl = await captureWindowFrame(win)
+  // alguns quadros; a falha/timeout vira null e o fluxo segue normalmente.
+  //
+  // A captura fica só nesta chamada (não há variável de módulo): assim que o
+  // retorno/evento sai, nada do data URL é retido e o `exit`/fechamento não
+  // têm o que limpar — nenhuma imagem sobra para a próxima sessão.
+  const capture = await captureWindowFrame(win)
+  const capturePayload = toCapturePayload(capture)
 
   // A janela pode ter sido fechada durante a captura: nesse caso não há o que
   // posicionar e o renderer não deve montar o overlay órfão.
@@ -212,9 +286,9 @@ async function enterBigPicture(ctx: IpcContext): Promise<BigPictureEnterResult> 
 
   active = true
   activeMonitorId = String(monitor.id)
-  sendEnterRequested(win, captureDataUrl)
+  sendEnterRequested(win, capturePayload)
   logger.info('bigPicture', `modo Big Picture ativado no monitor ${activeMonitorId}`)
-  return { ok: true, monitorId: activeMonitorId, captureDataUrl }
+  return { ok: true, monitorId: activeMonitorId, ...capturePayload }
 }
 
 /**

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   BIG_PICTURE_CAPTURE_MAX_BYTES,
+  BIG_PICTURE_CAPTURE_MAX_DIMENSION,
   BIG_PICTURE_DEFAULT_HUD_BUTTON,
   BIG_PICTURE_DEFAULT_PREFS,
   isValidBigPictureCapture,
+  isValidBigPictureCaptureDimension,
   isValidHudButton,
   normalizeBigPictureConfig,
   resolveBigPictureMonitor
@@ -91,23 +93,52 @@ describe('normalizeBigPictureConfig', () => {
 })
 
 describe('isValidBigPictureCapture', () => {
-  it('aceita somente data URL PNG base64 dentro do teto', () => {
+  it('aceita data URL PNG e JPEG base64 dentro do teto', () => {
     expect(isValidBigPictureCapture('data:image/png;base64,YWJj')).toBe(true)
+    expect(isValidBigPictureCapture('data:image/jpeg;base64,YWJj')).toBe(true)
   })
 
-  it('recusa formatos, vazio e valores acima de 4 MB', () => {
+  it('recusa mime fora da whitelist, payload vazio e base64 inválido', () => {
     expect(isValidBigPictureCapture(null)).toBe(false)
     expect(isValidBigPictureCapture(undefined)).toBe(false)
     expect(isValidBigPictureCapture(42)).toBe(false)
     expect(isValidBigPictureCapture('')).toBe(false)
     expect(isValidBigPictureCapture('data:image/png;base64,')).toBe(false)
-    expect(isValidBigPictureCapture('data:image/jpeg;base64,YWJj')).toBe(false)
+    expect(isValidBigPictureCapture('data:image/webp;base64,YWJj')).toBe(false)
+    expect(isValidBigPictureCapture('data:image/png;base64,abc$')).toBe(false)
+    expect(isValidBigPictureCapture('data:image/png;base64,ab c')).toBe(false)
+    expect(isValidBigPictureCapture('data:image/png;base64,YWJj===')).toBe(false)
     expect(isValidBigPictureCapture('https://exemplo/imagem.png')).toBe(false)
-    expect(
-      isValidBigPictureCapture(
-        'data:image/png;base64,'.padEnd(BIG_PICTURE_CAPTURE_MAX_BYTES + 1, 'A')
-      )
-    ).toBe(false)
+    expect(isValidBigPictureCapture('data:image/jpeg,YWJj')).toBe(false)
+  })
+
+  it('recusa acima de 4 MB e aceita exatamente no teto', () => {
+    const prefix = 'data:image/png;base64,'
+    expect(isValidBigPictureCapture(prefix.padEnd(BIG_PICTURE_CAPTURE_MAX_BYTES + 1, 'A'))).toBe(
+      false
+    )
+    expect(isValidBigPictureCapture(prefix.padEnd(BIG_PICTURE_CAPTURE_MAX_BYTES, 'A'))).toBe(true)
+  })
+})
+
+describe('isValidBigPictureCaptureDimension', () => {
+  it('aceita inteiros positivos dentro do teto de dimensão', () => {
+    expect(isValidBigPictureCaptureDimension(1)).toBe(true)
+    expect(isValidBigPictureCaptureDimension(1440)).toBe(true)
+    expect(isValidBigPictureCaptureDimension(7680)).toBe(true)
+    expect(isValidBigPictureCaptureDimension(BIG_PICTURE_CAPTURE_MAX_DIMENSION)).toBe(true)
+  })
+
+  it('recusa zero, negativos, frações, NaN e tipos errados', () => {
+    expect(isValidBigPictureCaptureDimension(0)).toBe(false)
+    expect(isValidBigPictureCaptureDimension(-1)).toBe(false)
+    expect(isValidBigPictureCaptureDimension(1.5)).toBe(false)
+    expect(isValidBigPictureCaptureDimension(Number.NaN)).toBe(false)
+    expect(isValidBigPictureCaptureDimension(Number.POSITIVE_INFINITY)).toBe(false)
+    expect(isValidBigPictureCaptureDimension(BIG_PICTURE_CAPTURE_MAX_DIMENSION + 1)).toBe(false)
+    expect(isValidBigPictureCaptureDimension('1440')).toBe(false)
+    expect(isValidBigPictureCaptureDimension(null)).toBe(false)
+    expect(isValidBigPictureCaptureDimension(undefined)).toBe(false)
   })
 })
 

@@ -40,8 +40,34 @@ vi.mock('./logger', () => ({
 
 import { registerBigPictureIpc, toggleBigPicture } from './bigPicture'
 import type { IpcContext } from './ipc/lifecycle'
+import {
+  BIG_PICTURE_CAPTURE_JPEG_QUALITY,
+  BIG_PICTURE_CAPTURE_MAX_BYTES,
+  BIG_PICTURE_CAPTURE_TIMEOUT_MS
+} from '../shared/bigPicture'
 
-const CAPTURE_DATA_URL = 'data:image/png;base64,Y2FwdHVyYQ=='
+const CAPTURE_JPEG = Buffer.from('captura-jpeg')
+const CAPTURE_DATA_URL = `data:image/jpeg;base64,${CAPTURE_JPEG.toString('base64')}`
+const PNG_DATA_URL = 'data:image/png;base64,Y2FwdHVyYQ=='
+const CAPTURE_WIDTH = 1000
+const CAPTURE_HEIGHT = 700
+
+interface FakeImage {
+  isEmpty: () => boolean
+  toDataURL: () => string
+  toJPEG: (quality?: number) => Buffer
+  getSize: () => { width: number; height: number }
+}
+
+function createImage(overrides: Partial<FakeImage> = {}): FakeImage {
+  return {
+    isEmpty: () => false,
+    toDataURL: () => PNG_DATA_URL,
+    toJPEG: vi.fn(() => CAPTURE_JPEG),
+    getSize: () => ({ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }),
+    ...overrides
+  }
+}
 
 class FakeWindow extends EventEmitter {
   bounds = { x: 40, y: 50, width: 1000, height: 700 }
@@ -51,12 +77,7 @@ class FakeWindow extends EventEmitter {
   webContents = {
     send: vi.fn(),
     isDestroyed: vi.fn(() => false),
-    capturePage: vi.fn<() => Promise<{ isEmpty: () => boolean; toDataURL: () => string }>>(
-      async () => ({
-        isEmpty: () => false,
-        toDataURL: () => CAPTURE_DATA_URL
-      })
-    )
+    capturePage: vi.fn<() => Promise<FakeImage>>(async () => createImage())
   }
   getBounds = vi.fn(() => ({ ...this.bounds }))
   isMaximized = vi.fn(() => this.maximized)
@@ -93,6 +114,17 @@ const RIGHT = {
   label: '',
   primary: false,
   bounds: { x: 1920, y: 0, width: 1920, height: 1080 }
+}
+
+const CAPTURE_FIELDS = {
+  captureDataUrl: CAPTURE_DATA_URL,
+  captureWidth: CAPTURE_WIDTH,
+  captureHeight: CAPTURE_HEIGHT
+}
+const NO_CAPTURE_FIELDS = {
+  captureDataUrl: null,
+  captureWidth: null,
+  captureHeight: null
 }
 
 let current: FakeWindow
@@ -149,11 +181,12 @@ describe('prefs e monitores', () => {
 })
 
 describe('bigPicture:enter', () => {
-  it('captura a janela uma vez antes do fullscreen e devolve a data URL', async () => {
+  it('captura em JPEG q92 com dimensões, uma vez antes do fullscreen', async () => {
     const order: string[] = []
+    const toJPEG = vi.fn(() => CAPTURE_JPEG)
     current.webContents.capturePage.mockImplementationOnce(async () => {
       order.push('capture')
-      return { isEmpty: () => false, toDataURL: () => CAPTURE_DATA_URL }
+      return createImage({ toJPEG })
     })
     current.setFullScreen.mockImplementation((value: boolean) => {
       if (value) order.push('fullscreen')
@@ -162,9 +195,13 @@ describe('bigPicture:enter', () => {
 
     const result = await call('bigPicture:enter')
 
-    expect(result).toEqual({ ok: true, monitorId: '20', captureDataUrl: CAPTURE_DATA_URL })
+    expect(result).toEqual({ ok: true, monitorId: '20', ...CAPTURE_FIELDS })
     expect(order).toEqual(['capture', 'fullscreen'])
     expect(current.webContents.capturePage).toHaveBeenCalledTimes(1)
+    expect(toJPEG).toHaveBeenCalledWith(BIG_PICTURE_CAPTURE_JPEG_QUALITY)
+    expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested', {
+      ...CAPTURE_FIELDS
+    })
   })
 
   it('salva o snapshot antes e posiciona a janela no monitor configurado', async () => {
@@ -174,13 +211,13 @@ describe('bigPicture:enter', () => {
     expect(await call('bigPicture:enter')).toEqual({
       ok: true,
       monitorId: '30',
-      captureDataUrl: CAPTURE_DATA_URL
+      ...CAPTURE_FIELDS
     })
 
     expect(current.setBounds).toHaveBeenCalledWith(LEFT.bounds)
     expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
     expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested', {
-      captureDataUrl: CAPTURE_DATA_URL
+      ...CAPTURE_FIELDS
     })
     expect(call('bigPicture:status')).toEqual({ active: true })
 
@@ -195,7 +232,7 @@ describe('bigPicture:enter', () => {
     expect(await call('bigPicture:enter')).toEqual({
       ok: true,
       monitorId: '20',
-      captureDataUrl: CAPTURE_DATA_URL
+      ...CAPTURE_FIELDS
     })
     expect(current.setBounds).toHaveBeenCalledWith(PRIMARY.bounds)
   })
@@ -206,24 +243,106 @@ describe('bigPicture:enter', () => {
     expect(await call('bigPicture:enter')).toEqual({
       ok: true,
       monitorId: '20',
-      captureDataUrl: null
+      ...NO_CAPTURE_FIELDS
     })
     expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
     expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested', {
-      captureDataUrl: null
+      ...NO_CAPTURE_FIELDS
     })
   })
 
-  it('formato/tamanho inválido da captura também cai em null', async () => {
-    current.webContents.capturePage.mockResolvedValueOnce({
-      isEmpty: () => false,
-      toDataURL: () => 'data:image/jpeg;base64,YWJj'
-    })
+  it('captura lenta (>220 ms) estoura o orçamento e entra sem imagem', async () => {
+    vi.useFakeTimers()
+    try {
+      current.webContents.capturePage.mockImplementationOnce(() => new Promise(() => {}))
+
+      const pending = call('bigPicture:enter') as Promise<unknown>
+      await vi.advanceTimersByTimeAsync(BIG_PICTURE_CAPTURE_TIMEOUT_MS)
+      const result = await pending
+
+      expect(result).toEqual({ ok: true, monitorId: '20', ...NO_CAPTURE_FIELDS })
+      expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
+      expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested', {
+        ...NO_CAPTURE_FIELDS
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('imagem vazia cai em null e a entrada segue', async () => {
+    current.webContents.capturePage.mockResolvedValueOnce(createImage({ isEmpty: () => true }))
 
     expect(await call('bigPicture:enter')).toEqual({
       ok: true,
       monitorId: '20',
-      captureDataUrl: null
+      ...NO_CAPTURE_FIELDS
+    })
+    expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
+  })
+
+  it('JPEG acima de 4 MB cai no PNG de fallback', async () => {
+    const toDataURL = vi.fn(() => PNG_DATA_URL)
+    const image = createImage({
+      toJPEG: vi.fn(() => Buffer.alloc(BIG_PICTURE_CAPTURE_MAX_BYTES)),
+      toDataURL
+    })
+    current.webContents.capturePage.mockResolvedValueOnce(image)
+
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      captureDataUrl: PNG_DATA_URL,
+      captureWidth: CAPTURE_WIDTH,
+      captureHeight: CAPTURE_HEIGHT
+    })
+    expect(toDataURL).toHaveBeenCalledTimes(1)
+  })
+
+  it('toJPEG lançando cai no PNG de fallback', async () => {
+    const toDataURL = vi.fn(() => PNG_DATA_URL)
+    const image = createImage({
+      toJPEG: vi.fn(() => {
+        throw new Error('encoder indisponível')
+      }),
+      toDataURL
+    })
+    current.webContents.capturePage.mockResolvedValueOnce(image)
+
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      captureDataUrl: PNG_DATA_URL,
+      captureWidth: CAPTURE_WIDTH,
+      captureHeight: CAPTURE_HEIGHT
+    })
+    expect(toDataURL).toHaveBeenCalledTimes(1)
+  })
+
+  it('sem formato válido (JPEG acima do teto e PNG inválido) cai em null', async () => {
+    current.webContents.capturePage.mockResolvedValueOnce(
+      createImage({
+        toJPEG: () => Buffer.alloc(BIG_PICTURE_CAPTURE_MAX_BYTES),
+        toDataURL: () => 'data:image/webp;base64,YWJj'
+      })
+    )
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      ...NO_CAPTURE_FIELDS
+    })
+  })
+
+  it('dimensões ausentes/inválidas ficam null sem derrubar a captura', async () => {
+    current.webContents.capturePage.mockResolvedValueOnce(
+      createImage({ getSize: () => ({ width: 0, height: Number.NaN }) })
+    )
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      captureDataUrl: CAPTURE_DATA_URL,
+      captureWidth: null,
+      captureHeight: null
     })
   })
 
@@ -245,18 +364,74 @@ describe('bigPicture:enter', () => {
     ).toHaveLength(1)
   })
 
+  it('exit não retém a captura: a próxima entrada captura de novo', async () => {
+    await call('bigPicture:enter')
+    call('bigPicture:exit')
+    current.emit('leave-full-screen')
+
+    const freshJpeg = Buffer.from('captura-nova')
+    current.webContents.capturePage.mockResolvedValueOnce(createImage({ toJPEG: () => freshJpeg }))
+    const result = (await call('bigPicture:enter')) as Record<string, unknown>
+
+    expect(current.webContents.capturePage).toHaveBeenCalledTimes(2)
+    expect(result).toEqual({
+      ok: true,
+      monitorId: '20',
+      captureDataUrl: `data:image/jpeg;base64,${freshJpeg.toString('base64')}`,
+      captureWidth: CAPTURE_WIDTH,
+      captureHeight: CAPTURE_HEIGHT
+    })
+  })
+
+  it('falha de captura não contamina a próxima entrada', async () => {
+    current.webContents.capturePage.mockRejectedValueOnce(new Error('falhou'))
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      ...NO_CAPTURE_FIELDS
+    })
+
+    call('bigPicture:exit')
+    current.emit('leave-full-screen')
+
+    expect(await call('bigPicture:enter')).toEqual({
+      ok: true,
+      monitorId: '20',
+      ...CAPTURE_FIELDS
+    })
+  })
+
   it('toggleBigPicture (atalho global) passa pela mesma entrada e avisa o renderer', async () => {
     mocks.getBigPicturePrefs.mockReturnValue({ monitorId: '20', hudButton: 11, sounds: true })
 
     expect(await toggleBigPicture(ctx as never)).toEqual({
       ok: true,
       monitorId: '20',
-      captureDataUrl: CAPTURE_DATA_URL
+      ...CAPTURE_FIELDS
     })
     expect(current.setBounds).toHaveBeenCalledWith(PRIMARY.bounds)
     expect(current.setFullScreen).toHaveBeenLastCalledWith(true)
     expect(current.webContents.send).toHaveBeenCalledWith('bigPicture:enter-requested', {
-      captureDataUrl: CAPTURE_DATA_URL
+      ...CAPTURE_FIELDS
+    })
+  })
+
+  it('o atalho recebe os mesmos campos do retorno do IPC', async () => {
+    const viaIpc = await call('bigPicture:enter')
+    call('bigPicture:exit')
+    current.emit('leave-full-screen')
+    current.webContents.send.mockClear()
+
+    const viaShortcut = await toggleBigPicture(ctx as never)
+
+    const event = current.webContents.send.mock.calls.find(
+      ([channel]) => channel === 'bigPicture:enter-requested'
+    )?.[1]
+    expect(viaShortcut).toEqual(viaIpc)
+    expect(event).toEqual({
+      captureDataUrl: CAPTURE_DATA_URL,
+      captureWidth: CAPTURE_WIDTH,
+      captureHeight: CAPTURE_HEIGHT
     })
   })
 
@@ -361,7 +536,7 @@ describe('bigPicture:exit', () => {
       expect(await call('bigPicture:enter')).toEqual({
         ok: true,
         monitorId: '20',
-        captureDataUrl: CAPTURE_DATA_URL
+        ...CAPTURE_FIELDS
       })
       const sessionBounds = { ...current.bounds }
       current.setBounds.mockClear()

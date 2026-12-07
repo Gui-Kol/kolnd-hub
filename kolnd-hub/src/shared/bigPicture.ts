@@ -25,25 +25,64 @@ export interface BigPictureMonitor {
 }
 
 /**
- * Teto da captura usada na transição de entrada (data URL PNG em base64).
- * A imagem é efêmera: só viaja main → renderer nesta chamada e não é
+ * Teto da captura usada na transição de entrada (data URL JPEG/PNG em
+ * base64). A imagem é efêmera: só viaja main → renderer nesta chamada e não é
  * persistida nem enviada para fora. Acima do teto, a transição cai no fade.
  */
 export const BIG_PICTURE_CAPTURE_MAX_BYTES = 4 * 1024 * 1024
 
-const CAPTURE_DATA_URL_PREFIX = 'data:image/png;base64,'
+/**
+ * Orçamento de tempo da captura. Estourou? A entrada segue sem imagem — a
+ * abertura nunca pode esperar o compositor. 220 ms cobre o primeiro frame na
+ * maioria das máquinas sem somar um atraso perceptível.
+ */
+export const BIG_PICTURE_CAPTURE_TIMEOUT_MS = 220
+
+/** Qualidade do JPEG da captura: menor que PNG e sem perda visível na grade. */
+export const BIG_PICTURE_CAPTURE_JPEG_QUALITY = 92
+
+/**
+ * Maior dimensão aceita nos metadados. Generoso para 4K com DPR 2 (7680) e
+ * ainda barra valores absurdos vindos de um main/renderer comprometido.
+ */
+export const BIG_PICTURE_CAPTURE_MAX_DIMENSION = 16384
+
+// JPEG é o formato preferido (payload ~5–10× menor); PNG fica como fallback
+// quando o `toJPEG` falha. Ambos são base64 em data URL — sem arquivo em disco.
+const CAPTURE_DATA_URL_PATTERN = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/
 
 /**
  * Valida a captura recebida do main (o renderer não confia no que chega por
- * IPC). Aceita somente PNG em data URL dentro do teto de tamanho.
+ * IPC). Aceita somente PNG/JPEG em data URL base64, não-vazia e dentro do
+ * teto de tamanho.
  */
 export function isValidBigPictureCapture(value: unknown): value is string {
   return (
     typeof value === 'string' &&
-    value.length > CAPTURE_DATA_URL_PREFIX.length &&
     value.length <= BIG_PICTURE_CAPTURE_MAX_BYTES &&
-    value.startsWith(CAPTURE_DATA_URL_PREFIX)
+    CAPTURE_DATA_URL_PATTERN.test(value)
   )
+}
+
+/** Dimensão em pixels da captura: inteiro positivo dentro do teto. */
+export function isValidBigPictureCaptureDimension(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value > 0 &&
+    value <= BIG_PICTURE_CAPTURE_MAX_DIMENSION
+  )
+}
+
+/**
+ * Captura pronta para a transição. As dimensões são opcionais: quando a
+ * origem não as informa, o render cai no `naturalWidth` da imagem
+ * (comportamento antigo). O data URL nunca é gravado nem logado.
+ */
+export interface BigPictureCapture {
+  dataUrl: string
+  width?: number | null
+  height?: number | null
 }
 
 /** Resultado de `bigPicture:enter`. */
@@ -53,12 +92,18 @@ export interface BigPictureEnterResult {
   error?: string
   /** Captura da janela antes do fullscreen; null quando indisponível. */
   captureDataUrl?: string | null
+  /** Dimensões da captura (pixels); null/ausente quando desconhecidas. */
+  captureWidth?: number | null
+  captureHeight?: number | null
 }
 
 /** Payload do push `bigPicture:enter-requested` (entrada pelo atalho global). */
 export interface BigPictureEnterRequestedEvent {
   /** Captura da janela antes do fullscreen; null quando indisponível. */
   captureDataUrl: string | null
+  /** Dimensões da captura (pixels); null/ausente quando desconhecidas. */
+  captureWidth?: number | null
+  captureHeight?: number | null
 }
 
 /** Resultado de `bigPicture:get-prefs` / `bigPicture:set-prefs`. */
