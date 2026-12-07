@@ -1,11 +1,10 @@
 import { dialog, ipcMain } from 'electron'
-import { writeFileSync } from 'fs'
+import { writeFile } from 'fs/promises'
 import { logger } from '../logger'
 import {
   appendUsageEvent,
   buildUsageEvent,
   clearUsageFiles,
-  readUsageEvents,
   readUsageEventsAsync,
   summarizeUsage,
   usageToCsv,
@@ -64,9 +63,10 @@ function defaultExportName(format: 'json' | 'csv'): string {
 
 export function registerUsageIpc(ctx: IpcContext): void {
   // ── Ler eventos (com filtros validados) ────────────────────────
-  ipcMain.handle('usage:read', (_event, payload: unknown): UsageReadResult => {
+  // Async de propósito: abrir o registro não pode travar o event loop do main.
+  ipcMain.handle('usage:read', async (_event, payload: unknown): Promise<UsageReadResult> => {
     try {
-      return { ok: true, events: readUsageEvents(safeReadOptions(payload)) }
+      return { ok: true, events: await readUsageEventsAsync(safeReadOptions(payload)) }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       logger.error('usage', 'Falha ao ler o registro de uso:', message)
@@ -131,7 +131,9 @@ export function registerUsageIpc(ctx: IpcContext): void {
 
       const content =
         format === 'json' ? `${JSON.stringify(events, null, 2)}\n` : usageToCsv(events)
-      writeFileSync(filePath, content, 'utf8')
+      // `writeFile` (promises) em vez de `writeFileSync`: exportar não pode
+      // congelar a janela enquanto o arquivo inteiro é gravado no disco.
+      await writeFile(filePath, content, 'utf8')
       logger.info('usage', `Registro de uso exportado em ${format.toUpperCase()}`)
       return { success: true, path: filePath }
     } catch (err) {

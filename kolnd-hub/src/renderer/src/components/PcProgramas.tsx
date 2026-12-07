@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
+import { formatBytes } from '../lib/formatBytes'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import {
   AlertTriangle,
@@ -62,16 +63,6 @@ const SCOPE_LABEL: Record<ProgramaItem['scope'], string> = {
   machine: 'Máquina',
   user: 'Usuário',
   both: 'Máquina e usuário'
-}
-
-function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return '—'
-  const gb = 1024 ** 3
-  const mb = 1024 ** 2
-  const kb = 1024
-  if (bytes >= gb) return `${(bytes / gb).toFixed(2)} GB`
-  if (bytes >= mb) return `${(bytes / mb).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / kb))} KB`
 }
 
 function resultName(result: ProgramaUninstallResult, items: ProgramaItem[]): string {
@@ -589,7 +580,7 @@ export function PcProgramas(): JSX.Element {
                         </>
                       )}
                       <span aria-hidden="true" className="h-2 w-px bg-[var(--border-subtle)]" />
-                      <span>{formatBytes(item.estimatedSizeBytes)}</span>
+                      <span>{formatBytes(item.estimatedSizeBytes, '—')}</span>
                       <span aria-hidden="true" className="h-2 w-px bg-[var(--border-subtle)]" />
                       <span>{SCOPE_LABEL[item.scope]}</span>
                     </div>
@@ -972,7 +963,7 @@ export function PcProgramas(): JSX.Element {
                           {residue.path}
                         </code>
                         <p className="mt-1 text-[10px] text-ink-tertiary">
-                          {formatBytes(residue.sizeBytes)}
+                          {formatBytes(residue.sizeBytes, '—')}
                           {residue.truncated ? ' (medição parcial)' : ''}
                         </p>
                       </div>
@@ -1078,7 +1069,7 @@ export function PcProgramas(): JSX.Element {
                       {residue.path}
                     </code>
                     <span className="text-[10px] text-ink-tertiary">
-                      {formatBytes(residue.sizeBytes)}
+                      {formatBytes(residue.sizeBytes, '—')}
                       {residue.truncated ? ' (medição parcial)' : ''}
                     </span>
                   </span>

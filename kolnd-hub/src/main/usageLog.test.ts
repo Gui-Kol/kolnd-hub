@@ -28,7 +28,6 @@ import {
   clearUsageFiles,
   isUsageFileName,
   normalizeUsageEvent,
-  readUsageEvents,
   readUsageEventsAsync,
   setUsageDepsForTests,
   setUsageDirForTests,
@@ -129,26 +128,26 @@ describe('buildUsageEvent / normalizeUsageEvent', () => {
 })
 
 describe('appendUsageEvent', () => {
-  it('grava uma linha JSON no arquivo do dia local', () => {
+  it('grava uma linha JSON no arquivo do dia local', async () => {
     const event = buildUsageEvent('page-view', { page: 'dashboard' })
     expect(appendUsageEvent(event)).toBe(true)
 
-    const raw = readUsageEvents()
+    const raw = await readUsageEventsAsync()
     expect(raw).toHaveLength(1)
     expect(raw[0]).toEqual(event)
   })
 
-  it('não grava quando a preferência está desligada', () => {
+  it('não grava quando a preferência está desligada', async () => {
     setUsageEnabledProvider(() => false)
     expect(appendUsageEvent(buildUsageEvent('page-view', { page: 'settings' }))).toBe(false)
     setUsageEnabledProvider(() => true)
-    expect(readUsageEvents()).toEqual([])
+    await expect(readUsageEventsAsync()).resolves.toEqual([])
   })
 
-  it('evento inválido não cria arquivo', () => {
+  it('evento inválido não cria arquivo', async () => {
     const invalid = { ts: 'x', type: 'page-view' } as unknown as UsageEvent
     expect(appendUsageEvent(invalid)).toBe(false)
-    expect(readUsageEvents()).toEqual([])
+    await expect(readUsageEventsAsync()).resolves.toEqual([])
   })
 
   it('falha de disco é engolida e vira log de erro', () => {
@@ -214,8 +213,8 @@ describe('appendUsageEvent', () => {
   })
 })
 
-describe('readUsageEvents', () => {
-  it('ignora linhas corrompidas e eventos com forma inválida', () => {
+describe('readUsageEventsAsync', () => {
+  it('ignora linhas corrompidas e eventos com forma inválida', async () => {
     writeRaw('2026-11-25', [
       JSON.stringify({ ts: '2026-11-25T10:00:00.000Z', type: 'page-view', page: 'dashboard' }),
       '{ linha quebrada',
@@ -223,12 +222,12 @@ describe('readUsageEvents', () => {
       JSON.stringify({ ts: '2026-11-25T10:05:00.000Z', type: 'tipo-invalido' })
     ])
 
-    const events = readUsageEvents()
+    const events = await readUsageEventsAsync()
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ type: 'page-view', page: 'dashboard' })
   })
 
-  it('filtra por tipo, página, período e limite (mais recente primeiro)', () => {
+  it('filtra por tipo, página, período e limite (mais recente primeiro)', async () => {
     writeRaw('2026-11-24', [
       JSON.stringify({ ts: '2026-11-24T09:00:00.000Z', type: 'page-view', page: 'settings' })
     ])
@@ -238,7 +237,7 @@ describe('readUsageEvents', () => {
       JSON.stringify({ ts: '2026-11-25T11:00:00.000Z', type: 'page-view', page: 'biblioteca' })
     ])
 
-    const all = readUsageEvents()
+    const all = await readUsageEventsAsync()
     expect(all.map((event) => event.ts)).toEqual([
       '2026-11-25T11:00:00.000Z',
       '2026-11-25T10:00:00.000Z',
@@ -246,37 +245,11 @@ describe('readUsageEvents', () => {
       '2026-11-24T09:00:00.000Z'
     ])
 
-    expect(readUsageEvents({ type: 'page-view' })).toHaveLength(3)
-    expect(readUsageEvents({ page: 'settings' })).toHaveLength(1)
-    expect(readUsageEvents({ from: '2026-11-25' })).toHaveLength(3)
-    expect(readUsageEvents({ to: '2026-11-24' })).toHaveLength(1)
-    expect(readUsageEvents({ limit: 2 })).toHaveLength(2)
-  })
-
-  it('diretório inexistente devolve lista vazia', () => {
-    setUsageDirForTests(join(dir, 'nao-existe'))
-    expect(readUsageEvents()).toEqual([])
-  })
-})
-
-describe('readUsageEventsAsync', () => {
-  it('devolve os mesmos eventos e respeita os filtros', async () => {
-    writeRaw('2026-11-24', [
-      JSON.stringify({ ts: '2026-11-24T09:00:00.000Z', type: 'page-view', page: 'settings' })
-    ])
-    writeRaw('2026-11-25', [
-      JSON.stringify({ ts: '2026-11-25T09:00:00.000Z', type: 'page-view', page: 'dashboard' }),
-      '{ linha quebrada',
-      JSON.stringify({ ts: '2026-11-25T10:00:00.000Z', type: 'game-launch', gameId: 'g1' })
-    ])
-
-    await expect(readUsageEventsAsync()).resolves.toEqual(readUsageEvents())
-    await expect(readUsageEventsAsync({ type: 'page-view' })).resolves.toEqual(
-      readUsageEvents({ type: 'page-view' })
-    )
-    await expect(readUsageEventsAsync({ from: '2026-11-25', limit: 1 })).resolves.toEqual(
-      readUsageEvents({ from: '2026-11-25', limit: 1 })
-    )
+    await expect(readUsageEventsAsync({ type: 'page-view' })).resolves.toHaveLength(3)
+    await expect(readUsageEventsAsync({ page: 'settings' })).resolves.toHaveLength(1)
+    await expect(readUsageEventsAsync({ from: '2026-11-25' })).resolves.toHaveLength(3)
+    await expect(readUsageEventsAsync({ to: '2026-11-24' })).resolves.toHaveLength(1)
+    await expect(readUsageEventsAsync({ limit: 2 })).resolves.toHaveLength(2)
   })
 
   it('diretório inexistente devolve lista vazia', async () => {
@@ -349,14 +322,14 @@ describe('usageToCsv', () => {
 })
 
 describe('clearUsageFiles', () => {
-  it('apaga só arquivos usage-*.jsonl', () => {
+  it('apaga só arquivos usage-*.jsonl', async () => {
     writeRaw('2026-11-24', ['{}'])
     writeRaw('2026-11-25', ['{}'])
     writeFileSync(join(dir, 'kolnd-hub.log'), 'log', 'utf8')
     writeFileSync(join(dir, 'outro.txt'), 'x', 'utf8')
 
     expect(clearUsageFiles()).toEqual({ success: true, removed: 2 })
-    expect(readUsageEvents()).toEqual([])
+    await expect(readUsageEventsAsync()).resolves.toEqual([])
     expect(() => statSync(join(dir, 'kolnd-hub.log'))).not.toThrow()
     expect(() => statSync(join(dir, 'outro.txt'))).not.toThrow()
   })

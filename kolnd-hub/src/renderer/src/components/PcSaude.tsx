@@ -16,7 +16,9 @@ import { Card } from './ui'
 
 // Cada seção só baixa e monta quando fica ativa: abrir o menu Saúde não pode
 // disparar a leitura de discos (Get-PhysicalDisk/Get-Volume) nem o painel do
-// DISM/SFC antes do clique. As ferramentas de manutenção seguem o mesmo padrão.
+// DISM/SFC antes do clique. As seções de diagnóstico, uma vez visitadas, seguem
+// montadas (ocultas) para não reler disco/processos a cada troca de aba; as
+// ferramentas de manutenção continuam montando só quando ativas.
 const PcSaudeVisaoGeral = lazy(() =>
   import('./PcSaudeVisaoGeral').then((m) => ({ default: m.PcSaudeVisaoGeral }))
 )
@@ -49,7 +51,8 @@ interface SaudeSection {
 }
 
 // A "Visão geral" é a primeira seção e o padrão ao abrir Saúde. As seções
-// seguintes continuam montando só quando ativas.
+// seguintes montam na primeira visita; as de diagnóstico então permanecem
+// montadas, e as demais voltam a desmontar ao sair.
 const SAUDE_SECTIONS: SaudeSection[] = [
   {
     id: 'visao',
@@ -75,7 +78,7 @@ const SAUDE_SECTIONS: SaudeSection[] = [
     id: 'atualizacoes',
     label: 'Atualizações',
     icon: ArrowUpCircle,
-    render: () => null
+    render: () => <PcUpdates />
   },
   {
     id: 'memoria',
@@ -103,6 +106,10 @@ const SAUDE_SECTIONS: SaudeSection[] = [
   }
 ]
 
+// Diagnóstico sem polling: depois da primeira visita esses painéis continuam
+// montados (ocultos) para não refazer Get-PhysicalDisk/Get-Process a cada volta.
+const SAUDE_DIAGNOSTICO = new Set<SaudeSectionId>(['visao', 'discos', 'integridade'])
+
 interface PcSaudeProps {
   /** Leva a uma aba de Meu PC fora de Saúde (Monitor). */
   onNavigateTab: (tab: PcSaudeTab) => void
@@ -127,17 +134,22 @@ export function PcSaude({
     sectionRequestKey !== undefined && sectionRequestKey !== requestHandledKey && initialSection
       ? initialSection
       : activeSection
-  // Atualizações só é montada na primeira visita — e fica montada (oculta)
-  // depois disso, para não desmontar a fila em andamento ao trocar de seção.
-  const [atualizacoesMounted, setAtualizacoesMounted] = useState(false)
+  // Seções já visitadas. Guardar o conjunto permite decidir no render quais
+  // permanecem montadas: as de diagnóstico não têm polling e releem disco e
+  // saúde só no mount (ou no botão Atualizar), então remontá-las a cada troca
+  // de aba custa Get-PhysicalDisk/processos sem necessidade.
+  const [mountedSections, setMountedSections] = useState<Set<SaudeSectionId>>(
+    () => new Set<SaudeSectionId>([initialSection ?? 'visao'])
+  )
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
-
-  const active =
-    SAUDE_SECTIONS.find((section) => section.id === selectedSection) ?? SAUDE_SECTIONS[0]
 
   const goToSection = (id: SaudeSectionId): void => {
     if (sectionRequestKey !== undefined) setRequestHandledKey(sectionRequestKey)
-    if (id === 'atualizacoes') setAtualizacoesMounted(true)
+    // Mantém o conjunto estável quando a seção já foi visitada, para não
+    // provocar render extra a cada clique na mesma aba.
+    setMountedSections((current) =>
+      current.has(id) ? current : new Set<SaudeSectionId>([...current, id])
+    )
     setActiveSection(id)
   }
 
@@ -168,6 +180,17 @@ export function PcSaude({
         break
     }
   }
+
+  // Painéis presentes no render: diagnóstico fica montado depois da visita,
+  // Atualizações também (para não interromper a fila) e as demais seções
+  // montam apenas enquanto estão ativas. `id === selectedSection` garante a
+  // seção pedida pela notificação, que entra em `selectedSection` via
+  // `initialSection`/`sectionRequestKey` sem passar por `goToSection`.
+  const visibleSections = SAUDE_SECTIONS.filter(({ id }) => {
+    if (id === 'atualizacoes') return mountedSections.has(id)
+    if (SAUDE_DIAGNOSTICO.has(id)) return mountedSections.has(id) || id === selectedSection
+    return id === selectedSection
+  })
 
   return (
     <div className="space-y-4">
@@ -219,31 +242,22 @@ export function PcSaude({
         </Card>
       </motion.div>
 
-      {selectedSection !== 'atualizacoes' && (
-        <section
-          role="tabpanel"
-          id={`saude-panel-${active.id}`}
-          aria-labelledby={`saude-tab-${active.id}`}
-          className="space-y-4"
-        >
-          <Suspense fallback={null}>{active.render(goToSection, onNavigateTab)}</Suspense>
-        </section>
-      )}
-
-      {/* Atualizações fica montada (oculta) depois da primeira visita para não
-          interromper uma fila de upgrades em andamento. */}
-      {atualizacoesMounted && (
-        <section
-          role="tabpanel"
-          id="saude-panel-atualizacoes"
-          aria-labelledby="saude-tab-atualizacoes"
-          className={selectedSection === 'atualizacoes' ? 'space-y-4' : 'hidden'}
-        >
-          <Suspense fallback={null}>
-            <PcUpdates />
-          </Suspense>
-        </section>
-      )}
+      {visibleSections.map((section) => {
+        const selected = selectedSection === section.id
+        return (
+          <section
+            key={section.id}
+            role="tabpanel"
+            id={`saude-panel-${section.id}`}
+            aria-labelledby={`saude-tab-${section.id}`}
+            // Painel inativo usa `hidden` (display: none), que também o tira da
+            // árvore de acessibilidade — mesmo padrão da fila de Atualizações.
+            className={selected ? 'space-y-4' : 'hidden'}
+          >
+            <Suspense fallback={null}>{section.render(goToSection, onNavigateTab)}</Suspense>
+          </section>
+        )
+      })}
     </div>
   )
 }

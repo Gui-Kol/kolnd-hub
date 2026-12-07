@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { AlertTriangle, HardDrive, Loader2, ScanSearch, ShieldCheck, Trash2 } from 'lucide-react'
+import { formatBytes } from '../lib/formatBytes'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import type {
   GameCacheCleanResult,
@@ -9,17 +10,6 @@ import type {
   GameCacheUsage
 } from '../types'
 import { Button, Card, Modal } from './ui'
-
-/** Formata bytes em KB/MB/GB para o usuário final. */
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB'
-  const gb = 1024 ** 3
-  const mb = 1024 ** 2
-  const kb = 1024
-  if (bytes >= gb) return `${(bytes / gb).toFixed(2)} GB`
-  if (bytes >= mb) return `${(bytes / mb).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / kb))} KB`
-}
 
 function usageLabel(usage: GameCacheUsage): string {
   if (usage === 'sim') return 'sim'

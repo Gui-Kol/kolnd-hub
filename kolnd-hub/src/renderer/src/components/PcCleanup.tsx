@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
+import { formatBytes } from '../lib/formatBytes'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import { AlertTriangle, FolderOpen, Loader2, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
 import { CleanResult } from '../types'
@@ -7,17 +8,6 @@ import { Button, Card, Modal } from './ui'
 import { GameCacheCleanup } from './GameCacheCleanup'
 
 const TEMP_FOLDER_LABELS = ['%TEMP%', '%LOCALAPPDATA%\\Temp', 'C:\\Windows\\Temp']
-
-/** Formata bytes em KB/MB/GB para o usuário final. */
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB'
-  const gb = 1024 ** 3
-  const mb = 1024 ** 2
-  const kb = 1024
-  if (bytes >= gb) return `${(bytes / gb).toFixed(2)} GB`
-  if (bytes >= mb) return `${(bytes / mb).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / kb))} KB`
-}
 
 export function PcCleanup(): JSX.Element {
   // Entradas decorativas (cards, resultado) viram fade curto com reduce.

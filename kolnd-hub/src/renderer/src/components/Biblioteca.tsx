@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { entranceProps, exitProps, useReducedMotion } from '../lib/motion'
 import {
@@ -40,6 +40,7 @@ import {
   SearchInput,
   Select
 } from './ui'
+import type { ToastKind } from './ui/Toast'
 import { BibliotecaGrid } from './biblioteca/BibliotecaGrid'
 import { BuscarJogosModal, BuscarJogosState } from './biblioteca/BuscarJogosModal'
 import { CompatibilidadeJogoModal } from './biblioteca/CompatibilidadeJogoModal'
@@ -50,6 +51,8 @@ import { SaudeBiblioteca } from './biblioteca/SaudeBiblioteca'
 interface LocalToast {
   id: number
   text: string
+  // Tom do aviso: falha precisa sair como erro (ícone + role de alerta), não info.
+  kind: ToastKind
 }
 
 /**
@@ -121,8 +124,8 @@ export function Biblioteca(): JSX.Element {
   const [sort, setSort] = useState<LibrarySort>(DEFAULT_LIBRARY_FILTERS.sort)
 
   // 6 s de auto-dismiss — o primitivo Toast cuida do timer e do fechar manual.
-  const showToast = useCallback((text: string): void => {
-    setToast({ id: Date.now(), text })
+  const showToast = useCallback((text: string, kind: ToastKind = 'info'): void => {
+    setToast({ id: Date.now(), text, kind })
   }, [])
 
   const loadGames = useCallback(async (): Promise<void> => {
@@ -208,22 +211,35 @@ export function Biblioteca(): JSX.Element {
   // os ids ausentes para o selo ".exe não encontrado" nos cards. O token de
   // refresh isola respostas antigas: só a requisição mais recente aplica.
   const exeCheckRequest = useRef(0)
+  // Chave estável só de id + caminho: favoritar, renomear ou trocar coleção
+  // não remexe o disco. Sem isso, cada `setGames` revalidava a biblioteca toda.
+  const exeCheckKey = useMemo(
+    () => games.map((game) => `${game.id} ${game.exePath}`).join('|'),
+    [games]
+  )
+  // O efeito depende da chave (não do array), então precisa da lista mais
+  // recente numa ref para montar o resultado sem reexecutar a checagem.
+  // Declarada antes do efeito para rodar primeiro no mesmo commit.
+  const gamesRef = useRef(games)
+  useEffect(() => {
+    gamesRef.current = games
+  }, [games])
   useEffect(() => {
     let cancelled = false
     const requestId = exeCheckRequest.current + 1
     exeCheckRequest.current = requestId
-    if (games.length === 0) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+    const list = gamesRef.current
+    if (list.length === 0) {
       setMissingExes(new Set())
       setExesChecking(false)
       return
     }
     setExesChecking(true)
     window.api
-      .checkGameExes(games.map((game) => game.exePath))
+      .checkGameExes(list.map((game) => game.exePath))
       .then((flags) => {
         if (cancelled || requestId !== exeCheckRequest.current) return
-        setMissingExes(findMissingGameIds(games, flags))
+        setMissingExes(findMissingGameIds(gamesRef.current, flags))
         setExesChecking(false)
       })
       .catch(() => {
@@ -234,7 +250,7 @@ export function Biblioteca(): JSX.Element {
     return (): void => {
       cancelled = true
     }
-  }, [games, exeCheckToken])
+  }, [exeCheckKey, exeCheckToken])
 
   // Descarta a dataURL cacheada de um jogo (ícone trocado/removido) e força
   // o `useEffect` de ícones a buscar a versão nova.
@@ -357,7 +373,7 @@ export function Biblioteca(): JSX.Element {
       if (!result.success) {
         setRemoveModalOpen(false)
         setRemoveTargets(null)
-        showToast(result.error ?? 'Não foi possível remover os jogos.')
+        showToast(result.error ?? 'Não foi possível remover os jogos.', 'error')
         return
       }
       const removedIds = result.removed ?? ids
@@ -384,7 +400,7 @@ export function Biblioteca(): JSX.Element {
     } catch (err) {
       setRemoveModalOpen(false)
       setRemoveTargets(null)
-      showToast(err instanceof Error ? err.message : 'Não foi possível remover os jogos.')
+      showToast(err instanceof Error ? err.message : 'Não foi possível remover os jogos.', 'error')
     } finally {
       setRemoving(false)
     }
@@ -420,14 +436,17 @@ export function Biblioteca(): JSX.Element {
       try {
         const result = await window.api.updateGame(game.id, { favorite: next })
         if (!result.success) {
-          showToast(result.error ?? 'Não foi possível atualizar o favorito.')
+          showToast(result.error ?? 'Não foi possível atualizar o favorito.', 'error')
           return
         }
         setGames((prev) =>
           prev.map((item) => (item.id === game.id ? { ...item, favorite: next } : item))
         )
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Não foi possível atualizar o favorito.')
+        showToast(
+          err instanceof Error ? err.message : 'Não foi possível atualizar o favorito.',
+          'error'
+        )
       }
     },
     [showToast]
@@ -525,7 +544,10 @@ export function Biblioteca(): JSX.Element {
     async (game: Game): Promise<void> => {
       const result = await window.api.launchGame(game.id)
       if (!result.ok) {
-        showToast(`Não foi possível iniciar ${game.name}: ${result.error ?? 'erro desconhecido'}`)
+        showToast(
+          `Não foi possível iniciar ${game.name}: ${result.error ?? 'erro desconhecido'}`,
+          'error'
+        )
         return
       }
       showToast(
@@ -546,7 +568,8 @@ export function Biblioteca(): JSX.Element {
       showToast(
         result.ok
           ? `Encerrando ${game.name}…`
-          : `Não foi possível encerrar ${game.name}: ${result.error ?? 'erro desconhecido'}`
+          : `Não foi possível encerrar ${game.name}: ${result.error ?? 'erro desconhecido'}`,
+        result.ok ? 'info' : 'error'
       )
       void refreshRunning()
     },
@@ -568,19 +591,22 @@ export function Biblioteca(): JSX.Element {
       )
       if (!picked.success) {
         // Cancelado pelo usuário: nada acontece (sem toast de erro).
-        if (picked.error) showToast(`Não foi possível escolher o arquivo: ${picked.error}`)
+        if (picked.error) showToast(`Não foi possível escolher o arquivo: ${picked.error}`, 'error')
         return
       }
       if (!picked.path) return
       const result: AddCustomGameResult = await window.api.addCustomGame(picked.path)
       if (!result.success) {
-        showToast(result.error ?? 'Não foi possível adicionar o jogo.')
+        showToast(result.error ?? 'Não foi possível adicionar o jogo.', 'error')
         return
       }
       await loadGames()
-      showToast(`Jogo adicionado à sua biblioteca: ${result.name ?? 'jogo personalizado'}`)
+      showToast(
+        `Jogo adicionado à sua biblioteca: ${result.name ?? 'jogo personalizado'}`,
+        'success'
+      )
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Não foi possível adicionar o jogo.')
+      showToast(err instanceof Error ? err.message : 'Não foi possível adicionar o jogo.', 'error')
     } finally {
       setAddingCustom(false)
     }
@@ -1063,7 +1089,7 @@ export function Biblioteca(): JSX.Element {
       {toast && (
         <Toast
           key={toast.id}
-          kind="info"
+          kind={toast.kind}
           message={toast.text}
           duration={6000}
           onClose={() => setToast(null)}

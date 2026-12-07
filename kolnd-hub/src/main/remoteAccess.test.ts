@@ -40,10 +40,14 @@ import {
   collectLocalAddresses,
   findZeroTierCli,
   findZeroTierGui,
+  getRemoteStatus,
+  invalidateRemoteStatusCache,
   probeTcp,
+  REMOTE_STATUS_CACHE_TTL_MS,
   requestRemoteMode,
   zeroTierCliInvocation
 } from './remoteAccess'
+import type { ZeroTierProbe } from './remoteAccess'
 
 function iface(partial: Partial<NetworkInterfaceInfo> & Pick<NetworkInterfaceInfo, 'address'>) {
   return {
@@ -193,6 +197,103 @@ describe('probeTcp', () => {
     servers.splice(servers.indexOf(server), 1)
 
     await expect(probeTcp('127.0.0.1', port, 500)).resolves.toBe(false)
+  })
+})
+
+function emptyProbe(): ZeroTierProbe {
+  return {
+    info: {
+      installed: false,
+      connected: false,
+      online: false,
+      service: 'unknown',
+      uiOpen: false,
+      nodeId: null,
+      version: null,
+      network: null,
+      networkId: null,
+      networkStatus: null,
+      ipv4: null,
+      ipv6: null,
+      exePath: null
+    },
+    hints: {}
+  }
+}
+
+function statusDeps(clock: () => number) {
+  return {
+    readProbe: vi.fn(async () => emptyProbe()),
+    getKloud: vi.fn(async () => ({ installed: true, running: true })),
+    checkPorts: vi.fn(async () => []),
+    now: clock
+  }
+}
+
+describe('getRemoteStatus — cache e dedupe', () => {
+  beforeEach(() => {
+    invalidateRemoteStatusCache()
+  })
+
+  it('reaproveita a coleta dentro do TTL e devolve o mesmo snapshot', async () => {
+    let clock = 1_000_000
+    const deps = statusDeps(() => clock)
+
+    const first = await getRemoteStatus(deps)
+    clock += REMOTE_STATUS_CACHE_TTL_MS - 1
+    const second = await getRemoteStatus(deps)
+
+    expect(second).toBe(first)
+    expect(deps.readProbe).toHaveBeenCalledTimes(1)
+    expect(deps.getKloud).toHaveBeenCalledTimes(1)
+    expect(deps.checkPorts).toHaveBeenCalledTimes(1)
+    expect(second.kloud).toEqual({ installed: true, running: true })
+  })
+
+  it('expira depois do TTL e coleta de novo', async () => {
+    let clock = 1_000_000
+    const deps = statusDeps(() => clock)
+
+    const first = await getRemoteStatus(deps)
+    clock += REMOTE_STATUS_CACHE_TTL_MS
+    const second = await getRemoteStatus(deps)
+
+    expect(second).not.toBe(first)
+    expect(deps.readProbe).toHaveBeenCalledTimes(2)
+    expect(deps.checkPorts).toHaveBeenCalledTimes(2)
+  })
+
+  it('dedupe: chamadas concorrentes compartilham uma única coleta', async () => {
+    const deps = statusDeps(() => 1_000_000)
+
+    const [first, second] = await Promise.all([getRemoteStatus(deps), getRemoteStatus(deps)])
+
+    expect(first).toBe(second)
+    expect(deps.readProbe).toHaveBeenCalledTimes(1)
+    expect(deps.getKloud).toHaveBeenCalledTimes(1)
+    expect(deps.checkPorts).toHaveBeenCalledTimes(1)
+  })
+
+  it('invalidateRemoteStatusCache força nova coleta', async () => {
+    const deps = statusDeps(() => 1_000_000)
+
+    await getRemoteStatus(deps)
+    invalidateRemoteStatusCache()
+    await getRemoteStatus(deps)
+
+    expect(deps.readProbe).toHaveBeenCalledTimes(2)
+    expect(deps.checkPorts).toHaveBeenCalledTimes(2)
+  })
+
+  it('não cacheia erro: a próxima chamada tenta de novo', async () => {
+    const deps = statusDeps(() => 1_000_000)
+    deps.readProbe.mockRejectedValueOnce(new Error('falha na coleta'))
+
+    await expect(getRemoteStatus(deps)).rejects.toThrow('falha na coleta')
+    const status = await getRemoteStatus(deps)
+
+    expect(status.zerotier.installed).toBe(false)
+    expect(deps.readProbe).toHaveBeenCalledTimes(2)
   })
 })
 

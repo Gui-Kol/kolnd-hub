@@ -1,13 +1,5 @@
 import { app } from 'electron'
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  unlinkSync
-} from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { readdir as readdirAsync, readFile as readFileAsync } from 'fs/promises'
 import { logger } from './logger'
@@ -49,7 +41,7 @@ const MAX_NAME_LENGTH = 120
 const MAX_VERSION_LENGTH = 40
 /** Teto de segurança para `durationSeconds` (~10 anos). */
 const MAX_DURATION_SECONDS = 315_360_000
-/** Quantidade padrão de eventos devolvida por `readUsageEvents`. */
+/** Quantidade padrão de eventos devolvida por `readUsageEventsAsync`. */
 export const USAGE_READ_DEFAULT_LIMIT = 2000
 export const USAGE_READ_MAX_LIMIT = 10_000
 
@@ -349,65 +341,10 @@ function normalizedLimit(input: unknown): number {
 }
 
 /**
- * Lê os eventos do período (mais recente primeiro). Linhas malformadas são
- * ignoradas individualmente — uma linha corrompida não invalida o arquivo.
- * Nunca lança: diretório ausente/ilegível devolve lista vazia.
- */
-export function readUsageEvents(options: UsageReadOptions = {}): UsageEvent[] {
-  const dir = resolveUsageDir()
-  if (!dir) return []
-
-  const from = isDateKey(options.from) ? options.from : null
-  const to = isDateKey(options.to) ? options.to : null
-  const type = isUsageEventType(options.type) ? options.type : null
-  const page = isUsagePage(options.page) ? options.page : null
-  const limit = normalizedLimit(options.limit)
-
-  let names: string[]
-  try {
-    names = readdirSync(dir)
-  } catch {
-    return [] // diretório ainda não existe
-  }
-
-  const events: UsageEvent[] = []
-  for (const name of names) {
-    if (!isUsageFileName(name)) continue
-    const dayKey = name.slice('usage-'.length, 'usage-'.length + 10)
-    if (from && dayKey < from) continue
-    if (to && dayKey > to) continue
-
-    let text: string
-    try {
-      text = readFileSync(join(dir, name), 'utf8')
-    } catch {
-      continue // arquivo ilegível — segue para o próximo
-    }
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue
-      let raw: unknown
-      try {
-        raw = JSON.parse(line)
-      } catch {
-        continue // linha corrompida — ignorada isoladamente
-      }
-      const event = normalizeUsageEvent(raw)
-      if (!event) continue
-      if (type && event.type !== type) continue
-      if (page && event.page !== page) continue
-      events.push(event)
-    }
-  }
-
-  // Ordena por `ts` decrescente; empate mantém a ordem de leitura.
-  events.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
-  return events.slice(0, limit)
-}
-
-/**
- * Versão assíncrona de `readUsageEvents` para os handlers de resumo/exportação:
- * `fs/promises` mantém o main livre enquanto os arquivos do dia são lidos.
- * Mesmos filtros, mesma tolerância a linha corrompida e mesmo formato.
+ * Lê os eventos do período (mais recente primeiro) via `fs/promises`, para
+ * não bloquear o event loop do main enquanto os arquivos do dia são lidos.
+ * Linhas malformadas são ignoradas individualmente — uma linha corrompida não
+ * invalida o arquivo. Nunca lança: diretório ausente/ilegível devolve lista vazia.
  */
 export async function readUsageEventsAsync(options: UsageReadOptions = {}): Promise<UsageEvent[]> {
   const dir = resolveUsageDir()

@@ -13,6 +13,11 @@ import {
 } from 'lucide-react'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import {
+  createSaudeFontesLoader,
+  type SaudeFonteResult,
+  type SaudeFontesLoader
+} from '../lib/saudeFontes'
+import {
   computeSaudeOverview,
   resumoVisaoGeral,
   type SaudeOverviewItem,
@@ -103,23 +108,6 @@ const FONTES_INICIAIS: Fontes = {
   updates: { data: null, loading: true, error: false }
 }
 
-/** Corrida curta para uma fonte lenta não segurar as demais indefinidamente. */
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error('timeout')), timeoutMs)
-    promise.then(
-      (value) => {
-        window.clearTimeout(timer)
-        resolve(value)
-      },
-      (reason: unknown) => {
-        window.clearTimeout(timer)
-        reject(reason)
-      }
-    )
-  })
-}
-
 export interface PcSaudeVisaoGeralProps {
   onNavigateSection: (id: 'discos' | 'integridade' | 'memoria' | 'atualizacoes') => void
   onNavigateTab: (tab: 'monitor') => void
@@ -130,7 +118,9 @@ export function PcSaudeVisaoGeral({
   onNavigateTab
 }: PcSaudeVisaoGeralProps): JSX.Element {
   const reduced = useReducedMotion()
-  const mountedRef = useRef(true)
+  // O controlador vive na ref para o handler de "Atualizar" e o efeito de mount
+  // usarem a mesma instância sem recriá-la a cada render.
+  const loaderRef = useRef<SaudeFontesLoader<FonteId> | null>(null)
   const [fontes, setFontes] = useState<Fontes>(FONTES_INICIAIS)
   // Incrementa a cada atualização para a seção Tendência recarregar o histórico.
   const [refreshKey, setRefreshKey] = useState(0)
@@ -144,18 +134,18 @@ export function PcSaudeVisaoGeral({
 
   // Registra o resultado de UMA fonte assim que ela responde; as demais seguem
   // carregando. O erro vira estado do card, nunca um valor inventado.
-  const carregarFonte = useCallback(
-    <K extends FonteId>(id: K, fetcher: () => Promise<FonteMap[K]>): Promise<void> =>
-      withTimeout(fetcher(), FONTE_TIMEOUT_MS).then(
-        (data) => {
-          if (!mountedRef.current) return
-          updateFonte(id, { data, loading: false, error: false })
-        },
-        () => {
-          if (!mountedRef.current) return
-          updateFonte(id, { data: null, loading: false, error: true })
-        }
-      ),
+  const aplicarResultado = useCallback(
+    <K extends FonteId>(id: K, result: SaudeFonteResult): void => {
+      if (result.ok) {
+        updateFonte(id, {
+          data: result.data as FonteMap[K],
+          loading: false,
+          error: false
+        })
+      } else {
+        updateFonte(id, { data: null, loading: false, error: true })
+      }
+    },
     [updateFonte]
   )
 
@@ -169,25 +159,38 @@ export function PcSaudeVisaoGeral({
       updates: { ...prev.updates, loading: true, error: false }
     }))
 
+    const loader = loaderRef.current
+    if (!loader) return
+
     // As cinco leituras começam juntas. A básica dos discos é sem UAC e as
     // atualizações usam o cache de 10 min do main (nenhum force aqui).
-    void Promise.allSettled([
-      carregarFonte('discos', () => window.api.saudeDiscosGet()),
-      carregarFonte('windows', () => window.api.saudeWindowsStatus()),
-      carregarFonte('ram', () => window.api.ramInfo()),
-      carregarFonte('hwmon', () => window.api.hwmonSnapshot()),
-      carregarFonte('updates', () => window.api.listUpgradableUpdates())
-    ])
-  }, [carregarFonte])
+    void loader.loadAll({
+      discos: () => window.api.saudeDiscosGet(),
+      windows: () => window.api.saudeWindowsStatus(),
+      ram: () => window.api.ramInfo(),
+      hwmon: () => window.api.hwmonSnapshot(),
+      updates: () => window.api.listUpgradableUpdates()
+    })
+  }, [])
 
   useEffect(() => {
-    mountedRef.current = true
+    // Criado no efeito para o StrictMode dev montar/desmontar sem reaproveitar
+    // um controlador já descartado; o cleanup invalida qualquer leitura em voo.
+    const loader = createSaudeFontesLoader<FonteId>({
+      timeoutMs: FONTE_TIMEOUT_MS,
+      schedule: (callback, ms) => window.setTimeout(callback, ms),
+      cancel: (handle) => window.clearTimeout(handle as number),
+      onResult: aplicarResultado
+    })
+    loaderRef.current = loader
+
     const initial = window.setTimeout(() => loadAll(), 0)
     return () => {
-      mountedRef.current = false
       window.clearTimeout(initial)
+      loader.dispose()
+      if (loaderRef.current === loader) loaderRef.current = null
     }
-  }, [loadAll])
+  }, [aplicarResultado, loadAll])
 
   const carregando = Object.values(fontes).some((fonte) => fonte.loading)
   const overview = computeSaudeOverview({

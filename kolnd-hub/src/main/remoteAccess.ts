@@ -56,6 +56,14 @@ const PUBLIC_IP_TIMEOUT_MS = 6000
 const PROBE_TIMEOUT_MS = 700
 const MAX_ERROR_LENGTH = 300
 
+/**
+ * Validade do snapshot de `getRemoteStatus` no main. O Dashboard relê o status
+ * a cada montagem; sem TTL, reabrir a página multiplica spawns do CLI e sondas
+ * TCP. Curto o bastante para refletir ações do usuário, longo o bastante para
+ * absorver aberturas repetidas.
+ */
+export const REMOTE_STATUS_CACHE_TTL_MS = 15_000
+
 /** Nomes que o instalador oficial do ZeroTier usa para o CLI/GUI no Windows. */
 const CLI_FILE_NAMES = ['zerotier-cli.bat', 'zerotier-cli.cmd', 'zerotier-cli.exe', 'zerotier-cli']
 const GUI_FILE_NAME = 'zerotier_desktop_ui.exe'
@@ -236,9 +244,17 @@ export interface ZeroTierNetworkHints {
   addresses?: readonly string[]
 }
 
-interface ZeroTierProbe {
+export interface ZeroTierProbe {
   info: ZeroTierInfo
   hints: ZeroTierNetworkHints
+}
+
+/** Coletores injetáveis de `getRemoteStatus` (testes não tocam no sistema real). */
+export interface RemoteStatusDeps {
+  readProbe?: () => Promise<ZeroTierProbe>
+  getKloud?: () => Promise<{ installed: boolean; running: boolean } | null>
+  checkPorts?: (zerotierIpv4: string | null) => Promise<PortTargetResult[]>
+  now?: () => number
 }
 
 /** Estado do serviço Windows — nunca lança; falha/ausência vira `unknown`. */
@@ -386,17 +402,39 @@ export async function checkKloudPorts(zerotierIpv4: string | null): Promise<Port
   )
 }
 
-/** Fotografia completa usada pela seção "Acesso remoto". */
-export async function getRemoteStatus(): Promise<RemoteStatus> {
-  const zerotierPromise = readZeroTierProbe()
-  const kloudPromise = getKloudGamesStatus().catch((err: unknown) => {
+interface RemoteStatusCacheEntry {
+  status: RemoteStatus
+  expiresAt: number
+}
+
+let remoteStatusCache: RemoteStatusCacheEntry | null = null
+let remoteStatusInFlight: Promise<RemoteStatus> | null = null
+// Cada invalidação incrementa a geração. Uma coleta iniciada antes de uma ação
+// (ex.: abrir o ZeroTier) termina com a geração antiga e não pode repovoar o
+// cache com o estado anterior à mudança.
+let remoteStatusGeneration = 0
+
+/** Descarta o snapshot em cache; a próxima leitura coleta tudo de novo. */
+export function invalidateRemoteStatusCache(): void {
+  remoteStatusGeneration += 1
+  remoteStatusCache = null
+  remoteStatusInFlight = null
+}
+
+async function collectRemoteStatus(deps: RemoteStatusDeps): Promise<RemoteStatus> {
+  const readProbe = deps.readProbe ?? readZeroTierProbe
+  const getKloud = deps.getKloud ?? getKloudGamesStatus
+  const checkPorts = deps.checkPorts ?? checkKloudPorts
+
+  const zerotierPromise = readProbe()
+  const kloudPromise = getKloud().catch((err: unknown) => {
     logger.error('remote-access', 'Falha ao ler o status do Kloud Games:', err)
     return null
   })
 
   const [probe, kloud] = await Promise.all([zerotierPromise, kloudPromise])
   const addresses = collectLocalAddresses(undefined, probe.hints)
-  const ports = await checkKloudPorts(probe.info.ipv4)
+  const ports = await checkPorts(probe.info.ipv4)
   const prefs = getRemoteAccessPrefs()
   const kind = prefs.lastPublicIp
     ? comparePublicIp(prefs.lastPublicIp, flattenAddresses(addresses))
@@ -413,6 +451,42 @@ export async function getRemoteStatus(): Promise<RemoteStatus> {
       kind
     }
   }
+}
+
+/**
+ * Fotografia completa usada pela seção "Acesso remoto".
+ *
+ * Cache em memória por processo (15 s) + dedupe: chamadas concorrentes — o
+ * Dashboard monta mais de um card — compartilham a mesma coleta. Nada é
+ * persistido; um erro nunca entra no cache, então a próxima chamada tenta de
+ * novo. `deps` existe só para os testes injetarem os coletores.
+ */
+export async function getRemoteStatus(deps: RemoteStatusDeps = {}): Promise<RemoteStatus> {
+  const now = deps.now ?? Date.now
+  const current = now()
+  if (remoteStatusCache && current < remoteStatusCache.expiresAt) {
+    return remoteStatusCache.status
+  }
+
+  if (remoteStatusInFlight) return remoteStatusInFlight
+
+  const generation = remoteStatusGeneration
+  const collection = collectRemoteStatus(deps)
+    .then((status) => {
+      // Só cacheia se nada invalidou durante a coleta (ver `remoteStatusGeneration`).
+      if (generation === remoteStatusGeneration) {
+        remoteStatusCache = { status, expiresAt: now() + REMOTE_STATUS_CACHE_TTL_MS }
+      }
+      return status
+    })
+    .finally(() => {
+      if (generation === remoteStatusGeneration && remoteStatusInFlight === collection) {
+        remoteStatusInFlight = null
+      }
+    })
+
+  remoteStatusInFlight = collection
+  return collection
 }
 
 /**
@@ -446,6 +520,7 @@ export async function requestRemoteMode(
         error: saved.error
       }
     }
+    invalidateRemoteStatusCache()
     return { success: true, enabled: false }
   }
 
@@ -481,6 +556,7 @@ export async function requestRemoteMode(
 
   const address = info.ipv4 ?? info.ipv6
   logger.info('remote-access', `modo remoto ativado (${address ?? 'sem endereço'})`)
+  invalidateRemoteStatusCache()
   return { success: true, enabled: true, address }
 }
 
@@ -668,6 +744,7 @@ export async function setZeroTierOpen(
       const elevated = await elevate('stop')
       if (!elevated.ok) {
         const info = await readInfo()
+        invalidateRemoteStatusCache()
         return {
           success: false,
           open: info.service === 'running',
@@ -679,6 +756,7 @@ export async function setZeroTierOpen(
     }
     const info = await readInfo()
     logger.info('remote-access', `ZeroTier fechado (serviço: ${info.service})`)
+    invalidateRemoteStatusCache()
     return { success: true, open: info.service === 'running', info }
   }
 
@@ -687,6 +765,7 @@ export async function setZeroTierOpen(
     const elevated = await elevate('start')
     if (!elevated.ok) {
       const info = await readInfo()
+      invalidateRemoteStatusCache()
       return {
         success: false,
         open: info.service === 'running',
@@ -700,6 +779,7 @@ export async function setZeroTierOpen(
   const opened = await openGui()
   const info = await readInfo()
   if (!opened.success) {
+    invalidateRemoteStatusCache()
     return {
       success: false,
       open: info.service === 'running',
@@ -711,12 +791,17 @@ export async function setZeroTierOpen(
     'remote-access',
     `ZeroTier aberto (serviço: ${info.service}, janela: ${info.uiOpen ? 'aberta' : 'fechada'})`
   )
+  invalidateRemoteStatusCache()
   return { success: true, open: info.service === 'running', info }
 }
 
 /** Instala o ZeroTier via winget (abre UAC). Idempotente. */
 export async function installZeroTier(): Promise<RemoteActionResult> {
-  if (findZeroTierCli()) return { success: true, installedNow: false }
+  if (findZeroTierCli()) {
+    // O estado pode ter mudado desde a última leitura do Dashboard.
+    invalidateRemoteStatusCache()
+    return { success: true, installedNow: false }
+  }
 
   // Checagem assíncrona: `winget --version` responde rápido, mas não pode
   // bloquear o event loop do main (regra do projeto).
@@ -747,10 +832,12 @@ export async function installZeroTier(): Promise<RemoteActionResult> {
   // vale é o executável existir depois.
   if (findZeroTierCli()) {
     logger.info('remote-access', 'ZeroTier instalado')
+    invalidateRemoteStatusCache()
     return { success: true, installedNow: true }
   }
 
   const detail = result.stderr || result.stdout || result.error || 'winget falhou'
+  invalidateRemoteStatusCache()
   return { success: false, error: conciseError(detail) }
 }
 
@@ -762,10 +849,12 @@ export async function openZeroTier(): Promise<RemoteActionResult> {
   const gui = findZeroTierGui()
   if (!gui) {
     await shell.openExternal(ZEROTIER_DOWNLOAD_URL)
+    invalidateRemoteStatusCache()
     return { success: true, opened: 'download' }
   }
 
   const error = await shell.openPath(gui)
+  invalidateRemoteStatusCache()
   if (error) return { success: false, error: conciseError(error) }
   return { success: true, opened: 'app' }
 }
