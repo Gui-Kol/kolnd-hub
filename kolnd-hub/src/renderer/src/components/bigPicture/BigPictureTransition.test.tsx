@@ -539,6 +539,7 @@ describe('BigPictureTransition — entrada v3', () => {
     runFrames(1000, 15, 50)
 
     expect(quality()).toBe('fade')
+    expect(phase()).toBe('fade')
     expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
     expect(captureImage()).not.toBeNull()
     expect(webgl.records[0].transition.dispose).toHaveBeenCalled()
@@ -555,6 +556,7 @@ describe('BigPictureTransition — entrada v3', () => {
     runFrame(1016)
 
     expect(quality()).toBe('fade')
+    expect(phase()).toBe('fade')
     expect(webgl.records[0].transition.dispose).toHaveBeenCalled()
     expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
     expect(captureImage()).not.toBeNull()

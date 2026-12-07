@@ -35,12 +35,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\perf\measure-proce
 
 Parâmetros:
 
-| Parâmetro | Obrigatório | Descrição |
-| --- | --- | --- |
-| `-RootPid` | sim | PID do processo principal do app (`electron.exe` em dev, `Kolnd Hub.exe` no pacote). |
-| `-Seconds` | não (60) | Duração em segundos de **parede** (amostras alinhadas ao relógio). |
-| `-OutFile` | sim | CSV de saída (o diretório é criado se faltar). |
-| `-Label` | não | Rótulo que entra na linha de resumo. |
+| Parâmetro  | Obrigatório | Descrição                                                                            |
+| ---------- | ----------- | ------------------------------------------------------------------------------------ |
+| `-RootPid` | sim         | PID do processo principal do app (`electron.exe` em dev, `Kolnd Hub.exe` no pacote). |
+| `-Seconds` | não (60)    | Duração em segundos de **parede** (amostras alinhadas ao relógio).                   |
+| `-OutFile` | sim         | CSV de saída (o diretório é criado se faltar).                                       |
+| `-Label`   | não         | Rótulo que entra na linha de resumo.                                                 |
 
 Saída: cabeçalho `timestamp,pid,name,cpuPercent,workingsetMb,privateMb`, uma
 linha por processo + uma linha `pid=0,name=TOTAL` por segundo. No fim, uma linha
@@ -83,11 +83,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\perf\count-spawns.
 
 Parâmetros:
 
-| Parâmetro | Obrigatório | Descrição |
-| --- | --- | --- |
-| `-Seconds` | não (60) | Duração de parede. |
-| `-OutFile` | sim | CSV de saída. |
-| `-Names` | não | Lista separada por vírgula. Padrão: `powershell,nvidia-smi,winget,msiexec,node`. |
+| Parâmetro  | Obrigatório      | Descrição                                                                                                     |
+| ---------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| `-Seconds` | não (60)         | Duração de parede.                                                                                            |
+| `-OutFile` | sim              | CSV de saída.                                                                                                 |
+| `-Names`   | não              | Lista separada por vírgula. Padrão: `powershell,nvidia-smi,winget,msiexec,node`.                              |
 | `-RootPid` | não (0 = global) | Conta só descendentes deste PID. **Use sempre que possível**: o modo global captura atividade de outros apps. |
 
 Saída: linhas `#SPAWN,<timestamp>,<nome>,<pid>` (eventos, para depurar
@@ -141,12 +141,12 @@ setup escreve o contexto ali). Sem ele, o default é
 
 ### O que cada spec mede
 
-| Spec | Cenário | O que sai |
-| --- | --- | --- |
-| `perf-startup.spec.ts` | T3: 3 aberturas (1 warm-up descartado) | FCP, first paint, `domContentLoaded`, `load`, `responseEnd`, tempos de parede até a janela/heading. JSON em `out/perf/startup-*.json`. |
-| `perf-startup.spec.ts` | B7: abrir com HUD ligado | FCP, primeiro `hud:update` (via `capturedAt` do main), spawns dos primeiros 10 s. JSON em `out/perf/b7-*.json`. |
-| `perf-frames.spec.ts` | T4: Dashboard por 60 s | frame gap p50/p95/máx, gaps > 100 ms, long tasks (`PerformanceObserver`). JSON em `out/perf/frames-dashboard-*.json`. |
-| `perf-scenarios.spec.ts` | B1–B5 | CSV de CPU/RAM (60 s) + spawns (30 s) + cadência do `hwmon` (B4) + invocações de `winget` no `stubs.log` (B5). JSON em `out/perf/scenario-*.json`. |
+| Spec                     | Cenário                                | O que sai                                                                                                                                          |
+| ------------------------ | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `perf-startup.spec.ts`   | T3: 3 aberturas (1 warm-up descartado) | FCP, first paint, `domContentLoaded`, `load`, `responseEnd`, tempos de parede até a janela/heading. JSON em `out/perf/startup-*.json`.             |
+| `perf-startup.spec.ts`   | B7: abrir com HUD ligado               | FCP, primeiro `hud:update` (via `capturedAt` do main), spawns dos primeiros 10 s. JSON em `out/perf/b7-*.json`.                                    |
+| `perf-frames.spec.ts`    | T4: Dashboard por 60 s                 | frame gap p50/p95/máx, gaps > 100 ms, long tasks (`PerformanceObserver`). JSON em `out/perf/frames-dashboard-*.json`.                              |
+| `perf-scenarios.spec.ts` | B1–B5                                  | CSV de CPU/RAM (60 s) + spawns (30 s) + cadência do `hwmon` (B4) + invocações de `winget` no `stubs.log` (B5). JSON em `out/perf/scenario-*.json`. |
 
 Cada teste cria o próprio `userData` em `%TEMP%` (flag de first-run semeada,
 HUD desligado por padrão). O contexto e2e global só empresta o diretório de
@@ -154,14 +154,14 @@ stubs (`winget.exe`/`msiexec.exe`), necessário no B5.
 
 ### Cenários do baseline
 
-| Cenário | Como o spec monta |
-| --- | --- |
-| B1 | Dashboard visível, após 3 s de acomodação. |
-| B2 | Fecha a janela pelo X (`BrowserWindow.close()`), o app oculta para a bandeja; HUD desligado. |
-| B3 | `window.api.hudSetVisible(true)` no renderer, espera a janela `#hud` visível, depois fecha a principal (bandeja). |
-| B4 | Meu PC → aba Monitor; `window.api.hwmonSetInterval(500)`; mede também a cadência real dos pushes (`onHwMonitorUpdate`). |
-| B5 | Meu PC → aba Atualizações, conta linhas `winget` no `stubs.log`; o stub responde `--version` e JSON em `--output json` (1 item), então a 1ª ativação faz 2 invocações e a 2ª, em < 10 min, deve ser 0 (cache do main); sai para Ferramentas e volta a Meu PC para reativar. |
-| B7 | `config.json` com `hud.visible = true`; mede abertura + spawns dos 10 s iniciais. |
+| Cenário | Como o spec monta                                                                                                                                                                                                                                                           |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B1      | Dashboard visível, após 3 s de acomodação.                                                                                                                                                                                                                                  |
+| B2      | Fecha a janela pelo X (`BrowserWindow.close()`), o app oculta para a bandeja; HUD desligado.                                                                                                                                                                                |
+| B3      | `window.api.hudSetVisible(true)` no renderer, espera a janela `#hud` visível, depois fecha a principal (bandeja).                                                                                                                                                           |
+| B4      | Meu PC → aba Monitor; `window.api.hwmonSetInterval(500)`; mede também a cadência real dos pushes (`onHwMonitorUpdate`).                                                                                                                                                     |
+| B5      | Meu PC → aba Atualizações, conta linhas `winget` no `stubs.log`; o stub responde `--version` e JSON em `--output json` (1 item), então a 1ª ativação faz 2 invocações e a 2ª, em < 10 min, deve ser 0 (cache do main); sai para Ferramentas e volta a Meu PC para reativar. |
+| B7      | `config.json` com `hud.visible = true`; mede abertura + spawns dos 10 s iniciais.                                                                                                                                                                                           |
 
 ### Limitações conhecidas
 
@@ -213,127 +213,159 @@ CPU/RAM/spawns por cenário, FCP das aberturas, frames e B7. Sem dependências.
   consolidada (a pasta `gerente/tasks/` é ignorada).
 - Nada em `out/perf/` deve ser commitado.
 
-## 6. Transição do Big Picture (v2)
+## 6. Transição do Big Picture (v3)
 
-Os números desta seção vêm das constantes de
-`src/renderer/src/lib/bigPictureParticles.ts`, `bigPictureRender.ts`,
-`bigPictureSfx.ts`, `src/shared/bigPicture.ts` e
-`BigPictureTransition.tsx`. Mudou a constante? Atualize os dois lados no mesmo
-diff.
+Os números desta seção vêm das constantes de `src/renderer/src/lib/bigPictureWebgl.ts`,
+`bigPictureTarget.ts`, `bigPictureParticles.ts`, `bigPictureRender.ts`,
+`bigPictureSfx.ts`, `src/shared/bigPicture.ts` e `BigPictureTransition.tsx`. Mudou uma
+constante? Atualize os dois lados no mesmo diff.
+
+### Por que a v2 saiu
+
+A v2 quebrava a captura da tela antiga em blocos e os remontava numa **miniatura dentro de
+uma moldura** no centro da tela; só depois a interface do Big Picture (BP) aparecia. O
+resultado era a sensação de “tela nada a ver e depois o BP do nada”: o olho via a captura
+encolher para um espelho que não era o destino real.
+
+A v3 troca o alvo: mede o **DOM já montado do BP** (fundo, foco, vizinhos, textos e
+acento), desenha essa composição num canvas-alvo em tela cheia e anima cada bloco da
+captura até a célula correspondente do alvo. O reveal termina na própria tela do BP, **sem
+moldura e sem miniatura**.
+
+### Pipeline
+
+1. O main captura a janela **uma vez**, antes do fullscreen (`captureWindowFrame`).
+2. O renderer mostra a captura imediatamente (textura A) e, num `requestAnimationFrame`
+   depois do layout, mede `[data-testid="big-picture"]` (`measureBigPictureTarget`).
+3. A medição vira uma especificação serializável — viewport, fundo (`src`/fit/blur/
+   opacidade), cards ±2 com ícone ou iniciais, título, metadados, selo e paleta lida das
+   CSS vars — e é desenhada num canvas 2D do tamanho da viewport (`renderBigPictureTarget`,
+   DPR ≤ 2). DOM incompleto → `buildTargetSpecFromConstants` só com o que veio nas props;
+   canvas 2D indisponível → fade.
+4. O WebGL2 instanciado recebe A (captura) e B (canvas-alvo) e desenha a grade de tela
+   cheia: quatro vértices por instância, um único `drawArraysInstanced` por quadro e nenhum
+   `readPixels`. Cada instância amostra o **mesmo pedaço** da tela em A e em B (UV da casa),
+   então os dois lados casam pixel a pixel.
+5. No selo, o overlay faz crossfade de **150 ms** para a UI real, que já está montada atrás
+   e é visualmente idêntica ao alvo.
 
 ### Storyboard (entrada com captura)
 
-| Fase       | Janela        | O que acontece                                                                                                                                    | `data-phase`  |
-| ---------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| Foco       | 0–140 ms      | a captura respira de 1 para 1,04 e ganha um brilho baixo; o backdrop preto entra                                               | `focus`       |
-| Desintegra | 140–820 ms    | os blocos saem do centro para as bordas em onda, com ruído, gravidade leve e rotação; ghosting só em `high`                      | `disintegrate` |
-| Vórtice    | 820–1480 ms   | cada bloco espirala até uma célula **dentro** da moldura (mini-espelho da tela), com overshoot de ~4% e lock escalonado          | `vortex`      |
-| Selo       | 1480–1700 ms  | flash curto (≤ 0,12), varredura de borda no acento e scanline; crossfade para a interface real, que já está montada atrás       | `seal`        |
+| Fase       | Janela       | O que acontece                                                                                                             | `data-phase`   |
+| ---------- | ------------ | -------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| Foco       | 0–140 ms     | a captura fica visível; o alpha das partículas sobe de 0 a 1 e a UI real ainda não aparece                                 | `focus`        |
+| Desintegra | 140–820 ms   | os blocos explodem do centro para as bordas com ruído, viés vertical, rotação e um leve crescimento (até 14%)              | `disintegrate` |
+| Vórtice    | 820–1480 ms  | cada bloco espirala com ângulo/raio próprios e volta à casa; a mistura A→B por instância começa em ~1000 ms e termina aqui | `vortex`       |
+| Selo       | 1480–1700 ms | o alpha cai a zero e o overlay faz o crossfade de 150 ms para a interface real, que assume exatamente no fim               | `seal`         |
 
-- **Duração total:** 1700 ms (`PARTICLE_TOTAL_MS`), nunca maior que isso mesmo
-  no caminho `fallback` decidido pelo guard de FPS.
+- **Duração total:** 1700 ms (`PARTICLE_TOTAL_MS` = 140 + 680 + 660 + 220), nunca maior
+  que isso mesmo no caminho `fade` decidido pelo guard de FPS.
 - **Saída:** 500 ms, começando da geometria exata do carrossel.
-- **Sem captura:** coreografia anterior de 1180 ms (backdrop, letterbox, feixe,
-  anéis, foco e vizinhos), que termina no match cut do carrossel.
+- **Sem captura válida:** coreografia anterior de 1180 ms (backdrop, letterbox, feixe,
+  anéis, foco e vizinhos), que termina no match cut do carrossel — sem moldura/miniatura.
 - **Reduced motion:** fade único de 150 ms, sem partículas.
 
 ### Captura da janela
 
-- O main captura a janela **uma vez** com `capturePage()` **antes** do
-  fullscreen — depois disso a imagem já seria da tela cheia.
-- Orçamento de **220 ms** (`Promise.race`): se o compositor demorar, a promise
-  do timer vence e a captura tardia é descartada. No pior caso o fullscreen
-  espera esse orçamento antes de começar; a animação em si nunca espera a
-  imagem.
-- Codificação JPEG **q92**; PNG (`toDataURL`) só como plano B se o JPEG lançar
-  ou ficar inválido. Aceita apenas `data:image/png|jpeg;base64`, com a data URL
-  até **4 MiB** de comprimento (`BIG_PICTURE_CAPTURE_MAX_BYTES`); dimensões até
-  16384 px.
-- Timeout, imagem vazia, encode inválido ou estouro do teto → `null`: a entrada
-  cai na coreografia antiga de 1180 ms e segue normalmente.
-- A imagem não é gravada em disco, não vai para log e não é persistida; só
-  viaja main → renderer naquela entrada.
+- O main captura a janela **uma vez** com `capturePage()` **antes** do fullscreen — depois
+  disso a imagem já seria da tela cheia.
+- Orçamento de **220 ms** (`Promise.race`): se o compositor demorar, a promise do timer
+  vence e a captura tardia é descartada. No pior caso o fullscreen espera esse orçamento
+  antes de começar; a animação em si nunca espera a imagem.
+- Codificação JPEG **q92**; PNG só como plano B se o JPEG falhar ou estourar o teto. Aceita apenas
+  `data:image/png|jpeg;base64`, com a data URL até **4 MiB** de comprimento
+  (`BIG_PICTURE_CAPTURE_MAX_BYTES`); dimensões até 16384 px.
+- Timeout, imagem vazia, encode inválido ou estouro do teto → `null`: a entrada cai na
+  coreografia antiga de 1180 ms e segue normalmente.
+- A imagem não é gravada em disco, não vai para log e não é persistida; só viaja
+  main → renderer naquela entrada.
 
-### Tiers de qualidade e limites
+### Grade, tiers de qualidade e limites
 
-| Parâmetro              | Valor / regra                                                                 | Efeito                                                                 |
-| ---------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| DPR do canvas          | 1 a **2** (`resolveCanvasDpr`)                                                | acima de 2 o custo dobra sem ganho; pixels = CSS × DPR                 |
-| Partículas             | alvo de 37 px por célula, teto **1800**                                       | 1080p ≈ 1508 (52×29); 4K ≈ 1792 (56×32)                                |
-| `low`                  | média **< 48 fps** e ≥ 30 fps                                                 | re-grid ×0,7 (≈ 1032 em 1080p) e desliga ghosting, scanline e glow caro |
-| `fallback`             | média **< 30 fps**                                                            | remove o canvas; a entrada conclui no mesmo 1700 ms                    |
-| Decisão do guard       | 3 quadros de warm-up + 12 amostras válidas, **uma vez** por execução          | a ~60 fps decide em ~250 ms (≈15 quadros), já na desintegração         |
-| Antes da decisão       | `high`                                                                        | nunca recria o canvas ao decidir; `low` só refaz o grid                |
-| `data-quality`         | `high` \| `low` \| `fallback`                                                 | atributo de depuração/teste no container da transição                  |
-| `data-phase`           | `focus` \| `disintegrate` \| `vortex` \| `seal`                              | fase do modelo; em reduced/sem captura expõe `entering`/`exiting`      |
+| Parâmetro         | Valor / regra                                                                | Efeito                                                                               |
+| ----------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| DPR do canvas     | 1 a **2** (`resolveCanvasDpr`)                                               | acima de 2 o custo dobra sem ganho; pixels = CSS × DPR                               |
+| Partículas `high` | célula **~10 px** (`V3_CELL_PX`), teto **24.000** (`V3_MAX_PARTICLES`)       | 1080p = 192×108 = **20.736** instâncias; 1440p/4K crescem a célula para caber no cap |
+| Partículas `low`  | célula **17 px** (`V3_LOW_CELL_PX`), teto **8.000** (`V3_LOW_MAX_PARTICLES`) | 1080p ≈ **7.056** (112×63), ~8k; recria a grade no mesmo canvas                      |
+| `low`             | média **< 48 fps** e ≥ 30 fps                                                | decide uma vez e recria o renderer; a animação continua do instante atual            |
+| `fade`            | média **< 30 fps**, sem WebGL2, `contextlost`, alvo/decode falhando          | remove o canvas e faz um fade limpo de 250 ms; conclui no mesmo 1700 ms              |
+| Decisão do guard  | 3 quadros de warm-up + 12 amostras válidas, **uma vez** por execução         | a ~60 fps decide em ~250 ms (≈15 quadros), já na desintegração                       |
+| Antes da decisão  | `high`                                                                       | nunca reinicia o relógio ao degradar                                                 |
+| `data-quality`    | `high` \| `low` \| `fade`                                                    | atributo de depuração/teste no container da transição                                |
+| `data-phase`      | `focus` \| `disintegrate` \| `vortex` \| `seal` \| `fade`                    | fase do relógio v3; reduced/sem captura expõe `entering`/`exiting`                   |
 
-O `data-quality`/`data-phase` fica em `[data-testid="big-picture-transition"]`,
-que é `aria-hidden` e `pointer-events-none` (conteúdo puramente decorativo).
+O `data-quality`/`data-phase` fica em `[data-testid="big-picture-transition"]`, que é
+`aria-hidden` e `pointer-events-none` (conteúdo puramente decorativo). `fade` aparece na
+captura ausente/inválida (coreografia de 1180 ms), no reduced e na captura válida que
+não pôde ser animada por GPU/alvo/FPS.
 
 ### Áudio
 
-| Evento  | Janela        | Pico  | Observação                                              |
-| ------- | ------------- | ----- | ------------------------------------------------------- |
-| Whoosh  | 140–820 ms    | 0,15  | ruído filtrado acompanhando a desintegração             |
-| Impacto | 1480–1700 ms  | 0,15  | seno grave curto no selo                                |
-| Soma    | —             | **0,30** | teto do mixer da transição (`TRANSITION_SFX_MAX_GAIN`) |
+| Evento  | Janela       | Pico     | Observação                                             |
+| ------- | ------------ | -------- | ------------------------------------------------------ |
+| Whoosh  | 140–820 ms   | 0,15     | ruído filtrado acompanhando a desintegração            |
+| Impacto | 1480–1700 ms | 0,15     | seno grave curto no selo                               |
+| Soma    | —            | **0,30** | teto do mixer da transição (`TRANSITION_SFX_MAX_GAIN`) |
 
 - O áudio é sintetizado por Web Audio, sem assets; o contexto é fechado no
   `stop`/unmount (sem contexto órfão).
-- **Sons desligados** no Big Picture: nada toca. **Reduced motion:** só o
-  impacto, a **40%** do pico (0,06), sem whoosh.
+- **Sons desligados** no Big Picture: nada toca. **Reduced motion:** só o impacto, a
+  **40%** do pico (0,06), sem whoosh.
 - Falha de áudio é silenciosa: nunca impede a entrada.
 
 ### Reduced motion e acessibilidade
 
-- `prefers-reduced-motion`: fade único de 150 ms, sem canvas/partículas/zoom;
-  a transição mantém `aria-hidden="true"` e não recebe foco.
-- Qualquer input durante a entrada chama `onComplete` (skip); o timer de
-  segurança encerra no prazo mesmo se o canvas falhar.
-- Nada de conteúdo novo na árvore de acessibilidade: o overlay é decorativo e
-  a interface real já está montada atrás.
+- `prefers-reduced-motion`: fade único de 150 ms, sem canvas/partículas/zoom; a transição
+  mantém `aria-hidden="true"` e não recebe foco.
+- Qualquer input durante a entrada chama `onComplete` (skip); o timer de segurança encerra
+  no prazo mesmo se canvas/GPU falharem.
+- Nada de conteúdo novo na árvore de acessibilidade: o overlay é decorativo e a interface
+  real já está montada atrás.
 
 ### Procedimento de medição
 
-1. Gere o build de produção (`npm run build`) e rode o app empacotado (ou o
-   `out/`); feche jogos, gravações e outra sessão de e2e. Anote CPU/GPU/RAM,
-   resolução, DPR, hora e carga da máquina.
-2. Abra o Big Picture **5 vezes** com o carrossel ativo, descartando a primeira
-   (warm-up de decode/compilação de shader).
-3. Meça com o painel **Performance** do DevTools (ou uma sonda de
-   `requestAnimationFrame`) e registre: FPS médio na janela de 1700 ms, **pior
-   frame** (gap), long tasks > 50 ms, uso de GPU no Gerenciador de Tarefas,
-   `data-quality`/`data-phase` observados e se a captura foi usada.
+1. Gere o build de produção (`npm run build`) e rode o app empacotado (ou o `out/`); feche
+   jogos, gravações e outra sessão de e2e. Anote CPU/GPU/RAM, resolução, DPR, hora e carga
+   da máquina.
+2. Abra o Big Picture **5 vezes** com o carrossel ativo, descartando a primeira (warm-up de
+   decode/compilação de shader).
+3. Meça com o painel **Performance** do DevTools (ou uma sonda de `requestAnimationFrame`)
+   e registre: FPS médio na janela de 1700 ms, **pior frame** (gap), long tasks > 50 ms,
+   uso de GPU no Gerenciador de Tarefas, `data-quality`/`data-phase` observados e se o alvo
+   foi medido do DOM ou veio das constantes.
 4. Repita a matriz:
 
-| Cenário        | Como preparar                                                        | O que deve acontecer                                                        |
-| -------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| 1080p          | monitor em 1920×1080                                                 | entrada completa em ~1,7 s, sem engasgo; UI sem “pulo” no fim               |
-| 1440p          | monitor em 2560×1440                                                 | pode cair para `low`; ainda termina no tempo                                |
-| 4K             | monitor em 3840×2160 (DPR 1–2)                                       | pode cair para `low`; sem travar a entrada                                  |
-| iGPU/PC fraco  | force a GPU integrada nas Configurações de Vídeo do Windows          | `low` ou `fallback`; a entrada nunca congela                               |
-| Alt+Tab        | troque de janela no meio da desintegração e volte                    | animação pausa e retoma do ponto; não reinicia                              |
-| Janela oculta  | minimize/oculte durante a entrada                                     | rAF para; ao voltar, retoma sem contar o tempo oculto                       |
-| Captura falha  | simule timeout/invalidez em dev (sem tocar no código de produção)    | coreografia antiga de 1180 ms, entrada normal                               |
-| Reduced motion | ligue a preferência no Windows                                       | fade de 150 ms, sem partículas; áudio só impacto a 40%                      |
-| Sons desligados| desligue **Sons** no Big Picture                                     | nenhum whoosh/impacto                                                       |
+| Cenário         | Como preparar                                                     | O que deve acontecer                                                    |
+| --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 1080p           | monitor em 1920×1080                                              | `high` (20.736), entrada completa em ~1,7 s, sem engasgo; UI sem “pulo” |
+| 1440p           | monitor em 2560×1440                                              | re-grid dentro do cap; pode cair para `low`; ainda termina no tempo     |
+| 4K              | monitor em 3840×2160 (DPR 1–2)                                    | re-grid dentro do cap; pode cair para `low`; sem travar a entrada       |
+| iGPU/PC fraco   | force a GPU integrada nas Configurações de Vídeo do Windows       | `low` ou `fade`; a entrada nunca congela                                |
+| Alt+Tab         | troque de janela no meio da desintegração e volte                 | animação pausa e retoma do ponto; não reinicia                          |
+| Janela oculta   | minimize/oculte durante a entrada                                 | rAF para; ao voltar, retoma sem contar o tempo oculto                   |
+| Captura falha   | simule timeout/invalidez em dev (sem tocar no código de produção) | coreografia antiga de 1180 ms, sem moldura errada                       |
+| Alvo/GPU falha  | force `contextlost` ou um DOM parcial em dev                      | fade limpo de 250 ms; conclui no mesmo 1700 ms                          |
+| Reduced motion  | ligue a preferência no Windows                                    | fade de 150 ms, sem partículas; áudio só impacto a 40%                  |
+| Sons desligados | desligue **Sons** no Big Picture                                  | nenhum whoosh/impacto                                                   |
 
-Critério prático: a percepção manda, mas o número precisa acompanhar — se o
-`data-quality` ficou `high` e houve hitch visível, o problema é render; se caiu
-para `low`/`fallback`, registre a máquina e compare com a próxima medição.
+Critério prático: a percepção manda, mas o número precisa acompanhar — se o `data-quality`
+ficou `high` e houve hitch visível, o problema é render; se caiu para `low`/`fade`,
+registre a máquina e compare com a próxima medição.
 
 ### Checklist de aceitação visual
 
-1. 1080p: entrada completa em ~1,7 s, sem engasgo; a UI aparece sem “pulo”.
-2. 1440p e 4K: degrada para `low` se necessário, mas termina no tempo.
-3. iGPU/PC fraco: `fallback` (sem canvas) ou `low`, nunca trava a entrada.
-4. Alt+Tab/janela oculta: a animação pausa e retoma; não reinicia.
-5. Reduced motion: fade de 150 ms, sem partículas/áudio exagerado.
-6. Captura falhando (simulada): coreografia antiga, entrada normal.
-7. Sons desligados: nenhum whoosh/impacto.
-8. Gamepad/teclado: abrir/fechar opções durante a entrada não quebra o foco.
-9. Sem screenshot em disco/log; sem processo/áudio órfão após sair.
+1. **A tela reconstruída é a do BP, sem moldura/miniatura**: fundo, foco, vizinhos, textos
+   e acento batem com a interface real no reveal.
+2. 1080p: 20.736 partículas, entrada completa em ~1,7 s, sem engasgo; a UI aparece sem
+   “pulo”.
+3. 1440p e 4K: re-grid dentro do cap (24k) e/ou `low`, mas termina no tempo.
+4. iGPU/PC fraco: `low` ou `fade`, nunca trava a entrada.
+5. Alt+Tab/janela oculta: a animação pausa e retoma; não reinicia.
+6. Reduced motion: fade de 150 ms, sem partículas/áudio exagerado.
+7. Captura falhando (simulada): coreografia antiga de 1180 ms, sem moldura errada.
+8. Sons desligados: nenhum whoosh/impacto; ligados: whoosh + impacto.
+9. Gamepad/teclado: abrir/fechar opções durante a entrada não quebra o foco.
+10. Sem screenshot em disco/log; sem processo/contexto/áudio órfão após sair.
 
-> Smoke visual e de áudio não são cobertos pelo `npm run verify` (Vitest/jsdom
-> não desenha canvas nem toca Web Audio). Esses itens precisam de validação
-> manual no app empacotado.
+> Smoke visual e de áudio não são cobertos pelo `npm run verify` (Vitest/jsdom não desenha
+> canvas nem toca Web Audio). Esses itens precisam de validação manual no app empacotado.
