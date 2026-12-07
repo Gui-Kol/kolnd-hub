@@ -44,6 +44,8 @@ const webgl = vi.hoisted(() => ({
       imageA: TexImageSource
       canvasB: TexImageSource
       quality?: string
+      direction?: string
+      durationMs?: number
       dpr?: number
     }
     transition: FakeTransition
@@ -392,13 +394,17 @@ describe('BigPictureTransition — fallback e reduced', () => {
     expect(props.onComplete).toHaveBeenCalledTimes(1)
   })
 
-  it('a saída mantém a duração de 500 ms e não inicia áudio/WebGL', () => {
+  it('a saída sem captura mantém barras em 500 ms e usa o som de saída', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const props = render({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+    const props = render({ phase: 'exiting', captureDataUrl: CAPTURE_INVALID })
 
     expect(quality()).toBe('fade')
     expect(phase()).toBe('exiting')
-    expect(transitionSfx.play).not.toHaveBeenCalled()
+    expect(transitionSfx.play).toHaveBeenCalledWith({
+      direction: 'exit',
+      reduced: false,
+      totalMs: 500
+    })
     expect(webgl.create).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(499))
     expect(props.onComplete).not.toHaveBeenCalled()
@@ -613,6 +619,135 @@ describe('BigPictureTransition — entrada v3', () => {
   })
 })
 
+describe('BigPictureTransition — saída v3', () => {
+  it('mede o alvo do BP e sobe A/B no WebGL com direction exit em 1100 ms', async () => {
+    await start({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+
+    expect(target.measure).toHaveBeenCalledTimes(1)
+    expect(target.measure.mock.calls[0][0]).toBe(document)
+    expect(target.render).toHaveBeenCalledTimes(1)
+    const targetCanvas = target.render.mock.calls[0][1] as HTMLCanvasElement
+    expect(webgl.create).toHaveBeenCalledTimes(1)
+    expect(webgl.records[0].options).toMatchObject({
+      quality: 'high',
+      dpr: 1,
+      canvasB: targetCanvas,
+      direction: 'exit',
+      durationMs: 1100
+    })
+    expect(webgl.records[0].options.imageA).toBeInstanceOf(FakeImage)
+    expect(container.querySelector('[data-testid="bp-transition-particles"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="bp-transition-bar-top"]')).toBeNull()
+    expect(quality()).toBe('high')
+  })
+
+  it('conclui em 1100 ms e encerra o áudio da saída', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const props = await start({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+
+    act(() => vi.advanceTimersByTime(1099))
+    expect(props.onComplete).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(props.onComplete).toHaveBeenCalledTimes(1)
+    expect(transitionSfx.play).toHaveBeenCalledWith({
+      direction: 'exit',
+      reduced: false,
+      totalMs: 1100
+    })
+    expect(transitionSfx.stop).toHaveBeenCalled()
+  })
+
+  it('expõe as fases no relógio comprimido de 1100 ms', async () => {
+    await start({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+
+    // O primeiro quadro pula o foco para o alvo B já opaco (match cut).
+    expect(phase()).toBe('disintegrate')
+    runFrame(1000 + (PARTICLE_DISINTEGRATE_END_MS / PARTICLE_TOTAL_MS) * 1100 + 1)
+    expect(phase()).toBe('vortex')
+    runFrame(1000 + (PARTICLE_VORTEX_END_MS / PARTICLE_TOTAL_MS) * 1100 + 2)
+    expect(phase()).toBe('seal')
+    // No selo a captura A sobe por baixo do canvas: o fim é a tela do app.
+    expect(animateOf('bp-transition-capture')).toMatchObject({ opacity: 1 })
+    expect(webgl.records[0].transition.draw).toHaveBeenCalled()
+  })
+
+  it('sem WebGL2 na saída cai no fade de 250 ms e ainda conclui em 1100', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    webgl.available.mockReturnValue(false)
+    const props = await start({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+
+    expect(target.render).not.toHaveBeenCalled()
+    expect(webgl.create).not.toHaveBeenCalled()
+    expect(quality()).toBe('fade')
+    expect(phase()).toBe('fade')
+    expect(container.querySelector('[data-testid="bp-transition-particles"]')).toBeNull()
+    expect(captureImage()).not.toBeNull()
+    expect(animateOf('bp-transition-capture')).toMatchObject({ opacity: 1 })
+    act(() => vi.advanceTimersByTime(1099))
+    expect(props.onComplete).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(props.onComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('alvo da saída falhando cai no fade sem inventar constantes', async () => {
+    target.measure.mockReturnValue(null)
+    await start({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+
+    expect(target.render).not.toHaveBeenCalled()
+    expect(webgl.create).not.toHaveBeenCalled()
+    expect(quality()).toBe('fade')
+    expect(captureImage()).not.toBeNull()
+  })
+
+  it('captura que não decodifica na saída cai no fade', async () => {
+    FakeImage.failNext = true
+    await start({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+
+    expect(webgl.create).not.toHaveBeenCalled()
+    expect(quality()).toBe('fade')
+  })
+
+  it('reduced na saída usa fade de 150 ms e som de saída', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    reducedMotion.value = true
+    const props = render({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+
+    expect(quality()).toBe('fade')
+    expect(webgl.available).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(149))
+    expect(props.onComplete).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+    expect(props.onComplete).toHaveBeenCalledTimes(1)
+    expect(transitionSfx.play).toHaveBeenCalledWith({
+      direction: 'exit',
+      reduced: true,
+      totalMs: 150
+    })
+  })
+
+  it('limpa rAF, texturas, imagens e canvas no unmount da saída', async () => {
+    await start({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
+    const instance = webgl.records[0].transition
+    const targetCanvas = target.render.mock.calls[0][1] as HTMLCanvasElement
+    const image = FakeImage.instances.at(-1)
+    const canvas = container.querySelector<HTMLCanvasElement>(
+      '[data-testid="bp-transition-particles"]'
+    )
+
+    act(() => root.unmount())
+    mounted = false
+
+    expect(cancelRafMock).toHaveBeenCalled()
+    expect(instance.dispose).toHaveBeenCalled()
+    expect(image?.src).toBe('')
+    expect(targetCanvas.width).toBe(0)
+    expect(targetCanvas.height).toBe(0)
+    expect(canvas?.width).toBe(0)
+    expect(canvas?.height).toBe(0)
+    expect(transitionSfx.stop).toHaveBeenCalled()
+  })
+})
+
 describe('BigPictureTransition — áudio', () => {
   it('inicia o áudio da entrada com a duração do modelo v3', () => {
     render({ captureDataUrl: CAPTURE_DATA_URL })
@@ -630,10 +765,14 @@ describe('BigPictureTransition — áudio', () => {
     expect(transitionSfx.play).toHaveBeenCalledWith({ reduced: false, totalMs: 1180 })
   })
 
-  it('não inicia áudio na saída', () => {
-    render({ phase: 'exiting' })
+  it('inicia o áudio da saída com a direção exit em 1100 ms', () => {
+    render({ phase: 'exiting', captureDataUrl: CAPTURE_DATA_URL })
 
-    expect(transitionSfx.play).not.toHaveBeenCalled()
+    expect(transitionSfx.play).toHaveBeenCalledWith({
+      direction: 'exit',
+      reduced: false,
+      totalMs: 1100
+    })
   })
 
   it('para o áudio no unmount', () => {

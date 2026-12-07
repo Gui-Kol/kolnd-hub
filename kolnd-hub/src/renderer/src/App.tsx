@@ -298,9 +298,8 @@ function App(): JSX.Element {
 
   const handleBigPictureEntered = useCallback((): void => {
     setBigPicture((current) => (current === 'entering' ? 'active' : current))
-    // A transição já consumiu a captura; não segura ~4 MB em memória durante
-    // toda a sessão do Big Picture.
-    setBigPictureCapture(null)
+    // A captura não é descartada aqui: a saída v3 usa a MESMA tela do app como
+    // textura A (B→A). Quem libera a memória é `handleBigPictureExited`.
   }, [])
 
   const handleBigPictureExited = useCallback((): void => {

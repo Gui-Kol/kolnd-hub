@@ -3,18 +3,20 @@
 // A camada é puramente decorativa (aria-hidden, pointer-events-none): quem
 // controla o modo escuta o primeiro input e chama `onComplete` (skip). Mesmo
 // sem skip, o timer encerra a transição em `PARTICLE_TOTAL_MS` (~1,7 s) na
-// entrada com captura e ~500 ms na saída, então ela nunca bloqueia a interação
+// entrada com captura e 1100 ms na saída com captura (a coreografia antiga da
+// saída sem captura continua em 500 ms), então ela nunca bloqueia a interação
 // por mais que isso.
 //
-// A entrada v3 mostra a captura imediatamente, mede o Big Picture já montado
-// atrás e desenha esse alvo num canvas 2D. O WebGL2 (bigPictureWebgl) quebra a
-// captura (textura A) na grade de tela cheia e remonta cada bloco com a textura
-// do alvo (B) — sem moldura/miniatura. A UI real, idêntica ao alvo, assume no
-// crossfade final. Qualquer impossibilidade (sem WebGL, FPS baixo, contexto
-// perdido, alvo/captura falhando) cai num fade curto; captura inválida mantém
-// a coreografia antiga (barras/anéis) e reduced usa o fade de 150 ms.
+// As duas direções usam o mesmo alvo medido do Big Picture: a entrada mostra a
+// captura e remonta o alvo (A→B); a saída parte do alvo montado e remonta a
+// captura da tela do app (B→A), sem crossfade para o Big Picture. O WebGL2
+// (bigPictureWebgl) quebra as texturas na grade de tela cheia, sem moldura.
+// Qualquer impossibilidade (sem WebGL, FPS baixo, contexto perdido, alvo/
+// captura falhando) cai num fade curto; captura inválida mantém a coreografia
+// antiga (barras/anéis) e reduced usa o fade de 150 ms.
 //
-// O áudio v2 continua dono do whoosh/impacto e é encerrado no fim/unmount.
+// O áudio v2 continua dono do whoosh/impacto de cada direção e é encerrado no
+// fim/unmount.
 
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
@@ -44,6 +46,7 @@ import {
 import {
   createWebglTransition,
   isWebgl2Available,
+  type V3Direction,
   type WebglTransition
 } from '../../lib/bigPictureWebgl'
 import { useReducedMotion } from '../../lib/motion'
@@ -69,10 +72,13 @@ export interface BigPictureTransitionProps {
   captureDataUrl?: string | null
 }
 
-/** Duração da coreografia antiga (sem captura/reduced), em ms. */
+/** Duração da coreografia antiga de entrada (sem captura/reduced), em ms. */
 const ENTER_DURATION_MS = 1180
 /** Entrada com captura: duração do modelo para o overlay nunca atrasar a UI. */
 const CAPTURE_ENTER_DURATION_MS = PARTICLE_TOTAL_MS
+/** Saída com captura: B→A no relógio comprimido de 1100 ms. */
+const CAPTURE_EXIT_DURATION_MS = 1100
+/** Coreografia antiga da saída (sem captura), como hoje. */
 const EXIT_DURATION_MS = 500
 /** Fade único quando `prefers-reduced-motion` está ativo. */
 const REDUCED_DURATION_MS = 150
@@ -90,9 +96,19 @@ const CAPTURE_DECODE_TIMEOUT_MS = 3000
 
 const ENTER_DURATION_S = ENTER_DURATION_MS / 1000
 const EXIT_DURATION_S = EXIT_DURATION_MS / 1000
+const CAPTURE_EXIT_DURATION_S = CAPTURE_EXIT_DURATION_MS / 1000
 const REDUCED_DURATION_S = REDUCED_DURATION_MS / 1000
 const FADE_DURATION_S = FADE_DURATION_MS / 1000
 const CROSSFADE_DURATION_S = CROSSFADE_DURATION_MS / 1000
+/**
+ * No selo da saída o alpha das partículas já cai enquanto elas mostram A. A
+ * captura A por baixo do canvas sobe no mesmo intervalo: o fim é a própria tela
+ * do app, nunca um buraco preto antes do unmount.
+ */
+const EXIT_SEAL_FADE_S =
+  ((PARTICLE_TOTAL_MS - PARTICLE_VORTEX_END_MS) / PARTICLE_TOTAL_MS) * CAPTURE_EXIT_DURATION_S
+/** Reveal rápido do canvas B sobre o Big Picture real no primeiro quadro. */
+const EXIT_REVEAL_DURATION_S = 0.08
 
 /** Converte um instante absoluto (ms) para o `times` normalizado do framer. */
 function enterAt(ms: number): number {
@@ -107,9 +123,19 @@ function stepAt(elapsed: number): Exclude<BigPictureTransitionStep, 'fade'> {
   return 'seal'
 }
 
-function clampElapsed(ms: number): number {
+function clampElapsed(ms: number, durationMs: number = PARTICLE_TOTAL_MS): number {
   if (!Number.isFinite(ms)) return 0
-  return Math.min(Math.max(ms, 0), PARTICLE_TOTAL_MS)
+  return Math.min(Math.max(ms, 0), durationMs)
+}
+
+/**
+ * Instante nominal (relógio de 1700 ms do modelo) para o tempo real de uma
+ * direção. A entrada usa a duração cheia; a saída comprime a mesma linha do
+ * tempo em 1100 ms, então as janelas por instância continuam válidas.
+ */
+function nominalAt(elapsedMs: number, durationMs: number): number {
+  if (!(durationMs > 0)) return 0
+  return (clampElapsed(elapsedMs, durationMs) / durationMs) * PARTICLE_TOTAL_MS
 }
 
 /**
@@ -322,15 +348,34 @@ export function BigPictureTransition({
 }: BigPictureTransitionProps): JSX.Element {
   const reduced = useReducedMotion() === true
   const entering = phase === 'entering'
+  const direction: V3Direction = entering ? 'enter' : 'exit'
   const onCompleteRef = useRef(onComplete)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const neighbors = neighborIcons.slice(0, 2)
-  // Só a entrada com captura válida usa o WebGL; reduce, saída e captura
+  // As duas direções usam o WebGL quando há captura válida; reduced e captura
   // inválida continuam no caminho antigo (fade/cinematográfico), sem bloquear.
-  // `hasCaptureIntent` ignora a qualidade: mesmo que o WebGL caia, a entrada
-  // mantém a duração cheia do modelo (nunca é cortada).
-  const hasCaptureIntent = entering && !reduced && isValidBigPictureCapture(captureDataUrl)
+  // `hasCaptureIntent` ignora a qualidade: mesmo que o WebGL caia, a transição
+  // mantém a duração da direção (nunca é cortada no meio).
+  const hasCaptureIntent = !reduced && isValidBigPictureCapture(captureDataUrl)
+  const particleDurationMs = entering ? CAPTURE_ENTER_DURATION_MS : CAPTURE_EXIT_DURATION_MS
+  // A saída começa no alvo B já opaco: o fade-in do alpha do modelo (0–140 ms
+  // nominais) revelaria o backdrop preto por um instante. Pular o foco mantém
+  // o primeiro quadro idêntico ao Big Picture real (match cut).
+  const minVisibleElapsed = entering
+    ? 0
+    : (PARTICLE_FOCUS_END_MS / PARTICLE_TOTAL_MS) * particleDurationMs
   const captureKey = captureDataUrl ?? null
+  // Duração do overlay: modelo cheio (entrada 1700 / saída 1100) quando há
+  // captura; coreografia antiga sem captura; fade único em reduced.
+  const duration = reduced
+    ? REDUCED_DURATION_MS
+    : entering
+      ? hasCaptureIntent
+        ? CAPTURE_ENTER_DURATION_MS
+        : ENTER_DURATION_MS
+      : hasCaptureIntent
+        ? CAPTURE_EXIT_DURATION_MS
+        : EXIT_DURATION_MS
 
   // Os assets do fallback vêm das props; o ref evita reiniciar o efeito do
   // WebGL quando o pai re-renderiza por causa da fase exposta em `data-phase`.
@@ -374,40 +419,27 @@ export function BigPictureTransition({
     onCompleteRef.current = onComplete
   }, [onComplete])
 
-  // Áudio da entrada: whoosh na explosão e impacto no retorno. O módulo
-  // consulta o espelho de “Sons” (`isSfxEnabled`) e ignora reduced para o
-  // whoosh. O cleanup garante que pular a animação não deixe som/contexto vivo.
+  // Áudio da direção: whoosh/impacto da entrada ou o whoosh reverso da saída.
+  // O módulo consulta o espelho de “Sons” (`isSfxEnabled`) e ignora reduced para
+  // o whoosh. O cleanup garante que pular a animação não deixe som/contexto vivo.
   useEffect(() => {
-    if (!entering) return
-    const duration = reduced
-      ? REDUCED_DURATION_MS
-      : hasCaptureIntent
-        ? CAPTURE_ENTER_DURATION_MS
-        : ENTER_DURATION_MS
-    playBigPictureTransition({ reduced, totalMs: duration })
+    playBigPictureTransition(
+      entering ? { reduced, totalMs: duration } : { direction: 'exit', reduced, totalMs: duration }
+    )
     return (): void => stopBigPictureTransition()
-  }, [entering, reduced, hasCaptureIntent])
+  }, [entering, reduced, duration])
 
   useEffect(() => {
-    // Com captura a entrada dura o total do modelo; a coreografia antiga
-    // mantém os 1180 ms. Reduced e saída têm durações próprias.
-    const duration = reduced
-      ? REDUCED_DURATION_MS
-      : entering
-        ? hasCaptureIntent
-          ? CAPTURE_ENTER_DURATION_MS
-          : ENTER_DURATION_MS
-        : EXIT_DURATION_MS
     const timer = window.setTimeout(() => {
       // Fim natural: encerra o áudio mesmo antes do unmount que o pai fará.
       stopBigPictureTransition()
       onCompleteRef.current()
     }, duration)
     return (): void => window.clearTimeout(timer)
-  }, [entering, reduced, hasCaptureIntent])
+  }, [duration])
 
-  // Fonte da entrada v3: mostra a captura, mede o Big Picture já montado atrás
-  // (rAF garante o layout), desenha o alvo 2D e sobe as texturas A/B no WebGL.
+  // Fonte v3: mede o Big Picture já montado atrás (rAF garante o layout), desenha
+  // o alvo 2D e sobe as texturas A/B no WebGL. Na entrada A→B; na saída B→A.
   // O timer de `onComplete` acima é independente: nenhuma falha de GPU/alvo/
   // imagem prende a interface.
   useEffect(() => {
@@ -450,6 +482,8 @@ export function BigPictureTransition({
         imageA,
         canvasB: targetCanvas,
         quality,
+        direction,
+        durationMs: particleDurationMs,
         dpr: resolveCanvasDpr(window.devicePixelRatio)
       })
     }
@@ -460,8 +494,9 @@ export function BigPictureTransition({
         goFade()
         return
       }
-      transition.draw(elapsed)
-      const step = stepAt(elapsed)
+      const visual = Math.max(clampElapsed(elapsed, particleDurationMs), minVisibleElapsed)
+      transition.draw(visual)
+      const step = stepAt(nominalAt(visual, particleDurationMs))
       if (step !== exposedStep) {
         exposedStep = step
         setPhaseState({ capture, phase: step })
@@ -496,7 +531,7 @@ export function BigPictureTransition({
       if (stopped) return
       raf = 0
       if (!transition) return
-      const elapsed = clampElapsed(now - mountedAt)
+      const elapsed = clampElapsed(now - mountedAt, particleDurationMs)
 
       if (!qualityDecided) {
         if (warmupFrames < FPS_WARMUP_FRAMES) {
@@ -514,7 +549,7 @@ export function BigPictureTransition({
 
       if (!transition) return
       drawAt(elapsed)
-      if (elapsed < PARTICLE_TOTAL_MS) raf = window.requestAnimationFrame(tick)
+      if (elapsed < particleDurationMs) raf = window.requestAnimationFrame(tick)
     }
 
     const setup = async (): Promise<void> => {
@@ -531,7 +566,9 @@ export function BigPictureTransition({
           ? document.querySelector<HTMLElement>('[data-testid="big-picture"]')
           : null
       let spec = measureTarget(root ?? (typeof document !== 'undefined' ? document : null))
-      if (!spec) {
+      // A saída exige o alvo real do Big Picture ainda montado; sem ele, o fade
+      // é mais honesto que inventar uma composição por constantes.
+      if (!spec && entering) {
         try {
           spec = targetFromConstants(targetAssets.current)
         } catch {
@@ -583,7 +620,7 @@ export function BigPictureTransition({
       setLayerState({ capture, layer: 'webgl' })
       // A tela antiga fica visível até aqui; o primeiro quadro já usa o relógio
       // desde o mount para nunca cortar o fim do modelo.
-      drawAt(clampElapsed(performance.now() - mountedAt))
+      drawAt(clampElapsed(performance.now() - mountedAt, particleDurationMs))
       raf = window.requestAnimationFrame(tick)
     }
 
@@ -620,7 +657,7 @@ export function BigPictureTransition({
       canvas.width = 0
       canvas.height = 0
     }
-  }, [hasCaptureIntent, captureDataUrl])
+  }, [hasCaptureIntent, captureDataUrl, entering, direction, particleDurationMs, minVisibleElapsed])
 
   // Geometria compartilhada do foco/vizinhos (idêntica ao carrossel).
   const focusStyle = {
@@ -633,7 +670,7 @@ export function BigPictureTransition({
   // Entrada com captura válida: a própria captura (A) se desintegra e remonta
   // a tela do Big Picture (B). O desenho é decorativo e não altera o texto do
   // diálogo; `data-quality`/`data-phase` expõem a decisão e a fase para testes.
-  if (hasCaptureIntent) {
+  if (hasCaptureIntent && entering) {
     return (
       <div
         aria-hidden="true"
@@ -686,6 +723,61 @@ export function BigPictureTransition({
             }}
             className="absolute inset-0 h-full w-full object-fill"
           />
+        </motion.div>
+      </div>
+    )
+  }
+
+  // Saída com captura válida: o alvo do Big Picture (B) se desintegra e remonta
+  // a captura do app (A). O wrapper só fica visível quando o primeiro quadro B
+  // está pronto; a captura sob o canvas assume no selo, então a última frame é
+  // o próprio app (nunca um fade para o BP). Sem WebGL/alvo/decode, A entra num
+  // fade limpo de 250 ms.
+  if (hasCaptureIntent && !entering) {
+    const fading = quality === 'fade'
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="big-picture-transition"
+        data-quality={quality}
+        data-phase={exposedPhase}
+        className="pointer-events-none absolute inset-0 z-40 overflow-hidden"
+      >
+        <motion.div
+          data-testid="bp-transition-crossfade"
+          initial={{ opacity: fading ? 1 : 0 }}
+          animate={{ opacity: fading || layer === 'webgl' ? 1 : 0 }}
+          transition={{
+            duration: fading ? 0 : EXIT_REVEAL_DURATION_S,
+            ease: 'easeInOut'
+          }}
+          className="absolute inset-0"
+        >
+          {/* Backdrop preto: os vãos entre os blocos nunca mostram o BP vivo. */}
+          {!fading && <div className="absolute inset-0 bg-black" />}
+          {/* Captura A por baixo do canvas: cobre o fade final do alpha das
+              partículas com a própria tela do app (sem buraco preto). */}
+          <motion.img
+            data-testid="bp-transition-capture"
+            src={captureDataUrl ?? undefined}
+            alt=""
+            draggable={false}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: fading || exposedPhase === 'seal' ? 1 : 0 }}
+            transition={{
+              duration: fading ? FADE_DURATION_S : EXIT_SEAL_FADE_S,
+              ease: 'easeInOut'
+            }}
+            className="absolute inset-0 h-full w-full object-fill"
+          />
+          {!fading && (
+            <canvas
+              ref={canvasRef}
+              aria-hidden="true"
+              data-testid="bp-transition-particles"
+              className="absolute inset-0 h-full w-full"
+            />
+          )}
         </motion.div>
       </div>
     )
