@@ -55,7 +55,11 @@ import type {
   RedeDnsTeste
 } from '../shared/redeDns'
 import type { SpeedTestCancelResult, SpeedTestProgress, SpeedTestResult } from '../shared/speedTest'
-import type { GameImportReport } from '../shared/gameImport'
+import type {
+  GameImportCancelResult,
+  GameImportProgress,
+  GameImportReport
+} from '../shared/gameImport'
 import type {
   ClearUsageResult,
   UsageExportResult,
@@ -595,6 +599,10 @@ declare global {
 
       // ── Busca de jogos (Steam + Epic Games + Minecraft Launcher) ──
       importGames: () => Promise<GameImportReport>
+      /** Progresso por fonte enquanto a busca roda; retorna o "off". */
+      onImportGamesProgress: (callback: (progress: GameImportProgress) => void) => () => void
+      /** Cancelamento cooperativo: para antes de iniciar a próxima fonte. */
+      cancelImportGames: () => Promise<GameImportCancelResult>
 
       // ── Diálogos (Configurações) ────────────────────
       pickAppPath: (

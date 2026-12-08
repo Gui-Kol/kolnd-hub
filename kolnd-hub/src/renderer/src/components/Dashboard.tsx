@@ -579,7 +579,9 @@ export function Dashboard({
                     : 'bg-ink-tertiary'
                 }`}
               />
-              <span className="tnum">{runningCount} online</span>
+              <span className="tnum">
+                {runningCount} ativo{runningCount === 1 ? '' : 's'}
+              </span>
             </Badge>
           </div>
         </div>

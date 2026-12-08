@@ -294,7 +294,8 @@ describe('evaluateCompatibility — hardware desconhecido', () => {
     expect(result.level).toBe('minimo')
     expect(result.indeterminate).toBe(true)
     expect(result.confidence).toBe('baixa')
-    expect(result.bottleneck).toBe('gpu')
+    // Sem GPU identificada não há gargalo definitivo: apontar um seria inventar.
+    expect(result.bottleneck).toBeNull()
   })
 
   it('VRAM indisponível também não vira palpite', () => {
@@ -307,7 +308,7 @@ describe('evaluateCompatibility — hardware desconhecido', () => {
     expect(vram?.actual).toBe('VRAM indisponível')
     expect(result.level).toBe('minimo')
     expect(result.indeterminate).toBe(true)
-    expect(result.bottleneck).toBe('vram')
+    expect(result.bottleneck).toBeNull()
   })
 
   it('RAM indisponível impede confirmar o mínimo sem rebaixar para nao-roda', () => {
@@ -319,7 +320,7 @@ describe('evaluateCompatibility — hardware desconhecido', () => {
     expect(ram?.actual).toBe('RAM indisponível')
     expect(result.level).toBe('minimo')
     expect(result.indeterminate).toBe(true)
-    expect(result.bottleneck).toBe('ram')
+    expect(result.bottleneck).toBeNull()
   })
 
   it('núcleos ausentes (0) não reprovam a CPU sozinhos', () => {

@@ -50,6 +50,9 @@ describe('preload — contrato de window.api', () => {
       'setGameCover',
       'getGameCover',
       'getGameBanner',
+      'importGames',
+      'onImportGamesProgress',
+      'cancelImportGames',
       'shutdownPcNow',
       'shutdownHub',
       'launchApp',
@@ -101,6 +104,9 @@ describe('preload — contrato de window.api', () => {
 
     await api.importGames()
     expect(mocks.invoke).toHaveBeenLastCalledWith('games:import-all')
+
+    await api.cancelImportGames()
+    expect(mocks.invoke).toHaveBeenLastCalledWith('games:import-cancel')
 
     await api.getGameCollections()
     expect(mocks.invoke).toHaveBeenLastCalledWith('games:collections')
@@ -233,6 +239,9 @@ describe('preload — contrato de window.api', () => {
 
     api.onProcessWatchUpdate(vi.fn() as never)
     expect(mocks.on).toHaveBeenLastCalledWith('process-watch:update', expect.any(Function))
+
+    api.onImportGamesProgress(vi.fn() as never)
+    expect(mocks.on).toHaveBeenLastCalledWith('games:import-progress', expect.any(Function))
 
     api.onBigPictureFullscreenChanged(vi.fn() as never)
     expect(mocks.on).toHaveBeenLastCalledWith('bigPicture:fullscreen-changed', expect.any(Function))

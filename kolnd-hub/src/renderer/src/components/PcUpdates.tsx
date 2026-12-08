@@ -98,21 +98,21 @@ function StatusBadge({ state }: { state: ItemState }): JSX.Element {
     case 'aguardando':
       return (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill border border-[var(--border-strong)] bg-surface-2 px-2.5 py-1 text-[10px] font-bold text-ink-tertiary">
-          aguardando…
+          Aguardando…
         </span>
       )
     case 'atualizando':
       return (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill border border-accent-border bg-accent-muted px-2.5 py-1 text-[10px] font-bold text-accent">
           <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-          atualizando…
+          Atualizando…
         </span>
       )
     case 'concluido':
       return (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill border border-success-border bg-success-bg px-2.5 py-1 text-[10px] font-bold text-success">
           <CheckCircle2 size={12} aria-hidden="true" />
-          concluído
+          Concluído
         </span>
       )
     case 'cancelado':
@@ -125,7 +125,7 @@ function StatusBadge({ state }: { state: ItemState }): JSX.Element {
               : undefined
           }
         >
-          cancelado
+          Cancelado
         </span>
       )
     case 'erro':
@@ -135,7 +135,7 @@ function StatusBadge({ state }: { state: ItemState }): JSX.Element {
           title={`Código de saída: ${state.exitCode ?? 'desconhecido'}`}
         >
           <AlertTriangle size={12} aria-hidden="true" />
-          erro
+          Erro
         </span>
       )
   }
@@ -453,7 +453,7 @@ export function PcUpdates(): JSX.Element {
       <EmptyState
         icon={CheckCircle2}
         tone="success"
-        title="Nenhuma atualização disponível 🎉"
+        title="Nenhuma atualização disponível"
         hint={`Tudo certo por aqui — seus programas estão em dia.${
           verified ? ` ${verified}.` : ''
         }`}
@@ -475,8 +475,8 @@ export function PcUpdates(): JSX.Element {
               <ArrowUpCircle size={18} className="shrink-0 text-accent" aria-hidden="true" />
               <div>
                 <h3 className="text-sm font-semibold text-ink-primary">
-                  {items.length} atualização{items.length === 1 ? '' : 'ões'} disponível
-                  {items.length === 1 ? '' : 'is'}
+                  {items.length}{' '}
+                  {items.length === 1 ? 'atualização disponível' : 'atualizações disponíveis'}
                 </h3>
                 <p className="mt-0.5 text-[10px] text-ink-tertiary">
                   Segundo o winget, direto do seu PC{verified ? ` · ${verified}` : ''}

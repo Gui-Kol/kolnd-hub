@@ -140,7 +140,7 @@ function VolumeLinha({ volume }: { volume: SaudeDiscoVolume }): JSX.Element {
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-secondary">
         <span>
           {percent === null
-            ? `espaço livre —${volume.livrePercent.motivo ? ` (${volume.livrePercent.motivo})` : ''}`
+            ? `Espaço livre indisponível${volume.livrePercent.motivo ? ` (${volume.livrePercent.motivo})` : ''}`
             : `${formatBytes(volume.livreBytes.valor)} livres de ${formatBytes(volume.tamanhoBytes.valor)}`}
         </span>
         <Badge tone={freeTone(percent)}>{percent === null ? '—' : `${percent}% livre`}</Badge>

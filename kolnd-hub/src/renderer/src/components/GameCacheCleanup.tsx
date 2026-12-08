@@ -235,7 +235,7 @@ export function GameCacheCleanup(): JSX.Element {
           className="space-y-3 rounded-card border border-success-border bg-success-bg p-5"
         >
           <p className="text-[13px] font-semibold leading-relaxed text-success">
-            {`✅ ${result.arquivos} arquivo${result.arquivos === 1 ? '' : 's'} removido${
+            {`${result.arquivos} arquivo${result.arquivos === 1 ? '' : 's'} removido${
               result.arquivos === 1 ? '' : 's'
             } · ${formatBytes(result.bytes)} liberados${
               result.pulados > 0
@@ -249,7 +249,9 @@ export function GameCacheCleanup(): JSX.Element {
                 <span className="font-semibold text-ink-primary">{target.label}:</span>{' '}
                 {target.arquivos} arquivo{target.arquivos === 1 ? '' : 's'} ·{' '}
                 {formatBytes(target.bytes)}
-                {target.pulados > 0 ? ` · ${target.pulados} ignorado(s)` : ''}
+                {target.pulados > 0
+                  ? ` · ${target.pulados} ${target.pulados === 1 ? 'ignorado' : 'ignorados'}`
+                  : ''}
                 {target.erros > 0 ? ` · ${target.erros} com erro` : ''}
                 {target.motivo ? ` — ${target.motivo}` : ''}
               </li>

@@ -16,7 +16,7 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  neutral: 'bg-white/[0.05] border-[var(--border-subtle)] text-ink-tertiary',
+  neutral: 'bg-surface-2 border-[var(--border-subtle)] text-ink-secondary',
   success: 'bg-success-bg border-success-border text-success',
   warning: 'bg-warn-bg border-warn-border text-warn',
   danger: 'bg-danger-bg border-danger-border text-danger',

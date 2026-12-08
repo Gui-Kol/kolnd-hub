@@ -257,6 +257,8 @@ export type GameOrigin = 'steam' | 'epic' | 'minecraft' | 'custom'
 // Contratos da busca de jogos (Steam + Epic Games + Minecraft Launcher).
 // Fonte única em `src/shared/gameImport.ts` — não duplicar aqui.
 export type {
+  GameImportCancelResult,
+  GameImportProgress,
   GameImportReport,
   GameImportSourceId,
   GameSourceImportReport

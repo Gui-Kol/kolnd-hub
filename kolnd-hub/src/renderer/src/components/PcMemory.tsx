@@ -395,7 +395,9 @@ export function PcMemory(): JSX.Element {
             <h3 className="text-sm font-semibold tracking-tight text-ink-primary">
               Programas que mais usam memória
             </h3>
-            <span className="text-[10px] text-ink-tertiary">Top {topProcesses.length || 10}</span>
+            {topProcesses.length > 0 && (
+              <span className="text-[10px] text-ink-tertiary">Top {topProcesses.length}</span>
+            )}
           </div>
           {topProcesses.length === 0 ? (
             <p className="py-3 text-[12px] text-ink-secondary">
@@ -558,8 +560,8 @@ export function PcMemory(): JSX.Element {
             >
               <p className="text-[13px] font-semibold leading-relaxed text-success">
                 {result.mode === 'trim'
-                  ? `✅ ${formatBytes(result.freedBytes)} liberados · ${result.trimmedProcesses ?? 0} programa${(result.trimmedProcesses ?? 0) === 1 ? '' : 's'} ajustado${(result.trimmedProcesses ?? 0) === 1 ? '' : 's'} · ${result.skipped} ignorado${result.skipped === 1 ? '' : 's'}${result.errors > 0 ? ` · ${result.errors} com erro` : ''}`
-                  : `✅ Memória standby limpa · ${formatBytes(result.freedBytes)} liberados`}
+                  ? `${formatBytes(result.freedBytes)} liberados · ${result.trimmedProcesses ?? 0} programa${(result.trimmedProcesses ?? 0) === 1 ? '' : 's'} ajustado${(result.trimmedProcesses ?? 0) === 1 ? '' : 's'} · ${result.skipped} ignorado${result.skipped === 1 ? '' : 's'}${result.errors > 0 ? ` · ${result.errors} com erro` : ''}`
+                  : `Memória standby limpa · ${formatBytes(result.freedBytes)} liberados`}
               </p>
               <p className="text-[11px] leading-relaxed text-ink-secondary">
                 Nenhum programa foi fechado. O efeito é temporário: a memória voltará a ser usada

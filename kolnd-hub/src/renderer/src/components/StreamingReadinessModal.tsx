@@ -169,14 +169,15 @@ export function StreamingReadinessModal({
     (item) => item.status === 'nao_verificado'
   ).length
   const qtdNaoPronto = itensVerificaveis.filter((item) => item.status === 'nao_pronto').length
+  const qtdParaRevisar = qtdAtencao + qtdNaoVerificado
 
   const resumo = !snapshot
     ? 'Aguardando a primeira verificação…'
     : geral === 'pronto'
       ? 'Pronto para streaming.'
       : geral === 'nao_pronto'
-        ? `Não pronto: ${qtdNaoPronto} ponto(s) crítico(s).`
-        : `Atenção: ${qtdAtencao + qtdNaoVerificado} ponto(s) para revisar.`
+        ? `Não pronto: ${qtdNaoPronto} ${qtdNaoPronto === 1 ? 'ponto crítico' : 'pontos críticos'}.`
+        : `Atenção: ${qtdParaRevisar} ${qtdParaRevisar === 1 ? 'ponto' : 'pontos'} para revisar.`
 
   const resumoTone: BadgeTone = !snapshot
     ? 'neutral'
@@ -314,7 +315,9 @@ export function StreamingReadinessModal({
           </p>
           {snapshot && qtdNaoVerificado > 0 && (
             <p className="mt-1 text-xs text-ink-tertiary">
-              {qtdNaoVerificado} item(ns) não verificado(s) — o Hub não presume sucesso.
+              {qtdNaoVerificado}{' '}
+              {qtdNaoVerificado === 1 ? 'item não verificado' : 'itens não verificados'} — o Hub não
+              presume sucesso.
             </p>
           )}
           {erro && (

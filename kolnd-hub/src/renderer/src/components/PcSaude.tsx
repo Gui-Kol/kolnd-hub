@@ -211,7 +211,7 @@ export function PcSaude({
           <div
             role="tablist"
             aria-label="Seções de saúde"
-            className="grid grid-cols-2 gap-1 rounded-control border border-[var(--border-subtle)] bg-surface-2 p-1 sm:grid-cols-4"
+            className="grid grid-cols-2 gap-1 rounded-control border border-[var(--border-subtle)] bg-surface-2 p-1 sm:grid-cols-3 xl:grid-cols-4"
           >
             {SAUDE_SECTIONS.map(({ id, label, icon: Icon }, index) => {
               const selected = selectedSection === id
@@ -234,7 +234,7 @@ export function PcSaude({
                   }`}
                 >
                   <Icon size={16} className="shrink-0" aria-hidden="true" />
-                  <span className="truncate">{label}</span>
+                  <span className="min-w-0 text-center leading-snug">{label}</span>
                 </button>
               )
             })}

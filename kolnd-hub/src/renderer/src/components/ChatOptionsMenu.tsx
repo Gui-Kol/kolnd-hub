@@ -220,7 +220,7 @@ export function ChatOptionsMenu({
                   ) : (
                     <BellOff size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
                   )}
-                  <span className="min-w-0 flex-1">Som de notificação</span>
+                  <span className="min-w-0 flex-1">Som das notificações do WhatsApp</span>
                   <span aria-hidden="true" className="text-[11px] text-ink-tertiary">
                     {whatsAppSound ? 'Ligado' : 'Desligado'}
                   </span>
@@ -235,7 +235,7 @@ export function ChatOptionsMenu({
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-ink-primary transition-colors duration-1 ease-standard hover:bg-surface-2"
                 >
                   <BellOff size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
-                  <span className="min-w-0 flex-1">Silenciar WhatsApp</span>
+                  <span className="min-w-0 flex-1">Silenciar notificações do WhatsApp</span>
                   <span aria-hidden="true" className="text-[11px] text-ink-tertiary">
                     {whatsAppMuted ? 'Ligado' : 'Desligado'}
                   </span>

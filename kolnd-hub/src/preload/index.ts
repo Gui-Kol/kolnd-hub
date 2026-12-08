@@ -57,7 +57,11 @@ import type {
   RedeDnsTeste
 } from '../shared/redeDns'
 import type { SpeedTestCancelResult, SpeedTestProgress, SpeedTestResult } from '../shared/speedTest'
-import type { GameImportReport } from '../shared/gameImport'
+import type {
+  GameImportCancelResult,
+  GameImportProgress,
+  GameImportReport
+} from '../shared/gameImport'
 import type {
   ClearUsageResult,
   UsageExportResult,
@@ -986,6 +990,16 @@ const api = {
 
   // ── Busca de jogos (Steam + Epic Games + Minecraft Launcher) ──
   importGames: (): Promise<GameImportReport> => ipcRenderer.invoke('games:import-all'),
+  // Progresso por fonte emitido pelo main enquanto a busca roda.
+  onImportGamesProgress: (callback: (progress: GameImportProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: GameImportProgress): void =>
+      callback(progress)
+    ipcRenderer.on('games:import-progress', handler)
+    return () => ipcRenderer.removeListener('games:import-progress', handler)
+  },
+  // Cancelamento cooperativo: o main termina a fonte atual e não inicia as próximas.
+  cancelImportGames: (): Promise<GameImportCancelResult> =>
+    ipcRenderer.invoke('games:import-cancel'),
 
   // ── Diálogos (Configurações) ────────────────────
   pickAppPath: (

@@ -613,15 +613,21 @@ export function Biblioteca(): JSX.Element {
   }, [addingCustom, loadGames, showToast])
 
   // Busca jogos instalados em todas as fontes suportadas (Steam, Epic Games e
-  // Minecraft Launcher): fecha o menu, abre o modal em "Procurando…" e só
-  // recarrega a grade quando o relatório geral der certo.
+  // Minecraft Launcher): fecha o menu, abre o modal em "Procurando…" com
+  // progresso por fonte/cancelamento e recarrega a grade ao terminar (inclusive
+  // quando o usuário cancela depois de alguns jogos já terem sido importados).
   const handleFindGames = useCallback(async (): Promise<void> => {
     setMenuOpen(false)
-    setBuscarJogos({ phase: 'importing' })
+    setBuscarJogos({ phase: 'importing', progress: null, cancelling: false })
+    const unsubscribe = window.api.onImportGamesProgress((progress) => {
+      setBuscarJogos((current) =>
+        current.phase === 'importing' ? { ...current, progress } : current
+      )
+    })
     try {
       const result = await window.api.importGames()
       setBuscarJogos({ phase: 'done', result })
-      if (result.ok) void loadGames()
+      if (result.ok || result.imported > 0) void loadGames()
     } catch (err) {
       setBuscarJogos({
         phase: 'done',
@@ -632,11 +638,22 @@ export function Biblioteca(): JSX.Element {
           error: err instanceof Error ? err.message : 'Não foi possível buscar os jogos.'
         }
       })
+    } finally {
+      unsubscribe()
     }
   }, [loadGames])
 
+  // Cancelamento cooperativo: o main termina a fonte atual e não inicia as
+  // próximas. Falha no IPC não trava a UI — a busca simplesmente segue.
+  const cancelFindGames = useCallback((): void => {
+    setBuscarJogos((current) =>
+      current.phase === 'importing' ? { ...current, cancelling: true } : current
+    )
+    void window.api.cancelImportGames().catch(() => undefined)
+  }, [])
+
   const closeFindGames = useCallback((): void => {
-    // Não fecha enquanto a varredura está em andamento (o IPC não é cancelável).
+    // Durante a importação o fechamento fica bloqueado; para parar, use "Cancelar".
     setBuscarJogos((current) => (current.phase === 'importing' ? current : { phase: 'idle' }))
   }, [])
 
@@ -1049,7 +1066,7 @@ export function Biblioteca(): JSX.Element {
       )}
 
       {/* ── Modal "Buscar jogos" (Steam + Epic Games + Minecraft Launcher) ── */}
-      <BuscarJogosModal state={buscarJogos} onClose={closeFindGames} />
+      <BuscarJogosModal state={buscarJogos} onClose={closeFindGames} onCancel={cancelFindGames} />
 
       {/* ── Modal "I CAN RUN?" (base local) ────────────────────────────── */}
       {compatibilidadeOpen && (

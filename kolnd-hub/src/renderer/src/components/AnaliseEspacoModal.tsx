@@ -20,7 +20,8 @@ import {
   HardDrive,
   Loader2,
   RefreshCw,
-  Search
+  Search,
+  X
 } from 'lucide-react'
 import {
   ANALISE_MAX_DEPTH,
@@ -598,7 +599,7 @@ export function AnaliseEspacoModal({ volumes, onClose }: AnaliseEspacoModalProps
                 {cancelando ? (
                   <Loader2 size={14} className="animate-spin" aria-hidden="true" />
                 ) : (
-                  <RefreshCw size={14} aria-hidden="true" />
+                  <X size={14} aria-hidden="true" />
                 )}
                 {cancelando ? 'Cancelando…' : 'Cancelar'}
               </Button>

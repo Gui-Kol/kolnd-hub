@@ -114,7 +114,7 @@ export function PcCleanup(): JSX.Element {
             className="space-y-3 rounded-card border border-success-border bg-success-bg p-5"
           >
             <p className="text-[13px] font-semibold leading-relaxed text-success">
-              {`✅ ${result.filesRemoved} arquivo${result.filesRemoved === 1 ? '' : 's'} removido${result.filesRemoved === 1 ? '' : 's'} · ${formatBytes(result.bytesFreed)} liberados · ${result.skippedLocked} ignorado${result.skippedLocked === 1 ? '' : 's'} (em uso/sem permissão)${result.errors > 0 ? ` · ${result.errors} com erro` : ''}`}
+              {`${result.filesRemoved} arquivo${result.filesRemoved === 1 ? '' : 's'} removido${result.filesRemoved === 1 ? '' : 's'} · ${formatBytes(result.bytesFreed)} liberados · ${result.skippedLocked} ignorado${result.skippedLocked === 1 ? '' : 's'} (em uso/sem permissão)${result.errors > 0 ? ` · ${result.errors} com erro` : ''}`}
             </p>
             {result.filesRemoved === 0 && result.skippedLocked > 0 && (
               <p className="text-[11px] text-success/80">

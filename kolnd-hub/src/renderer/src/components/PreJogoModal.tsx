@@ -197,7 +197,7 @@ export function PreJogoModal({ onClose }: PreJogoModalProps): JSX.Element {
         </div>
 
         {settingsError && (
-          <p role="status" className="text-[11px] leading-relaxed text-ink-tertiary">
+          <p role="alert" className="text-[11px] leading-relaxed text-danger">
             {settingsError}
           </p>
         )}

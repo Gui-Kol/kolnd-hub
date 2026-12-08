@@ -314,10 +314,15 @@ export function PcSaudeTendencia({
     }
     if (clearing) return
     setClearing(true)
+    setAlertError(null)
     try {
       const result = await window.api.saudeTendenciaClearHistory()
-      if (result.success && mountedRef.current) {
+      if (!mountedRef.current) return
+      if (result.success) {
         setHistorico([])
+      } else {
+        // Antes a falha do main era descartada e o usuário não sabia que nada foi limpo.
+        setAlertError('Não foi possível limpar o histórico agora.')
       }
     } catch {
       if (mountedRef.current) setAlertError('Não foi possível limpar o histórico agora.')

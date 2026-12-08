@@ -107,11 +107,16 @@ function componentStatus(component: CompatibilityComponent): { label: string; to
 }
 
 function bottleneckTitle(result: CompatibilityResult): string {
+  // Dado de hardware faltando: melhor não eleger um componente do que inventar um gargalo.
+  if (result.indeterminate) return 'Não foi possível identificar o gargalo'
   if (!result.bottleneck) return 'Nenhum gargalo identificado'
   return `Gargalo provável: ${BOTTLENECK_LABELS[result.bottleneck]}`
 }
 
 function bottleneckDescription(result: CompatibilityResult): string {
+  if (result.indeterminate) {
+    return 'Faltam dados de hardware para confirmar qual componente limita o desempenho.'
+  }
   if (!result.bottleneck) return 'Todos os componentes têm folga para o preset recomendado.'
   if (result.level === 'nao-roda') return 'Este componente está abaixo do mínimo exigido pelo jogo.'
   if (result.level === 'minimo') return 'Este componente impede alcançar o preset recomendado.'

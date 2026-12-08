@@ -325,10 +325,10 @@ export function BigPictureSettingsCard({ onEnter }: BigPictureSettingsCardProps)
           )}
         </div>
 
-        {/* ── Atalho do HUD ───────────────────────────── */}
+        {/* ── Botão do controle que alterna o HUD ──────── */}
         <div>
           <span className="label-panel">
-            <Gamepad2 size={12} aria-hidden="true" /> Atalho do HUD
+            <Gamepad2 size={12} aria-hidden="true" /> Botão do controle (HUD)
           </span>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <Badge tone="accent" className="normal-case tracking-normal text-[11px]">
@@ -384,7 +384,7 @@ export function BigPictureSettingsCard({ onEnter }: BigPictureSettingsCardProps)
             </p>
           )}
           <p className="mt-2 text-[11px] leading-relaxed text-ink-tertiary">
-            O botão alterna o HUD de desempenho durante o Big Picture.
+            O botão do controle alterna o HUD de desempenho durante o Big Picture.
           </p>
         </div>
 
@@ -420,7 +420,7 @@ export function BigPictureSettingsCard({ onEnter }: BigPictureSettingsCardProps)
       {/* ── Rodapé: abrir o modo ─────────────────────── */}
       <div className="mt-5 flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-5 sm:flex-row sm:items-center sm:justify-between">
         <p className="max-w-md text-[11px] leading-relaxed text-ink-tertiary">
-          Abre em tela cheia no monitor escolhido. Use o controle para navegar; o atalho acima
+          Abre em tela cheia no monitor escolhido. Use o controle para navegar; o botão acima
           mostra/oculta o HUD.
         </p>
         <Button variant="primary" onClick={onEnter} className="shrink-0">

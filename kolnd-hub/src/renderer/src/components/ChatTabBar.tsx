@@ -102,7 +102,7 @@ export function ChatTabBar({ activeTab, onSelect, whatsAppUnread }: ChatTabBarPr
               <span
                 data-testid="chat-whatsapp-tab-badge"
                 aria-hidden="true"
-                className="ml-0.5 inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-4 text-white"
+                className="ml-0.5 inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-4 text-accent-contrast"
               >
                 {badge}
               </span>

@@ -766,7 +766,11 @@ export function evaluateCompatibility(input: {
   }
 
   let bottleneck: CompatibilityBottleneck
-  if (level === 'nao-roda') {
+  if (indeterminate) {
+    // Sem algum dado de hardware não dá para eleger um gargalo definitivo:
+    // apontar um componente aqui seria inventar informação.
+    bottleneck = null
+  } else if (level === 'nao-roda') {
     bottleneck = firstFailure(components, 'meetsMin')
   } else if (level === 'minimo') {
     bottleneck = firstFailure(components, 'meetsRecommended')
