@@ -3,8 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-const { execFileSyncMock, findKloudGamesExeMock, electronMock } = vi.hoisted(() => ({
+const { execFileSyncMock, execFileMock, findKloudGamesExeMock, electronMock } = vi.hoisted(() => ({
   execFileSyncMock: vi.fn(),
+  execFileMock: vi.fn(),
   findKloudGamesExeMock: vi.fn(),
   electronMock: {
     isPackaged: false,
@@ -12,7 +13,7 @@ const { execFileSyncMock, findKloudGamesExeMock, electronMock } = vi.hoisted(() 
   }
 }))
 
-vi.mock('child_process', () => ({ execFileSync: execFileSyncMock }))
+vi.mock('child_process', () => ({ execFile: execFileMock, execFileSync: execFileSyncMock }))
 vi.mock('./kloudGames', () => ({ findKloudGamesExe: findKloudGamesExeMock }))
 vi.mock('electron', () => ({
   app: {
@@ -28,11 +29,16 @@ import {
   parseScQueryOutput,
   getKloudGamesServiceStatus,
   findKloudGamesUninstallEntry,
+  findKloudGamesUninstallEntryAsync,
   findHubUninstallEntry,
+  findHubUninstallEntryAsync,
   findHubUninstaller,
+  findHubUninstallerAsync,
   combineKloudGamesDetection,
   classifyKloudGamesPartial,
   detectKloudGames,
+  detectKloudGamesAsync,
+  getKloudGamesServiceStatusAsync,
   mapMsiexecExitCode
 } from './uninstallDetection'
 import type {
@@ -118,14 +124,55 @@ function stubEnvironment({
   }) as never)
 }
 
+type ExecFileCallback = (err: Error | null, stdout?: string, stderr?: string) => void
+
+/** Roteia o mock de `execFile` (promisify) com os mesmos cenários do sync. */
+function stubEnvironmentAsync({
+  hklm = '',
+  wow64 = '',
+  hkcu = '',
+  service = 'missing'
+}: { hklm?: string; wow64?: string; hkcu?: string; service?: StubService } = {}): void {
+  execFileMock.mockImplementation(((
+    cmd: string,
+    args: string[],
+    _opts: unknown,
+    cb: ExecFileCallback
+  ) => {
+    if (cmd === 'sc') {
+      if (service === 'running') {
+        cb(null, SC_RUNNING, '')
+      } else if (service === 'stopped') {
+        cb(null, SC_STOPPED, '')
+      } else {
+        cb(sc1060Error(), '', '')
+      }
+      return {}
+    }
+    const command = String(args?.[2] ?? '')
+    if (command.includes('WOW6432Node')) {
+      cb(null, wow64, '')
+    } else if (command.includes('HKLM')) {
+      cb(null, hklm, '')
+    } else if (command.includes('HKCU')) {
+      cb(null, hkcu, '')
+    } else {
+      cb(null, '', '')
+    }
+    return {}
+  }) as never)
+}
+
 beforeEach(() => {
   execFileSyncMock.mockReset()
+  execFileMock.mockReset()
   findKloudGamesExeMock.mockReset()
   electronMock.isPackaged = false
   electronMock.exePath = 'C:\\fake\\Kolnd Hub.exe'
   // Default: nem exe, nem registro, nem serviço (máquina sem o Kloud Games).
   findKloudGamesExeMock.mockReturnValue(null)
   stubEnvironment()
+  stubEnvironmentAsync()
 })
 
 afterEach(() => {
@@ -630,6 +677,152 @@ describe('mapMsiexecExitCode', () => {
     for (const [code, message] of EXACT) {
       expect(mapMsiexecExitCode(code).message).toBe(message)
     }
+  })
+})
+
+describe('detectKloudGamesAsync — mesma semântica, sem bloquear o main', () => {
+  it('usa execFile (não execFileSync) e consulta as 3 hives em paralelo', async () => {
+    stubEnvironmentAsync({ hklm: JSON.stringify([KLOUD_ENTRY]), service: 'running' })
+    findKloudGamesExeMock.mockReturnValue('C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe')
+
+    const detection = await detectKloudGamesAsync()
+    expect(detection.status).toBe('installed')
+    expect(execFileMock).toHaveBeenCalledTimes(4) // 3 hives + sc query
+    expect(execFileSyncMock).not.toHaveBeenCalled()
+  })
+
+  it('devolve o mesmo resultado do sync em cenários equivalentes', async () => {
+    findKloudGamesExeMock.mockReturnValue('C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe')
+    const scenarios = [
+      { hklm: JSON.stringify([KLOUD_ENTRY]), service: 'running' as const },
+      { hklm: '', service: 'missing' as const },
+      { hklm: JSON.stringify([KLOUD_ENTRY]), service: 'missing' as const },
+      { hklm: '', service: 'stopped' as const }
+    ]
+    for (const scenario of scenarios) {
+      stubEnvironment(scenario)
+      stubEnvironmentAsync(scenario)
+      const sync = detectKloudGames()
+      const asyncResult = await detectKloudGamesAsync()
+      expect(asyncResult).toEqual(sync)
+    }
+  })
+
+  it('missing quando não há exe, registro nem serviço', async () => {
+    await expect(detectKloudGamesAsync()).resolves.toEqual({
+      status: 'missing',
+      exePath: null,
+      service: 'missing',
+      entry: null
+    })
+  })
+
+  it('não lança quando findKloudGamesExe explode', async () => {
+    findKloudGamesExeMock.mockImplementation(() => {
+      throw new Error('boom')
+    })
+    await expect(detectKloudGamesAsync()).resolves.toMatchObject({ status: 'missing' })
+  })
+})
+
+describe('getKloudGamesServiceStatusAsync', () => {
+  it('reconhece running/stopped/missing', async () => {
+    stubEnvironmentAsync({ service: 'running' })
+    await expect(getKloudGamesServiceStatusAsync()).resolves.toBe('running')
+    stubEnvironmentAsync({ service: 'stopped' })
+    await expect(getKloudGamesServiceStatusAsync()).resolves.toBe('stopped')
+    stubEnvironmentAsync({ service: 'missing' })
+    await expect(getKloudGamesServiceStatusAsync()).resolves.toBe('missing')
+  })
+
+  it('falha total → missing', async () => {
+    execFileMock.mockImplementation(((..._args: unknown[]) => {
+      const cb = _args[3] as ExecFileCallback
+      cb(new Error('spawn sc ENOENT'))
+      return {}
+    }) as never)
+    await expect(getKloudGamesServiceStatusAsync()).resolves.toBe('missing')
+  })
+})
+
+describe('findKloudGamesUninstallEntryAsync / findHubUninstallEntryAsync', () => {
+  it('encontra no HKLM, WOW6432Node e HKCU (scope correto)', async () => {
+    stubEnvironmentAsync({ hklm: JSON.stringify([KLOUD_ENTRY]) })
+    await expect(findKloudGamesUninstallEntryAsync()).resolves.toMatchObject({
+      productCode: KLOUD_GUID,
+      scope: 'machine'
+    })
+
+    stubEnvironmentAsync({ wow64: JSON.stringify([KLOUD_ENTRY]) })
+    await expect(findKloudGamesUninstallEntryAsync()).resolves.toMatchObject({
+      scope: 'machine'
+    })
+
+    stubEnvironmentAsync({ hkcu: JSON.stringify([KLOUD_ENTRY]) })
+    await expect(findKloudGamesUninstallEntryAsync()).resolves.toMatchObject({ scope: 'user' })
+  })
+
+  it('marca both e prioriza HKCU para o Hub', async () => {
+    const hklmHub = { ...HUB_ENTRY, DisplayVersion: '1.3.0' }
+    const hkcuHub = { ...HUB_ENTRY, DisplayVersion: '1.4.0' }
+    stubEnvironmentAsync({ hklm: JSON.stringify([hklmHub]), hkcu: JSON.stringify([hkcuHub]) })
+    await expect(findHubUninstallEntryAsync()).resolves.toMatchObject({
+      displayVersion: '1.4.0'
+    })
+
+    stubEnvironmentAsync({
+      hklm: JSON.stringify([KLOUD_ENTRY]),
+      hkcu: JSON.stringify([KLOUD_ENTRY])
+    })
+    await expect(findKloudGamesUninstallEntryAsync()).resolves.toMatchObject({ scope: 'both' })
+  })
+
+  it('falha/JSON inválido → null sem lançar', async () => {
+    stubEnvironmentAsync({ hklm: '{{{', wow64: '!!!', hkcu: '[' })
+    await expect(findKloudGamesUninstallEntryAsync()).resolves.toBeNull()
+
+    execFileMock.mockImplementation(((..._args: unknown[]) => {
+      const cb = _args[3] as ExecFileCallback
+      cb(new Error('powershell não encontrado'))
+      return {}
+    }) as never)
+    await expect(findHubUninstallEntryAsync()).resolves.toBeNull()
+  })
+})
+
+describe('findHubUninstallerAsync', () => {
+  let root: string | null = null
+
+  afterEach(() => {
+    if (root) rmSync(root, { recursive: true, force: true })
+    root = null
+    electronMock.isPackaged = false
+    electronMock.exePath = 'C:\\fake\\Kolnd Hub.exe'
+  })
+
+  it('em dev devolve available: false', async () => {
+    await expect(findHubUninstallerAsync()).resolves.toEqual({
+      available: false,
+      uninstallerPath: null,
+      source: null,
+      entry: null
+    })
+  })
+
+  it('packaged: caminho padrão existente → default-path (access assíncrono)', async () => {
+    root = mkdtempSync(join(tmpdir(), 'kolnd-hub-uninstall-async-'))
+    electronMock.isPackaged = true
+    electronMock.exePath = join(root, 'Kolnd Hub.exe')
+    const uninstaller = join(root, 'Uninstall Kolnd Hub.exe')
+    writeFileSync(uninstaller, 'fake-nsis-uninstaller')
+
+    await expect(findHubUninstallerAsync()).resolves.toMatchObject({
+      available: true,
+      uninstallerPath: uninstaller,
+      source: 'default-path'
+    })
+    expect(execFileSyncMock).not.toHaveBeenCalled()
+    expect(execFileMock).not.toHaveBeenCalled()
   })
 })
 

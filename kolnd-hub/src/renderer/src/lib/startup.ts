@@ -42,7 +42,7 @@ const INUTIL =
  * Classifica a importância de o item iniciar com o PC.
  * Pode ser sobrescrito pelo usuário (escolha salva no electron-store; ver lib/hubConfig.ts).
  */
-export function classifyImportance(item: StartupItem): ImportanceLevel {
+export function classifyImportance(item: Pick<StartupItem, 'name' | 'path'>): ImportanceLevel {
   const text = `${item.name ?? ''} ${item.path ?? ''}`.toLowerCase()
   if (CRITICO.test(text)) return 'critico'
   if (RECOMENDADO.test(text)) return 'recomendado'

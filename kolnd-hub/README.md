@@ -43,6 +43,26 @@ npm run verify:build # verify + build (gate completo antes de empacotar)
   tamanho/SHA-256/Authenticode e grava `resources/fps/pins.json`. O app **nunca**
   baixa o motor em runtime e o instalador o embute via `extraResources`.
 
+### Sobreposição (HUD)
+
+- Painel translúcido com **um único fundo** `rgba(8, 12, 17)` (cartão arredondado, sem borda nem cartões internos). A **opacidade do fundo** vai de 0% a 100% (padrão **60%**) e é aplicada na hora pelo controle **Opacidade do fundo** da aba Monitor; em 0% ficam só os textos. Todo texto mantém contorno escuro nas 8 direções para permanecer legível sobre cenas claras ou escuras, e as seções têm cores próprias — FPS em verde, CPU em laranja, GPU em amarelo, RAM em verde e energia em ciano. A VRAM aparece em GB (`2,2/8,0 GB`) para caber com a fonte maior. Sem `backdrop-filter`/blur.
+- Abre e fecha pelo atalho global (padrão `Shift+Insert`, configurável e desativável em **Configurações → Atalhos e modo foco**) ou pelo switch da aba **Meu PC → Monitor**. Fica sempre no topo, no canto superior esquerdo, sem roubar foco e com os cliques atravessando para o jogo.
+- O bloco **Itens exibidos** do card liga/desliga cada informação na hora — FPS, CPU, GPU, RAM, energia e hora da atualização — e oferece **Restaurar itens padrão**. Cada grupo (FPS, CPU, GPU, RAM, Energia e Rodapé) tem uma **chave mestra** que liga/desliga todos os itens daquele grupo de uma vez, mostrando estado misto quando só parte está ligada. A preferência fica em `hud.items` no electron-store; configuração antiga sem a chave abre com o padrão (FPS, CPU, GPU, uso da RAM e consumo total ligados; ocupação/clocks/tensão da RAM, consumo de CPU/GPU/plataforma e hora da atualização desligados), sem migração. É permitido desligar tudo (a janela fica vazia, respeitando o mínimo de 120 px).
+- Largura (180–560 px), escala (`compacta`, `normal`, `grande`) e opacidade do fundo (`hud.backgroundOpacity`, sem migração) continuam configuráveis; a altura acompanha o conteúdo.
+
+### Atalhos e modo foco
+
+- Em **Configurações → Atalhos e modo foco**, grave, troque ou **desative** os atalhos globais de **HUD**, **abrir Big Picture** e **alternar modo foco**. A gravação pede pelo menos um modificador (Ctrl, Alt, Shift ou Win), **Esc** cancela, o botão **Desativar** deixa a ação sem atalho e uma combinação já usada pelo próprio Hub ou por outro programa é recusada sem perder o atalho anterior. Os atalhos funcionam com o Hub em segundo plano e ficam no electron-store (`hud.shortcut`, `atalhos`, sem migração).
+- O **modo foco** silencia **somente** as notificações nativas do próprio Hub, entrega o badge de não lidas do Chat como zero, esconde os toasts do app e reduz as animações decorativas para o caminho de movimento reduzido. O **Focus Assist do Windows não é alterado** nesta versão e as notificações do site do Chat continuam sob controle do próprio site.
+- O foco pode ser ligado/desligado pela UI ou pelo atalho e **continua ativo depois de reiniciar o Hub**. Com **Sair do modo foco quando o jogo terminar** ligado (padrão), o Hub só encerra o foco depois de ter visto um jogo em execução, espera um ciclo de 10 s e reconfere a lista; se outro jogo aparecer, a saída é cancelada. Sem jogo visto, a saída é manual.
+
+### Suspender o Hub durante o jogo
+
+- Em **Configurações → Desempenho**, o switch **Suspender tarefas do Hub durante o jogo** (padrão **desligado**) reduz o trabalho automático enquanto um jogo **cadastrado na Biblioteca** está aberto — não importa se foi aberto pelo Hub, Steam, Epic ou outro launcher.
+- **Pausa:** limpeza automática de RAM, coleta do histórico de saúde e a verificação automática de atualização feita na abertura (a checagem **manual** continua). **Continua:** FPS/PresentMon, HUD, sensores do Monitor, tempo de jogo (com flush nas transições), ações iniciadas por você (winget, Saúde, Limpeza, Benchmark, Rede/DNS) e **toda** desinstalação — que também bloqueia a entrada em suspensão. Nada de prioridade/afinidade agressiva: o Hub só deixa de iniciar trabalho novo.
+- Ao fechar o jogo, tudo retoma automaticamente; a checagem automática de atualização roda **uma vez** por abertura. O aviso por notificação é opt-in separado e silencioso (no máximo uma vez por sessão).
+- A detecção reaproveita o **mesmo agendador de processos** do Hub, sem polling novo; com a feature ligada, a janela oculta sobe de 60 s para 30 s (visível continua 15 s), então a latência é de até 30 s. A preferência fica em `gameSuspension` no electron-store, com default + normalizador e **sem migração**. Só jogos da Biblioteca são detectados e **nada sai deste PC**; desligue no mesmo card a qualquer momento.
+
 ## Qualidade e CI
 
 - **Vitest** cobre a lógica pura (`lib/startup.ts`, `lib/appsConfig.ts`, `main/commandLine.ts`, `main/steamScanner.ts`, `main/wingetUpdater.ts`) — sem Electron, sem DOM.
@@ -62,6 +82,7 @@ npm run verify:build # verify + build (gate completo antes de empacotar)
 ### Smoke E2E (Playwright)
 
 - `npm run test:e2e` encadeia `npm run build` + `playwright test --config=tests/e2e/playwright.config.ts`. O smoke (`tests/e2e/smoke.spec.ts`) abre o Hub no **Electron real**, espera o Dashboard, clica no 1º card e confere o modal de detalhe (abre; `Esc` fecha); ao final exige zero invocações de `winget`/`msiexec` (via `stubs.log`).
+- O `tests/e2e/big-picture.spec.ts` cobre a entrada pela topbar, a tela cheia real (`BrowserWindow.isFullScreen()` lido no main), o estado vazio ou o carrossel, a navegação por `ArrowRight` e a saída com `Esc` restaurando a janela. O teste semeia jogos de mentira e não abre jogo real; **gamepad não é simulado** (a Gamepad API não recebe eventos confiáveis pelo Playwright), então o controle fica na checklist manual.
 - **Pré-requisitos:** Windows com display disponível (o Electron abre janela real — não é headless-first) e o build em `out/` (o script já faz `npm run build` antes). `npx playwright install` **não** é necessário: o smoke usa o Electron do próprio projeto, não navegadores baixados.
 - **Isolamento:** `userData` vai para um diretório temporário com `first-run-complete.flag` semeada (via env `KOLDND_HUB_TEST_USERDATA`, ver o hook documentado em `src/main/index.ts`) — nada em `%APPDATA%\kolnd-hub` real é lido/gravado; o teardown (`global-teardown.ts`) remove o diretório.
 - **Stubs:** `winget.exe`/`msiexec.exe` são PEs compilados em runtime via Add-Type do .NET Framework (`tests/e2e/stubs.ts`) — `spawn('winget')` sem shell exige executável de verdade no Windows. Cada stub anexa `<nome> <args>` a `stubs.log` e sai com 0. O smoke não invoca nenhum dos dois; o stub existe como mecanismo para futuros fluxos E2E.
@@ -181,6 +202,67 @@ Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup <versao>.exe"
    Para encerrar de verdade, use **Mais → Encerrar Hub** ou o **Sair** da bandeja.
 5. Em **Configurações**, ajuste comando e diretório de trabalho de cada programa.
 
+### Big Picture
+
+- Abra pelo botão **Big Picture** da topbar, pelo item do mega menu **Mais**, pelo card **Big Picture** em Configurações → **Abrir Big Picture** ou por um atalho global configurável em **Configurações → Atalhos e modo foco** (o atalho usa a mesma entrada do botão).
+- Também abre direto pela linha de comando: `Kolnd Hub.exe --bigpicture` inicia já no modo. Com o Hub aberto, uma segunda instância com a mesma flag foca a janela existente e entra no Big Picture em vez de abrir outro processo; a flag vence `--hidden` e é ignorada na primeira execução (o assistente de instalação sempre aparece).
+- A janela principal vai para **tela cheia** no monitor escolhido e o Hub fica coberto por um carrossel com um jogo em foco por vez. O `Layout` e o Chat continuam montados atrás do overlay — login e sala são preservados.
+- Navegue com **D-pad ←/→**, analógico esquerdo, teclado **←/→**, roda do mouse ou clique em um vizinho; **LB/RB** pulam 5 jogos.
+- O ícone em foco é 10% maior que antes (264 px) e os vizinhos continuam em 62,5%/50% do tamanho, sem sobrepor o foco nem serem cortados.
+- **A/Enter/clique no centro** abre o jogo. **Esc** ou **Menu/Start** abrem o **menu de opções**; **B** (com o menu fechado) sai do modo.
+- O menu de opções tem **Continuar**, **HUD ligado/desligado**, **Configurações do Big Picture**, **Definir banner…**, **Remover banner** (só quando o jogo em foco tem capa), **Sair do Big Picture**, **Desligar o PC** e **Fechar o Kolnd Hub**. As duas últimas pedem confirmação dentro do próprio menu.
+- No menu, navegue com **↑/↓**, **←/→** ou as teclas **A**/**D** (e D-pad/analógico no controle); **Enter/Espaço/A** confirmam e **Esc/B** voltam um nível (cancelam a confirmação ou fecham o menu).
+- **Desligar o PC** chama `shutdown.exe /s /t 0` sem shell e **sem `/f`** — o Windows avisa os aplicativos e o Hub não encerra a si mesmo. Durante uma desinstalação em andamento o pedido é recusado.
+- O **fundo** usa a capa do jogo em foco com **blur leve**; sem capa e sem banner online, mantém o ícone desfocado de sempre. Nesta versão a arte de capa/banner ficou bem mais visível: blur de 2 px e opacidade 85% (sem a ampliação 1,15× que existia para esconder a borda do blur); o ícone desfocado continua igual (34 px/opacidade 35%). **O banner é a mesma capa da Biblioteca**: "Definir banner…" reaproveita o pipeline de capa (`pick-cover` → `set-cover` → `games:update`) e o fundo troca na hora. Quando o jogo tem `steamAppId` e nenhuma capa escolhida, o fundo usa a arte horizontal da Steam por appid (`library_hero.jpg`, com plano B em `header.jpg`), entregue como `data:` URL pelo main — a CSP não muda.
+- O botão configurado (padrão **R3**) alterna o HUD de desempenho; a tecla **H** faz o mesmo sem controle.
+- Em **Configurações → Big Picture**, escolha o monitor (com **Atualizar**), capture o botão do HUD e ligue/desligue os efeitos sonoros. Sem monitor configurado/conectado, o modo abre no principal.
+- Ao sair, a janela volta ao tamanho, posição e estado maximizado/tela cheia anteriores. A entrada dura **~1,7 s**: a captura da tela antiga se desintegra em **32.400 partículas em 1080p** (célula 8 px, teto 48.000; 1080p = 240×135; ~10,5k no tier `low`, célula 14 px/teto 14.000) em WebGL2 que remontam a **própria composição do Big Picture** (fundo, foco, vizinhos, textos e acento) em tela cheia, com crossfade curto no fim — **sem moldura nem miniatura**. A **saída dura ~1,1 s** e faz o caminho inverso B→A: a composição do BP se desintegra e remonta a captura da tela do app (`direction: exit`), sem fade para o BP; a captura feita na entrada é mantida até o fim da saída. Sem WebGL2, alvo/captura falhando ou FPS abaixo de 30, vira um **fade de 250 ms** (captura ausente/inválida mantém a coreografia antiga: 1,18 s na entrada e 500 ms na saída); pode ser pulada por qualquer tecla e vira um **fade de 150 ms** nas duas direções com `prefers-reduced-motion`. O áudio tem camadas distintas por direção — riser + shimmer + impacto na entrada (≤ 0,35) e whoosh reverso + fechamento na saída (≤ 0,30) — e em reduced toca só o impacto a 40%.
+- Controles são suportados pelo mapeamento **standard** da Gamepad API; controles fora desse mapeamento podem não responder. O botão Guide/PS não é usado.
+
+### Saúde da biblioteca
+
+- Na **Biblioteca**, o card **Saúde da biblioteca** resume os problemas acionáveis dos jogos já cadastrados. Ele só aparece com a biblioteca carregada e não vazia; some durante o carregamento, em erro de leitura ou com a biblioteca vazia.
+- São quatro verificações, todas com dados locais: **executável ausente**, **pouco espaço no disco do jogo**, **capa ausente** e **entradas duplicadas**. O resumo mostra os jogos verificados, a quantidade por tipo e o estado geral (saudável, atenção ou crítico); a lista detalha cada item e a ação recomendada.
+- **Pouco espaço** usa o snapshot local de volumes e marca o disco quando há menos de **10 GiB livres** **ou** menos de **5%** do volume. Volume sem leitura confiável não é marcado (desconhecido não vira problema). O check é informativo: nada é limpo automaticamente.
+- **Capa** usa o cache da própria grade: sem capa e sem `steamAppId`, o item é de atenção; sem capa com `steamAppId`, vira um aviso informativo de banner online possível, recolhido e fora da contagem de problemas. Nenhum banner é baixado.
+- **Duplicatas** agrupam por sinais fortes (mesmo `steamAppId`, mesmo executável ou mesma pasta normalizada) e, como sinal fraco, mesmo nome + mesma origem ("possível duplicata"). O painel nunca mescla nem apaga sozinho: cada jogo do grupo tem **Editar** e **Remover**.
+- As ações abrem os modais existentes: **Corrigir** abre **Editar Game**; **Definir capa** abre o mesmo modal já focado na capa; **Remover** (inclusive duplicata) passa pelo **modal de confirmação** e remove só o jogo confirmado. O modo de seleção em lote continua removendo exatamente os itens marcados.
+- **Verificar de novo** relê os executáveis e o espaço em disco **sem UAC** e sem rede. Se a leitura de discos falhar, o painel avisa que o check de espaço ficou de fora, em vez de considerar os jogos saudáveis ou doentes por omissão. O painel é somente leitura por padrão e não persiste histórico.
+
+### Análise de espaço (treemap)
+
+- Em **Meu PC → Saúde → Discos**, o botão **Analisar espaço** abre um modal para escolher um volume ou outra pasta. A varredura é **somente leitura**: lê nomes e tamanhos de arquivos, nunca o conteúdo, e não apaga, move, renomeia nem altera nada — também não pede administrador (UAC).
+- O resultado mostra o total lido, as maiores pastas filhas em um **treemap** (com a alternativa acessível **Ver como lista**), os maiores arquivos e as contagens de itens sem acesso, pastas protegidas e links ignorados. A navegação permite analisar uma pasta filha ou a pasta acima, além de **Abrir no Explorer**.
+- A análise é **cancelável** e tem limites explícitos: profundidade de 12 níveis, 250.000 entradas e 60 segundos, com progresso atualizado no máximo a cada 150 ms. Ao atingir um limite ou cancelar, o que já foi lido é preservado e a tela marca o resultado como **Parcial** ou **Cancelada** — nunca apresenta um total incompleto como definitivo.
+- Pastas do sistema (`Windows`, `$Recycle.Bin` e `System Volume Information`) não são varridas e aparecem contadas no resumo; se a própria raiz escolhida for uma delas, a análise é recusada. Links e junctions nunca são seguidos.
+- Volumes removíveis, de rede e caminhos UNC pedem confirmação antes de começar, porque podem ser lentos ou ficar indisponíveis no meio da leitura.
+- **Abrir no Explorer** só funciona para caminhos da última raiz analisada: o main revalida o caminho, abre pastas e apenas revela arquivos — nunca executa o arquivo. Nenhum caminho, nome de arquivo ou resultado é enviado para fora da máquina ou gravado no store.
+
+### Tendência e alertas de saúde
+
+- Em **Meu PC → Saúde → Visão geral**, a seção **Tendência** mostra o histórico local de temperatura de CPU/GPU e de desgaste dos discos, com gráficos SVG acessíveis (resumo textual e tabela em “Ver dados”) e o botão **Limpar histórico**. O Hub coleta **uma amostra a cada 30 minutos** (e uma imediatamente ao abrir), só enquanto está aberto.
+- O histórico é **agregado e limitado**: no máximo **500 amostras ou 30 dias**, com poda em toda gravação. Ficam apenas métricas (temperaturas, uso de RAM, id do disco/DeviceId, saúde, desgaste, temperatura e letra/percentual livre dos volumes). **Nunca** são gravados nome do PC/usuário, serial, nome do disco, rótulo do volume, IP ou MAC, e nada é enviado para fora da máquina.
+- **Desgaste/temperatura de disco** só entram no histórico quando já existe uma leitura **autorizada com administrador** (o clique em “Detalhes com administrador” grava uma amostra). O amostrador automático usa só a leitura básica/cache e **nunca abre UAC sozinho**.
+- **Alertas nativos opt-in** (default **desligado**): CPU/GPU ≥ 85 °C, desgaste ≥ 80% (crítico ≥ 90%) e volume com menos de 10% livre. Há histerese para não repetir o aviso todo dia, no máximo **1 notificação por dia por tipo**, e a notificação é agregada. O clique abre **Meu PC → Saúde** na seção certa (Visão geral para CPU/GPU, Discos para qualquer alerta de disco). Durante uma desinstalação ou no modo foco, nada é notificado.
+- Em **Meu PC → Saúde → Discos**, cada card mostra o histórico de desgaste/temperatura daquele disco (mini-gráfico e “82% → 84% em N leituras”) quando existem pelo menos duas leituras autorizadas; sem elas, nada é inventado. Com o jogo em execução (suspensão opt-in), a coleta é adiada e acontece imediatamente ao retomar.
+
+### Rede e DNS
+
+- Em **Meu PC → Saúde → Rede e DNS**, clique em **Testar** para medir o gateway padrão (latência, perda e jitter), a conectividade TCP neutra (1.1.1.1 e 8.8.8.8 na porta 443) e o tempo de resolução DNS.
+- O ranking compara **Cloudflare**, **Google**, **Quad9**, **OpenDNS** e o **DNS atual do adaptador** em domínios neutros (`example.com`, `cloudflare.com` e `wikipedia.org`), com mediana, p95 e taxa de sucesso. Candidatos sem resposta aparecem por último, sem número inventado.
+- **Usar melhor DNS** aplica os servidores do primeiro colocado no adaptador escolhido com **um único UAC**. O DNS anterior é salvo localmente antes da alteração; **Desfazer** restaura a configuração anterior pelo mesmo caminho elevado e limpa o backup. Se você cancelar o UAC, nada muda.
+- Adaptadores **ZeroTier, Hyper-V, VPN, TAP e loopback** são listados como ignorados e nunca recebem DNS — o acesso remoto e o Kloud Games continuam funcionando. Com mais de um adaptador físico, um seletor define onde aplicar.
+- **Privacidade**: o teste consulta somente os domínios neutros acima; nenhum domínio seu, histórico ou URL é lido, logado ou enviado. Depois de aplicar, apenas as consultas normais do sistema passam pelo provedor escolhido. Não há speedtest de download nem DoH nesta versão.
+
+### Caches de jogos
+
+- Em **Meu PC → Saúde → Limpeza**, abaixo dos arquivos temporários, a seção **Caches de jogos** pré-visualiza os caches conhecidos e seguros: DirectX (`%LOCALAPPDATA%\D3DSCache`), NVIDIA (`DXCache` e `GLCache`), AMD (`DxCache`) e o shadercache de todas as bibliotecas Steam descobertas.
+- O preview mostra o caminho com marcadores (`%LOCALAPPDATA%`/`%USERPROFILE%`), o tamanho, a quantidade de arquivos e se o cache está em uso. A medição pode ser parcial (`≥`) quando estoura os limites de tempo/profundidade/entradas — o tamanho exibido nunca é inventado.
+- A seleção é sempre explícita (checkboxes desmarcados) e a limpeza só começa depois de um **modal de confirmação próprio**. O renderer envia somente **ids da allowlist**; o main resolve os caminhos, revalida raiz/prefixo e nunca apaga a pasta raiz — apenas o conteúdo.
+- Arquivos **em uso ou sem permissão** são mantidos e contados no resultado; o Hub **não pede UAC** nesta feature. Saves, `Documents`, `Saved Games`, `steamapps\common`, `steamapps\workshop`, `userdata`, configurações de jogos, `Windows`, `Prefetch` e o registro ficam fora do escopo por construção.
+- **Steam**: o shadercache só é liberado quando nenhum jogo da biblioteca está em execução e a checagem de processos funcionou. Com jogo aberto ou checagem indisponível, o alvo fica bloqueado com o motivo. Só diretórios de appid numéricos são limpos; `temp` e symlinks/junctions são ignorados. O modal avisa que o jogo pode engasgar na primeira execução enquanto recompila os shaders.
+- Nada é enviado para fora da máquina, não há telemetria nem persistência nova e os logs registram apenas ids/contadores agregados — nunca o caminho completo do usuário.
+
 Caminhos aceitam:
 
 - caminhos relativos (resolvidos a partir do diretório do Hub), ex.: `../Absolem`
@@ -192,6 +274,13 @@ As configurações são salvas no **electron-store** (`%APPDATA%\kolnd-hub\confi
 Por padrão os comandos rodam via **shell (cmd.exe)** — preserva aspas e argumentos. Desative "Executar via shell" em Configurações apenas para comandos simples, sem aspas/argumentos complexos: nesse caso a linha é separada em argv e o processo é executado **sem** interpretação de shell.
 
 > ⚠️ A instalação do MSI do Kloud Games na primeira execução **ainda não foi validada em máquina limpa** (sem Python/winget pré-instalados e com UAC aprovado). O checklist reutilizável para essa validação está em [`../docs/FIRST-RUN-CHECKLIST.md`](../docs/FIRST-RUN-CHECKLIST.md) — **preparado (15/11/2026); execução em VM pendente**. Até que ela seja executada e registrada, qualquer afirmação de que o fluxo foi validado seria falsa. O roteiro do processo de release está em [`../docs/RELEASE.md`](../docs/RELEASE.md) (seção "Passo 2 — Teste em máquina limpa").
+
+### Relatório de hardware
+
+- Em **Configurações → Diagnóstico**, os botões **Exportar TXT** e **Exportar JSON** gravam um relatório com CPU, GPU (VRAM e driver), RAM, placa-mãe, discos físicos (modelo, tipo, saúde, tamanho e volumes), as últimas 5 execuções do benchmark (scores e perfis Games/IA/Geral) e o último resultado da Saúde do Windows.
+- O arquivo é salvo **somente** no caminho escolhido no diálogo nativo; cancelar não cria arquivo. Nada é copiado para a área de transferência, enviado para a internet ou aberto automaticamente.
+- O relatório passa por duas camadas de redação (segredos + dados pessoais): nome do PC/usuário, caminhos `C:\Users\…`, IP/MAC, e-mail, GUID, product key e tokens são removidos, e o próprio arquivo avisa isso.
+- Os discos são lidos **sem UAC**. Desgaste, horas ligado e temperatura só existem na leitura com administrador e aparecem como **"não disponível (requer administrador)"** na leitura básica. A **BIOS** aparece como **"não disponível nesta versão"** — o Hub não inventa o dado.
 
 ## Primeira execução, UAC e antivírus
 

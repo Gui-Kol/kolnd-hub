@@ -3,6 +3,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { logger } from './logger'
 import { getPowerShutdownAt, setPowerShutdownAt } from './store'
+import { isAnyUninstallInProgress } from './uninstaller'
 import {
   formatClockTime,
   MAX_SHUTDOWN_MINUTES,
@@ -43,6 +44,8 @@ const ALREADY_SCHEDULED_ERROR =
   'Já existe um desligamento agendado no Windows. Cancele-o e tente novamente.'
 const GENERIC_SCHEDULE_ERROR = 'Não foi possível agendar o desligamento. Tente novamente.'
 const GENERIC_CANCEL_ERROR = 'Não foi possível cancelar o desligamento. Tente novamente.'
+const GENERIC_SHUTDOWN_NOW_ERROR = 'Não foi possível desligar o PC. Tente novamente.'
+const UNINSTALL_IN_PROGRESS_ERROR = 'Uma desinstalação está em andamento — aguarde o término.'
 
 const INACTIVE_STATUS: PowerScheduleStatus = {
   active: false,
@@ -175,6 +178,46 @@ export async function cancelShutdown(): Promise<PowerActionResult> {
   return { ok: true, status: inactiveStatus() }
 }
 
+/**
+ * Desligamento IMEDIATO do PC (item "Desligar o PC" do Big Picture).
+ *
+ * Sem argumentos (o renderer não escolhe nada) e **sem `/f`**: o Windows avisa
+ * os apps e o Hub não encerra a si mesmo — o SO fecha tudo e o `session-end` da
+ * janela principal já marca a saída. Um agendamento anterior é descartado antes
+ * (`/a`, best-effort) para o `/s` não ser recusado com 1190, e a chave
+ * `power.shutdownAt` é limpa porque a deadline agendada não vale mais.
+ *
+ * Durante uma desinstalação destrutiva o pedido é recusado: desligar no meio de
+ * um msiexec/wipe deixaria o sistema pela metade.
+ */
+export async function shutdownNow(): Promise<PowerActionResult> {
+  if (isAnyUninstallInProgress()) {
+    logger.warn('power', 'desligamento imediato recusado: desinstalação em andamento')
+    return { ok: false, error: UNINSTALL_IN_PROGRESS_ERROR, status: safeStatus() }
+  }
+
+  if (getPowerShutdownAt() !== null) {
+    const cancelRc = await runShutdown(['/a'])
+    if (cancelRc !== 0 && cancelRc !== RC_NO_SHUTDOWN) {
+      logger.warn('power', `não foi possível descartar o agendamento anterior (rc ${cancelRc})`)
+    }
+  }
+
+  const rc = await runShutdown(['/s', '/t', '0', '/c', SHUTDOWN_COMMENT])
+  if (rc !== 0) {
+    logger.warn('power', `shutdown imediato recusado (rc ${rc})`)
+    return {
+      ok: false,
+      error: rc === RC_ALREADY_SCHEDULED ? ALREADY_SCHEDULED_ERROR : GENERIC_SHUTDOWN_NOW_ERROR,
+      status: safeStatus()
+    }
+  }
+
+  setPowerShutdownAt(null)
+  logger.info('power', 'desligamento imediato solicitado pelo usuário')
+  return { ok: true, status: inactiveStatus() }
+}
+
 /** Registra os canais IPC do desligamento programado (aba Vídeo e energia). */
 export function registerPowerScheduleIpc(): void {
   ipcMain.handle('power:get-schedule', (): PowerScheduleStatus => safeStatus())
@@ -197,6 +240,16 @@ export function registerPowerScheduleIpc(): void {
     } catch (err) {
       logger.warn('power', `falha inesperada ao cancelar o desligamento: ${String(err)}`)
       return { ok: false, error: GENERIC_CANCEL_ERROR, status: safeStatus() }
+    }
+  })
+
+  // Sem argumentos: o renderer só confirma na UI e chama; o main decide tudo.
+  ipcMain.handle('power:shutdown-now', async (): Promise<PowerActionResult> => {
+    try {
+      return await shutdownNow()
+    } catch (err) {
+      logger.warn('power', `falha inesperada ao desligar o PC: ${String(err)}`)
+      return { ok: false, error: GENERIC_SHUTDOWN_NOW_ERROR, status: safeStatus() }
     }
   })
 }

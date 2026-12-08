@@ -3,6 +3,7 @@ import { spawn, ChildProcess } from 'child_process'
 import treeKill from 'tree-kill'
 import { isWingetAvailable } from './silentInstaller'
 import { logger } from './logger'
+import type { WingetUpgradePhase, WingetUpgradeProgress } from '../shared/winget'
 
 export interface WingetUpgrade {
   name: string
@@ -131,15 +132,53 @@ export function lastLines(text: string, n: number): string {
   return tail.length > UPGRADE_LOG_MAX_CHARS ? tail.slice(-UPGRADE_LOG_MAX_CHARS) : tail
 }
 
+/** Códigos ANSI (cor/posicionamento de cursor) que o winget pode intercalar na saída. */
+// ESC via fromCharCode: o lint recusa o controle literal/escape em regex.
+const ANSI_ESCAPE_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, 'g')
+/** Percentual inteiro; aceita decimal com ponto ou vírgula (`25,5%` → 25). */
+const PROGRESS_PERCENT_PATTERN = /(\d{1,3})(?:[.,]\d+)?\s*%/g
+
+/**
+ * Extrai o percentual mais recente da saída do winget, ou null quando a saída
+ * não traz nenhum. O progresso chega com `\r` (reedições na mesma linha), então
+ * dividimos em segmentos e usamos o ÚLTIMO percentual do texto — os anteriores
+ * são quadros já superados. O valor é o inteiro exibido (o decimal não muda a
+ * barra) e é limitado a 0–100: `>100%` é ruído, não progresso real.
+ */
+export function parseWingetProgressPercent(text: string): number | null {
+  if (typeof text !== 'string' || text.length === 0) return null
+  const clean = text.replace(ANSI_ESCAPE_PATTERN, '')
+  const segments = clean.split(/\r|\n/)
+
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const matches = [...segments[index].matchAll(PROGRESS_PERCENT_PATTERN)]
+    if (matches.length === 0) continue
+    const raw = Number(matches[matches.length - 1][1])
+    if (!Number.isFinite(raw)) return null
+    return Math.min(100, Math.max(0, raw))
+  }
+  return null
+}
+
 /** Processo winget de `winget:upgrade-one` em curso — alvo do `winget:kill-upgrade`. */
 let currentUpgrade: ChildProcess | null = null
+
+/** Teto de eventos de progresso por segundo (a saída do winget pode reeditar em rajada). */
+export const UPGRADE_PROGRESS_MIN_INTERVAL_MS = 100
 
 /**
  * Atualiza um único app:
  *   winget upgrade --id <id> --exact --accept-package-agreements --accept-source-agreements
  * Args em array (sem shell) — o id nunca é interpolado em string de comando.
+ *
+ * `onProgress` (opcional, retrocompatível) recebe `starting`, `working` a cada
+ * mudança inteira de percentual e o desfecho `done`/`error`. Percentual ausente
+ * vira `null` — nunca inventamos progresso que o winget não informou.
  */
-export function upgradeOne(id: string): Promise<WingetUpgradeResult> {
+export function upgradeOne(
+  id: string,
+  onProgress?: (progress: WingetUpgradeProgress) => void
+): Promise<WingetUpgradeResult> {
   if (currentUpgrade) {
     return Promise.resolve({
       ok: false,
@@ -158,19 +197,54 @@ export function upgradeOne(id: string): Promise<WingetUpgradeResult> {
   return new Promise((resolve) => {
     let output = ''
     let settled = false
+    const startedAt = Date.now()
+    let lastPercent: number | null = null
+    let lastEmitAt = startedAt
+
+    const emit = (percent: number | null, phase: WingetUpgradePhase): void => {
+      if (!onProgress) return
+      // `starting` é o instante zero; os demais medem desde o spawn.
+      const elapsedMs = phase === 'starting' ? 0 : Math.max(0, Date.now() - startedAt)
+      // O callback atravessa IPC: uma janela fechada no meio não pode impedir
+      // o winget de terminar nem o resultado de chegar ao renderer.
+      try {
+        onProgress({ id, percent, phase, elapsedMs })
+      } catch {
+        // Best-effort: progresso é informativo; o resultado final vale mais.
+      }
+    }
+
+    const emitWorking = (chunk: Buffer | string): void => {
+      if (!onProgress) return
+      const percent = parseWingetProgressPercent(String(chunk))
+      if (percent === null || percent === lastPercent) return
+      const now = Date.now()
+      if (now - lastEmitAt < UPGRADE_PROGRESS_MIN_INTERVAL_MS) return
+      lastPercent = percent
+      lastEmitAt = now
+      emit(percent, 'working')
+    }
 
     let proc: ChildProcess
     try {
       proc = spawn('winget', args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (err) {
+      emit(null, 'error')
       resolve({ ok: false, exitCode: null, log: String(err) })
       return
     }
     currentUpgrade = proc
+    emit(null, 'starting')
 
-    const finish = (result: WingetUpgradeResult): void => {
+    const settle = (
+      result: WingetUpgradeResult,
+      phase: WingetUpgradePhase,
+      percent: number | null
+    ): void => {
       if (settled) return
       settled = true
+      // Desfecho antes de resolver: o evento chega ao renderer antes do invoke.
+      emit(percent, phase)
       if (currentUpgrade === proc) currentUpgrade = null
       // O app atualizado sai da lista: força a próxima consulta a ser real.
       if (result.ok) invalidateUpgradableCache()
@@ -179,23 +253,36 @@ export function upgradeOne(id: string): Promise<WingetUpgradeResult> {
 
     proc.stdout?.on('data', (chunk: Buffer | string) => {
       output += chunk.toString()
+      emitWorking(chunk)
     })
     proc.stderr?.on('data', (chunk: Buffer | string) => {
       output += chunk.toString()
+      emitWorking(chunk)
     })
     proc.on('error', (err) => {
-      finish({
-        ok: false,
-        exitCode: null,
-        log: lastLines(output ? `${output}\n${err.message}` : err.message, UPGRADE_LOG_MAX_LINES)
-      })
+      if (settled) return
+      settle(
+        {
+          ok: false,
+          exitCode: null,
+          log: lastLines(output ? `${output}\n${err.message}` : err.message, UPGRADE_LOG_MAX_LINES)
+        },
+        'error',
+        null
+      )
     })
     proc.on('close', (code) => {
-      finish({
-        ok: code === 0,
-        exitCode: code ?? null,
-        log: lastLines(output, UPGRADE_LOG_MAX_LINES)
-      })
+      if (settled) return
+      const ok = code === 0
+      settle(
+        {
+          ok,
+          exitCode: code ?? null,
+          log: lastLines(output, UPGRADE_LOG_MAX_LINES)
+        },
+        ok ? 'done' : 'error',
+        ok ? 100 : null
+      )
     })
   })
 }
@@ -628,7 +715,7 @@ export function registerWingetIpc(): void {
 
   ipcMain.handle(
     'winget:upgrade-one',
-    async (_event, payload: unknown): Promise<WingetUpgradeResult> => {
+    async (event, payload: unknown): Promise<WingetUpgradeResult> => {
       const id =
         typeof payload === 'object' && payload !== null
           ? (payload as { id?: unknown }).id
@@ -643,7 +730,17 @@ export function registerWingetIpc(): void {
           log: 'O winget (App Installer) não foi encontrado neste PC. Instale ou atualize o App Installer pela Microsoft Store e tente novamente.'
         }
       }
-      return upgradeOne(id.trim())
+      return upgradeOne(id.trim(), (progress) => {
+        // Progresso vai só para a janela que pediu a atualização. Fechar a
+        // janela no meio é esperado (desinstalação/troca de tela): não vira erro.
+        const sender = event.sender
+        if (!sender || sender.isDestroyed()) return
+        try {
+          sender.send('winget:upgrade-progress', progress)
+        } catch {
+          // Janela destruída entre o isDestroyed() e o send — ignora o evento.
+        }
+      })
     }
   )
 

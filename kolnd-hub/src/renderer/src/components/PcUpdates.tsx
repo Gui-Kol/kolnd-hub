@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   ExternalLink,
   Loader2,
   RefreshCw,
@@ -15,6 +16,8 @@ import {
   X
 } from 'lucide-react'
 import { WingetListResult } from '../types'
+import type { WingetUpgradePhase, WingetUpgradeProgress } from '../../../shared/winget'
+import { createUpdateQueue, type UpdateQueue, type UpdateQueueResult } from '../lib/updateQueue'
 import { Button, Card, EmptyState, ErrorState, LoadingState } from './ui'
 
 /** Link da página do App Installer na Microsoft Store (para quem não tem winget). */
@@ -27,6 +30,26 @@ function verifiedLabel(checkedAt?: string): string | null {
   if (Number.isNaN(date.getTime())) return null
   const time = date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
   return `Verificado às ${time}`
+}
+
+/** Duração curta em pt-BR; null vira "—" (nunca inventar tempo). */
+function formatElapsed(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms)) return '—'
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60)
+    return `${hours} h ${minutes % 60} min`
+  }
+  return `${minutes} min ${String(seconds).padStart(2, '0')} s`
+}
+
+const PHASE_LABELS: Record<WingetUpgradePhase, string> = {
+  starting: 'iniciando',
+  working: 'atualizando',
+  done: 'concluído',
+  error: 'falhou'
 }
 
 type ItemStatus = 'aguardando' | 'atualizando' | 'concluido' | 'erro' | 'cancelado'
@@ -75,21 +98,21 @@ function StatusBadge({ state }: { state: ItemState }): JSX.Element {
     case 'aguardando':
       return (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill border border-[var(--border-strong)] bg-surface-2 px-2.5 py-1 text-[10px] font-bold text-ink-tertiary">
-          aguardando…
+          Aguardando…
         </span>
       )
     case 'atualizando':
       return (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill border border-accent-border bg-accent-muted px-2.5 py-1 text-[10px] font-bold text-accent">
           <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-          atualizando…
+          Atualizando…
         </span>
       )
     case 'concluido':
       return (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill border border-success-border bg-success-bg px-2.5 py-1 text-[10px] font-bold text-success">
           <CheckCircle2 size={12} aria-hidden="true" />
-          concluído
+          Concluído
         </span>
       )
     case 'cancelado':
@@ -102,7 +125,7 @@ function StatusBadge({ state }: { state: ItemState }): JSX.Element {
               : undefined
           }
         >
-          cancelado
+          Cancelado
         </span>
       )
     case 'erro':
@@ -112,10 +135,55 @@ function StatusBadge({ state }: { state: ItemState }): JSX.Element {
           title={`Código de saída: ${state.exitCode ?? 'desconhecido'}`}
         >
           <AlertTriangle size={12} aria-hidden="true" />
-          erro
+          Erro
         </span>
       )
   }
+}
+
+/**
+ * Barra do item em andamento. Sem percentual do winget a barra é indeterminada
+ * (pulsando) e o texto diz isso — nunca preenchemos um número que não veio.
+ */
+function ItemProgressBar({
+  itemName,
+  progress
+}: {
+  itemName: string
+  progress?: WingetUpgradeProgress
+}): JSX.Element {
+  const percent = progress?.percent ?? null
+  const phase = progress?.phase ?? 'starting'
+  return (
+    <div className="mt-3 space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary">
+          {PHASE_LABELS[phase]}
+        </span>
+        <span className="tnum font-mono text-[11px] font-semibold text-ink-secondary">
+          {percent === null ? 'indeterminado' : `${percent}%`}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={`Progresso de ${itemName}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? undefined}
+        aria-valuetext={percent === null ? 'indeterminado' : `${percent}%`}
+        className="h-2 w-full overflow-hidden rounded-pill bg-surface-2"
+      >
+        {percent === null ? (
+          <div className="h-full w-full rounded-pill bg-accent/30 animate-pulse" />
+        ) : (
+          <div
+            className="h-full rounded-pill bg-accent transition-[width] duration-500"
+            style={{ width: `${percent}%` }}
+          />
+        )}
+      </div>
+    </div>
+  )
 }
 
 export function PcUpdates(): JSX.Element {
@@ -127,9 +195,23 @@ export function PcUpdates(): JSX.Element {
   const [itemStates, setItemStates] = useState<Record<string, ItemState>>({})
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const [itemProgress, setItemProgress] = useState<Record<string, WingetUpgradeProgress>>({})
+  const [queueStartedAt, setQueueStartedAt] = useState<number | null>(null)
+  const [elapsedMs, setElapsedMs] = useState(0)
   const [summary, setSummary] = useState<SummaryState | null>(null)
   const [expandedLogs, setExpandedLogs] = useState<Set<string>>(new Set())
-  const cancelRef = useRef(false)
+
+  // Orquestração pura (lib/updateQueue): um IPC por vez, rejeições viram erro
+  // do item e o resumo final sempre chega. As funções de IPC são lidas no
+  // momento da chamada — o preload já está disponível quando a fila roda.
+  const queueRef = useRef<UpdateQueue | null>(null)
+  if (queueRef.current === null) {
+    queueRef.current = createUpdateQueue({
+      upgradeOne: (id) => window.api.upgradeOneUpdate(id),
+      kill: () => window.api.killUpgrade()
+    })
+  }
+  const queue: UpdateQueue = queueRef.current
 
   // Executa a busca e devolve o resultado (nunca lança — erros viram WingetListResult).
   // `force` falso usa o cache de 10 min do main; o botão manual passa `true`.
@@ -151,6 +233,7 @@ export function PcUpdates(): JSX.Element {
     setItemStates({})
     setExpandedLogs(new Set())
     setProgress(null)
+    setItemProgress({})
     void fetchOnce(true).then((res) => {
       setResult(res)
       setLoading(false)
@@ -175,11 +258,33 @@ export function PcUpdates(): JSX.Element {
     }
   }, [fetchOnce])
 
+  // Progresso do item em andamento vem do main (canal winget:upgrade-progress).
+  // O cleanup desassina no unmount; o unsubscribe do preload é idempotente.
+  useEffect(() => {
+    return window.api.onWingetUpgradeProgress((item) => {
+      setItemProgress((prev) => ({ ...prev, [item.id]: item }))
+    })
+  }, [])
+
+  // Tempo decorrido da fila: um tick por segundo enquanto a fila roda.
+  useEffect(() => {
+    if (!running || queueStartedAt === null) return
+    const timer = window.setInterval(() => {
+      setElapsedMs(Date.now() - queueStartedAt)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [running, queueStartedAt])
+
   const items = result?.ok ? (result.items ?? []) : []
   const verified = result?.ok ? verifiedLabel(result.checkedAt) : null
   const selectedCount = items.filter((i) => selected.has(i.id)).length
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.id))
   const someSelected = !allSelected && items.some((i) => selected.has(i.id))
+  // Item da fila em andamento (só existe um por vez — a fila é sequencial).
+  const currentItem = running
+    ? items.find((i) => itemStates[i.id]?.status === 'atualizando')
+    : undefined
+  const currentProgress = currentItem ? itemProgress[currentItem.id] : undefined
 
   const toggleOne = (id: string): void => {
     if (running) return
@@ -207,72 +312,71 @@ export function PcUpdates(): JSX.Element {
 
   const cancelQueue = async (): Promise<void> => {
     if (!running) return
-    cancelRef.current = true
-    await window.api.killUpgrade()
+    try {
+      await queue.cancel()
+    } catch {
+      // `cancel` já engole a rejeição do kill; nada mais a fazer aqui.
+    }
   }
 
   /**
    * Fila sequencial — nunca paralela (o winget disputa locks de instalador/fonte).
-   * O renderer chama o IPC um app por vez e aguarda o resultado antes do próximo.
+   * A orquestração vive em `lib/updateQueue`; o componente só espelha os
+   * eventos em estado e recarrega a lista no fim.
    */
   const runQueue = async (): Promise<void> => {
     if (running) return
-    const queue = items.filter((i) => selected.has(i.id))
-    if (queue.length === 0) return
+    const queueItems = items.filter((i) => selected.has(i.id))
+    if (queueItems.length === 0) return
 
-    cancelRef.current = false
     setRunning(true)
     setSummary(null)
-    setItemStates(Object.fromEntries(queue.map((i) => [i.id, { status: 'aguardando' }])))
+    setItemStates(Object.fromEntries(queueItems.map((i) => [i.id, { status: 'aguardando' }])))
     setExpandedLogs(new Set())
-    setProgress({ done: 0, total: queue.length })
+    setProgress({ done: 0, total: queueItems.length })
+    setItemProgress({})
+    setQueueStartedAt(null)
+    setElapsedMs(0)
 
-    let done = 0
-    let okCount = 0
-    let errCount = 0
-    let cancelledCount = 0
-
-    for (const item of queue) {
-      if (cancelRef.current) break // cancelamento antes de começar: demais ficam pendentes
-      setItemStates((prev) => ({ ...prev, [item.id]: { status: 'atualizando' } }))
-      const res = await window.api.upgradeOneUpdate(item.id)
-      done += 1
-
-      if (cancelRef.current) {
-        // O item em curso foi interrompido pelo usuário: marca como cancelado.
-        cancelledCount += 1
-        setItemStates((prev) => ({
-          ...prev,
-          [item.id]: { status: 'cancelado', exitCode: res.exitCode, log: res.log }
-        }))
-        setProgress({ done, total: queue.length })
-        break
-      }
-
-      if (res.ok)
-        okCount += 1 // exit 0 → concluído
-      else errCount += 1 // erro por item não aborta a fila — prossegue
-      setItemStates((prev) => ({
-        ...prev,
-        [item.id]: { status: res.ok ? 'concluido' : 'erro', exitCode: res.exitCode, log: res.log }
-      }))
-      setProgress({ done, total: queue.length })
-    }
-
-    setRunning(false)
-
-    if (cancelledCount > 0) {
-      setSummary({
-        text: `${okCount} concluída(s)${errCount > 0 ? `, ${errCount} com erro` : ''} — atualização cancelada`,
-        tone: 'warn'
-      })
-    } else if (errCount > 0) {
-      setSummary({
-        text: `${okCount} concluída(s), ${errCount} com erro`,
-        tone: okCount > 0 ? 'warn' : 'error'
-      })
-    } else {
-      setSummary({ text: `${okCount} atualização(ões) concluída(s)`, tone: 'ok' })
+    let outcome: UpdateQueueResult | null = null
+    try {
+      outcome = await queue.run(
+        queueItems.map((item) => item.id),
+        {
+          onStarted: (startedAt) => {
+            setQueueStartedAt(startedAt)
+            setElapsedMs(0)
+          },
+          onItemState: (id, state) => {
+            setItemStates((prev) => ({ ...prev, [id]: state }))
+          },
+          onProgress: (next) => setProgress(next),
+          // Item encerrado (sucesso, erro ou cancelamento): some com a barra
+          // dele para não deixar progresso antigo na lista.
+          onItemSettled: (id) => {
+            setItemProgress((prev) => {
+              const next = { ...prev }
+              delete next[id]
+              return next
+            })
+          }
+        }
+      )
+    } finally {
+      // `finally` da UI: mesmo que algo inesperado escape, a aba volta ao
+      // estado normal e o resumo aparece.
+      setRunning(false)
+      setItemProgress({})
+      setProgress(null)
+      setQueueStartedAt(null)
+      setElapsedMs(0)
+      setExpandedLogs(new Set())
+      setSummary(
+        outcome?.summary ?? {
+          text: 'Não foi possível concluir a fila de atualizações.',
+          tone: 'error'
+        }
+      )
     }
 
     // Fim (ou cancelamento) da fila: recarrega a lista — itens que falharam e
@@ -283,8 +387,6 @@ export function PcUpdates(): JSX.Element {
     const res = await fetchOnce(false)
     setResult(res)
     setLoading(false)
-    setProgress(null)
-    setExpandedLogs(new Set())
     setItemStates((prev) => {
       const next: Record<string, ItemState> = {}
       for (const item of res.ok ? (res.items ?? []) : []) {
@@ -351,7 +453,7 @@ export function PcUpdates(): JSX.Element {
       <EmptyState
         icon={CheckCircle2}
         tone="success"
-        title="Nenhuma atualização disponível 🎉"
+        title="Nenhuma atualização disponível"
         hint={`Tudo certo por aqui — seus programas estão em dia.${
           verified ? ` ${verified}.` : ''
         }`}
@@ -373,8 +475,8 @@ export function PcUpdates(): JSX.Element {
               <ArrowUpCircle size={18} className="shrink-0 text-accent" aria-hidden="true" />
               <div>
                 <h3 className="text-sm font-semibold text-ink-primary">
-                  {items.length} atualização{items.length === 1 ? '' : 'ões'} disponível
-                  {items.length === 1 ? '' : 'is'}
+                  {items.length}{' '}
+                  {items.length === 1 ? 'atualização disponível' : 'atualizações disponíveis'}
                 </h3>
                 <p className="mt-0.5 text-[10px] text-ink-tertiary">
                   Segundo o winget, direto do seu PC{verified ? ` · ${verified}` : ''}
@@ -423,23 +525,42 @@ export function PcUpdates(): JSX.Element {
             </div>
 
             {running && progress ? (
-              <div className="flex min-w-[180px] max-w-md flex-1 items-center gap-3">
-                <div
-                  className="h-2 flex-1 overflow-hidden rounded-pill bg-surface-2"
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={progress.total}
-                  aria-valuenow={progress.done}
-                  aria-label="Progresso das atualizações"
-                >
+              <div className="flex min-w-[220px] max-w-md flex-1 flex-col gap-1.5">
+                <div className="flex items-center gap-3">
                   <div
-                    className="h-full bg-accent transition-all duration-3"
-                    style={{ width: `${(progress.done / progress.total) * 100}%` }}
-                  />
+                    className="h-2 flex-1 overflow-hidden rounded-pill bg-surface-2"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={progress.total}
+                    aria-valuenow={progress.done}
+                    aria-valuetext={`${progress.done} de ${progress.total} concluídos`}
+                    aria-label="Progresso das atualizações"
+                  >
+                    <div
+                      className="h-full bg-accent transition-all duration-3"
+                      style={{ width: `${(progress.done / progress.total) * 100}%` }}
+                    />
+                  </div>
+                  <span className="tnum whitespace-nowrap text-[10px] font-semibold text-ink-secondary">
+                    {progress.done}/{progress.total} concluídos
+                  </span>
                 </div>
-                <span className="tnum whitespace-nowrap text-[10px] font-semibold text-ink-secondary">
-                  {progress.done}/{progress.total} concluídos
-                </span>
+                <div className="flex items-baseline justify-between gap-2 text-[10px] text-ink-tertiary">
+                  <span className="truncate" title={currentItem?.name}>
+                    {currentItem
+                      ? `Atualizando: ${currentItem.name}${
+                          currentProgress?.percent != null ? ` — ${currentProgress.percent}%` : ''
+                        }`
+                      : 'Preparando a fila…'}
+                  </span>
+                  <span
+                    className="tnum inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
+                    title="Tempo decorrido"
+                  >
+                    <Clock size={11} aria-hidden="true" />
+                    {formatElapsed(elapsedMs)}
+                  </span>
+                </div>
               </div>
             ) : (
               <span className="text-[10px] text-ink-tertiary">
@@ -507,6 +628,10 @@ export function PcUpdates(): JSX.Element {
                     )}
                   </div>
                 </div>
+
+                {state?.status === 'atualizando' && (
+                  <ItemProgressBar itemName={item.name} progress={itemProgress[item.id]} />
+                )}
 
                 {state &&
                   (state.status === 'erro' || state.status === 'cancelado') &&

@@ -8,11 +8,53 @@ import {
   Gauge,
   History,
   Loader2,
+  Monitor,
   ShieldCheck,
   Trash2
 } from 'lucide-react'
-import { BenchmarkHistoryEntry, BenchmarkProgress, BenchmarkResult, StressProgress } from '../types'
+import {
+  BenchmarkComponentId,
+  BenchmarkHistoryEntry,
+  BenchmarkProfileId,
+  BenchmarkProgress,
+  BenchmarkResult,
+  GpuBenchmarkResult,
+  StressProgress
+} from '../types'
+import { runGpuBenchmark } from '../lib/benchmarkGpu'
 import { Badge, Button, Card, Modal } from './ui'
+
+/** Opções do seletor de perfil, na ordem exibida. */
+const PROFILE_IDS: readonly BenchmarkProfileId[] = ['games', 'ia', 'geral']
+
+const PROFILE_LABELS: Record<BenchmarkProfileId, string> = {
+  games: 'Games',
+  ia: 'IA local',
+  geral: 'Geral'
+}
+
+/** Componentes da pontuação final, na ordem das barras. */
+const COMPONENT_IDS: readonly BenchmarkComponentId[] = [
+  'single',
+  'multi',
+  'memory',
+  'crypto',
+  'gpu'
+]
+
+const COMPONENT_LABELS: Record<BenchmarkComponentId, string> = {
+  single: 'CPU single',
+  multi: 'CPU multi',
+  memory: 'Memória',
+  crypto: 'Cripto (AES/SHA)',
+  gpu: 'GPU'
+}
+
+/** Nomes legíveis dos componentes faltantes (o módulo devolve os ids). */
+function missingComponentsText(missing: readonly string[]): string {
+  const labels = missing.map((id) => COMPONENT_LABELS[id as BenchmarkComponentId] ?? id)
+  return labels.join(', ')
+}
 
 /** Nota em pontos, com 2 casas (mesma resolução da escala exibida). */
 function formatPoints(value: number): string {
@@ -24,6 +66,30 @@ function formatPoints(value: number): string {
 function formatMops(value: number): string {
   if (!Number.isFinite(value)) return '—'
   return value.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+}
+
+/**
+ * Métrica de GPU medida por ms → milhões por segundo (Mpx/s, Mtris/s etc.).
+ * Ex.: 250.000 pixels/ms = 250 Mpx/s.
+ */
+function formatMillionsPerSecond(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '—'
+  return (value / 1000).toLocaleString('pt-BR', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1
+  })
+}
+
+/** Draw calls por ms → chamadas por segundo. */
+function formatDrawCallsPerSecond(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '—'
+  return (value * 1000).toLocaleString('pt-BR', { maximumFractionDigits: 0 })
+}
+
+/** VRAM total em MiB (hwmon); ausente/ inválida → vazio (não inventa número). */
+function formatVram(mb: number | null): string {
+  if (mb === null || !Number.isFinite(mb) || mb <= 0) return ''
+  return `${mb.toLocaleString('pt-BR')} MB`
 }
 
 /** Razão multi/single (ex.: 8,1×). */
@@ -69,9 +135,18 @@ export function PcBenchmark(): JSX.Element {
   const [info, setInfo] = useState<{ cores: number; model: string } | null>(null)
   const [history, setHistory] = useState<BenchmarkHistoryEntry[]>([])
   const [result, setResult] = useState<BenchmarkResult | null>(null)
+  // Perfil só muda o que é exibido e o rótulo do histórico: uma execução
+  // produz as três notas (não há medição extra ao trocar de perfil).
+  const [profile, setProfile] = useState<BenchmarkProfileId>('games')
   const [progress, setProgress] = useState<BenchmarkProgress | null>(null)
   const [previous, setPrevious] = useState<BenchmarkHistoryEntry | null>(null)
   const [running, setRunning] = useState(false)
+  const [gpuRunning, setGpuRunning] = useState(false)
+  const [gpu, setGpu] = useState<GpuBenchmarkResult | null>(null)
+  const [gpuInfo, setGpuInfo] = useState<{
+    model: string | null
+    vramTotalMb: number | null
+  } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showClearConfirm, setShowClearConfirm] = useState(false)
@@ -112,6 +187,16 @@ export function PcBenchmark(): JSX.Element {
         if (mountedRef.current) setHistory(entries)
       })
       .catch(() => undefined)
+    // Modelo/VRAM vêm do monitor de hardware (não do WebGL): o card de GPU
+    // mostra o nome comercial e a VRAM real por trás do renderizador.
+    void window.api
+      .hwmonSnapshot()
+      .then((snapshot) => {
+        if (mountedRef.current) {
+          setGpuInfo({ model: snapshot.gpu.model, vramTotalMb: snapshot.gpu.vramTotalMb })
+        }
+      })
+      .catch(() => undefined)
 
     return () => {
       mountedRef.current = false
@@ -136,15 +221,27 @@ export function PcBenchmark(): JSX.Element {
   }, [stressRunning])
 
   const runBenchmark = async (): Promise<void> => {
-    if (running || stressRunning) return
+    if (running || gpuRunning || stressRunning) return
     setRunning(true)
+    setGpuRunning(true)
     setError(null)
     setNotice(null)
     setResult(null)
     setPrevious(null)
     setProgress(null)
+    setGpu(null)
     try {
-      const response = await window.api.runBenchmark()
+      // GPU primeiro: a medição WebGL2 é rápida e não pode competir com os
+      // processos filhos da CPU. Sem suporte, a CPU roda normalmente e o card
+      // mostra o motivo da recusa.
+      const gpuResult = await runGpuBenchmark()
+      if (!mountedRef.current) return
+      setGpu(gpuResult)
+      setGpuRunning(false)
+      const response = await window.api.runBenchmark(
+        gpuResult.supported ? gpuResult : undefined,
+        profile
+      )
       if (!mountedRef.current) return
       if (!response.ok) {
         // Cancelamento é uma ação do usuário, não uma falha técnica.
@@ -171,6 +268,7 @@ export function PcBenchmark(): JSX.Element {
     } finally {
       if (mountedRef.current) {
         setRunning(false)
+        setGpuRunning(false)
         setProgress(null)
       }
     }
@@ -253,6 +351,11 @@ export function PcBenchmark(): JSX.Element {
   const bestMulti = history.reduce((best, entry) => Math.max(best, entry.multi), 0)
   const singleDelta = result?.ok && previous ? deltaPercent(result.single, previous.single) : null
   const multiDelta = result?.ok && previous ? deltaPercent(result.multi, previous.multi) : null
+  // O resultado do main (com a nota recalculada) tem prioridade; sem GPU
+  // suportada o main devolve `null` e mostramos a recusa medida localmente.
+  const shownGpu = result?.ok && result.gpu ? result.gpu : gpu
+  const gpuModel = gpuInfo?.model?.trim() || 'Modelo não identificado'
+  const gpuVram = formatVram(gpuInfo?.vramTotalMb ?? null)
 
   return (
     <div className="space-y-4">
@@ -263,13 +366,13 @@ export function PcBenchmark(): JSX.Element {
         </div>
         <div className="space-y-1.5">
           <h3 className="text-lg font-semibold tracking-tight text-ink-primary">
-            Benchmark de CPU
+            Benchmark de CPU e GPU
           </h3>
           <p className="mx-auto max-w-lg text-[12px] leading-relaxed text-ink-secondary">
-            Mede inteiros, ponto flutuante, memória, AES e SHA-256 em duas fases, como no CPU-Z:
-            single (1 núcleo) e multi (todos os núcleos lógicos). Tudo roda na sua máquina, em
-            processos separados — nada sai daqui. Leva de 15 a 30 segundos, dependendo do número de
-            núcleos.
+            Mede a placa de vídeo primeiro (WebGL2: preenchimento, texturas, triângulos e draw
+            calls) e depois a CPU: inteiros, ponto flutuante, memória, AES e SHA-256 em duas fases,
+            como no CPU-Z. Tudo roda na sua máquina, em processos separados — nada sai daqui. A nota
+            de GPU é separada e indicativa (não é FPS de jogo).
           </p>
         </div>
 
@@ -283,18 +386,56 @@ export function PcBenchmark(): JSX.Element {
           </code>
         </div>
 
+        <div className="space-y-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary">
+            Perfil da pontuação final
+          </p>
+          <div
+            role="group"
+            aria-label="Perfil da pontuação final"
+            className="mx-auto flex w-fit items-center gap-1 rounded-control border border-[var(--border-subtle)] bg-surface-sunken p-1"
+          >
+            {PROFILE_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={profile === id}
+                onClick={() => setProfile(id)}
+                className={`rounded-sm px-3 py-1.5 text-xs font-semibold transition-colors duration-1 ease-standard ${
+                  profile === id
+                    ? 'bg-surface-3 text-ink-primary'
+                    : 'text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                {PROFILE_LABELS[id]}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] leading-relaxed text-ink-tertiary">
+            A escolha só muda a nota exibida: uma única execução gera as três pontuações e não
+            dispara medições extras.
+          </p>
+        </div>
+
         <div className="space-y-3">
           {running ? (
             <>
-              <Button variant="secondary" size="md" onClick={() => void cancelBenchmark()}>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => void cancelBenchmark()}
+                disabled={gpuRunning}
+              >
                 <Loader2 size={14} className="animate-spin" aria-hidden="true" />
                 Cancelar
               </Button>
               <div role="status" aria-live="polite" className="mx-auto max-w-md space-y-2">
                 <p className="text-[11px] text-ink-secondary">
-                  {progress
-                    ? `Fase ${progress.phase === 'single' ? 1 : 2} de 2 · ${progress.testLabel} · ${progress.percent}%`
-                    : 'Preparando o benchmark…'}
+                  {gpuRunning
+                    ? 'Medindo GPU…'
+                    : progress
+                      ? `Fase ${progress.phase === 'single' ? 1 : 2} de 2 · ${progress.testLabel} · ${progress.percent}%`
+                      : 'Preparando o benchmark…'}
                 </p>
                 <div
                   aria-hidden="true"
@@ -370,6 +511,80 @@ export function PcBenchmark(): JSX.Element {
               <Badge tone="accent">Multi/Single {formatRatio(result.ratio)}×</Badge>
             </div>
           </div>
+
+          <Card className="space-y-4 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                  Pontuação final
+                </p>
+                <p className="flex flex-wrap items-baseline gap-1.5">
+                  <span className="text-[30px] font-bold leading-none tracking-tight text-ink-primary">
+                    {result.profiles[profile]}
+                  </span>
+                  <span className="text-[11px] text-ink-tertiary">
+                    /1000 · perfil {PROFILE_LABELS[profile]}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                {PROFILE_IDS.map((id) => (
+                  <span
+                    key={id}
+                    className={`rounded-control border px-2 py-1 ${
+                      id === profile
+                        ? 'border-accent-border bg-accent-muted text-ink-primary'
+                        : 'border-[var(--border-subtle)] bg-surface-2 text-ink-secondary'
+                    }`}
+                  >
+                    {PROFILE_LABELS[id]} <span className="font-mono">{result.profiles[id]}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+              {COMPONENT_IDS.map((id) => {
+                const value = result.profiles.components[id]
+                return (
+                  <div key={id} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="truncate text-ink-tertiary">{COMPONENT_LABELS[id]}</span>
+                      <span className="font-mono text-ink-secondary">
+                        {value === null ? '—' : Math.round(value)}
+                      </span>
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="h-1.5 w-full overflow-hidden rounded-pill bg-surface-2"
+                    >
+                      <div
+                        className={`h-full rounded-pill ${
+                          value === null ? 'bg-surface-3' : 'bg-accent'
+                        }`}
+                        style={{ width: `${(value ?? 0) / 10}%` }}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            {result.profiles.missing.length > 0 && (
+              <p className="flex items-start gap-2 rounded-control border border-warn-border bg-warn-bg p-3 text-[11px] leading-relaxed text-ink-secondary">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
+                <span>
+                  Sem medição de {missingComponentsText(result.profiles.missing)} — nota
+                  renormalizada pelos componentes presentes.
+                </span>
+              </p>
+            )}
+
+            <p className="text-[10px] leading-relaxed text-ink-tertiary">
+              Pontuação indicativa (0–1000), derivada da mesma execução do benchmark. A escolha do
+              perfil só muda a exibição; não é FPS de jogo nem o score oficial do CPU-Z.
+            </p>
+          </Card>
 
           <div className="grid gap-4 md:grid-cols-2">
             <Card className="space-y-3 p-5">
@@ -479,6 +694,94 @@ export function PcBenchmark(): JSX.Element {
               CPU-Z, mas não é o score oficial dele.
             </p>
           </Card>
+
+          {shownGpu && (
+            <Card className="space-y-3 p-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Monitor size={16} className="text-ink-tertiary" aria-hidden="true" />
+                  <h4 className="text-sm font-semibold text-ink-primary">Placa de vídeo (GPU)</h4>
+                </div>
+                {shownGpu.supported ? (
+                  <p className="flex items-baseline gap-1.5">
+                    <span className="text-[26px] font-bold leading-none tracking-tight text-ink-primary">
+                      {formatPoints(shownGpu.score)}
+                    </span>
+                    <span className="text-[11px] text-ink-tertiary">pts</span>
+                  </p>
+                ) : (
+                  <Badge tone="warning">Não medido</Badge>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[10px] text-ink-secondary">
+                <code className="max-w-full truncate rounded-sm border border-[var(--border-subtle)] bg-surface-2 px-2 py-1 font-mono">
+                  {gpuModel}
+                </code>
+                {gpuVram && (
+                  <code className="rounded-sm border border-[var(--border-subtle)] bg-surface-2 px-2 py-1 font-mono">
+                    {gpuVram}
+                  </code>
+                )}
+                {shownGpu.renderer && (
+                  <code
+                    className="max-w-full truncate rounded-sm border border-[var(--border-subtle)] bg-surface-2 px-2 py-1 font-mono"
+                    title={shownGpu.renderer}
+                  >
+                    {shownGpu.renderer}
+                  </code>
+                )}
+              </div>
+
+              {shownGpu.supported ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-control border border-[var(--border-subtle)] bg-surface-2 p-3">
+                      <p className="text-[10px] uppercase tracking-wider text-ink-tertiary">
+                        Preenchimento
+                      </p>
+                      <p className="font-mono text-ink-primary">
+                        {formatMillionsPerSecond(shownGpu.metrics.fillPixelsPerMs)} Mpx/s
+                      </p>
+                    </div>
+                    <div className="rounded-control border border-[var(--border-subtle)] bg-surface-2 p-3">
+                      <p className="text-[10px] uppercase tracking-wider text-ink-tertiary">
+                        Texturas
+                      </p>
+                      <p className="font-mono text-ink-primary">
+                        {formatMillionsPerSecond(shownGpu.metrics.texelsPerMs)} Mtex/s
+                      </p>
+                    </div>
+                    <div className="rounded-control border border-[var(--border-subtle)] bg-surface-2 p-3">
+                      <p className="text-[10px] uppercase tracking-wider text-ink-tertiary">
+                        Triângulos
+                      </p>
+                      <p className="font-mono text-ink-primary">
+                        {formatMillionsPerSecond(shownGpu.metrics.trianglesPerMs)} Mtris/s
+                      </p>
+                    </div>
+                    <div className="rounded-control border border-[var(--border-subtle)] bg-surface-2 p-3">
+                      <p className="text-[10px] uppercase tracking-wider text-ink-tertiary">
+                        Draw calls
+                      </p>
+                      <p className="font-mono text-ink-primary">
+                        {formatDrawCallsPerSecond(shownGpu.metrics.drawCallsPerMs)}/s
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-ink-tertiary">
+                    Mediana de {shownGpu.samples} amostra{shownGpu.samples === 1 ? '' : 's'} via
+                    WebGL2. A nota de GPU é separada da CPU e indicativa — não é FPS de jogo.
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] leading-relaxed text-ink-secondary">
+                  {shownGpu.reason ??
+                    'A GPU não pôde ser medida nesta execução. A CPU foi medida normalmente.'}
+                </p>
+              )}
+            </Card>
+          )}
         </motion.div>
       )}
 
@@ -584,6 +887,14 @@ export function PcBenchmark(): JSX.Element {
               >
                 <span className="text-ink-primary">{formatDate(entry.at)}</span>
                 <div className="flex flex-wrap items-center gap-3">
+                  {entry.profile && entry.profiles ? (
+                    <span className="rounded-sm border border-accent-border bg-accent-muted px-2 py-0.5 text-ink-primary">
+                      {PROFILE_LABELS[entry.profile]}{' '}
+                      <span className="font-mono">{entry.profiles[entry.profile]}/1000</span>
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-ink-tertiary">Perfil —</span>
+                  )}
                   <span>
                     Single{' '}
                     <span className="font-mono text-ink-primary">{formatPoints(entry.single)}</span>
@@ -592,6 +903,14 @@ export function PcBenchmark(): JSX.Element {
                     Multi{' '}
                     <span className="font-mono text-ink-primary">{formatPoints(entry.multi)}</span>
                   </span>
+                  {entry.gpu?.supported && (
+                    <span>
+                      GPU{' '}
+                      <span className="font-mono text-ink-primary">
+                        {formatPoints(entry.gpu.score)}
+                      </span>
+                    </span>
+                  )}
                   <span className="text-[10px] text-ink-tertiary">
                     {entry.cores} núcleo{entry.cores === 1 ? '' : 's'}
                   </span>

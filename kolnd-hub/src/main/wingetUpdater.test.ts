@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   parseUpgradeTable,
   parseUpgradeJson,
+  parseWingetProgressPercent,
   lastLines,
   isBlockedUpgrade,
   WingetParseError
@@ -47,6 +48,42 @@ describe('lastLines', () => {
   it('limita o tamanho total em caracteres', () => {
     const input = Array.from({ length: 60 }, (_, i) => `linha ${i} ${'x'.repeat(100)}`).join('\n')
     expect(lastLines(input, 50).length).toBeLessThanOrEqual(3000)
+  })
+})
+
+describe('parseWingetProgressPercent', () => {
+  it('extrai o percentual simples da saída', () => {
+    expect(parseWingetProgressPercent('Baixando 45%')).toBe(45)
+    expect(parseWingetProgressPercent('0%')).toBe(0)
+    expect(parseWingetProgressPercent('100%')).toBe(100)
+  })
+
+  it('usa o último percentual quando a linha é reeditada com \\r', () => {
+    expect(parseWingetProgressPercent('10%\r45%\r80%')).toBe(80)
+    expect(parseWingetProgressPercent('10%\n45%\n80%\n')).toBe(80)
+  })
+
+  it('remove códigos ANSI antes de extrair', () => {
+    expect(parseWingetProgressPercent('\x1b[2K\r\x1b[32m42%\x1b[0m')).toBe(42)
+  })
+
+  it('usa o último percentual do mesmo segmento', () => {
+    expect(parseWingetProgressPercent('download 30% · install 70%')).toBe(70)
+  })
+
+  it('limita o valor a 0–100', () => {
+    expect(parseWingetProgressPercent('250%')).toBe(100)
+  })
+
+  it('aceita decimal com vírgula e usa a parte inteira', () => {
+    expect(parseWingetProgressPercent('25,5%')).toBe(25)
+    expect(parseWingetProgressPercent('25.5%')).toBe(25)
+  })
+
+  it('retorna null quando não há percentual', () => {
+    expect(parseWingetProgressPercent('')).toBeNull()
+    expect(parseWingetProgressPercent('Instalando pacote…')).toBeNull()
+    expect(parseWingetProgressPercent('sem número%')).toBeNull()
   })
 })
 

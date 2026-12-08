@@ -428,3 +428,158 @@ INSTANTIATE_TEST_SUITE_P(
     StreamResolutionCapCase {100, 100, 10000, 2, true, 100, 2}
   )
 );
+
+namespace {
+
+  constexpr std::string_view legacy_apps = R"({
+  "env": {},
+  "apps": [
+    {
+      "name": "Desktop",
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Steam Big Picture",
+      "cmd": "steam://open/bigpicture",
+      "prep-cmd": [
+        {
+          "do": "",
+          "undo": "steam://close/bigpicture"
+        }
+      ],
+      "auto-detach": true,
+      "wait-all": true,
+      "image-path": "steam.png"
+    }
+  ]
+})";
+
+  constexpr std::string_view reformatted_legacy_apps = R"({"apps":[{"image-path":"desktop.png","name":"Desktop"},{"image-path":"steam.png","wait-all":true,"auto-detach":true,"prep-cmd":[{"undo":"steam://close/bigpicture","do":""}],"cmd":"steam://open/bigpicture","name":"Steam Big Picture"}],"env":{}})";
+
+  constexpr std::string_view current_apps = R"({
+  "env": {},
+  "apps": [
+    {
+      "name": "Kolnd Hub — Big Picture",
+      "cmd": "{{KOLND_HUB}} --bigpicture",
+      "image-path": "kolnd-hub.png"
+    },
+    {
+      "name": "Desktop",
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Steam Big Picture",
+      "cmd": "steam://open/bigpicture",
+      "prep-cmd": [
+        {
+          "do": "",
+          "undo": "steam://close/bigpicture"
+        }
+      ],
+      "auto-detach": true,
+      "wait-all": true,
+      "image-path": "steam.png"
+    }
+  ]
+})";
+
+  /**
+   * @brief Fixture that isolates applications migration files in a temporary directory.
+   */
+  class AppsMigrationTest: public testing::Test {
+  protected:
+    /**
+     * @brief Prepare an empty temporary directory for the test.
+     */
+    void SetUp() override {
+      directory_ = std::filesystem::temp_directory_path() / "KLOUD_GAMES_test_apps_migration";  // NOSONAR(cpp:S5443): safe for tests
+      std::filesystem::remove_all(directory_);
+      std::filesystem::create_directories(directory_);
+    }
+
+    /**
+     * @brief Remove the temporary directory used by the test.
+     */
+    void TearDown() override {
+      std::filesystem::remove_all(directory_);
+    }
+
+    /**
+     * @brief Get the temporary directory used by the test.
+     *
+     * @return Temporary directory path.
+     */
+    const std::filesystem::path &directory() const {
+      return directory_;
+    }
+
+  private:
+    std::filesystem::path directory_;  ///< Temporary directory used by the test.
+  };
+
+}  // namespace
+
+TEST(ConfigAppsJsonTest, ComparesParsedDocumentsIgnoringFormattingAndKeyOrder) {
+  EXPECT_TRUE(config::apps_json_equals_legacy_default(std::string {reformatted_legacy_apps}, std::string {legacy_apps}));
+}
+
+TEST(ConfigAppsJsonTest, RejectsEditedDocuments) {
+  EXPECT_FALSE(config::apps_json_equals_legacy_default(std::string {current_apps}, std::string {legacy_apps}));
+}
+
+TEST(ConfigAppsJsonTest, RejectsInvalidDocuments) {
+  EXPECT_FALSE(config::apps_json_equals_legacy_default("{", std::string {legacy_apps}));
+  EXPECT_FALSE(config::apps_json_equals_legacy_default(std::string {legacy_apps}, "not json"));
+}
+
+TEST_F(AppsMigrationTest, MigratesAnUnmodifiedLegacyDefault) {
+  const auto file_apps = directory() / "apps.json";
+  const auto legacy_apps_file = directory() / "apps-legacy.json";
+  const auto default_apps_file = directory() / "default-apps.json";
+  ASSERT_EQ(file_handler::write_file(file_apps.string().c_str(), legacy_apps), 0);
+  ASSERT_EQ(file_handler::write_file(legacy_apps_file.string().c_str(), legacy_apps), 0);
+  ASSERT_EQ(file_handler::write_file(default_apps_file.string().c_str(), current_apps), 0);
+
+  config::migrate_legacy_default_apps(file_apps, legacy_apps_file, default_apps_file);
+
+  EXPECT_EQ(file_handler::read_file(file_apps.string().c_str()), std::string {current_apps});
+}
+
+TEST_F(AppsMigrationTest, PreservesAnEditedFileByteForByte) {
+  constexpr std::string_view edited_apps = "{\n  \"env\": {},\n  \"apps\": []\n}\n";
+  const auto file_apps = directory() / "apps.json";
+  const auto legacy_apps_file = directory() / "apps-legacy.json";
+  const auto default_apps_file = directory() / "default-apps.json";
+  ASSERT_EQ(file_handler::write_file(file_apps.string().c_str(), edited_apps), 0);
+  ASSERT_EQ(file_handler::write_file(legacy_apps_file.string().c_str(), legacy_apps), 0);
+  ASSERT_EQ(file_handler::write_file(default_apps_file.string().c_str(), current_apps), 0);
+
+  config::migrate_legacy_default_apps(file_apps, legacy_apps_file, default_apps_file);
+
+  EXPECT_EQ(file_handler::read_file(file_apps.string().c_str()), std::string {edited_apps});
+}
+
+TEST_F(AppsMigrationTest, PreservesFileWhenLegacyDefaultCannotBeRead) {
+  const auto file_apps = directory() / "apps.json";
+  const auto legacy_apps_file = directory() / "missing-apps-legacy.json";
+  const auto default_apps_file = directory() / "default-apps.json";
+  ASSERT_EQ(file_handler::write_file(file_apps.string().c_str(), legacy_apps), 0);
+  ASSERT_EQ(file_handler::write_file(default_apps_file.string().c_str(), current_apps), 0);
+
+  config::migrate_legacy_default_apps(file_apps, legacy_apps_file, default_apps_file);
+
+  EXPECT_EQ(file_handler::read_file(file_apps.string().c_str()), std::string {legacy_apps});
+}
+
+TEST_F(AppsMigrationTest, PreservesFileWhenDefaultCannotBeCopied) {
+  const auto file_apps = directory() / "apps.json";
+  const auto legacy_apps_file = directory() / "apps-legacy.json";
+  const auto default_apps_file = directory() / "missing-default-apps.json";
+  ASSERT_EQ(file_handler::write_file(file_apps.string().c_str(), legacy_apps), 0);
+  ASSERT_EQ(file_handler::write_file(legacy_apps_file.string().c_str(), legacy_apps), 0);
+
+  config::migrate_legacy_default_apps(file_apps, legacy_apps_file, default_apps_file);
+
+  EXPECT_EQ(file_handler::read_file(file_apps.string().c_str()), std::string {legacy_apps});
+}

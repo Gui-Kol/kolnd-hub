@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <optional>
 #include <system_error>
 #include <thread>
@@ -253,6 +255,123 @@ TEST(ProcessTest, PrepareCommand) {
   EXPECT_EQ(proc::prepare_command(""), "");
 #endif
 }
+
+#ifdef _WIN32
+TEST(ProcessHubTokenTest, ResolvePrefersRecordedHubPath) {
+  const fs::path hub_path_file = R"(C:\KLOUD_GAMES\config\hub-path.txt)";
+  const fs::path recorded_exe = R"(C:\Tools\Kolnd Hub\Kolnd Hub.exe)";
+  const fs::path program_files_exe = R"(C:\Program Files\Kolnd Hub\Kolnd Hub.exe)";
+  const std::string recorded = "  " + recorded_exe.string() + "  \r\n";
+
+  const auto resolved = proc::resolve_kolnd_hub_exe(
+    hub_path_file,
+    [&](const fs::path &path) {
+      return path == recorded_exe || path == program_files_exe;
+    },
+    [&](const fs::path &path) -> std::optional<std::string> {
+      return path == hub_path_file ? std::optional {recorded} : std::nullopt;
+    },
+    {{"ProgramFiles", R"(C:\Program Files)"}}
+  );
+
+  ASSERT_TRUE(resolved.has_value());
+  EXPECT_EQ(*resolved, recorded_exe.string());
+}
+
+TEST(ProcessHubTokenTest, ResolveSkipsMissingRecordedHubPath) {
+  const fs::path hub_path_file = R"(C:\KLOUD_GAMES\config\hub-path.txt)";
+  const fs::path program_files_exe = R"(C:\Program Files\Kolnd Hub\Kolnd Hub.exe)";
+
+  const auto resolved = proc::resolve_kolnd_hub_exe(
+    hub_path_file,
+    [&](const fs::path &path) {
+      return path == program_files_exe;
+    },
+    [](const fs::path &) -> std::optional<std::string> {
+      return std::string {R"(C:\Removed\Kolnd Hub.exe)"};
+    },
+    {{"ProgramFiles", R"(C:\Program Files)"}}
+  );
+
+  ASSERT_TRUE(resolved.has_value());
+  EXPECT_EQ(*resolved, program_files_exe.string());
+}
+
+TEST(ProcessHubTokenTest, ResolveFallsBackToProgramFilesX86) {
+  const fs::path program_files_x86_exe = R"(C:\Program Files (x86)\Kolnd Hub\Kolnd Hub.exe)";
+
+  const auto resolved = proc::resolve_kolnd_hub_exe(
+    R"(C:\KLOUD_GAMES\config\hub-path.txt)",
+    [&](const fs::path &path) {
+      return path == program_files_x86_exe;
+    },
+    [](const fs::path &) -> std::optional<std::string> {
+      return std::nullopt;
+    },
+    {
+      {"ProgramFiles", R"(C:\Program Files)"},
+      {"ProgramFiles(x86)", R"(C:\Program Files (x86))"},
+    }
+  );
+
+  ASSERT_TRUE(resolved.has_value());
+  EXPECT_EQ(*resolved, program_files_x86_exe.string());
+}
+
+TEST(ProcessHubTokenTest, ResolveReturnsEmptyWhenNothingExists) {
+  const auto resolved = proc::resolve_kolnd_hub_exe(
+    R"(C:\KLOUD_GAMES\config\hub-path.txt)",
+    [](const fs::path &) {
+      return false;
+    },
+    [](const fs::path &) -> std::optional<std::string> {
+      return std::nullopt;
+    },
+    {}
+  );
+
+  EXPECT_FALSE(resolved.has_value());
+}
+
+TEST(ProcessHubTokenTest, ExpandsUnquotedToken) {
+  const std::string hub_exe = R"(C:\Program Files\Kolnd Hub\Kolnd Hub.exe)";
+
+  EXPECT_EQ(
+    proc::expand_kolnd_hub_token("{{KOLND_HUB}} --bigpicture", hub_exe),
+    "\"" + hub_exe + "\" --bigpicture"
+  );
+}
+
+TEST(ProcessHubTokenTest, ExpandsQuotedTokenWithoutDoublingQuotes) {
+  const std::string hub_exe = R"(C:\Program Files\Kolnd Hub\Kolnd Hub.exe)";
+
+  EXPECT_EQ(
+    proc::expand_kolnd_hub_token("\"{{KOLND_HUB}}\" --bigpicture", hub_exe),
+    "\"" + hub_exe + "\" --bigpicture"
+  );
+}
+
+TEST(ProcessHubTokenTest, LeavesCommandsWithoutTheTokenUntouched) {
+  const std::string hub_exe = R"(C:\Program Files\Kolnd Hub\Kolnd Hub.exe)";
+
+  EXPECT_EQ(proc::expand_kolnd_hub_token("steam://run/123", hub_exe), "steam://run/123");
+  EXPECT_EQ(proc::expand_kolnd_hub_token("", hub_exe), "");
+}
+
+TEST(ProcessHubTokenTest, LeavesCommandUnchangedWhenHubCannotBeResolved) {
+  EXPECT_EQ(proc::expand_kolnd_hub_token("{{KOLND_HUB}} --bigpicture", std::nullopt), "{{KOLND_HUB}} --bigpicture");
+  EXPECT_EQ(proc::expand_kolnd_hub_token("{{KOLND_HUB}} --bigpicture", std::string {}), "{{KOLND_HUB}} --bigpicture");
+}
+
+TEST(ProcessHubTokenTest, ExpandsEveryTokenOccurrence) {
+  const std::string hub_exe = R"(C:\Program Files\Kolnd Hub\Kolnd Hub.exe)";
+
+  EXPECT_EQ(
+    proc::expand_kolnd_hub_token("{{KOLND_HUB}} --first && \"{{KOLND_HUB}}\" --second", hub_exe),
+    "\"" + hub_exe + "\" --first && \"" + hub_exe + "\" --second"
+  );
+}
+#endif
 
 class ProcessPNGTest: public BaseTest {  // NOSONAR(cpp:S3656): protected members are intentional for test fixture subclassing
 protected:

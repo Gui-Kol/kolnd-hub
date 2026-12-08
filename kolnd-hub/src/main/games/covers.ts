@@ -8,6 +8,7 @@ import {
   statSync,
   writeFileSync
 } from 'fs'
+import { stat as statAsync, readFile as readFileAsync } from 'fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'path'
 import { getStoredGames } from '../store'
 import { isValidId, GameResult } from './naming'
@@ -278,4 +279,39 @@ export function getGameCover(id: unknown): string | null {
   const coverPath = resolveCoverInsideGameCovers(game.coverPath)
   if (!coverPath || !existsSync(coverPath)) return null
   return readCoverAsDataUrl(coverPath)
+}
+
+/** Versão assíncrona de `readCoverAsDataUrl` (mesmo cache LRU e validação). */
+async function readCoverAsDataUrlAsync(filePath: string): Promise<string | null> {
+  try {
+    const stat = await statAsync(filePath)
+    if (!stat.isFile() || stat.size === 0 || stat.size > COVER_MAX_BYTES) {
+      invalidateIconCache(filePath)
+      return null
+    }
+    const cached = lookupIconDataUrl(filePath, stat)
+    if (cached) return cached
+    const buffer = await readFileAsync(filePath)
+    if (buffer.length === 0) return null
+    const dataUrl = `data:${coverMimeType(filePath)};base64,${buffer.toString('base64')}`
+    storeIconDataUrl(filePath, stat, dataUrl)
+    return dataUrl
+  } catch {
+    invalidateIconCache(filePath)
+    return null
+  }
+}
+
+/**
+ * Versão assíncrona de `getGameCover` para o handler `games:get-cover` (mount
+ * da Biblioteca). Qualquer falha → null, como hoje.
+ */
+export async function getGameCoverAsync(id: unknown): Promise<string | null> {
+  if (!isValidId(id)) return null
+  const trimmedId = id.trim()
+  const game = getStoredGames().find((item) => item.id === trimmedId)
+  if (!game) return null
+  const coverPath = resolveCoverInsideGameCovers(game.coverPath)
+  if (!coverPath) return null
+  return readCoverAsDataUrlAsync(coverPath)
 }

@@ -5,10 +5,15 @@ const mocks = vi.hoisted(() => ({
   ensureKloudGamesInstalled: vi.fn(),
   getKloudGamesStatus: vi.fn(),
   invalidateKloudGamesRunningCache: vi.fn(),
-  launchKloudGamesElevated: vi.fn()
+  launchKloudGamesElevated: vi.fn(),
+  app: {
+    isPackaged: false,
+    getPath: vi.fn(() => 'C:\\Users\\x\\AppData\\Local\\Programs\\Kolnd Hub\\Kolnd Hub.exe')
+  }
 }))
 
 vi.mock('electron', () => ({
+  app: mocks.app,
   ipcMain: {
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
       mocks.handlers.set(channel, handler)
@@ -34,6 +39,7 @@ function call(channel: string): unknown {
 beforeEach(() => {
   mocks.handlers.clear()
   vi.clearAllMocks()
+  mocks.app.isPackaged = false
   registerKloudGamesIpc(ctx)
 })
 
@@ -70,9 +76,26 @@ describe('kloud-games:launch', () => {
       installedNow: true
     })
     expect(mocks.launchKloudGamesElevated).toHaveBeenCalledWith(
-      'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe'
+      'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe',
+      undefined
     )
     expect(mocks.invalidateKloudGamesRunningCache).toHaveBeenCalledTimes(1)
+  })
+
+  it('no app empacotado passa o caminho real do Hub para gravar hub-path.txt', async () => {
+    mocks.app.isPackaged = true
+    mocks.ensureKloudGamesInstalled.mockResolvedValue({
+      success: true,
+      exePath: 'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe'
+    })
+    mocks.launchKloudGamesElevated.mockResolvedValue({ success: true })
+
+    await call('kloud-games:launch')
+
+    expect(mocks.launchKloudGamesElevated).toHaveBeenCalledWith(
+      'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe',
+      'C:\\Users\\x\\AppData\\Local\\Programs\\Kolnd Hub\\Kolnd Hub.exe'
+    )
   })
 
   it('falha de elevação não invalida o cache e devolve erro', async () => {

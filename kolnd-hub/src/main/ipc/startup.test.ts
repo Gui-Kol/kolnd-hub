@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => ({
   removeStartupItem: vi.fn(),
   addStartupItem: vi.fn(),
   removeStartupItemsBatch: vi.fn(),
-  addStartupItemsBatch: vi.fn()
+  addStartupItemsBatch: vi.fn(),
+  toggleStartupItem: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -21,7 +22,8 @@ vi.mock('../startupManager', () => ({
   removeStartupItem: mocks.removeStartupItem,
   addStartupItem: mocks.addStartupItem,
   removeStartupItemsBatch: mocks.removeStartupItemsBatch,
-  addStartupItemsBatch: mocks.addStartupItemsBatch
+  addStartupItemsBatch: mocks.addStartupItemsBatch,
+  toggleStartupItem: mocks.toggleStartupItem
 }))
 
 import { registerStartupIpc } from './startup'
@@ -45,6 +47,45 @@ describe('startup IPC', () => {
   it('startup:list devolve os itens', () => {
     mocks.listStartupItems.mockReturnValue([{ name: 'A' }])
     expect(call('startup:list')).toEqual([{ name: 'A' }])
+  })
+
+  it('startup:toggle valida o payload e encaminha ao main', () => {
+    mocks.toggleStartupItem.mockReturnValue({ success: true, status: 'disabled' })
+    expect(call('startup:toggle', { id: 'registro:usuario:App', enabled: false })).toEqual({
+      success: true,
+      status: 'disabled'
+    })
+    expect(mocks.toggleStartupItem).toHaveBeenCalledWith({
+      id: 'registro:usuario:App',
+      enabled: false
+    })
+  })
+
+  it('startup:toggle recusa chaves extras sem chamar o main', () => {
+    const result = call('startup:toggle', {
+      id: 'registro:usuario:App',
+      enabled: false,
+      extra: 1
+    })
+    expect(result).toMatchObject({ success: false })
+    expect(mocks.toggleStartupItem).not.toHaveBeenCalled()
+  })
+
+  it('startup:toggle recusa argumentos extras no IPC', () => {
+    const handler = mocks.handlers.get('startup:toggle')
+    if (!handler) throw new Error('Handler ausente: startup:toggle')
+    expect(handler({}, { id: 'registro:usuario:App', enabled: true }, 'extra')).toMatchObject({
+      success: false
+    })
+    expect(mocks.toggleStartupItem).not.toHaveBeenCalled()
+  })
+
+  it('startup:toggle recusa UWP e id inválido', () => {
+    expect(call('startup:toggle', { id: 'uwp:Pacote:Task', enabled: true })).toMatchObject({
+      success: false
+    })
+    expect(call('startup:toggle', { id: '', enabled: true })).toMatchObject({ success: false })
+    expect(mocks.toggleStartupItem).not.toHaveBeenCalled()
   })
 
   it('startup:remove encaminha o item', () => {

@@ -6,6 +6,7 @@ import { tmpdir } from 'os'
 import { delimiter, join } from 'path'
 import type { E2eContext } from './global-setup'
 import { CHAT_NAVIGATION_HOSTS, CHAT_PARTITION, CHAT_URL } from '../../src/shared/chat'
+import { WHATSAPP_PARTITION, WHATSAPP_URL } from '../../src/shared/chat'
 
 /** URL real do fluxo de login (mesma observada no log do app em 26/11/2026). */
 const OAUTH_START =
@@ -31,23 +32,33 @@ function readChatLogSince(ctx: E2eContext, offset: number): { text: string; offs
 /** Espera o guest do Chat terminar de carregar e devolve id/URL (ou null). */
 async function waitForChatGuest(
   electronApp: ElectronApplication,
-  options: { excludeId?: number; timeoutMs?: number } = {}
+  options: {
+    kind?: 'golive' | 'whatsapp'
+    excludeId?: number
+    timeoutMs?: number
+  } = {}
 ): Promise<{ id: number; url: string } | null> {
+  const host =
+    options.kind === 'whatsapp' ? 'https://web.whatsapp.com' : 'https://golive.nemtudo.me'
   const deadline = Date.now() + (options.timeoutMs ?? 45_000)
   while (Date.now() < deadline) {
-    const guest = await electronApp.evaluate(({ webContents }, excludeId) => {
-      const found = webContents
-        .getAllWebContents()
-        .find(
-          (wc) =>
-            wc.getType() === 'webview' &&
-            wc.id !== excludeId &&
-            !wc.isDestroyed() &&
-            !wc.isLoading() &&
-            wc.getURL().startsWith('https://golive.nemtudo.me')
-        )
-      return found ? { id: found.id, url: found.getURL() } : null
-    }, options.excludeId ?? -1)
+    const guest = await electronApp.evaluate(
+      ({ webContents }, args) => {
+        const [excludeId, expectedHost] = args as [number, string]
+        const found = webContents
+          .getAllWebContents()
+          .find(
+            (wc) =>
+              wc.getType() === 'webview' &&
+              wc.id !== excludeId &&
+              !wc.isDestroyed() &&
+              !wc.isLoading() &&
+              wc.getURL().startsWith(expectedHost)
+          )
+        return found ? { id: found.id, url: found.getURL() } : null
+      },
+      [options.excludeId ?? -1, host] as [number, string]
+    )
     if (guest) return guest
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
@@ -144,7 +155,12 @@ test('chat: troca de aba preserva o guest (mesmo WebContents e scroll)', async (
     const guestReady = await electronApp.evaluate(async ({ webContents }) => {
       const deadline = Date.now() + 45_000
       while (Date.now() < deadline) {
-        const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+        const guest = webContents
+          .getAllWebContents()
+          .find(
+            (wc) =>
+              wc.getType() === 'webview' && wc.getURL().startsWith('https://golive.nemtudo.me')
+          )
         if (guest && !guest.isLoading()) return true
         await new Promise((resolve) => setTimeout(resolve, 250))
       }
@@ -156,7 +172,11 @@ test('chat: troca de aba preserva o guest (mesmo WebContents e scroll)', async (
     // overflow:hidden; o scroll vive em um div interno). O atributo marca a
     // MESMA instância: se o guest fosse recriado, o marcador sumiria.
     const before = await electronApp.evaluate(async ({ webContents }) => {
-      const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+      const guest = webContents
+        .getAllWebContents()
+        .find(
+          (wc) => wc.getType() === 'webview' && wc.getURL().startsWith('https://golive.nemtudo.me')
+        )
       if (!guest) return null
       const scrollTop = (await guest.executeJavaScript(`(() => {
         const scrollers = [...document.querySelectorAll('*')].filter(
@@ -202,7 +222,11 @@ test('chat: troca de aba preserva o guest (mesmo WebContents e scroll)', async (
     expect(hiddenStyles.inert).toBe(true)
 
     const away = await electronApp.evaluate(({ webContents }, guestId) => {
-      const guests = webContents.getAllWebContents().filter((wc) => wc.getType() === 'webview')
+      const guests = webContents
+        .getAllWebContents()
+        .filter(
+          (wc) => wc.getType() === 'webview' && wc.getURL().startsWith('https://golive.nemtudo.me')
+        )
       const guest = guests.find((wc) => wc.id === guestId)
       return {
         count: guests.length,
@@ -300,7 +324,12 @@ test('chat: links externos abrem no navegador, sem popup no Hub', async () => {
     const guestReady = await electronApp.evaluate(async ({ webContents }) => {
       const deadline = Date.now() + 45_000
       while (Date.now() < deadline) {
-        const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+        const guest = webContents
+          .getAllWebContents()
+          .find(
+            (wc) =>
+              wc.getType() === 'webview' && wc.getURL().startsWith('https://golive.nemtudo.me')
+          )
         if (guest && !guest.isLoading()) return true
         await new Promise((resolve) => setTimeout(resolve, 250))
       }
@@ -422,7 +451,12 @@ test('chat: interno/OAuth navegam o guest, externo abre no navegador e perigoso 
     const guestReady = await electronApp.evaluate(async ({ webContents }) => {
       const deadline = Date.now() + 45_000
       while (Date.now() < deadline) {
-        const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+        const guest = webContents
+          .getAllWebContents()
+          .find(
+            (wc) =>
+              wc.getType() === 'webview' && wc.getURL().startsWith('https://golive.nemtudo.me')
+          )
         if (guest && !guest.isLoading()) return true
         await new Promise((resolve) => setTimeout(resolve, 250))
       }
@@ -589,7 +623,12 @@ test('chat: guest inativo continua visível para o site e com timers rodando', a
     const guestReady = await electronApp.evaluate(async ({ webContents }) => {
       const deadline = Date.now() + 45_000
       while (Date.now() < deadline) {
-        const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+        const guest = webContents
+          .getAllWebContents()
+          .find(
+            (wc) =>
+              wc.getType() === 'webview' && wc.getURL().startsWith('https://golive.nemtudo.me')
+          )
         if (guest && !guest.isLoading()) return true
         await new Promise((resolve) => setTimeout(resolve, 250))
       }
@@ -2883,7 +2922,7 @@ test('chat: reabre na última sala (sem query/hash) após relançar o app', asyn
           return api.getChatPreferences()
         })
       )
-      .toEqual({ lastPath: roomPath })
+      .toMatchObject({ lastPath: roomPath })
 
     const config = readFileSync(join(ctx.userDataDir, 'config.json'), 'utf8')
     expect(config).toContain('"chatPrefs"')
@@ -3034,7 +3073,7 @@ test('chat: limpar sessão apaga só a partição do Chat, zera a última sala e
             return api.getChatPreferences()
           })
         )
-        .toEqual({ lastPath: expectedPath })
+        .toMatchObject({ lastPath: expectedPath })
     }
 
     const openClearModal = async (): Promise<void> => {
@@ -3092,7 +3131,7 @@ test('chat: limpar sessão apaga só a partição do Chat, zera a última sala e
       return { result, preferences }
     })
     expect(directClear.result).toEqual({ ok: true })
-    expect(directClear.preferences).toEqual({ lastPath: '' })
+    expect(directClear.preferences).toMatchObject({ lastPath: '' })
     await expect.poll(cookieState).toEqual({ chat: 0, hub: 1 })
 
     // 4) Re-semeia e limpa pelo modal: a UI mostra "Limpando…", recria o
@@ -3133,6 +3172,183 @@ test('chat: limpar sessão apaga só a partição do Chat, zera a última sala e
         ])
       })
       .catch(() => undefined)
+    await electronApp.close().catch(() => {
+      try {
+        electronApp.process().kill()
+      } catch {
+        // processo já encerrado
+      }
+    })
+  }
+})
+
+test('chat: WhatsApp Web abre em aba própria, mantém os dois guests e não mistura badges', async () => {
+  const ctx = loadContext()
+
+  const electronApp = await electron.launch({
+    args: ['.'],
+    env: {
+      ...process.env,
+      KOLDND_HUB_TEST_USERDATA: ctx.userDataDir,
+      PATH: `${ctx.stubsDir}${delimiter}${process.env.PATH ?? ''}`
+    }
+  })
+
+  try {
+    const window = await electronApp.firstWindow()
+    await expect(window.getByRole('heading', { name: 'Ferramentas' })).toBeVisible({
+      timeout: 45_000
+    })
+
+    const nav = (label: string) =>
+      window.locator('nav[aria-label="Navegação principal"] button', { hasText: label })
+    const chatNav = nav('Chat')
+    await chatNav.click()
+    await expect(window.getByTestId('chat-root')).toBeVisible()
+
+    const golive = await waitForChatGuest(electronApp, { kind: 'golive' })
+    expect(golive).not.toBeNull()
+
+    // 1) Menu → WhatsApp Web: barra de abas aparece e abre a aba do WhatsApp.
+    await window.getByTestId('chat-options-toggle').click()
+    await window.getByTestId('chat-options-whatsapp').click()
+    await expect(window.getByTestId('chat-tabbar')).toBeVisible()
+    await expect(window.getByTestId('chat-tab-whatsapp')).toHaveAttribute('aria-selected', 'true')
+    // O menu de checkboxes fica aberto; fecha para não cobrir as abas.
+    await window.keyboard.press('Escape')
+
+    // O guest do WhatsApp nasce com a partição e a URL oficiais, e tem nome
+    // acessível próprio (não reutiliza o host do Go Live).
+    const whatsAppView = window.getByTestId('chat-whatsapp-webview')
+    await expect(whatsAppView).toHaveAttribute('partition', WHATSAPP_PARTITION)
+    await expect(whatsAppView).toHaveAttribute('src', WHATSAPP_URL)
+    await expect(whatsAppView).toHaveAttribute('title', 'WhatsApp Web')
+    await expect(whatsAppView).toHaveAttribute('aria-label', 'WhatsApp Web')
+
+    /** Espera um guest da partição pedida aparecer e devolve o id. */
+    const guestIdForPartition = async (partition: string): Promise<number | null> => {
+      const deadline = Date.now() + 45_000
+      while (Date.now() < deadline) {
+        const id = await electronApp.evaluate(({ webContents, session }, target) => {
+          const targetSession = session.fromPartition(target)
+          const found = webContents
+            .getAllWebContents()
+            .find(
+              (wc) =>
+                wc.getType() === 'webview' && !wc.isDestroyed() && wc.session === targetSession
+            )
+          return found?.id ?? null
+        }, partition)
+        if (id !== null) return id
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+      return null
+    }
+
+    const goliveId = await guestIdForPartition(CHAT_PARTITION)
+    const whatsappId = await guestIdForPartition(WHATSAPP_PARTITION)
+    expect(goliveId).not.toBeNull()
+    expect(whatsappId).not.toBeNull()
+
+    // 2) Alternar abas não recria nenhum dos dois WebContents.
+    await window.getByTestId('chat-tab-golive').click()
+    await expect(window.getByTestId('chat-tab-golive')).toHaveAttribute('aria-selected', 'true')
+    await expect(window.getByTestId('chat-golive-panel')).toHaveAttribute('aria-hidden', 'false')
+    await expect(window.getByTestId('chat-whatsapp-panel')).toHaveAttribute('aria-hidden', 'true')
+    await window.getByTestId('chat-tab-whatsapp').click()
+    await expect(window.getByTestId('chat-tab-whatsapp')).toHaveAttribute('aria-selected', 'true')
+
+    const alive = await electronApp.evaluate(
+      ({ webContents }, ids) => {
+        const [goliveGuestId, whatsappGuestId] = ids as [number, number]
+        const guests = webContents
+          .getAllWebContents()
+          .filter((wc) => wc.getType() === 'webview' && !wc.isDestroyed())
+        const has = (id: number): boolean => guests.some((wc) => wc.id === id)
+        return {
+          count: guests.length,
+          goliveAlive: has(goliveGuestId),
+          whatsappAlive: has(whatsappGuestId)
+        }
+      },
+      [goliveId!, whatsappId!] as [number, number]
+    )
+    expect(alive).toEqual({ count: 2, goliveAlive: true, whatsappAlive: true })
+
+    // 3) Título do WhatsApp vira badge NA ABA; o badge do Go Live (topbar) não
+    //    muda. Mesma injeção do teste de não lidas do Go Live.
+    const lockedTitle = await electronApp.evaluate(async ({ webContents }, id) => {
+      const guest = webContents.getAllWebContents().find((wc) => wc.id === id)
+      if (!guest || guest.isDestroyed()) return false
+      try {
+        return (await guest.executeJavaScript(`(() => {
+            const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'title')
+            if (!desc || !desc.get || !desc.set) return false
+            window.__kolndE2eTitle = document.title
+            Object.defineProperty(document, 'title', {
+              configurable: true,
+              get() { return desc.get.call(this) },
+              set(value) {
+                if (value !== window.__kolndE2eTitle) return
+                desc.set.call(this, value)
+              }
+            })
+            return true
+          })()`)) as boolean
+      } catch {
+        return false
+      }
+    }, whatsappId!)
+    expect(lockedTitle).toBe(true)
+
+    const setWhatsAppTitle = (title: string): Promise<boolean> =>
+      electronApp.evaluate(
+        async ({ webContents }, args) => {
+          const [id, nextTitle] = args as [number, string]
+          const guest = webContents.getAllWebContents().find((wc) => wc.id === id)
+          if (!guest || guest.isDestroyed()) return false
+          try {
+            await guest.executeJavaScript(
+              `(() => {
+                window.__kolndE2eTitle = ${JSON.stringify(nextTitle)}
+                document.title = window.__kolndE2eTitle
+                return document.title
+              })()`
+            )
+            return true
+          } catch {
+            return false
+          }
+        },
+        [whatsappId!, title] as [number, string]
+      )
+
+    await expect
+      .poll(
+        async () => {
+          await setWhatsAppTitle('(3) WhatsApp')
+          return await window
+            .getByTestId('chat-whatsapp-tab-badge')
+            .textContent()
+            .catch(() => null)
+        },
+        { timeout: 15_000 }
+      )
+      .toBe('3')
+    // O contador do WhatsApp nunca vai para o badge do item Chat na topbar.
+    expect(await chatNav.getAttribute('aria-label')).toBeNull()
+    await expect(chatNav.getByTestId('chat-unread-badge')).toHaveCount(0)
+
+    // 4) Desligar no menu remove o guest do WhatsApp e volta para o Go Live.
+    await window.getByTestId('chat-options-toggle').click()
+    await window.getByTestId('chat-options-whatsapp').click()
+    await expect(window.getByTestId('chat-tabbar')).toHaveCount(0)
+    await expect(window.getByTestId('chat-whatsapp-webview')).toHaveCount(0)
+    await expect(window.getByTestId('chat-tab-golive')).toHaveCount(0)
+    await expect(window.getByTestId('chat-webview')).toBeVisible()
+    await expect(window.getByTestId('chat-golive-panel')).toHaveAttribute('aria-hidden', 'false')
+    await window.keyboard.press('Escape')
+  } finally {
     await electronApp.close().catch(() => {
       try {
         electronApp.process().kill()

@@ -1,7 +1,9 @@
 import { app } from 'electron'
-import { execFileSync } from 'child_process'
+import { execFile, execFileSync } from 'child_process'
 import { existsSync } from 'fs'
+import { access } from 'fs/promises'
 import { dirname, join } from 'path'
+import { promisify } from 'util'
 import { findKloudGamesExe } from './kloudGames'
 import { logger } from './logger'
 
@@ -91,6 +93,31 @@ export interface MsiexecExitCodeResult {
 }
 
 const SERVICE_NAME = 'KLOUD_GAMESsvc'
+
+/** Versão assíncrona do runner: o main fica livre durante as consultas. */
+const execFileAsync = promisify(execFile)
+
+interface ExecFileTextOptions {
+  encoding: 'utf8'
+  windowsHide: boolean
+  timeout: number
+  maxBuffer: number
+}
+
+/**
+ * `util.promisify(execFile)` resolve `{ stdout, stderr }` no Node real; em
+ * dublês de teste sem o `promisify.custom` resolve só o stdout. Aceitamos os
+ * dois formatos para não acoplar a leitura ao detalhe do runner.
+ */
+async function execFileText(
+  command: string,
+  args: string[],
+  options: ExecFileTextOptions
+): Promise<string> {
+  const result = (await execFileAsync(command, args, options)) as unknown
+  if (typeof result === 'string') return result
+  return String((result as { stdout?: unknown })?.stdout ?? '')
+}
 
 /** Chaves de desinstalação consultadas (Get-ItemProperty ... | Select-Object ... | ConvertTo-Json). */
 const UNINSTALL_HIVES: ReadonlyArray<{ psPath: string; scope: 'machine' | 'user' }> = [
@@ -274,6 +301,47 @@ function collectUninstallEntries(): UninstallEntry[] {
   return mergeScopes(machine, user)
 }
 
+/** Mesma consulta de `queryUninstallHive`, mas via `execFile` (não bloqueia o main). */
+async function queryUninstallHiveAsync(psPath: string): Promise<UninstallEntry[] | null> {
+  try {
+    const command = `Get-ItemProperty '${psPath}\\*' -ErrorAction SilentlyContinue | Select-Object DisplayName,DisplayVersion,Publisher,InstallLocation,UninstallString | ConvertTo-Json -Compress`
+    const stdout = await execFileText('powershell.exe', ['-NoProfile', '-Command', command], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+      maxBuffer: 16 * 1024 * 1024
+    })
+    return parseUninstallEntries(stdout)
+  } catch (err) {
+    logger.warn(
+      'uninstall-detection',
+      `Falha ao consultar ${psPath}:`,
+      err instanceof Error ? err.message : err
+    )
+    return null
+  }
+}
+
+/**
+ * Coleta assíncrona das entradas de desinstalação: as 3 hives rodam em
+ * paralelo e o `main` não é bloqueado em nenhum momento.
+ */
+async function collectUninstallEntriesAsync(): Promise<UninstallEntry[]> {
+  const results = await Promise.all(
+    UNINSTALL_HIVES.map(async (hive) => ({
+      scope: hive.scope,
+      entries: withScope((await queryUninstallHiveAsync(hive.psPath)) ?? [], hive.scope)
+    }))
+  )
+  const machine = results
+    .filter((result) => result.scope === 'machine')
+    .flatMap((result) => result.entries)
+  const user = results
+    .filter((result) => result.scope === 'user')
+    .flatMap((result) => result.entries)
+  return mergeScopes(machine, user)
+}
+
 /**
  * Localiza a entrada de desinstalação do Kloud Games no registro
  * (HKLM Uninstall, HKLM WOW6432Node Uninstall e HKCU Uninstall).
@@ -313,6 +381,42 @@ export function findHubUninstallEntry(): UninstallEntry | null {
     logger.warn(
       'uninstall-detection',
       'findHubUninstallEntry falhou:',
+      err instanceof Error ? err.message : err
+    )
+    return null
+  }
+}
+
+/** Versão assíncrona de `findKloudGamesUninstallEntry` (caminho de leitura da UI). */
+export async function findKloudGamesUninstallEntryAsync(): Promise<UninstallEntry | null> {
+  try {
+    const entries = (await collectUninstallEntriesAsync()).filter(
+      (entry) => matchKind(entry.displayName) === 'kloud'
+    )
+    return pickBestUninstallEntry(entries)
+  } catch (err) {
+    logger.warn(
+      'uninstall-detection',
+      'findKloudGamesUninstallEntryAsync falhou:',
+      err instanceof Error ? err.message : err
+    )
+    return null
+  }
+}
+
+/** Versão assíncrona de `findHubUninstallEntry` (caminho de leitura da UI). */
+export async function findHubUninstallEntryAsync(): Promise<UninstallEntry | null> {
+  try {
+    const entries = (await collectUninstallEntriesAsync()).filter(
+      (entry) => matchKind(entry.displayName) === 'hub'
+    )
+    if (entries.length === 0) return null
+    const userEntries = entries.filter((entry) => entry.scope === 'user' || entry.scope === 'both')
+    return pickBestUninstallEntry(userEntries.length > 0 ? userEntries : entries)
+  } catch (err) {
+    logger.warn(
+      'uninstall-detection',
+      'findHubUninstallEntryAsync falhou:',
       err instanceof Error ? err.message : err
     )
     return null
@@ -390,6 +494,66 @@ export function findHubUninstaller(): HubUninstallDetection {
   }
 }
 
+/** `true` quando o caminho existe — `fs.promises.access`, sem bloquear o main. */
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Versão assíncrona de `findHubUninstaller` para o handler de leitura da UI.
+ * O fluxo destrutivo do Hub continua usando a versão síncrona (janela travada
+ * de propósito). Nunca lança.
+ */
+export async function findHubUninstallerAsync(): Promise<HubUninstallDetection> {
+  if (!app.isPackaged) {
+    return { available: false, uninstallerPath: null, source: null, entry: null }
+  }
+
+  try {
+    const defaultPath = join(dirname(app.getPath('exe')), DEFAULT_HUB_UNINSTALLER_NAME)
+    if (await pathExists(defaultPath)) {
+      return {
+        available: true,
+        uninstallerPath: defaultPath,
+        source: 'default-path',
+        entry: null
+      }
+    }
+  } catch (err) {
+    logger.warn(
+      'uninstall-detection',
+      'Não foi possível resolver o caminho padrão do desinstalador:',
+      err instanceof Error ? err.message : err
+    )
+  }
+
+  try {
+    const entry = await findHubUninstallEntryAsync()
+    const candidate = entry ? resolveExecutablePath(entry.uninstallString) : null
+    if (candidate && (await pathExists(candidate))) {
+      return {
+        available: true,
+        uninstallerPath: candidate,
+        source: 'registry',
+        entry
+      }
+    }
+    return { available: false, uninstallerPath: null, source: null, entry }
+  } catch (err) {
+    logger.warn(
+      'uninstall-detection',
+      'findHubUninstallerAsync (fallback registro) falhou:',
+      err instanceof Error ? err.message : err
+    )
+    return { available: false, uninstallerPath: null, source: null, entry: null }
+  }
+}
+
 /**
  * Parse do `sc query KLOUD_GAMESsvc`. `sc` imprime a saída do STATE em inglês
  * ("RUNNING"/"STOPPED") na maioria das instalações; 1060 = serviço inexistente.
@@ -401,6 +565,22 @@ export function parseScQueryOutput(output: string): ServiceStatus {
   if (/\bRUNNING\b/i.test(text)) return 'running'
   if (!text.trim()) return 'missing'
   return 'stopped'
+}
+
+/**
+ * Interpreta a falha do `sc query`: o erro pode trazer stdout/stderr capturados.
+ * 1060/sem saída → missing; RUNNING/STOPPED no blob → o estado correspondente.
+ */
+function serviceStatusFromFailure(err: unknown): ServiceStatus {
+  const withIo = err as { stdout?: unknown; stderr?: unknown; message?: string }
+  const blob = [
+    typeof withIo?.stdout === 'string' ? withIo.stdout : String(withIo?.stdout ?? ''),
+    typeof withIo?.stderr === 'string' ? withIo.stderr : String(withIo?.stderr ?? ''),
+    err instanceof Error ? err.message : String(err)
+  ].join('\n')
+  if (/\bRUNNING\b/i.test(blob)) return 'running'
+  if (/\bSTOPPED\b/i.test(blob)) return 'stopped'
+  return 'missing'
 }
 
 /**
@@ -418,16 +598,22 @@ export function getKloudGamesServiceStatus(): ServiceStatus {
     })
     return parseScQueryOutput(String(out ?? ''))
   } catch (err) {
-    // O `sc` pode escrever o erro no stdout capturado pelo execFileSync.
-    const withIo = err as { stdout?: unknown; stderr?: unknown; message?: string }
-    const blob = [
-      typeof withIo?.stdout === 'string' ? withIo.stdout : String(withIo?.stdout ?? ''),
-      typeof withIo?.stderr === 'string' ? withIo.stderr : String(withIo?.stderr ?? ''),
-      err instanceof Error ? err.message : String(err)
-    ].join('\n')
-    if (/\bRUNNING\b/i.test(blob)) return 'running'
-    if (/\bSTOPPED\b/i.test(blob)) return 'stopped'
-    return 'missing'
+    return serviceStatusFromFailure(err)
+  }
+}
+
+/** Versão assíncrona de `getKloudGamesServiceStatus` (caminho de leitura da UI). */
+export async function getKloudGamesServiceStatusAsync(): Promise<ServiceStatus> {
+  try {
+    const stdout = await execFileText('sc', ['query', SERVICE_NAME], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+      maxBuffer: 4 * 1024 * 1024
+    })
+    return parseScQueryOutput(stdout)
+  } catch (err) {
+    return serviceStatusFromFailure(err)
   }
 }
 
@@ -481,6 +667,29 @@ export function detectKloudGames(): KloudGamesDetection {
   }
 
   return combineKloudGamesDetection(exePath, entry, getKloudGamesServiceStatus())
+}
+
+/**
+ * Versão assíncrona da detecção completa — usada pelo handler IPC de status
+ * (mount de Configurações). As consultas de registro e do serviço rodam via
+ * `execFile`, fora do event loop; o exe continua sendo localizado pela mesma
+ * função síncrona barata (`findKloudGamesExe`). Nunca lança.
+ */
+export async function detectKloudGamesAsync(): Promise<KloudGamesDetection> {
+  let exePath: string | null = null
+  try {
+    exePath = findKloudGamesExe()
+  } catch (err) {
+    logger.warn(
+      'uninstall-detection',
+      'findKloudGamesExe falhou:',
+      err instanceof Error ? err.message : err
+    )
+  }
+
+  const entry = await findKloudGamesUninstallEntryAsync()
+  const service = await getKloudGamesServiceStatusAsync()
+  return combineKloudGamesDetection(exePath, entry, service)
 }
 
 /**

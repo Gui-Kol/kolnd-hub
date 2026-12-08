@@ -13,8 +13,8 @@ import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { cpSync, existsSync, mkdirSync } from 'fs'
 import { dirname, join } from 'path'
 import {
-  detectKloudGames,
-  findHubUninstaller,
+  detectKloudGamesAsync,
+  findHubUninstallerAsync,
   type KloudGamesDetection
 } from './uninstallDetection'
 import { getKloudGamesUninstallLogPath } from './kloudGames'
@@ -74,6 +74,39 @@ export {
 export { mapMsiexecExitCode } from './uninstallDetection'
 export type { MsiexecExitCodeResult } from './uninstallDetection'
 
+/** Cache curto do status do Kloud Games: o mount de Configurações pode repetir a chamada. */
+const KLOUD_STATUS_CACHE_TTL_MS = 5000
+let kloudStatusCache: { at: number; detection: KloudGamesDetection } | null = null
+let kloudStatusInflight: Promise<KloudGamesDetection> | null = null
+
+function resetKloudStatusCache(): void {
+  kloudStatusCache = null
+  kloudStatusInflight = null
+}
+
+/**
+ * Status do Kloud Games com TTL curto e dedupe de requisição em voo: chamadas
+ * concorrentes (StrictMode, re-render, botão Atualizar) compartilham a mesma
+ * Promise em vez de disparar novas consultas de registro.
+ */
+async function getKloudStatusCached(): Promise<KloudGamesDetection> {
+  if (kloudStatusCache && Date.now() - kloudStatusCache.at < KLOUD_STATUS_CACHE_TTL_MS) {
+    return kloudStatusCache.detection
+  }
+  if (kloudStatusInflight) return kloudStatusInflight
+
+  kloudStatusInflight = detectKloudGamesAsync()
+    .then((detection) => {
+      kloudStatusCache = { at: Date.now(), detection }
+      return detection
+    })
+    .finally(() => {
+      kloudStatusInflight = null
+    })
+
+  return kloudStatusInflight
+}
+
 /**
  * Registra os canais IPC de desinstalação do Kloud Games e do Kolnd Hub (T5).
  * O canal `uninstall:hub` em si é registrado em `ipc/uninstall.ts`
@@ -81,6 +114,8 @@ export type { MsiexecExitCodeResult } from './uninstallDetection'
  * que reenviam os eventos.
  */
 export function registerUninstallIpc(getWindow: () => BrowserWindow | null): void {
+  // Re-registro (boot/testes) começa sem cache de uma sessão anterior.
+  resetKloudStatusCache()
   // Guardada para os helpers de trava de janela (lock/unlockMainWindowForUninstall).
   setUninstallWindowGetter(getWindow)
 
@@ -102,10 +137,10 @@ export function registerUninstallIpc(getWindow: () => BrowserWindow | null): voi
     getWindow()?.webContents.send('uninstall:complete', result)
   })
 
-  // ── Status do Kloud Games (síncrono) ───────────────────────────────
-  ipcMain.handle('uninstall:kloud-status', () => {
+  // ── Status do Kloud Games (assíncrono + cache curto + dedupe) ────────
+  ipcMain.handle('uninstall:kloud-status', async () => {
     try {
-      const detection: KloudGamesDetection = detectKloudGames()
+      const detection: KloudGamesDetection = await getKloudStatusCached()
       return { ok: true, detection }
     } catch (err) {
       return {
@@ -123,6 +158,9 @@ export function registerUninstallIpc(getWindow: () => BrowserWindow | null): voi
         error: 'Desinstalação já em andamento. Aguarde o término e tente de novo.'
       }
     }
+
+    // O status em cache não vale mais a partir daqui.
+    resetKloudStatusCache()
 
     // Trava a janela durante os passos destrutivos (reinstaurada na saída do fluxo).
     lockMainWindowForUninstall()
@@ -190,8 +228,8 @@ export function registerUninstallIpc(getWindow: () => BrowserWindow | null): voi
   })
 
   // ── Disponibilidade do desinstalador do Kolnd Hub (T1) ───────────────
-  ipcMain.handle('uninstall:hub-status', () => {
-    const detection = findHubUninstaller()
+  ipcMain.handle('uninstall:hub-status', async () => {
+    const detection = await findHubUninstallerAsync()
     return {
       available: detection.available,
       uninstallerPath: detection.uninstallerPath,

@@ -45,6 +45,7 @@ const actualFs = await vi.importActual<typeof import('fs')>('fs')
 const spawnMock = vi.mocked(spawn)
 
 import {
+  buildKloudLaunchCommand,
   getKloudGamesStatePath,
   getKloudGamesStatus,
   invalidateKloudGamesRunningCache,
@@ -53,7 +54,8 @@ import {
   psStringLiteral,
   readKloudGamesState,
   refreshKloudGamesPaths,
-  stopKloudGamesElevated
+  stopKloudGamesElevated,
+  writeKloudHubPathElevated
 } from './kloudGames'
 import { spawn } from 'child_process'
 
@@ -356,6 +358,78 @@ describe('launchKloudGamesElevated — abre sempre elevado (UAC)', () => {
 
   it('psStringLiteral dobra aspas simples (não interpola o caminho)', () => {
     expect(psStringLiteral("C:\\Jogos\\D'Ávila\\app.exe")).toBe("'C:\\Jogos\\D''Ávila\\app.exe'")
+  })
+})
+
+describe('buildKloudLaunchCommand — grava config\\hub-path.txt no mesmo UAC', () => {
+  const exe = 'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe'
+  const hub = "C:\\Users\\Ana\\AppData\\Local\\Programs\\Kolnd D'Ávila\\Kolnd Hub.exe"
+
+  it('com hubExePath grava UTF-8 sem BOM antes do Start-Process', () => {
+    const command = buildKloudLaunchCommand(exe, hub)
+
+    expect(command).toContain('hub-path.txt')
+    expect(command).toContain('WriteAllText')
+    expect(command).toContain('UTF8Encoding($false)')
+    expect(command).toContain('New-Item -ItemType Directory -Force')
+    // Caminhos vão como literal do PowerShell (aspas simples dobradas).
+    expect(command).toContain("'C:\\Program Files\\KLOUD_GAMES'")
+    expect(command).toContain(
+      "'C:\\Users\\Ana\\AppData\\Local\\Programs\\Kolnd D''Ávila\\Kolnd Hub.exe'"
+    )
+    // A gravação acontece antes da abertura e no MESMO comando (um único UAC).
+    expect(command.indexOf('hub-path.txt')).toBeLessThan(command.indexOf('Start-Process'))
+  })
+
+  it('sem hubExePath o comando é idêntico ao anterior (sem escrita)', () => {
+    const command = buildKloudLaunchCommand(exe)
+
+    expect(command).not.toContain('hub-path.txt')
+    expect(command).not.toContain('WriteAllText')
+    expect(command).toBe(
+      `try { Start-Process -FilePath 'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe' ` +
+        `-WorkingDirectory 'C:\\Program Files\\KLOUD_GAMES' -Verb RunAs -ErrorAction Stop } ` +
+        `catch { Write-Error $_.Exception.Message; exit 1223 }`
+    )
+  })
+})
+
+describe('writeKloudHubPathElevated — grava hub-path.txt via UAC', () => {
+  it('gera New-Item + WriteAllText na pasta config do Kloud Games', async () => {
+    spawnStub(0)
+
+    const result = await writeKloudHubPathElevated('C:\\Hub\\Kolnd Hub.exe')
+
+    expect(result).toEqual({ success: true })
+    const { file, args } = lastSpawnArgs()
+    expect(file).toBe('powershell.exe')
+    const command = args.join(' ')
+    expect(command).toContain('New-Item -ItemType Directory -Force')
+    expect(command).toContain('WriteAllText')
+    expect(command).toContain('UTF8Encoding($false)')
+    expect(command).toContain("'hub-path.txt'")
+    expect(command).toContain(`'${join(process.env['ProgramFiles'] as string, 'KLOUD_GAMES')}'`)
+    expect(command).toContain("'C:\\Hub\\Kolnd Hub.exe'")
+    expect(command).not.toContain('Start-Process')
+  })
+
+  it('propaga o erro do runner (UAC cancelado)', async () => {
+    spawnStub(1223, '', 'A operação foi cancelada pelo usuário')
+
+    const result = await writeKloudHubPathElevated('C:\\Hub\\Kolnd Hub.exe')
+
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/UAC/)
+  })
+
+  it('caminho vazio → erro sem chamar o PowerShell', async () => {
+    spawnMock.mockClear()
+
+    const result = await writeKloudHubPathElevated('   ')
+
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/vazio/i)
+    expect(spawnMock).not.toHaveBeenCalled()
   })
 })
 

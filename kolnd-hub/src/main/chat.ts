@@ -24,6 +24,7 @@ import {
 } from 'electron'
 import {
   buildChatContextMenuModel,
+  buildWhatsAppUserAgent,
   CHAT_DISPLAY_REQUEST_TIMEOUT_MS,
   CHAT_DISPLAY_THUMBNAIL_HEIGHT,
   CHAT_DISPLAY_THUMBNAIL_WIDTH,
@@ -31,28 +32,81 @@ import {
   CHAT_PARTITION,
   ChatDisplayRequestRegistry,
   CHAT_UNREAD_NONE,
+  chatGuestKindForUrl,
   classifyChatNavigation,
+  classifyWhatsAppNavigation,
+  didWhatsAppUnreadIncrease,
   formatChatDownloadSize,
   isChatPermissionAllowed,
   isChatUrl,
   isCopyableChatLink,
+  isWhatsAppPermissionAllowed,
   normalizeChatDisplaySources,
   normalizeChatLastPath,
   parseChatUnread,
   redactChatUrl,
   resolveChatPopup,
+  resolveWhatsAppPopup,
   runChatDownloadFlow,
   validateChatDisplayResponse,
+  validateChatDownload,
+  validateWhatsAppDownload,
+  WHATSAPP_PARTITION,
   type ChatDisplayRequestPayload,
   type ChatContextMenuItemId,
   type ChatDownloadRejection,
-  type ChatUnread
+  type ChatDownloadValidation,
+  type ChatUnread,
+  type WhatsAppUnreadEvent
 } from '../shared/chat'
+import { shouldBlockChatRequest } from '../shared/chatAdBlock'
 import { isAllowedExternalUrl } from './ipc/shell'
 import { logger } from './logger'
-import { setChatLastPath } from './store'
+import { getChatPrefs, setChatAdBlock as setChatAdBlockPreference, setChatLastPath } from './store'
 
 let chatSessionConfigured = false
+let whatsAppSessionConfigured = false
+
+/**
+ * UA de Chrome puro da sessão do WhatsApp. Calculado uma vez a partir do
+ * Chromium embutido (`process.versions.chrome`) e reutilizado no attach do
+ * guest. É local da sessão: o UA do Go Live e o fallback global não mudam.
+ */
+let whatsAppUserAgent = ''
+
+function resolveWhatsAppUserAgent(): string {
+  if (!whatsAppUserAgent) whatsAppUserAgent = buildWhatsAppUserAgent(process.versions.chrome)
+  return whatsAppUserAgent
+}
+
+/**
+ * Estado vivo do bloqueador de anúncios do Chat. Lido de `chatPrefs` ao
+ * configurar a sessão; o handler consulta a cada requisição. O contador é só
+ * agregado e em memória: nunca vai ao disco nem guarda URL/domínio visitado.
+ */
+let chatAdBlockEnabled = true
+let chatAdBlockBlocked = 0
+
+/** Contador agregado de requisições bloqueadas nesta execução do Hub. */
+export function getChatAdBlockStats(): { blocked: number } {
+  return { blocked: chatAdBlockBlocked }
+}
+
+/** Zera o contador (limpeza da sessão/recriação do guest não acumula lixo). */
+export function resetChatAdBlockStats(): void {
+  chatAdBlockBlocked = 0
+}
+
+/**
+ * Persiste o toggle e atualiza o estado lido pelo `webRequest`. Em caso de
+ * falha do store o estado em memória não muda: o que a UI mostra continua
+ * sendo o que o bloqueador realmente aplica.
+ */
+export function setChatAdBlock(enabled: boolean): { success: boolean; error?: string } {
+  const result = setChatAdBlockPreference(enabled)
+  if (result.success) chatAdBlockEnabled = enabled
+  return result
+}
 
 /**
  * Pedidos de compartilhamento de tela aguardando resposta do renderer. O
@@ -84,6 +138,45 @@ function publishChatUnread(window: BrowserWindow, next: ChatUnread): void {
       `falha ao atualizar o contador de não lidas: ${err instanceof Error ? err.message : String(err)}`
     )
   }
+}
+
+/**
+ * Último valor de não lidas do WhatsApp. `null` = baseline: o primeiro título
+ * depois do attach nunca toca som. É separado do Go Live de propósito.
+ */
+let lastWhatsAppUnread: ChatUnread | null = null
+
+/** Envia o evento do WhatsApp sem atualizar o baseline (usado no zero inicial). */
+function sendWhatsAppUnread(window: BrowserWindow, event: WhatsAppUnreadEvent): void {
+  try {
+    if (window.isDestroyed()) return
+    window.webContents.send('chat:whatsapp-unread', event)
+  } catch (err: unknown) {
+    logger.warn(
+      'chat',
+      `falha ao atualizar o contador do WhatsApp: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+}
+
+/**
+ * Publica a não lida do WhatsApp só quando a contagem/indicador muda (ou no
+ * primeiro título). `increased` é calculado contra o título anterior; o título,
+ * o número e o contato nunca saem daqui.
+ */
+function publishWhatsAppUnread(window: BrowserWindow, next: ChatUnread, focused: boolean): void {
+  const previous = lastWhatsAppUnread
+  const changed =
+    previous === null || previous.count !== next.count || previous.hasUnread !== next.hasUnread
+  if (!changed) return
+
+  sendWhatsAppUnread(window, {
+    count: next.count,
+    hasUnread: next.hasUnread,
+    increased: didWhatsAppUnreadIncrease(previous, next),
+    focused
+  })
+  lastWhatsAppUnread = next
 }
 
 /** Loopback de áudio do sistema só existe no Windows (Electron 28). */
@@ -127,10 +220,12 @@ function readChatDownloadValue<T>(read: () => T, fallback: T): T {
 }
 
 /** Mensagem em pt-BR para o motivo da recusa (sem URL/caminho). */
-function describeChatDownloadRejection(reason: ChatDownloadRejection): string {
+function describeChatDownloadRejection(reason: ChatDownloadRejection, label = 'Chat'): string {
   switch (reason) {
     case 'url':
-      return 'O arquivo veio de um endereço não permitido. O Chat só salva downloads http ou https.'
+      return label === 'WhatsApp'
+        ? 'O arquivo veio de um endereço não permitido. O WhatsApp Web só salva mídia do próprio site.'
+        : 'O arquivo veio de um endereço não permitido. O Chat só salva downloads http ou https.'
     case 'name':
       return 'O nome do arquivo é inválido ou reservado pelo Windows. O download foi bloqueado.'
     case 'size':
@@ -164,13 +259,32 @@ function showChatDownloadMessage(
     })
 }
 
+interface ChatDownloadHandlerOptions {
+  /** Rótulo usado nos diálogos/logs ("Chat" ou "WhatsApp"). */
+  label: string
+  /** Validador de URL/nome/tamanho (Go Live ou WhatsApp). */
+  validate: (input: { url: unknown; name: unknown; totalBytes: unknown }) => ChatDownloadValidation
+  /** `false` nunca registra o nome (pode ser dado pessoal do WhatsApp). */
+  logName: boolean
+  /**
+   * `true` preserva a URL crua para o validador decidir. O WhatsApp precisa
+   * disso para aceitar `blob:` da própria origem; a allowlist de abertura
+   * externa (`isAllowedExternalUrl`) não conhece `blob:`.
+   */
+  keepRawUrl: boolean
+}
+
 /**
  * Fluxo de um download disparado pelo guest. Pausa antes de qualquer diálogo,
  * valida esquema/nome/tamanho e pede confirmação + caminho ao usuário. Sem
  * janela para confirmar, o download é cancelado; o fluxo tem timeout para não
  * deixar o item pausado para sempre.
  */
-function handleChatDownload(item: DownloadItem, getMainWindow: () => BrowserWindow | null): void {
+function handleChatDownload(
+  item: DownloadItem,
+  getMainWindow: () => BrowserWindow | null,
+  options: ChatDownloadHandlerOptions
+): void {
   const window = resolveChatDownloadWindow(getMainWindow)
   if (!window) {
     try {
@@ -185,13 +299,17 @@ function handleChatDownload(item: DownloadItem, getMainWindow: () => BrowserWind
   const rawUrl = readChatDownloadValue(() => item.getURL(), '')
   const filename = readChatDownloadValue(() => item.getFilename(), '')
   const totalBytes = readChatDownloadValue(() => item.getTotalBytes(), -1)
+  const { label } = options
 
   void runChatDownloadFlow({
-    // `isAllowedExternalUrl` é a allowlist do Hub; o fluxo ainda exige
-    // http/https, então `mailto:` e esquemas internos do guest também caem.
-    url: isAllowedExternalUrl(rawUrl) ? rawUrl : '',
+    // `isAllowedExternalUrl` é a allowlist de abertura externa do Hub; o fluxo
+    // ainda exige http/https, então `mailto:` e esquemas internos do guest
+    // também caem. O WhatsApp preserva a URL crua para o validador próprio
+    // aceitar `blob:` da origem exata do site.
+    url: options.keepRawUrl ? rawUrl : isAllowedExternalUrl(rawUrl) ? rawUrl : '',
     filename,
     totalBytes,
+    validate: options.validate,
     ports: {
       pause: () => item.pause(),
       cancel: () => item.cancel(),
@@ -202,8 +320,11 @@ function handleChatDownload(item: DownloadItem, getMainWindow: () => BrowserWind
     confirmSave: async ({ name, size }) => {
       const result = await dialog.showMessageBox(window, {
         type: 'question',
-        title: 'Download do Chat',
-        message: 'O Chat quer salvar este arquivo. Confiar?',
+        title: label === 'Chat' ? 'Download do Chat' : `Download do ${label}`,
+        message:
+          label === 'Chat'
+            ? 'O Chat quer salvar este arquivo. Confiar?'
+            : `O ${label} quer salvar este arquivo. Confiar?`,
         detail: `${name}\nTamanho: ${size}`,
         buttons: ['Salvar…', 'Cancelar'],
         defaultId: 0,
@@ -214,7 +335,7 @@ function handleChatDownload(item: DownloadItem, getMainWindow: () => BrowserWind
     },
     choosePath: async (defaultName) => {
       const result = await dialog.showSaveDialog(window, {
-        title: 'Salvar arquivo do Chat',
+        title: label === 'Chat' ? 'Salvar arquivo do Chat' : `Salvar arquivo do ${label}`,
         defaultPath: defaultName,
         buttonLabel: 'Salvar',
         properties: ['showOverwriteConfirmation', 'createDirectory']
@@ -227,22 +348,31 @@ function handleChatDownload(item: DownloadItem, getMainWindow: () => BrowserWind
         window,
         'warning',
         'Download bloqueado',
-        describeChatDownloadRejection(reason)
+        describeChatDownloadRejection(reason, label)
       )
     },
     onValidated: ({ name, totalBytes: size }) => {
+      // Nome de arquivo do WhatsApp pode conter dado pessoal: o log só leva o
+      // tamanho nesse caso.
       logger.info(
         'chat',
-        `download aguardando confirmação: ${name} (${formatChatDownloadSize(size)})`
+        options.logName
+          ? `download aguardando confirmação: ${name} (${formatChatDownloadSize(size)})`
+          : `download aguardando confirmação (${formatChatDownloadSize(size)})`
       )
     },
     onSaved: (name) => {
-      logger.info('chat', `download concluído: ${name}`)
+      logger.info(
+        'chat',
+        options.logName ? `download concluído: ${name}` : 'download do WhatsApp concluído'
+      )
       showChatDownloadMessage(
         window,
         'info',
         'Arquivo salvo',
-        `"${name}" foi salvo no local escolhido.`
+        options.logName
+          ? `"${name}" foi salvo no local escolhido.`
+          : 'O arquivo foi salvo no local escolhido.'
       )
     },
     onError: (message) => {
@@ -263,6 +393,33 @@ export function configureChatSession(getMainWindow: () => BrowserWindow | null):
   chatSessionConfigured = true
 
   const chatSession = session.fromPartition(CHAT_PARTITION)
+
+  // Bloqueador de anúncios: registrado SÓ nesta sessão (`persist:golive`), então
+  // nenhuma outra aba/sessão do Hub é afetada. A allowlist do matcher protege
+  // site/login/Discord/OAuth; `mainFrame` e `webSocket` nunca são cancelados.
+  chatAdBlockEnabled = getChatPrefs().adBlock
+  chatSession.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*'] },
+    (details, callback) => {
+      let cancel = false
+      try {
+        cancel = shouldBlockChatRequest({
+          url: details.url,
+          resourceType: details.resourceType,
+          enabled: chatAdBlockEnabled
+        })
+      } catch {
+        // Qualquer falha inesperada libera a requisição: o bloqueador nunca
+        // pode derrubar o Chat (`cancel` continua `false`).
+      }
+      if (cancel) chatAdBlockBlocked += 1
+      callback(cancel ? { cancel: true } : {})
+    }
+  )
+  logger.info(
+    'chat',
+    `bloqueador de anúncios ${chatAdBlockEnabled ? 'ligado' : 'desligado'} na sessão do Chat`
+  )
 
   chatSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     const origin = details.securityOrigin ?? details.requestingUrl
@@ -481,8 +638,71 @@ export function configureChatSession(getMainWindow: () => BrowserWindow | null):
   // Nada é cancelado de imediato nem salvo sem perguntar: o fluxo pausa o
   // item, valida e só retoma depois da confirmação e do caminho escolhidos.
   chatSession.on('will-download', (_event, item) => {
-    handleChatDownload(item, getMainWindow)
+    handleChatDownload(item, getMainWindow, {
+      label: 'Chat',
+      validate: validateChatDownload,
+      logName: true,
+      keepRawUrl: false
+    })
   })
+}
+
+/**
+ * Configura a sessão do WhatsApp Web (`persist:whatsapp`): permissões mínimas
+ * na origem exata, downloads com confirmação e nenhum preload do Hub. Separada
+ * da sessão do Go Live — nenhum cookie é compartilhado. Idempotente.
+ */
+export function configureWhatsAppSession(getMainWindow: () => BrowserWindow | null): void {
+  if (whatsAppSessionConfigured) return
+  whatsAppSessionConfigured = true
+
+  const whatsAppSession = session.fromPartition(WHATSAPP_PARTITION)
+
+  // O WhatsApp recusa o UA padrão do Electron ("só funciona no Chrome 100 ou
+  // posterior"). O Chrome puro vale só para esta partição e é aplicado antes
+  // do primeiro load; o Go Live e o `userAgentFallback` global ficam intactos.
+  whatsAppSession.setUserAgent(resolveWhatsAppUserAgent())
+
+  whatsAppSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    const origin = details.securityOrigin ?? details.requestingUrl
+    const granted = isWhatsAppPermissionAllowed(permission, origin)
+    if (!granted) {
+      logger.info(
+        'chat',
+        `permissão negada (WhatsApp): ${permission} (${
+          origin ? redactChatUrl(origin) : 'origem desconhecida'
+        })`
+      )
+    }
+    callback(granted)
+  })
+
+  whatsAppSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    const granted = isWhatsAppPermissionAllowed(permission, requestingOrigin)
+    if (!granted) {
+      logger.info(
+        'chat',
+        `permissão negada (WhatsApp, check): ${permission} (${
+          requestingOrigin ? redactChatUrl(requestingOrigin) : 'origem desconhecida'
+        })`
+      )
+    }
+    return granted
+  })
+
+  // Mídia do WhatsApp chega como `blob:` da própria origem; o validador aceita
+  // só isso além de http/https. Nome/tamanho seguem a política do Chat e o log
+  // nunca leva o nome do arquivo (pode conter dado pessoal).
+  whatsAppSession.on('will-download', (_event, item) => {
+    handleChatDownload(item, getMainWindow, {
+      label: 'WhatsApp',
+      validate: validateWhatsAppDownload,
+      logName: false,
+      keepRawUrl: true
+    })
+  })
+
+  logger.info('chat', 'sessão do WhatsApp Web configurada')
 }
 
 /**
@@ -582,7 +802,8 @@ function copyChatLink(raw: string): void {
 function runChatContextMenuAction(
   guest: WebContents,
   params: ContextMenuParams,
-  id: ChatContextMenuItemId
+  id: ChatContextMenuItemId,
+  kind: 'golive' | 'whatsapp'
 ): void {
   switch (id) {
     case 'copy':
@@ -597,12 +818,16 @@ function runChatContextMenuAction(
     case 'copyLink':
       copyChatLink(params.linkURL)
       return
-    case 'openLink':
-      // Reconfere a classificação: link interno (site/login) nunca abre fora.
-      if (classifyChatNavigation(params.linkURL) === 'external') {
-        openExternal(params.linkURL)
-      }
+    case 'openLink': {
+      // Reconfere a classificação: link interno (site/login ou do WhatsApp)
+      // nunca abre fora.
+      const decision =
+        kind === 'whatsapp'
+          ? classifyWhatsAppNavigation(params.linkURL)
+          : classifyChatNavigation(params.linkURL)
+      if (decision === 'external') openExternal(params.linkURL)
       return
+    }
     case 'addToDictionary':
       // O dicionário personalizado pertence à sessão do guest, não ao WebContents.
       if (params.misspelledWord) {
@@ -626,9 +851,18 @@ function runChatContextMenuAction(
 }
 
 /** Monta e abre o menu de contexto do guest. Fecha sem foco preso na janela do Hub. */
-function showChatContextMenu(guest: WebContents, params: ContextMenuParams): void {
+function showChatContextMenu(
+  guest: WebContents,
+  params: ContextMenuParams,
+  kind: 'golive' | 'whatsapp'
+): void {
   const items = buildChatContextMenuModel(params, {
     allowInspectElement: isInspectElementAllowed()
+  }).filter((item) => {
+    // O modelo do Chat marca link https de outro host como "Abrir no navegador";
+    // no WhatsApp, link do próprio site é interno e não pode virar item externo.
+    if (kind !== 'whatsapp' || item.id !== 'openLink') return true
+    return classifyWhatsAppNavigation(params.linkURL) === 'external'
   })
   if (items.length === 0) return
 
@@ -643,7 +877,7 @@ function showChatContextMenu(guest: WebContents, params: ContextMenuParams): voi
     template.push({
       label: item.label,
       enabled: item.enabled,
-      click: () => runChatContextMenuAction(guest, params, item.id)
+      click: () => runChatContextMenuAction(guest, params, item.id, kind)
     })
   }
 
@@ -654,11 +888,14 @@ function showChatContextMenu(guest: WebContents, params: ContextMenuParams): voi
 /**
  * Endurece o `<webview>` anexado à janela principal: valida o `src`, remove o
  * preload e força isolamento/sandbox no guest. `webviewTag` fica `false` no
- * guest para impedir webviews aninhados.
+ * guest para impedir webviews aninhados. A partição é sempre forçada pelo main
+ * conforme o kind (`persist:golive` ou `persist:whatsapp`) — o renderer nunca
+ * escolhe a sessão.
  */
 export function installChatGuards(window: BrowserWindow): void {
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    if (!isChatUrl(params.src)) {
+    const kind = chatGuestKindForUrl(params.src)
+    if (!kind) {
       event.preventDefault()
       logger.warn('chat', `webview bloqueado (src fora da allowlist): ${redactChatUrl(params.src)}`)
       return
@@ -674,112 +911,245 @@ export function installChatGuards(window: BrowserWindow): void {
     // Chamada de voz/vídeo em segundo plano: sem isso o Chromium estrangula
     // timers e requestAnimationFrame do guest quando a janela do Hub fica
     // oculta na bandeja (ou minimizada) e o site pode marcar o usuário como
-    // ausente. Afeta só o guest do Chat; as demais flags de segurança ficam.
+    // ausente. Vale para os dois guests; as demais flags de segurança ficam.
     webPreferences.backgroundThrottling = false
 
-    params.partition = CHAT_PARTITION
+    params.partition = kind === 'golive' ? CHAT_PARTITION : WHATSAPP_PARTITION
     // `allowpopups` fica: o Chromium só entrega `window.open`/`target=_blank`
     // ao `setWindowOpenHandler` (did-attach) quando o guest permite popups.
     // O handler nega TODA janela — só abre a URL externa no navegador padrão.
   })
 
   window.webContents.on('did-attach-webview', (_event, guest) => {
-    guest.setWindowOpenHandler(({ url }) => {
-      // Nenhuma janela é criada no Hub: `deny` em todos os caminhos. Popup do
-      // site/login navega o próprio guest; URL externa vai ao navegador padrão;
-      // esquema perigoso, vazio ou `about:blank` é bloqueado.
-      const decision = resolveChatPopup(url)
-      if (decision === 'guest') {
-        void guest.loadURL(url).catch((err: unknown) => {
-          // Só o código: a mensagem do Chromium pode repetir a URL com query.
-          const code =
-            err instanceof Error && 'code' in err && typeof err.code === 'string'
-              ? err.code
-              : 'erro'
-          logger.warn('chat', `falha ao navegar popup interno (${code})`)
-        })
-      } else if (decision === 'external') {
-        openExternal(url)
-      } else {
-        logger.info('chat', `popup bloqueado: ${redactChatUrl(url)}`)
-      }
-      return { action: 'deny' }
-    })
-
-    // Última sala: grava só o pathname do site, sem query/hash (convite/token
-    // nunca vão ao disco) e só quando o caminho muda. `did-navigate-in-page`
-    // dispara muito em SPA; o valor em memória evita escrever a cada
-    // micro-navegação. Login/OAuth viram `''` no normalizador e são ignorados
-    // aqui — não apagam a última sala válida.
-    let lastSavedChatPath = ''
-    const rememberChatPath = (url: string): void => {
-      if (!isChatUrl(url)) return
-      const lastPath = normalizeChatLastPath(url)
-      if (!lastPath || lastPath === lastSavedChatPath) return
-      lastSavedChatPath = lastPath
-      if (!setChatLastPath(lastPath).success) {
-        logger.warn('chat', 'falha ao salvar a última sala do Chat')
-      }
+    const kind = guestKindBySession(guest)
+    if (kind === 'golive') {
+      attachGoLiveGuest(window, guest)
+      return
     }
-    guest.on('did-navigate', (_event, url) => rememberChatPath(url))
-    // `did-navigate-in-page` também dispara em subframes; só a página principal
-    // do site representa a sala em que o usuário está.
-    guest.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame) rememberChatPath(url)
-    })
+    if (kind === 'whatsapp') {
+      attachWhatsAppGuest(window, guest)
+      return
+    }
 
-    // Sincroniza o renderer ao anexar um guest novo/recreado (ex.: após crash):
-    // se o valor anterior era diferente de zero, ele é limpo no Hub.
-    publishChatUnread(window, CHAT_UNREAD_NONE)
+    // Caso inesperado: a identidade de sessão não bateu. Nunca instala os
+    // handlers do Go Live às cegas; classifica pela URL da primeira navegação.
+    logger.warn('chat', 'guest anexado sem partição reconhecida; aguardando a primeira navegação')
+    let classified = false
+    const onStartNavigation = (
+      _event: ElectronEvent,
+      url: string,
+      _isInPlace: boolean,
+      isMainFrame: boolean
+    ): void => {
+      if (!isMainFrame || classified) return
+      const byUrl = chatGuestKindForUrl(url)
+      if (!byUrl) return
+      classified = true
+      guest.removeListener('did-start-navigation', onStartNavigation)
+      logger.info('chat', `guest classificado pela URL: ${byUrl}`)
+      if (byUrl === 'golive') attachGoLiveGuest(window, guest)
+      else attachWhatsAppGuest(window, guest)
+    }
+    guest.on('did-start-navigation', onStartNavigation)
+  })
+}
 
-    // Não lidas vêm do título do site. Só o resultado numérico/booleano sai
-    // daqui; o título em si nunca é repassado nem logado.
-    guest.on('page-title-updated', (_event, title) => {
-      publishChatUnread(window, parseChatUnread(title))
-    })
+/** Identifica o guest pela instância de `Session` (mesma devolvida por partição). */
+function guestKindBySession(guest: WebContents): 'golive' | 'whatsapp' | null {
+  try {
+    if (guest.session === session.fromPartition(CHAT_PARTITION)) return 'golive'
+    if (guest.session === session.fromPartition(WHATSAPP_PARTITION)) return 'whatsapp'
+  } catch {
+    // Guest destruído entre attach e checagem: cai na classificação por URL.
+  }
+  return null
+}
 
-    guest.on('will-navigate', (event, url) => handleGuestNavigation(event, url))
-    guest.on('will-redirect', (event, url) => handleGuestNavigation(event, url))
+/** Anexa os handlers do Go Live (comportamento original, sem mudanças). */
+function attachGoLiveGuest(window: BrowserWindow, guest: WebContents): void {
+  guest.setWindowOpenHandler(({ url }) => {
+    // Nenhuma janela é criada no Hub: `deny` em todos os caminhos. Popup do
+    // site/login navega o próprio guest; URL externa vai ao navegador padrão;
+    // esquema perigoso, vazio ou `about:blank` é bloqueado.
+    const decision = resolveChatPopup(url)
+    if (decision === 'guest') {
+      void guest.loadURL(url).catch((err: unknown) => {
+        // Só o código: a mensagem do Chromium pode repetir a URL com query.
+        const code =
+          err instanceof Error && 'code' in err && typeof err.code === 'string' ? err.code : 'erro'
+        logger.warn('chat', `falha ao navegar popup interno (${code})`)
+      })
+    } else if (decision === 'external') {
+      openExternal(url)
+    } else {
+      logger.info('chat', `popup bloqueado: ${redactChatUrl(url)}`)
+    }
+    return { action: 'deny' }
+  })
 
-    // Menu de contexto nativo do Chat. O `<webview>` não tem menu padrão do
-    // Electron; este handler só monta ações seguras (copiar/colar/selecionar,
-    // copiar link, abrir link externo e ortografia) e nunca executa JS do site.
-    guest.on('context-menu', (_event, params) => showChatContextMenu(guest, params))
+  // Última sala: grava só o pathname do site, sem query/hash (convite/token
+  // nunca vão ao disco) e só quando o caminho muda. `did-navigate-in-page`
+  // dispara muito em SPA; o valor em memória evita escrever a cada
+  // micro-navegação. Login/OAuth viram `''` no normalizador e são ignorados
+  // aqui — não apagam a última sala válida.
+  let lastSavedChatPath = ''
+  const rememberChatPath = (url: string): void => {
+    if (!isChatUrl(url)) return
+    const lastPath = normalizeChatLastPath(url)
+    if (!lastPath || lastPath === lastSavedChatPath) return
+    lastSavedChatPath = lastPath
+    if (!setChatLastPath(lastPath).success) {
+      logger.warn('chat', 'falha ao salvar a última sala do Chat')
+    }
+  }
+  guest.on('did-navigate', (_event, url) => rememberChatPath(url))
+  // `did-navigate-in-page` também dispara em subframes; só a página principal
+  // do site representa a sala em que o usuário está.
+  guest.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (isMainFrame) rememberChatPath(url)
+  })
 
-    // Tela cheia HTML (vídeo/chamada): o renderer ajusta o layout; o main
-    // acompanha o estado para tratar Esc com o foco DENTRO do guest. Como a
-    // superfície do webview fullscreen cobre o HTML do Hub, o botão de saída
-    // visível é o controle nativo do próprio site; Esc continua funcionando.
-    let guestHtmlFullscreen = false
-    guest.on('enter-html-full-screen', () => {
-      guestHtmlFullscreen = true
-    })
-    guest.on('leave-html-full-screen', () => {
-      guestHtmlFullscreen = false
-    })
-    guest.on('before-input-event', (event, input) => {
-      // Fora do fullscreen o atalho não é interceptado: Esc segue normal.
-      if (!guestHtmlFullscreen || input.type !== 'keyDown' || input.key !== 'Escape') return
-      event.preventDefault()
-      void guest
-        .executeJavaScript('document.exitFullscreen().catch(() => undefined)')
-        .catch(() => undefined)
-      window.setFullScreen(false)
-    })
+  // Sincroniza o renderer ao anexar um guest novo/recreado (ex.: após crash):
+  // se o valor anterior era diferente de zero, ele é limpo no Hub.
+  publishChatUnread(window, CHAT_UNREAD_NONE)
 
-    // Diagnóstico de crash/travamento do guest: só motivo/código — nunca
-    // conteúdo da página, URL ou título (a URL pode carregar convite/token).
-    guest.on('render-process-gone', (_event, details) => {
-      logger.warn(
-        'chat',
-        `processo do guest encerrado (motivo: ${details.reason}, código: ${details.exitCode})`
-      )
-    })
-    guest.on('unresponsive', () => {
-      logger.warn('chat', 'guest parou de responder (unresponsive)')
-    })
-    guest.on('responsive', () => {
-      logger.info('chat', 'guest voltou a responder (responsive)')
-    })
+  // Não lidas vêm do título do site. Só o resultado numérico/booleano sai
+  // daqui; o título em si nunca é repassado nem logado.
+  guest.on('page-title-updated', (_event, title) => {
+    publishChatUnread(window, parseChatUnread(title))
+  })
+
+  guest.on('will-navigate', (event, url) => handleGuestNavigation(event, url))
+  guest.on('will-redirect', (event, url) => handleGuestNavigation(event, url))
+
+  // Menu de contexto nativo do Chat. O `<webview>` não tem menu padrão do
+  // Electron; este handler só monta ações seguras (copiar/colar/selecionar,
+  // copiar link, abrir link externo e ortografia) e nunca executa JS do site.
+  guest.on('context-menu', (_event, params) => showChatContextMenu(guest, params, 'golive'))
+
+  // Tela cheia HTML (vídeo/chamada): o renderer ajusta o layout; o main
+  // acompanha o estado para tratar Esc com o foco DENTRO do guest. Como a
+  // superfície do webview fullscreen cobre o HTML do Hub, o botão de saída
+  // visível é o controle nativo do próprio site; Esc continua funcionando.
+  let guestHtmlFullscreen = false
+  guest.on('enter-html-full-screen', () => {
+    guestHtmlFullscreen = true
+  })
+  guest.on('leave-html-full-screen', () => {
+    guestHtmlFullscreen = false
+  })
+  guest.on('before-input-event', (event, input) => {
+    // Fora do fullscreen o atalho não é interceptado: Esc segue normal.
+    if (!guestHtmlFullscreen || input.type !== 'keyDown' || input.key !== 'Escape') return
+    event.preventDefault()
+    void guest
+      .executeJavaScript('document.exitFullscreen().catch(() => undefined)')
+      .catch(() => undefined)
+    window.setFullScreen(false)
+  })
+
+  // Diagnóstico de crash/travamento do guest: só motivo/código — nunca
+  // conteúdo da página, URL ou título (a URL pode carregar convite/token).
+  guest.on('render-process-gone', (_event, details) => {
+    logger.warn(
+      'chat',
+      `processo do guest encerrado (motivo: ${details.reason}, código: ${details.exitCode})`
+    )
+  })
+  guest.on('unresponsive', () => {
+    logger.warn('chat', 'guest parou de responder (unresponsive)')
+  })
+  guest.on('responsive', () => {
+    logger.info('chat', 'guest voltou a responder (responsive)')
+  })
+}
+
+/** Navegação/redirect do WhatsApp: só o host exato fica no guest. */
+function handleWhatsAppGuestNavigation(event: ElectronEvent, url: string): void {
+  const decision = classifyWhatsAppNavigation(url)
+  if (decision === 'allow') return
+
+  event.preventDefault()
+  if (decision === 'external') {
+    openExternal(url)
+    return
+  }
+  logger.warn('chat', `navegação do WhatsApp bloqueada: ${redactChatUrl(url)}`)
+}
+
+/**
+ * Anexa os handlers do guest do WhatsApp. Não grava última sala, não instala
+ * display media nem mistura o contador com o do Go Live; o único dado lido do
+ * site é o contador numérico do título.
+ */
+function attachWhatsAppGuest(window: BrowserWindow, guest: WebContents): void {
+  // O webview pode manter um UA próprio mesmo com a sessão já configurada;
+  // reforça o mesmo Chrome puro antes de qualquer navegação.
+  guest.setUserAgent(resolveWhatsAppUserAgent())
+
+  guest.setWindowOpenHandler(({ url }) => {
+    const decision = resolveWhatsAppPopup(url)
+    if (decision === 'guest') {
+      void guest.loadURL(url).catch((err: unknown) => {
+        const code =
+          err instanceof Error && 'code' in err && typeof err.code === 'string' ? err.code : 'erro'
+        logger.warn('chat', `falha ao navegar popup interno do WhatsApp (${code})`)
+      })
+    } else if (decision === 'external') {
+      openExternal(url)
+    } else {
+      logger.info('chat', `popup do WhatsApp bloqueado: ${redactChatUrl(url)}`)
+    }
+    return { action: 'deny' }
+  })
+
+  // Novo attach = novo baseline: zera o badge (sem atualizar o baseline) e o
+  // primeiro título recebido não toca som.
+  lastWhatsAppUnread = null
+  sendWhatsAppUnread(window, { count: 0, hasUnread: false, increased: false, focused: false })
+
+  guest.on('page-title-updated', (_event, title) => {
+    publishWhatsAppUnread(window, parseChatUnread(title), guest.isFocused())
+  })
+
+  guest.on('will-navigate', (event, url) => handleWhatsAppGuestNavigation(event, url))
+  guest.on('will-redirect', (event, url) => handleWhatsAppGuestNavigation(event, url))
+
+  guest.on('context-menu', (_event, params) => showChatContextMenu(guest, params, 'whatsapp'))
+
+  let guestHtmlFullscreen = false
+  guest.on('enter-html-full-screen', () => {
+    guestHtmlFullscreen = true
+  })
+  guest.on('leave-html-full-screen', () => {
+    guestHtmlFullscreen = false
+  })
+  guest.on('before-input-event', (event, input) => {
+    if (!guestHtmlFullscreen || input.type !== 'keyDown' || input.key !== 'Escape') return
+    event.preventDefault()
+    void guest
+      .executeJavaScript('document.exitFullscreen().catch(() => undefined)')
+      .catch(() => undefined)
+    window.setFullScreen(false)
+  })
+
+  // Crash/travamento: só motivo/código; nenhum título, contato ou URL.
+  guest.on('render-process-gone', (_event, details) => {
+    logger.warn(
+      'chat',
+      `processo do guest do WhatsApp encerrado (motivo: ${details.reason}, código: ${details.exitCode})`
+    )
+  })
+  guest.on('unresponsive', () => {
+    logger.warn('chat', 'guest do WhatsApp parou de responder (unresponsive)')
+  })
+  guest.on('responsive', () => {
+    logger.info('chat', 'guest do WhatsApp voltou a responder (responsive)')
+  })
+
+  // Guest desmontado (menu desligou o WhatsApp): limpa o badge e o baseline.
+  guest.on('destroyed', () => {
+    lastWhatsAppUnread = null
+    sendWhatsAppUnread(window, { count: 0, hasUnread: false, increased: false, focused: false })
   })
 }

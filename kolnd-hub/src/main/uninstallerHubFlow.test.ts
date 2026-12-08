@@ -48,7 +48,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn() }
 }))
 
-vi.mock('child_process', () => ({ execFileSync: vi.fn(), spawn: vi.fn() }))
+vi.mock('child_process', () => ({ execFile: vi.fn(), execFileSync: vi.fn(), spawn: vi.fn() }))
 
 vi.mock('./kloudGames', () => ({
   findKloudGamesExe: findKloudGamesExeMock,

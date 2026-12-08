@@ -39,7 +39,7 @@ Este repositório é um **monorepo** e contém o Hub, os programas que ele geren
 - [Funcionalidades](#funcionalidades)
   - [Ferramentas e dashboard](#ferramentas-e-dashboard)
   - [Biblioteca de jogos](#biblioteca-de-jogos)
-  - [Chat (Go Live)](#chat-go-live)
+  - [Chat (Go Live + WhatsApp Web)](#chat-go-live--whatsapp-web)
   - [Meu PC](#meu-pc)
   - [Acesso remoto](#acesso-remoto)
   - [Atualizações do Hub](#atualizações-do-hub)
@@ -107,6 +107,8 @@ flowchart LR
 - Cards redesenhados com nome, categoria, status, descrição e tags.
 - Botão **?** em cada card com o modal **Sobre a ferramenta**, incluindo dicas de uso e atalhos.
 - Busca global e página de detalhes com pasta, comando, logs e opção de remover programas personalizados.
+- **Checklist pré-jogo** no dashboard: confere taxa de atualização do monitor, plano de energia, Game Mode, agendamento de GPU (HAGS), idade do driver de vídeo, espaço no disco do jogo escolhido e reinício pendente. É **somente leitura** — o Hub não altera nada; quando existe tela nativa, o botão apenas abre as Configurações do Windows. VRR/G-Sync aparece como desconhecido nesta versão.
+- **Prontidão para streaming (Kloud Games)** no card do Kloud em Ferramentas: um modal **somente leitura** confere o serviço `KLOUD_GAMESsvc` (por código), o processo `KLOUD_GAMES.exe`, as portas TCP 47984/47989/48010 em `127.0.0.1`, resolução/refresh do monitor primário, espaço no disco do sistema e temperatura de CPU/GPU. A rede é medida até o **gateway local** ou um **IPv4 manual** (o IP fica só no modal: não é salvo, logado nem enviado) e o encoder é **inferido** pelo fabricante da GPU (NVENC/AMF/QSV), com geração/capacidade **A CONFIRMAR**. UDP 47998–48002 é sempre declarado **não verificável** — o Hub nunca exibe “UDP ok” — e a tabela de bitrate é só referência. Nada é alterado: sem firewall, serviço, resolução, UAC ou persistência.
 
 ### Biblioteca de jogos
 
@@ -118,8 +120,23 @@ flowchart LR
 - **Continuar jogando** no dashboard com os jogos mais recentes.
 - Inicia o jogo ou foca a janela se ele já estiver aberto; **encerra a árvore de processos** ao parar.
 - Remoção em lote com confirmação destrutiva (os arquivos do jogo não são apagados).
+- **I CAN RUN?**: o botão **I CAN RUN?** abre um modal para digitar o nome de um jogo e ver se o PC roda, em qual preset (não roda / mínimo 720p baixo / recomendado 1080p alto / ultra 1440p-4K alto), a comparação requisitos × hardware (CPU, GPU, VRAM, RAM e armazenamento) e o gargalo provável. A avaliação usa os **núcleos reais** da CPU (não depende de já ter rodado benchmark) e, quando o modelo é desconhecido, usa o **último benchmark** (CPU single/multi e nota da GPU) apenas como inferência, com nível de confiança e a data do benchmark exibidos. A base é local, versionada e aproximada (~22 jogos populares): nada é consultado na internet e o nome digitado não é enviado nem persistido. Hardware não identificado aparece como **não verificado** em vez de virar palpite e nunca rebaixa sozinho para “não roda”.
 
-### Chat (Go Live)
+### Big Picture
+
+- Modo **tela cheia** para jogar, aberto pelo botão da topbar, pelo mega menu **Mais** ou pelo card em Configurações. A janela principal é usada como está — o Chat, se aberto, continua montado atrás do overlay com login e sala preservados.
+- **Carrossel da Biblioteca** com um jogo em foco por vez (ícone em foco 10% maior), transição cinematográfica de entrada/saída e estado vazio amigável (com dica para adicionar jogos). A entrada captura a janela uma vez e **reconstrói a tela do Big Picture** em tela cheia com **32.400 partículas em 1080p** (célula 8 px, teto de 48.000; 1080p = 240×135; ~10,5k no tier `low`, célula 14 px/teto 14.000) em WebGL2: foco (140 ms), desintegração (680 ms), vórtice (660 ms) e selo/crossfade (220 ms), terminando na própria composição do BP — sem moldura nem miniatura. A **saída** faz o caminho inverso em **~1,1 s**: a composição do BP se desintegra e remonta a captura da tela do app (`direction: exit`), sem fade para o BP. O guard de FPS rebaixa para `low` abaixo de 48 fps e faz um fade de 250 ms abaixo de 30 fps (ou sem WebGL/alvo), sem passar do tempo; captura falhando usa a coreografia anterior (1,18 s na entrada e 500 ms na saída). A captura é feita uma vez no main com orçamento de 220 ms, JPEG 92 e teto de 4 MB, e o App a mantém até a saída terminar. O áudio sintetizado tem riser + shimmer + impacto na entrada (ganho somado ≤ 0,35) e whoosh reverso + fechamento na saída (≤ 0,30), respeita o botão **Sons**, e `prefers-reduced-motion` mantém um fade de 150 ms nas duas direções, com só o impacto a 40%.
+- Navegação por **D-pad/analógico/teclado/setas/roda do mouse**; **A/Enter** joga, **B** sai e **Esc/Menu/Start** abrem o **menu de opções** (Continuar, HUD, Configurações do Big Picture, Definir/Remover capa/banner, Sair do Big Picture, **Desligar o PC** e **Fechar o Kolnd Hub** — as duas últimas com confirmação dentro do menu).
+- No menu, as setas **↑/↓/←/→** e as teclas **A/D** movem o item ativo; **Esc/B** voltam um nível.
+- **Fundo com banner**: a capa do jogo em foco aparece com blur leve; sem capa e sem banner online, o ícone desfocado de sempre. O banner é a mesma capa da Biblioteca, trocada pelo próprio menu, e o fundo atualiza na hora. Sem capa escolhida, jogos com `steamAppId` usam a arte horizontal da Steam por appid.
+- Nada no overlay pode ser arrastado nem selecionado (sem "fantasma" de imagem ao clicar e arrastar).
+- **Escolha do monitor** e captura do **atalho de HUD** (padrão R3, tecla `H` sem controle) em **Configurações → Big Picture** ou no submenu interno **Configurações do Big Picture** do menu (mesmo no modo, por gamepad/teclado); os efeitos sonoros podem ser desligados.
+- **Atalhos globais** de HUD, abrir Big Picture e alternar modo foco em **Configurações → Atalhos e modo foco**, com gravação, conflito detectado e opção **Desativar**.
+- **Aplicação padrão do Kloud Games**: o `apps.json` que o Kloud distribui agora abre o **Kolnd Hub em Big Picture** como primeira opção (seguida de Desktop e Steam Big Picture, mantida para Steam Deck/Link). O Hub grava `config\hub-path.txt` com o caminho real do seu executável na mesma elevação que abre o Kloud — um único UAC — e o Kloud resolve o token `{{KOLND_HUB}}` por esse arquivo (fallback para `Program Files`), sem caminho fixo. Atualizações só trocam o `apps.json` quando ele ainda é o padrão antigo; configuração editada é preservada. A linha de comando `Kolnd Hub.exe --bigpicture` abre direto no modo, e uma segunda instância com a flag entra no Big Picture da janela já aberta.
+- **Modo foco** silencia as notificações do próprio Hub, oculta badge de não lidas/toasts e reduz animações decorativas; a auto-saída no fim do jogo espera 10 s e cancela se outro jogo aparecer. O Focus Assist do Windows **não** é alterado nesta versão.
+- Ao sair, a janela volta ao tamanho, posição e estado anteriores. Controles fora do mapeamento **standard** da Gamepad API podem não responder.
+
+### Chat (Go Live + WhatsApp Web)
 
 > Documento central — arquitetura do guest, permissões, matriz E2E × manual,
 > limitações conhecidas e checklist de validação: [`docs/chat.md`](docs/chat.md).
@@ -129,8 +146,12 @@ flowchart LR
 - **Notificações nativas** do Go Live usam o suporte do Chromium/Windows no próprio guest. O Hub não intercepta o clique: se o Windows não trouxer a janela para frente, use a barra de tarefas ou Alt+Tab.
 - Login pelo Discord concluído dentro do próprio Chat.
 - A sessão, o login e a posição do site continuam intactos ao trocar de aba. A página inativa fica com opacidade ~0, `pointer-events: none` e `inert` (sem `visibility: hidden`): o site continua vendo o guest visível, com áudio, Page Visibility e timers ativos. Com o Hub oculto na bandeja ou minimizado, o guest usa `backgroundThrottling: false` e a chamada não é estrangulada.
+- **WhatsApp Web** no menu **Mais opções**: liga um segundo guest oficial (`https://web.whatsapp.com`) em partição **separada** (`persist:whatsapp`, sem compartilhar cookies com `persist:golive`). Depois da primeira ativação aparece a barra de abas **Go Live | WhatsApp**; as duas `<webview>` ficam montadas e vivas, e trocar de aba não recarrega nem perde login. O WhatsApp é **lazy** (nada carrega enquanto desativado) e desligá-lo remove só o guest dele.
+- **Não lidas do WhatsApp**: o main lê apenas o **contador do título** (`(N) WhatsApp`) e emite `{ count, hasUnread, increased, focused }`. O badge fica **na aba** (`N`, `9+` ou ponto); o primeiro título é baseline e o som curto só toca quando o contador **aumenta**, respeitando **Som de notificação** e **Silenciar WhatsApp** e sem tocar com a aba visível e o guest focado. O contador do WhatsApp não entra no badge do Go Live, e o Hub não cria notificação nativa própria (o site já notifica).
+- Permissões do WhatsApp: **só** `https://web.whatsapp.com`, com `media`, `fullscreen`, `clipboard-sanitized-write` e `notifications` (sem captura de tela). Navegação interna só no host do WhatsApp; links externos abrem no navegador padrão e nenhum popup cria janela. Downloads aceitam `blob:` apenas da origem exata do WhatsApp, com confirmação e teto de **200 MB**; o nome do arquivo não é logado.
 - Custo medido no guest ocioso por 30 s com a aba inativa: ~0% de CPU e ~155 MB RSS, praticamente igual à técnica anterior de `visibility: hidden` (156,7 MB → 154,7 MB, dentro da variação de GC); o custo real aparece só quando há vídeo/tela sendo transmitidos, que é o comportamento desejado.
 - Links internos do site e do login/OAuth — incluindo `target="_blank"` e `window.open` — navegam o próprio Chat; links externos abrem no navegador padrão e esquemas perigosos são bloqueados. Nenhum popup é criado dentro do Hub.
+- **Bloqueador de anúncios** no menu **Mais opções**: bloqueia domínios de anúncio/rastreamento **só na sessão do Chat** (lista curada embutida), com allowlist para Go Live, Discord, OAuth e captcha. O contador fica apenas em memória; o toggle persiste (padrão ligado) e nunca bloqueia a página principal ou o websocket.
 - Falhas de carregamento (offline, DNS, timeout, recusa, certificado e bloqueio) mostram uma tela de erro em pt-BR com **Tentar novamente** e **Abrir no navegador**, em vez do overlay de “Carregando…” eterno.
 - Timeout de 45 s por navegação e no máximo **2 recargas automáticas** (1,5 s de intervalo) em falhas repetíveis; o contador zera quando a página carrega, então não existe loop de recarga.
 - Sem rede, uma faixa `role="status"` avisa que o Chat está offline sem cobrir a página; ao voltar a conexão, um carregamento preso é retomado uma única vez.
@@ -156,18 +177,23 @@ flowchart LR
 
 ### Meu PC
 
-- **Inicialização**: lista de programas que iniciam com o Windows, classificação de importância (crítico, recomendado, opcional, inútil) e remoção.
+- **Inicialização**: lista os itens **gerenciáveis** que o Gerenciador de Tarefas mostra (apps da Store e entradas somente leitura ficam ocultos por padrão, com o switch “Mostrar itens somente leitura”) — Run de 64 e 32 bits (HKCU/HKLM), pastas de Inicialização do usuário e do sistema, inclusive os **desativados** —, com origem, escopo, comando/caminho, classificação de importância (crítico, recomendado, opcional, inútil) e um interruptor para **ativar/desativar** de forma reversível. O status vem do `StartupApproved` (nada é apagado do Run ou da pasta); ao desativar, itens de sistema ou críticos pedem confirmação, e a gravação em HKLM usa um único UAC. Apps da Store aparecem como **somente leitura**, com a orientação de usar Configurações > Apps > Inicialização. Adicionar e remover continuam disponíveis.
 - **Vídeo e energia**:
   - alteração de resolução e escala de tela, com confirmação e reversão automática;
   - **desligamento programado** de 1 minuto a 24 horas, com contagem regressiva e cancelamento. O timer é do Windows (`shutdown.exe`) e continua valendo com o Hub fechado.
-- **Atualizações**: lista de pacotes atualizáveis via `winget`, atualização individual e cache de 10 minutos para não consultar o winget a cada abertura da aba.
+- **Atualizações**: lista de pacotes atualizáveis via `winget`, atualização individual e cache de 10 minutos para não consultar o winget a cada abertura da aba. Durante a fila, uma barra por item mostra o percentual quando o winget informa (e fica indeterminada quando não), com barra geral X de Y e tempo decorrido.
+- **Rede e DNS**: teste do gateway (latência, perda e jitter), da conectividade TCP neutra (1.1.1.1 e 8.8.8.8) e de resolução DNS, com ranking de **Cloudflare**, **Google**, **Quad9**, **OpenDNS** e do **DNS atual** por mediana, p95 e taxa de sucesso em domínios neutros. **Usar melhor DNS** aplica no adaptador físico escolhido com **um único UAC**, guarda o DNS anterior localmente e oferece **Desfazer**; adaptadores ZeroTier, Hyper-V e VPN são listados como ignorados e nunca recebem alteração. Nenhum domínio do usuário é lido ou logado. O botão **Testar velocidade** mede **download e upload em Mbps** após confirmação (envia bytes anônimos a endpoints neutros da Cloudflare Speed, sem guardar IP/host e sem persistir), com progresso e cancelamento; DoH ainda não existe nesta versão.
 - **Limpeza**: remoção de arquivos temporários.
+- **Programas**: lista os apps desktop instalados a partir do registro Uninstall (HKLM/HKCU, 32 e 64 bits), com busca, filtro e seleção em lote. A desinstalação é **sequencial**, com progresso X de Y e resultado individual; MSI usa `msiexec /x {GUID} /qn /norestart` elevado e EXE tenta sem elevação, oferecendo **Executar como administrador** quando o Windows pedir. O renderer só envia um **id opaco** — o main relê o registro antes de executar e bloqueia Hub/Kloud Games, interpretadores de script e executáveis da pasta do Windows. Depois (ou pelo botão **Resíduos** de cada programa), o Hub procura pastas de cache/configuração em `%APPDATA%`, `%LOCALAPPDATA%`, `%LOCALAPPDATA%\Programs` e `%PROGRAMDATA%`, mostra caminhos e tamanho e só apaga o que for marcado e confirmado, dentro da allowlist. Chaves de registro, serviços e tarefas não são alterados; apps da Microsoft Store ficam de fora (desinstale pela Store).
+- **Saúde**: um único menu com três seções, e só a ativa é carregada. **Visão geral** agrega discos, integridade do Windows, memória, temperaturas e atualizações pendentes em um status único (bom, atenção, crítico ou desconhecido), mostra o motivo de cada item e leva à seção/aba correspondente; usa a leitura básica dos discos (sem UAC) e o cache de 10 minutos das atualizações. **Discos** mostra, por disco/volume, saúde operacional, tipo (SSD/HDD/NVMe), desgaste, horas ligado, temperatura, erros e espaço livre, com leitura básica sem UAC e detalhes SMART com um UAC explícito; **Integridade do Windows** executa `DISM` (CheckHealth, ScanHealth e RestoreHealth somente quando há corrupção) e `sfc /scannow` na ordem recomendada pela Microsoft, com um único UAC, progresso em tempo real, cancelamento entre etapas e log em `%ProgramData%\Kolnd Hub\saude\ultimo.log`.
 - **Memória**:
   - uso, total, disponível, cache/standby, commit e os 10 processos que mais consomem RAM;
   - **Liberar memória dos programas** (devolve working sets sem UAC, sem fechar nada);
   - **Otimização avançada** (limpa memória standby com um UAC explícito);
-  - otimização automática opcional a cada 1–60 minutos, sem UAC, desligada por padrão e só enquanto o Hub está aberto.
-- **Benchmark e teste de estresse de CPU**, com cargas separadas por processo e prioridade abaixo da normal para a interface continuar respondendo.
+  - otimização automática opcional a cada 1–60 minutos, sem UAC, desligada por padrão e só enquanto o Hub está aberto;
+  - histórico das últimas 5 limpezas (automáticas e manuais), com data/hora, origem, modo, disponível antes/depois, liberado em MB e percentual, além de sucesso ou erro curto — só métricas agregadas, sem nomes de processos.
+- **Benchmark de CPU e teste de estresse**, com cargas separadas por processo e prioridade abaixo da normal para a interface continuar respondendo. Os perfis **Games**, **IA local** e **Geral** derivam da mesma execução uma pontuação final indicativa de 0 a 1000; componentes ausentes (como GPU não medida) renormalizam a nota sem zerá-la.
+- **Benchmark de GPU (indicativo)**: mede fill rate, texturas, triângulos e draw calls com WebGL2 e mostra uma nota separada da CPU. Renderizador de software (SwiftShader) ou janela oculta são recusados com motivo; a nota não é FPS de jogo.
 - **Monitor de hardware**: CPU/GPU, temperaturas, potência, tensão do núcleo (Vcore), ventoinhas e plataforma.
 - **HUD sobreposto ao jogo** com métricas do sistema e **FPS do app em primeiro plano**, medido pelo PresentMon 2.6.0 embarcado.
 - Os sensores elevados rodam em um agente protegido em `%ProgramData%`, com ACL restrita e SHA-256 conferido; a captura de FPS só funciona com o Hub aberto.
@@ -218,6 +244,7 @@ flowchart LR
 - Retenção configurável em **7, 30 ou 90 dias** (padrão 30) e limite de 2 MB por arquivo.
 - Visualização, filtros, exportação em JSON/CSV e limpeza em **Configurações → Registro de uso**.
 - O diagnóstico exportado é copiado para a área de transferência; nada é enviado para servidores.
+- O **relatório de hardware** (Configurações → Diagnóstico) é salvo em TXT/JSON apenas no caminho escolhido, passa por redação de segredos e dados pessoais e não é enviado para servidores.
 
 ### Desinstalação e dados
 
@@ -498,7 +525,7 @@ O processo oficial de release — bump de versão, teste em máquina limpa, buil
 ## Status do projeto
 
 - Desenvolvimento ativo na branch **`Dev`**; a **`main`** é mantida estável e recebe mudanças por PR.
-- Versão atual do app: **1.3.3** (fonte única: `kolnd-hub/package.json`).
+- Versão atual do app: **1.4.0** (fonte única: `kolnd-hub/package.json`).
 - O `CHANGELOG.md` segue Keep a Changelog + SemVer e é a base das release notes.
 - Itens ainda pendentes de validação real:
   - execução do checklist de primeira execução em VM/máquina limpa;

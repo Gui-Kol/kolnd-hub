@@ -36,6 +36,8 @@ export interface MegaMenuProps {
   chatUnread: ChatUnread
   onNavigate: (page: Page) => void
   onOpenSearch: () => void
+  /** Abre o Big Picture (overlay em tela cheia sobre o shell). */
+  onEnterBigPicture?: () => void
   onExit?: () => void
   /** Fecha o menu; o Topbar decide o que fazer com o foco. */
   onClose: () => void
@@ -56,6 +58,7 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
     chatUnread,
     onNavigate,
     onOpenSearch,
+    onEnterBigPicture,
     onExit,
     onClose
   }: MegaMenuProps,
@@ -109,6 +112,17 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
 
   // Ações reais do app.
   const actions: MegaMenuItem[] = [
+    ...(onEnterBigPicture
+      ? [
+          {
+            id: 'big-picture',
+            label: 'Big Picture',
+            description: 'Modo tela cheia para jogar',
+            icon: Gamepad2,
+            action: onEnterBigPicture
+          }
+        ]
+      : []),
     {
       id: 'search',
       label: 'Buscar no Hub',

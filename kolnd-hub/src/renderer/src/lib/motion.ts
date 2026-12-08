@@ -18,11 +18,22 @@
 //   <motion.div exit={exitProps(reduced, { y: 10, scale: 0.95 })} />
 //   <motion.div whileTap={reduced ? undefined : { scale: 0.98 }} />
 
-import { useReducedMotion } from 'framer-motion'
+import { useReducedMotion as useFramerReducedMotion } from 'framer-motion'
 import type { Target, Transition } from 'framer-motion'
+import { useFocusModeActive } from './focusMode'
 
-// Re-exporta o hook para que os componentes importem um único módulo.
-export { useReducedMotion }
+/**
+ * Movimento reduzido efetivo: a preferência do SO OU o modo foco do Hub.
+ *
+ * Combinar aqui (módulo compartilhado) faz todas as telas que já usam o hook
+ * caírem no caminho reduzido sem alterar `prefers-reduced-motion` do Windows.
+ * Com o foco desligado o comportamento é idêntico ao anterior.
+ */
+export function useReducedMotion(): boolean | null {
+  const systemReduced = useFramerReducedMotion()
+  const focusActive = useFocusModeActive()
+  return focusActive ? true : systemReduced
+}
 
 /** Fade puro de 200 ms — único movimento permitido com reduce ativo. */
 export const fadeOnlyTransition: Transition = { duration: 0.2, ease: 'easeOut' }

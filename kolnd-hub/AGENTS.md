@@ -51,6 +51,10 @@ arquivo de código alterado quando a tarefa é docs-only.
 - **`execFileSync` no main bloqueia o event loop** (as consultas `reg query` do
   `startupManager.ts` pagam esse preço de propósito). Em código novo, prefira
   `execFile`/spawn assíncrono; só use `execFileSync` com justificativa.
+- **Handler IPC de leitura/mount nunca pode usar `execFileSync`/`spawnSync`/`fs` síncrono
+  pesado.** Abrir uma página (Configurações, Biblioteca, status de desinstalação) não pode
+  congelar mouse/janela: use `execFile`, `fs/promises` e cache curto. `execFileSync` só é
+  aceitável em ação destrutiva explícita, onde a janela já é travada de propósito.
 - **`shell: true` não é default por acidente** — `app:launch` executa via cmd.exe para
   preservar aspas/argumentos. `useShell: false` separa argv sem interpretação. Não mude
   o default sem decisão explícita do usuário.

@@ -49,19 +49,138 @@ export const HUD_SCALES = ['compacta', 'normal', 'grande'] as const
 export type HudScale = (typeof HUD_SCALES)[number]
 export const HUD_DEFAULT_SCALE: HudScale = 'normal'
 
+/** Opacidade do fundo do painel (0–100%, passo de 5; persistida em `hud`). */
+export const HUD_BACKGROUND_OPACITY_MIN = 0
+export const HUD_BACKGROUND_OPACITY_MAX = 100
+export const HUD_BACKGROUND_OPACITY_STEP = 5
+export const HUD_DEFAULT_BACKGROUND_OPACITY = 60
+
+/**
+ * Normaliza a opacidade do fundo: número finito → múltiplo de 5 dentro de 0–100.
+ * Entrada inválida cai no padrão 60% — o renderer nunca recebe `NaN`.
+ */
+export function normalizeHudBackgroundOpacity(input: unknown): number {
+  if (typeof input !== 'number' || !Number.isFinite(input)) {
+    return HUD_DEFAULT_BACKGROUND_OPACITY
+  }
+  const stepped = Math.round(input / HUD_BACKGROUND_OPACITY_STEP) * HUD_BACKGROUND_OPACITY_STEP
+  return Math.min(HUD_BACKGROUND_OPACITY_MAX, Math.max(HUD_BACKGROUND_OPACITY_MIN, stepped))
+}
+
 /** Teto de tamanho — o config.json não precisa de accelerators gigantes. */
 export const HUD_MAX_SHORTCUT_LENGTH = 64
 
+/**
+ * Informações exibidas no HUD, na ordem da UI. Os ids são estáveis: ficam
+ * gravados em `hud.items` e são testados pela aba Monitor (`data-testid`).
+ */
+export const HUD_ITEM_IDS = [
+  'fps',
+  'cpu.model',
+  'cpu.usage',
+  'cpu.clock',
+  'cpu.temp',
+  'cpu.voltage',
+  'cpu.power',
+  'gpu.model',
+  'gpu.usage',
+  'gpu.clock',
+  'gpu.temp',
+  'gpu.power',
+  'gpu.vram',
+  'gpu.memClock',
+  'gpu.fan',
+  'ram.usage',
+  'ram.percent',
+  'ram.clock',
+  'ram.voltage',
+  'energy.total',
+  'energy.cpu',
+  'energy.gpu',
+  'energy.platform',
+  'updated'
+] as const
+
+export type HudItemId = (typeof HUD_ITEM_IDS)[number]
+
+/** Visibilidade de cada informação (padrão em `HUD_DEFAULT_ITEMS`). */
+export type HudItemVisibility = Record<HudItemId, boolean>
+
+/**
+ * Default do HUD: as informações essenciais ficam ligadas e as leituras que
+ * costumam faltar (consumo estimado, clocks/tensão do SMBIOS e a hora da
+ * atualização) começam desligadas para o painel não nascer cheio de "—".
+ * O usuário liga o que quiser na aba Monitor; `normalizeHudItems` preserva a
+ * escolha salva.
+ */
+export const HUD_DEFAULT_ITEMS: HudItemVisibility = {
+  fps: true,
+  'cpu.model': true,
+  'cpu.usage': true,
+  'cpu.clock': true,
+  'cpu.temp': true,
+  'cpu.voltage': true,
+  'cpu.power': true,
+  'gpu.model': true,
+  'gpu.usage': true,
+  'gpu.clock': true,
+  'gpu.temp': true,
+  'gpu.power': true,
+  'gpu.vram': true,
+  'gpu.memClock': true,
+  'gpu.fan': true,
+  'ram.usage': true,
+  'ram.percent': false,
+  'ram.clock': false,
+  'ram.voltage': false,
+  'energy.total': true,
+  'energy.cpu': false,
+  'energy.gpu': false,
+  'energy.platform': false,
+  updated: false
+}
+
+/** `true` somente para um id conhecido (whitelist do IPC/store). */
+export function isHudItemId(input: unknown): input is HudItemId {
+  return typeof input === 'string' && (HUD_ITEM_IDS as readonly string[]).includes(input)
+}
+
+/**
+ * Normaliza a visibilidade dos itens. Entrada não-objeto (config antiga,
+ * disco editado à mão) volta ao default; chave desconhecida é descartada e
+ * valor não-booleano mantém o default do item — lixo nunca liga nem esconde
+ * uma informação por conta própria.
+ */
+export function normalizeHudItems(input: unknown): HudItemVisibility {
+  const raw =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {}
+  const items = { ...HUD_DEFAULT_ITEMS }
+  for (const id of HUD_ITEM_IDS) {
+    const value = raw[id]
+    if (typeof value === 'boolean') items[id] = value
+  }
+  return items
+}
+
 /** Preferência persistida na chave `hud` do electron-store. */
 export interface HudConfig {
-  /** Accelerator canônico do Electron (ex.: `Control+Alt+M`). */
-  shortcut: string
+  /**
+   * Accelerator canônico do Electron (ex.: `Control+Alt+M`) ou `null` quando
+   * o usuário desativou o atalho de propósito — desativado não é erro.
+   */
+  shortcut: string | null
   /** Se a sobreposição deve reaparecer ao abrir o Hub. */
   visible: boolean
   /** Largura em px (180–560, passo de 10). A altura é automática. */
   width: number
   /** Escala tipográfica dos valores do HUD. */
   scale: HudScale
+  /** Opacidade do fundo translúcido do painel (0–100%, inteiro). */
+  backgroundOpacity: number
+  /** Quais informações aparecem (padrão em `HUD_DEFAULT_ITEMS`). */
+  items: HudItemVisibility
 }
 
 /** Preferências de tamanho devolvidas pela UI/IPC (sem atalho/visibilidade). */
@@ -138,6 +257,16 @@ export interface HudUpdate {
    * renderer valida de novo; um número só aparece com `state === 'live'`.
    */
   fps?: HudFpsReading
+  /**
+   * Itens visíveis (campo ADITIVO): build antigo não envia e o overlay mostra
+   * tudo, como antes. O renderer normaliza de novo antes de renderizar.
+   */
+  items?: HudItemVisibility
+  /**
+   * Opacidade do fundo (campo ADITIVO): ausente em build antigo → 60%. O
+   * overlay normaliza de novo antes de aplicar.
+   */
+  backgroundOpacity?: number
 }
 
 type ModifierName = 'Control' | 'Alt' | 'Shift' | 'Super'

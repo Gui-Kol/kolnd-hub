@@ -1,23 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { AlertTriangle, Loader2, MemoryStick, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
+import { formatBytes } from '../lib/formatBytes'
 import { entranceProps, useReducedMotion } from '../lib/motion'
-import { RamAutoPrefs, RamOptimizeResult, RamSnapshot } from '../types'
+import { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../types'
 import { Badge, Button, Card, Input, Modal, Switch } from './ui'
 
 const POLL_INTERVAL_MS = 5000
+const HISTORY_POLL_INTERVAL_MS = 15000
 const DASH = '—'
-
-/** Formata bytes em KB/MB/GB para o usuário final. */
-function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return '0 MB'
-  const gb = 1024 ** 3
-  const mb = 1024 ** 2
-  const kb = 1024
-  if (bytes >= gb) return `${(bytes / gb).toFixed(2)} GB`
-  if (bytes >= mb) return `${(bytes / mb).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / kb))} KB`
-}
 
 /** Valor de byte com "—" quando o Windows não expôs o contador. */
 function bytesOrDash(bytes: number | null | undefined): string {
@@ -27,6 +18,32 @@ function bytesOrDash(bytes: number | null | undefined): string {
 function formatPercent(percent: number): string {
   if (!Number.isFinite(percent)) return DASH
   return `${Math.min(100, Math.max(0, percent)).toFixed(percent >= 10 ? 0 : 1)}%`
+}
+
+/** Data/hora do histórico em pt-BR; ISO inválida vira "—". */
+function formatHistoryDateTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return DASH
+  return date.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+}
+
+/** Liberado em MB (a unidade pedida para o histórico). */
+function formatMegabytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB'
+  return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+}
+
+/** Disponível antes/depois em GB; null (leitura indisponível) vira "—". */
+function formatGigabytes(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return DASH
+  if (bytes === 0) return '0 GB'
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`
+}
+
+/** Percentual liberado (não limita a 100: o ganho medido pode superar a base). */
+function formatFreedPercent(percent: number | null): string {
+  if (percent === null || !Number.isFinite(percent)) return DASH
+  return `${Math.max(0, percent).toFixed(percent >= 10 ? 0 : 1)}%`
 }
 
 function failureSnapshot(): RamSnapshot {
@@ -92,6 +109,10 @@ export function PcMemory(): JSX.Element {
   const [autoInterval, setAutoInterval] = useState('10')
   const [autoFeedback, setAutoFeedback] = useState<'saved' | 'error' | null>(null)
   const autoFeedbackTimer = useRef<number | null>(null)
+  // Histórico das últimas limpezas (automáticas e manuais). Só métricas
+  // agregadas — nunca nomes de processos.
+  const [history, setHistory] = useState<RamCleanupEntry[]>([])
+  const [historyLoading, setHistoryLoading] = useState(true)
 
   const refresh = useCallback(async (): Promise<void> => {
     if (pollingRef.current) return
@@ -125,6 +146,33 @@ export function PcMemory(): JSX.Element {
       window.clearInterval(timer)
     }
   }, [refresh])
+
+  /** Relê o histórico; falha mantém a última lista conhecida. */
+  const refreshHistory = useCallback(async (): Promise<void> => {
+    try {
+      const next = await window.api.ramCleanupHistory()
+      if (mountedRef.current) setHistory(next)
+    } catch {
+      // Mantém o que já estava na tela; o próximo ciclo tenta de novo.
+    } finally {
+      if (mountedRef.current) setHistoryLoading(false)
+    }
+  }, [])
+
+  // Polling do histórico enquanto a aba está montada. O intervalo maior pega
+  // as limpezas automáticas, que acontecem sem clique.
+  useEffect(() => {
+    const initial = window.setTimeout(() => {
+      void refreshHistory()
+    }, 0)
+    const timer = window.setInterval(() => {
+      void refreshHistory()
+    }, HISTORY_POLL_INTERVAL_MS)
+    return () => {
+      window.clearTimeout(initial)
+      window.clearInterval(timer)
+    }
+  }, [refreshHistory])
 
   // Carrega a preferência da otimização automática ao montar. Falha de leitura
   // cai no padrão desligado (nunca liga nada por acidente).
@@ -216,6 +264,8 @@ export function PcMemory(): JSX.Element {
           ok: false,
           mode,
           freedBytes: 0,
+          beforeAvailableBytes: snapshot?.availableBytes ?? null,
+          afterAvailableBytes: null,
           skipped: 0,
           errors: 1,
           error:
@@ -226,6 +276,8 @@ export function PcMemory(): JSX.Element {
       }
     } finally {
       if (mountedRef.current) setAction(null)
+      // O main registra a limpeza antes de devolver o resultado; relê para exibir.
+      void refreshHistory()
     }
   }
 
@@ -343,7 +395,9 @@ export function PcMemory(): JSX.Element {
             <h3 className="text-sm font-semibold tracking-tight text-ink-primary">
               Programas que mais usam memória
             </h3>
-            <span className="text-[10px] text-ink-tertiary">Top {topProcesses.length || 10}</span>
+            {topProcesses.length > 0 && (
+              <span className="text-[10px] text-ink-tertiary">Top {topProcesses.length}</span>
+            )}
           </div>
           {topProcesses.length === 0 ? (
             <p className="py-3 text-[12px] text-ink-secondary">
@@ -506,8 +560,8 @@ export function PcMemory(): JSX.Element {
             >
               <p className="text-[13px] font-semibold leading-relaxed text-success">
                 {result.mode === 'trim'
-                  ? `✅ ${formatBytes(result.freedBytes)} liberados · ${result.trimmedProcesses ?? 0} programa${(result.trimmedProcesses ?? 0) === 1 ? '' : 's'} ajustado${(result.trimmedProcesses ?? 0) === 1 ? '' : 's'} · ${result.skipped} ignorado${result.skipped === 1 ? '' : 's'}${result.errors > 0 ? ` · ${result.errors} com erro` : ''}`
-                  : `✅ Memória standby limpa · ${formatBytes(result.freedBytes)} liberados`}
+                  ? `${formatBytes(result.freedBytes)} liberados · ${result.trimmedProcesses ?? 0} programa${(result.trimmedProcesses ?? 0) === 1 ? '' : 's'} ajustado${(result.trimmedProcesses ?? 0) === 1 ? '' : 's'} · ${result.skipped} ignorado${result.skipped === 1 ? '' : 's'}${result.errors > 0 ? ` · ${result.errors} com erro` : ''}`
+                  : `Memória standby limpa · ${formatBytes(result.freedBytes)} liberados`}
               </p>
               <p className="text-[11px] leading-relaxed text-ink-secondary">
                 Nenhum programa foi fechado. O efeito é temporário: a memória voltará a ser usada
@@ -546,6 +600,89 @@ export function PcMemory(): JSX.Element {
               </div>
             </motion.div>
           ))}
+
+        {/* ── Histórico das últimas limpezas ─────────────── */}
+        <Card className="space-y-3 p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-sm font-semibold tracking-tight text-ink-primary">
+              Histórico (últimas 5 limpezas)
+            </h3>
+            <span className="text-[10px] text-ink-tertiary">{history.length}/5</span>
+          </div>
+          {history.length === 0 ? (
+            <p className="py-3 text-[12px] text-ink-secondary">
+              {historyLoading ? 'Lendo o histórico…' : 'Nenhuma limpeza registrada ainda.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
+                <thead>
+                  <tr className="border-b border-[var(--border-subtle)] text-[10px] uppercase tracking-wider text-ink-tertiary">
+                    <th className="py-2 pr-3 font-semibold">Data e hora</th>
+                    <th className="py-2 pr-3 font-semibold">Origem</th>
+                    <th className="py-2 pr-3 font-semibold">Modo</th>
+                    <th className="py-2 pr-3 font-semibold">Liberado</th>
+                    <th className="py-2 pr-3 font-semibold">Antes</th>
+                    <th className="py-2 pr-3 font-semibold">Depois</th>
+                    <th className="py-2 pr-3 font-semibold">% liberado</th>
+                    <th className="py-2 font-semibold">Resultado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((entry) => (
+                    <tr
+                      key={entry.id}
+                      className="border-b border-[var(--border-subtle)] align-top last:border-0"
+                    >
+                      <td className="py-2 pr-3 font-mono text-ink-primary">
+                        {formatHistoryDateTime(entry.at)}
+                      </td>
+                      <td className="py-2 pr-3">
+                        <Badge tone={entry.origin === 'auto' ? 'accent' : 'neutral'}>
+                          {entry.origin === 'auto' ? 'Automática' : 'Manual'}
+                        </Badge>
+                      </td>
+                      <td className="py-2 pr-3 text-ink-secondary">
+                        {entry.mode === 'trim' ? 'Trim' : 'Purge'}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-ink-primary">
+                        {formatMegabytes(entry.freedBytes)}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-ink-secondary">
+                        {formatGigabytes(entry.beforeAvailableBytes)}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-ink-secondary">
+                        {formatGigabytes(entry.afterAvailableBytes)}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-ink-secondary">
+                        {formatFreedPercent(entry.freedPercent)}
+                      </td>
+                      <td className="py-2">
+                        {entry.ok ? (
+                          <span className="font-semibold text-success">Sucesso</span>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <span className="font-semibold text-danger">
+                              {entry.cancelled ? 'Cancelado' : 'Falha'}
+                            </span>
+                            {entry.error ? (
+                              <p
+                                className="max-w-[220px] text-[10px] leading-snug text-ink-tertiary"
+                                title={entry.error}
+                              >
+                                {entry.error}
+                              </p>
+                            ) : null}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
       </div>
 
       {/* ── Modal: liberar working sets (sem UAC) ─────────── */}

@@ -1,14 +1,7 @@
 import { app } from 'electron'
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  unlinkSync
-} from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
+import { readdir as readdirAsync, readFile as readFileAsync } from 'fs/promises'
 import { logger } from './logger'
 import {
   USAGE_ACTIONS,
@@ -48,7 +41,7 @@ const MAX_NAME_LENGTH = 120
 const MAX_VERSION_LENGTH = 40
 /** Teto de segurança para `durationSeconds` (~10 anos). */
 const MAX_DURATION_SECONDS = 315_360_000
-/** Quantidade padrão de eventos devolvida por `readUsageEvents`. */
+/** Quantidade padrão de eventos devolvida por `readUsageEventsAsync`. */
 export const USAGE_READ_DEFAULT_LIMIT = 2000
 export const USAGE_READ_MAX_LIMIT = 10_000
 
@@ -348,11 +341,12 @@ function normalizedLimit(input: unknown): number {
 }
 
 /**
- * Lê os eventos do período (mais recente primeiro). Linhas malformadas são
- * ignoradas individualmente — uma linha corrompida não invalida o arquivo.
- * Nunca lança: diretório ausente/ilegível devolve lista vazia.
+ * Lê os eventos do período (mais recente primeiro) via `fs/promises`, para
+ * não bloquear o event loop do main enquanto os arquivos do dia são lidos.
+ * Linhas malformadas são ignoradas individualmente — uma linha corrompida não
+ * invalida o arquivo. Nunca lança: diretório ausente/ilegível devolve lista vazia.
  */
-export function readUsageEvents(options: UsageReadOptions = {}): UsageEvent[] {
+export async function readUsageEventsAsync(options: UsageReadOptions = {}): Promise<UsageEvent[]> {
   const dir = resolveUsageDir()
   if (!dir) return []
 
@@ -364,7 +358,7 @@ export function readUsageEvents(options: UsageReadOptions = {}): UsageEvent[] {
 
   let names: string[]
   try {
-    names = readdirSync(dir)
+    names = await readdirAsync(dir)
   } catch {
     return [] // diretório ainda não existe
   }
@@ -378,7 +372,7 @@ export function readUsageEvents(options: UsageReadOptions = {}): UsageEvent[] {
 
     let text: string
     try {
-      text = readFileSync(join(dir, name), 'utf8')
+      text = await readFileAsync(join(dir, name), 'utf8')
     } catch {
       continue // arquivo ilegível — segue para o próximo
     }
@@ -398,7 +392,6 @@ export function readUsageEvents(options: UsageReadOptions = {}): UsageEvent[] {
     }
   }
 
-  // Ordena por `ts` decrescente; empate mantém a ordem de leitura.
   events.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
   return events.slice(0, limit)
 }

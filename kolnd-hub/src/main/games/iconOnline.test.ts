@@ -4,6 +4,7 @@ import {
   diceCoefficient,
   fetchOnlineArtForGame,
   fetchSteamArt,
+  fetchSteamBanner,
   fetchWikipediaCover,
   isAllowedOnlineHost,
   isHighConfidenceNameMatch,
@@ -175,6 +176,116 @@ describe('fetchSteamArt', () => {
       imageResponse('PNG', 'image/png', 'https://evil.example/x.png')
     )
     await expect(fetchSteamArt(1, { fetchImpl: fetchImpl as OnlineFetch })).resolves.toBeNull()
+  })
+})
+
+describe('fetchSteamBanner', () => {
+  it('usa library_hero.jpg e envia só o appid numérico na URL', async () => {
+    const fetchImpl = vi.fn(async (url: string, _init?: { headers?: Record<string, string> }) => {
+      if (url.endsWith('/library_hero.jpg')) return imageResponse('HERO', 'image/jpeg')
+      return fakeResponse('', { status: 404 })
+    })
+    const art = await fetchSteamBanner(1962700, {
+      fetchImpl: fetchImpl as OnlineFetch,
+      userAgent: 'KolndHub/teste'
+    })
+
+    expect(art).toMatchObject({ ext: '.jpg', source: 'steam-cdn' })
+    expect(art?.buffer.toString()).toBe('HERO')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('https://cdn.cloudflare.steamstatic.com/steam/apps/1962700/library_hero.jpg')
+    expect(init?.headers?.['user-agent']).toBe('KolndHub/teste')
+  })
+
+  it('cai para header.jpg quando o herói devolve 404', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith('/library_hero.jpg')) return fakeResponse('', { status: 404 })
+      return imageResponse('HEADER', 'image/jpeg')
+    })
+    const art = await fetchSteamBanner(250900, { fetchImpl: fetchImpl as OnlineFetch })
+
+    expect(art?.buffer.toString()).toBe('HEADER')
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(fetchImpl.mock.calls[1][0]).toBe(
+      'https://cdn.cloudflare.steamstatic.com/steam/apps/250900/header.jpg'
+    )
+  })
+
+  it('recusa appid inválido sem tocar na rede', async () => {
+    const fetchImpl = vi.fn(async () => imageResponse('HERO', 'image/jpeg'))
+    for (const appid of [0, -1, 1.5, Number.NaN]) {
+      await expect(
+        fetchSteamBanner(appid, { fetchImpl: fetchImpl as OnlineFetch })
+      ).resolves.toBeNull()
+    }
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('recusa host fora da allowlist, content-type inválido e acima do teto', async () => {
+    // Allowlist: a URL é montada internamente, então o teste prova que um
+    // redirect para fora é recusado (mesma defesa do resto do módulo).
+    await expect(
+      fetchSteamBanner(1, {
+        fetchImpl: (async () =>
+          imageResponse('HERO', 'image/jpeg', 'https://evil.example/x.jpg')) as OnlineFetch
+      })
+    ).resolves.toBeNull()
+
+    const invalids: OnlineFetchResponse[] = [
+      fakeResponse('x', { contentType: 'text/html' }),
+      fakeResponse(Buffer.alloc(0), { contentType: 'image/jpeg' }),
+      fakeResponse(bytesOf('x'), {
+        contentType: 'image/jpeg',
+        contentLength: 4 * 1024 * 1024 + 1
+      }),
+      fakeResponse(Buffer.alloc(4 * 1024 * 1024 + 1), { contentType: 'image/jpeg' })
+    ]
+    for (const response of invalids) {
+      clearIconOnlineCache()
+      const fetchImpl = vi.fn(async () => response)
+      await expect(fetchSteamBanner(1, { fetchImpl: fetchImpl as OnlineFetch })).resolves.toBeNull()
+    }
+  })
+
+  it('respeita timeout e devolve null', async () => {
+    const fetchImpl = vi.fn(
+      (_url: string, init?: { signal?: AbortSignal }) =>
+        new Promise<OnlineFetchResponse>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+    )
+    await expect(
+      fetchSteamBanner(1, { fetchImpl: fetchImpl as OnlineFetch, timeoutMs: 20 })
+    ).resolves.toBeNull()
+  })
+
+  it('cacheia o resultado positivo e o negativo', async () => {
+    const ok = vi.fn(async () => imageResponse('HERO', 'image/jpeg'))
+    await fetchSteamBanner(7, { fetchImpl: ok as unknown as OnlineFetch })
+    await fetchSteamBanner(7, { fetchImpl: ok as unknown as OnlineFetch })
+    expect(ok).toHaveBeenCalledTimes(1)
+
+    const miss = vi.fn(async () => fakeResponse('', { status: 404 }))
+    await expect(
+      fetchSteamBanner(8, { fetchImpl: miss as unknown as OnlineFetch })
+    ).resolves.toBeNull()
+    await expect(
+      fetchSteamBanner(8, { fetchImpl: miss as unknown as OnlineFetch })
+    ).resolves.toBeNull()
+    expect(miss).toHaveBeenCalledTimes(2) // herói + header, uma vez só
+  })
+
+  it('deduplica chamadas simultâneas do mesmo appid', async () => {
+    const fetchImpl = vi.fn(async () => imageResponse('HERO', 'image/jpeg'))
+    const [a, b] = await Promise.all([
+      fetchSteamBanner(99, { fetchImpl: fetchImpl as unknown as OnlineFetch }),
+      fetchSteamBanner(99, { fetchImpl: fetchImpl as unknown as OnlineFetch })
+    ])
+
+    expect(a?.buffer.toString()).toBe('HERO')
+    expect(b?.buffer.toString()).toBe('HERO')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 })
 

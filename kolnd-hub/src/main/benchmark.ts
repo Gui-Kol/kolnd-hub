@@ -31,6 +31,18 @@ import {
   getBenchmarkHistory,
   type BenchmarkTestScore
 } from './store'
+import {
+  buildGpuBenchmarkResult,
+  normalizeGpuInput,
+  type GpuBenchmarkInput,
+  type GpuBenchmarkResult
+} from '../shared/benchmarkGpu'
+import {
+  computeBenchmarkProfiles,
+  isBenchmarkProfileId,
+  type BenchmarkProfileId,
+  type BenchmarkProfiles
+} from '../shared/benchmarkProfiles'
 
 /**
  * Benchmark de CPU do Kolnd Hub.
@@ -81,6 +93,10 @@ export type BenchmarkResult =
       tests: BenchmarkTestScore[]
       /** Alguma carga continuou com spread > 25 % mesmo após a repetição. */
       unstable: boolean
+      /** Resultado da GPU medido no renderer; `null` quando não enviado. */
+      gpu: GpuBenchmarkResult | null
+      /** Pontuação final indicativa por perfil (Games/IA/Geral), 0–1000. */
+      profiles: BenchmarkProfiles
     }
   | { ok: false; cancelled?: boolean; error: string }
 
@@ -382,6 +398,16 @@ export interface BenchmarkRunOptions {
   repeats?: number
   /** Caminho do runner. Usado apenas pelos testes automatizados. */
   runnerScriptPath?: string
+  /**
+   * Payload da GPU medido no renderer. Já normalizado pelo IPC/teste; a nota é
+   * recalculada aqui a partir das métricas (nunca vem pronta do renderer).
+   */
+  gpu?: GpuBenchmarkInput
+  /**
+   * Perfil em exibição quando o run foi iniciado. Só é persistido no histórico
+   * (todas as notas saem da mesma execução; a escolha não dispara medições).
+   */
+  profile?: BenchmarkProfileId
   onProgress?: (progress: BenchmarkProgress) => void
 }
 
@@ -407,6 +433,13 @@ export async function runBenchmark(options: BenchmarkRunOptions = {}): Promise<B
   const session: BenchmarkSession = { cancelled: false, children: new Set() }
   activeBenchmark = session
   const startedAt = Date.now()
+
+  // A GPU é medida no renderer ANTES do run de CPU e chega pronta (ou não vem).
+  // Revalidamos aqui para um chamador direto (teste) nunca derrubar o run.
+  const gpuInput = options.gpu === undefined ? null : normalizeGpuInput(options.gpu)
+  const gpu = gpuInput ? buildGpuBenchmarkResult(gpuInput) : null
+  // Perfil em exibição: só rotula o histórico; as notas são derivadas no fim.
+  const selectedProfile = isBenchmarkProfileId(options.profile) ? options.profile : undefined
 
   const requested = options.tests && options.tests.length > 0 ? options.tests : BENCHMARK_TESTS
   // Somente cargas conhecidas entram na nota (defesa contra entrada arbitrária).
@@ -499,6 +532,8 @@ export async function runBenchmark(options: BenchmarkRunOptions = {}): Promise<B
     const ratio = Math.round(computeRatio(multi, single) * 100) / 100
     const unstable = singlePhase.unstable || multiPhase.unstable
     const durationMs = Math.max(0, Date.now() - startedAt)
+    // Pontuação final derivada da mesma execução; CPU/GPU seguem intactas.
+    const profiles = computeBenchmarkProfiles({ single, multi, tests: perTest, gpu })
 
     // Persistência é best-effort: falha de disco não invalida a medição.
     try {
@@ -510,7 +545,10 @@ export async function runBenchmark(options: BenchmarkRunOptions = {}): Promise<B
         ratio,
         cores: info.cores,
         model: info.model,
-        tests: perTest
+        tests: perTest,
+        ...(gpu ? { gpu } : {}),
+        profiles,
+        ...(selectedProfile ? { profile: selectedProfile } : {})
       })
     } catch (err) {
       logger.warn('benchmark', 'falha ao salvar o histórico do benchmark:', err)
@@ -533,7 +571,9 @@ export async function runBenchmark(options: BenchmarkRunOptions = {}): Promise<B
       threads,
       durationMs,
       tests: perTest,
-      unstable
+      unstable,
+      gpu,
+      profiles
     }
   } catch (err) {
     if (session.cancelled) {
@@ -754,11 +794,32 @@ function sendBenchmarkProgress(sender: WebContents, progress: BenchmarkProgress)
 export function registerBenchmarkIpc(): void {
   ipcMain.handle('benchmark:info', () => getBenchmarkInfo())
 
-  ipcMain.handle('benchmark:run', (event) =>
-    // O handler não aceita parâmetros do renderer: cargas, processos e
-    // repetições são decididas aqui — nada do renderer entra na execução.
-    runBenchmark({ onProgress: (progress) => sendBenchmarkProgress(event.sender, progress) })
-  )
+  ipcMain.handle('benchmark:run', (event, gpu?: unknown, profile?: unknown) => {
+    // Cargas, processos e repetições continuam decididos aqui. O único dado do
+    // renderer é o resultado da GPU (medido com WebGL2) e o perfil em exibição:
+    // ambos validados antes de qualquer spawn; payload inválido vira erro claro
+    // sem rodar.
+    let gpuInput: GpuBenchmarkInput | undefined
+    if (gpu !== undefined) {
+      const normalized = normalizeGpuInput(gpu)
+      if (!normalized) {
+        return { ok: false, error: 'Dados da GPU inválidos. Tente novamente.' }
+      }
+      gpuInput = normalized
+    }
+    let selectedProfile: BenchmarkProfileId | undefined
+    if (profile !== undefined) {
+      if (!isBenchmarkProfileId(profile)) {
+        return { ok: false, error: 'Perfil de benchmark inválido. Tente novamente.' }
+      }
+      selectedProfile = profile
+    }
+    return runBenchmark({
+      gpu: gpuInput,
+      profile: selectedProfile,
+      onProgress: (progress) => sendBenchmarkProgress(event.sender, progress)
+    })
+  })
 
   ipcMain.handle('benchmark:cancel', () => cancelBenchmark())
 

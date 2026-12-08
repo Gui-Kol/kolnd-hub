@@ -1,11 +1,11 @@
 import { dialog, ipcMain } from 'electron'
-import { writeFileSync } from 'fs'
+import { writeFile } from 'fs/promises'
 import { logger } from '../logger'
 import {
   appendUsageEvent,
   buildUsageEvent,
   clearUsageFiles,
-  readUsageEvents,
+  readUsageEventsAsync,
   summarizeUsage,
   usageToCsv,
   USAGE_READ_MAX_LIMIT
@@ -63,9 +63,10 @@ function defaultExportName(format: 'json' | 'csv'): string {
 
 export function registerUsageIpc(ctx: IpcContext): void {
   // ── Ler eventos (com filtros validados) ────────────────────────
-  ipcMain.handle('usage:read', (_event, payload: unknown): UsageReadResult => {
+  // Async de propósito: abrir o registro não pode travar o event loop do main.
+  ipcMain.handle('usage:read', async (_event, payload: unknown): Promise<UsageReadResult> => {
     try {
-      return { ok: true, events: readUsageEvents(safeReadOptions(payload)) }
+      return { ok: true, events: await readUsageEventsAsync(safeReadOptions(payload)) }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       logger.error('usage', 'Falha ao ler o registro de uso:', message)
@@ -74,9 +75,9 @@ export function registerUsageIpc(ctx: IpcContext): void {
   })
 
   // ── Resumo agregado (respeita os mesmos filtros) ───────────────
-  ipcMain.handle('usage:summary', (_event, payload: unknown): UsageSummaryResult => {
+  ipcMain.handle('usage:summary', async (_event, payload: unknown): Promise<UsageSummaryResult> => {
     try {
-      const events = readUsageEvents(safeReadOptions(payload))
+      const events = await readUsageEventsAsync(safeReadOptions(payload))
       return { ok: true, summary: summarizeUsage(events) }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -112,7 +113,7 @@ export function registerUsageIpc(ctx: IpcContext): void {
       return { success: false, error: 'Formato de exportação inválido.' }
     }
     try {
-      const events = readUsageEvents({ limit: USAGE_READ_MAX_LIMIT })
+      const events = await readUsageEventsAsync({ limit: USAGE_READ_MAX_LIMIT })
       const options: Electron.SaveDialogOptions = {
         title: 'Exportar registro de uso do Kolnd Hub',
         defaultPath: defaultExportName(format),
@@ -130,7 +131,9 @@ export function registerUsageIpc(ctx: IpcContext): void {
 
       const content =
         format === 'json' ? `${JSON.stringify(events, null, 2)}\n` : usageToCsv(events)
-      writeFileSync(filePath, content, 'utf8')
+      // `writeFile` (promises) em vez de `writeFileSync`: exportar não pode
+      // congelar a janela enquanto o arquivo inteiro é gravado no disco.
+      await writeFile(filePath, content, 'utf8')
       logger.info('usage', `Registro de uso exportado em ${format.toUpperCase()}`)
       return { success: true, path: filePath }
     } catch (err) {

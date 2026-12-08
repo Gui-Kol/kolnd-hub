@@ -1,18 +1,35 @@
-import { execFile, execFileSync, spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import type { ChildProcessWithoutNullStreams } from 'child_process'
 import { hostname } from 'os'
 import { logger } from './logger'
+import {
+  buildApprovedBytes,
+  mergeStartupApproved,
+  parseUwpState,
+  psSingleQuote,
+  validateStartupToggle,
+  type StartupApprovedEntry,
+  type StartupItem,
+  type StartupLocation,
+  type StartupOrigin,
+  type StartupScope,
+  type StartupStatus,
+  type StartupToggleResult
+} from '../shared/startup'
 
-export type StartupLocation = 'registro' | 'pasta-inicializacao'
-export type StartupScope = 'usuario' | 'sistema'
-
-export interface StartupItem {
-  id: string
-  name: string
-  path: string
-  location: StartupLocation
-  scope: StartupScope
-}
+// Reexporta o contrato canônico (`src/shared/startup.ts`) para os módulos do
+// main que já importavam os tipos daqui.
+export type {
+  StartupApprovedEntry,
+  StartupArch,
+  StartupItem,
+  StartupLocation,
+  StartupOrigin,
+  StartupScope,
+  StartupStatus,
+  StartupToggleRequest,
+  StartupToggleResult
+} from '../shared/startup'
 
 export interface RunningProcess {
   name: string
@@ -22,19 +39,27 @@ export interface RunningProcess {
 
 /* ── PowerShell scripts ──────────────────────────────────────────── */
 
-/* Itens de inicialização: chaves de registro Run (HKCU e HKLM) */
+/* Itens de inicialização: chaves Run de 64 e 32 bits (HKCU e HKLM). */
 const REG_LIST_SCRIPT = `
 $items = @()
-foreach ($path in 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run') {
-  if (Test-Path $path) {
-    $key = Get-Item -Path $path
-    $scope = if ($path -clike 'HKCU*') { 'usuario' } else { 'sistema' }
+$paths = @(
+  @{ path = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; scope = 'usuario'; origin = 'run'; arch = '64' },
+  @{ path = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; scope = 'sistema'; origin = 'run'; arch = '64' },
+  @{ path = 'HKCU:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run'; scope = 'usuario'; origin = 'run32'; arch = '32' },
+  @{ path = 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run'; scope = 'sistema'; origin = 'run32'; arch = '32' }
+)
+foreach ($entry in $paths) {
+  if (Test-Path $entry.path) {
+    $key = Get-Item -Path $entry.path
     foreach ($name in $key.GetValueNames()) {
       $items += [pscustomobject]@{
         name = [string]$name
         path = [string]($key.GetValue($name))
         location = 'registro'
-        scope = $scope
+        scope = $entry.scope
+        origin = $entry.origin
+        arch = $entry.arch
+        approvedName = [string]$name
       }
     }
   }
@@ -42,7 +67,7 @@ foreach ($path in 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'H
 if ($items.Count -eq 0) { @() | ConvertTo-Json -Depth 2 } else { $items | ConvertTo-Json -Depth 2 }
 `
 
-/* Itens de inicialização: pastas de Inicialização (usuário e sistema) */
+/* Itens de inicialização: pastas de Inicialização (usuário e sistema). */
 const FOLDER_LIST_SCRIPT = `
 $items = @()
 $shell = New-Object -ComObject WScript.Shell
@@ -60,11 +85,107 @@ foreach ($f in $folders) {
         path = [string]$target
         location = 'pasta-inicializacao'
         scope = $f.scope
+        origin = 'startup-folder'
+        arch = $null
+        approvedName = [string]$_.Name
       }
     }
   }
 }
 if ($items.Count -eq 0) { @() | ConvertTo-Json -Depth 2 } else { $items | ConvertTo-Json -Depth 2 }
+`
+
+/* Status dos itens: valores REG_BINARY de StartupApproved/Run, Run32 e StartupFolder.
+ * O binário é devolvido em base64 (o primeiro byte ímpar = desabilitado). */
+const APPROVED_LIST_SCRIPT = `
+$items = @()
+$paths = @(
+  @{ path = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'; scope = 'usuario'; origin = 'run' },
+  @{ path = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'; scope = 'sistema'; origin = 'run' },
+  @{ path = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32'; scope = 'usuario'; origin = 'run32' },
+  @{ path = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32'; scope = 'sistema'; origin = 'run32' },
+  @{ path = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder'; scope = 'usuario'; origin = 'startup-folder' },
+  @{ path = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder'; scope = 'sistema'; origin = 'startup-folder' }
+)
+foreach ($entry in $paths) {
+  if (Test-Path $entry.path) {
+    $key = Get-Item -Path $entry.path
+    foreach ($name in $key.GetValueNames()) {
+      $value = $key.GetValue($name)
+      if ($value -is [byte[]]) {
+        $items += [pscustomobject]@{
+          origin = $entry.origin
+          scope = $entry.scope
+          name = [string]$name
+          value = [Convert]::ToBase64String($value)
+        }
+      }
+    }
+  }
+}
+if ($items.Count -eq 0) { @() | ConvertTo-Json -Depth 3 } else { $items | ConvertTo-Json -Depth 3 }
+`
+
+/* Tarefas de inicialização de apps empacotados/Store (somente leitura).
+ * Layout observado: SystemAppData\<PackageFamily>\<TaskId> com o DWORD `State`.
+ * A estrutura alternativa com um nó `StartupTasks` também é aceita, sem
+ * inventar dados quando o formato não bate. */
+const UWP_LIST_SCRIPT = `
+$script:items = @()
+function Add-StartupTask($family, $taskId, $state) {
+  if ($null -eq $state -or [string]::IsNullOrWhiteSpace([string]$taskId)) { return }
+  $script:items += [pscustomobject]@{
+    packageFamily = [string]$family
+    taskId = [string]$taskId
+    state = [int]$state
+  }
+}
+function Read-TaskContainer($family, $container) {
+  $key = Get-Item -Path $container.PSPath
+  if ($null -eq $key) { return }
+  $meta = @('State', 'TaskId', 'DisplayName')
+  $containerState = $key.GetValue('State')
+  $explicitId = [string]$key.GetValue('TaskId')
+  if ($null -ne $containerState -and -not [string]::IsNullOrWhiteSpace($explicitId)) {
+    Add-StartupTask $family $explicitId $containerState
+  }
+  foreach ($name in $key.GetValueNames()) {
+    if ($meta -contains $name) { continue }
+    $value = $key.GetValue($name)
+    if ($value -is [int] -or $value -is [long]) { Add-StartupTask $family $name $value }
+  }
+  foreach ($sub in Get-ChildItem -Path $key.PSPath) {
+    if (-not $sub.PSIsContainer) { continue }
+    $subKey = Get-Item -Path $sub.PSPath
+    $subState = $subKey.GetValue('State')
+    if ($null -ne $subState) { Add-StartupTask $family $sub.PSChildName $subState }
+  }
+}
+$base = 'HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData'
+if (Test-Path $base) {
+  foreach ($pkg in Get-ChildItem -Path $base) {
+    if (-not $pkg.PSIsContainer) { continue }
+    $family = [string]$pkg.PSChildName
+    foreach ($child in Get-ChildItem -Path $pkg.PSPath) {
+      if (-not $child.PSIsContainer) { continue }
+      $childKey = Get-Item -Path $child.PSPath
+      if ($child.PSChildName -eq 'StartupTasks') {
+        Read-TaskContainer $family $child
+        continue
+      }
+      $state = $childKey.GetValue('State')
+      if ($null -ne $state) {
+        Add-StartupTask $family $child.PSChildName $state
+        continue
+      }
+      foreach ($grand in Get-ChildItem -Path $child.PSPath) {
+        if (-not $grand.PSIsContainer) { continue }
+        if ($grand.PSChildName -eq 'StartupTasks') { Read-TaskContainer $family $grand }
+      }
+    }
+  }
+}
+if ($script:items.Count -eq 0) { @() | ConvertTo-Json -Depth 3 } else { $script:items | ConvertTo-Json -Depth 3 }
 `
 
 /* Processos em execução no sistema — consultado pelo helper persistente.
@@ -85,19 +206,7 @@ while ($true) {
 }
 `
 
-function ps(script: string, extraEnv: Record<string, string> = {}): string {
-  return execFileSync(
-    'powershell.exe',
-    ['-STA', '-NoProfile', '-NonInteractive', '-Command', script],
-    {
-      encoding: 'utf8',
-      maxBuffer: 100 * 1024 * 1024,
-      windowsHide: true,
-      env: { ...process.env, ...extraEnv }
-    }
-  ).trim()
-}
-
+/** Converte a saída JSON do PowerShell em array tolerante (objeto único → [obj]). */
 function jsonArray(out: string): unknown[] {
   if (!out) return []
   try {
@@ -108,7 +217,7 @@ function jsonArray(out: string): unknown[] {
   }
 }
 
-/** Igual a `ps()`, mas sem bloquear o event loop do main (abertura e leituras). */
+/** Igual ao antigo `ps()` síncrono, mas sem bloquear o event loop do main. */
 function psAsync(script: string, extraEnv: Record<string, string> = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -130,38 +239,219 @@ function psAsync(script: string, extraEnv: Record<string, string> = {}): Promise
 
 /** Lista tudo que está configurado para iniciar com o Windows. */
 export async function listStartupItems(): Promise<StartupItem[]> {
-  const items: StartupItem[] = []
-
-  // Registro e pasta são independentes: as duas consultas rodam em paralelo e
-  // fora da thread do main (antes eram 2 execFileSync no caminho da janela).
-  const [regOut, folderOut] = await Promise.all([
+  // Run 64/32, pastas, StartupApproved e tarefas da Store são independentes:
+  // as quatro consultas rodam em paralelo, fora da thread do main.
+  const [regOut, folderOut, approvedOut, uwpOut] = await Promise.all([
     psAsync(REG_LIST_SCRIPT),
-    psAsync(FOLDER_LIST_SCRIPT)
+    psAsync(FOLDER_LIST_SCRIPT),
+    psAsync(APPROVED_LIST_SCRIPT),
+    psAsync(UWP_LIST_SCRIPT)
   ])
+
+  // Merge por id: uma entrada repetida (ex.: descoberta por dois caminhos) não
+  // duplica a linha na UI.
+  const byId = new Map<string, StartupItem>()
+  const add = (item: StartupItem): void => {
+    if (!byId.has(item.id)) byId.set(item.id, item)
+  }
 
   for (const it of jsonArray(regOut)) {
     const row = it as Record<string, unknown>
-    items.push({
-      id: `registro:${row.scope}:${row.name}`,
-      name: String(row.name ?? ''),
+    const name = String(row.name ?? '')
+    const scope = row.scope === 'sistema' ? 'sistema' : 'usuario'
+    const origin = row.origin === 'run32' ? 'run32' : 'run'
+    add({
+      id: `${origin === 'run32' ? 'registro32' : 'registro'}:${scope}:${name}`,
+      name,
       path: String(row.path ?? ''),
       location: 'registro',
-      scope: row.scope as StartupScope
+      scope,
+      status: 'enabled',
+      origin,
+      arch: row.arch === '32' ? '32' : '64',
+      editable: true,
+      approvedName: String(row.approvedName ?? name)
     })
   }
 
   for (const it of jsonArray(folderOut)) {
     const row = it as Record<string, unknown>
-    items.push({
-      id: `pasta:${row.scope}:${row.name}`,
-      name: String(row.name ?? ''),
+    const name = String(row.name ?? '')
+    const scope = row.scope === 'sistema' ? 'sistema' : 'usuario'
+    add({
+      id: `pasta:${scope}:${name}`,
+      name,
       path: String(row.path ?? ''),
       location: 'pasta-inicializacao',
-      scope: row.scope as StartupScope
+      scope,
+      status: 'enabled',
+      origin: 'startup-folder',
+      arch: null,
+      editable: true,
+      approvedName: String(row.approvedName ?? name)
     })
   }
 
-  return items
+  for (const it of jsonArray(uwpOut)) {
+    const row = it as Record<string, unknown>
+    const family = String(row.packageFamily ?? '')
+    const taskId = String(row.taskId ?? '')
+    if (!family || !taskId) continue
+    add({
+      id: `uwp:${family}:${taskId}`,
+      name: taskId,
+      path: '',
+      location: 'registro',
+      scope: 'usuario',
+      status: parseUwpState(row.state),
+      origin: 'uwp',
+      arch: null,
+      editable: false,
+      detail: `Pacote ${family}. Ative/desative em Configurações > Apps > Inicialização.`
+    })
+  }
+
+  const approved: StartupApprovedEntry[] = []
+  for (const it of jsonArray(approvedOut)) {
+    const row = it as Record<string, unknown>
+    const origin = row.origin
+    if (origin !== 'run' && origin !== 'run32' && origin !== 'startup-folder') continue
+    const name = String(row.name ?? '')
+    if (!name) continue
+    approved.push({
+      origin,
+      scope: row.scope === 'sistema' ? 'sistema' : 'usuario',
+      name,
+      value: String(row.value ?? '')
+    })
+  }
+
+  return mergeStartupApproved([...byId.values()], approved)
+}
+
+/* ── Ativar/desativar via StartupApproved (reversível) ───────────── */
+
+const APPROVED_KEY_BY_ORIGIN: Record<Exclude<StartupOrigin, 'uwp'>, string> = {
+  run: 'Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run',
+  run32: 'Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32',
+  'startup-folder':
+    'Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder'
+}
+
+/**
+ * Script fixo de gravação: cria a chave se faltar e grava os 12 bytes
+ * (0x02 liga / 0x03 desliga) sem jamais remover o valor Run ou o atalho.
+ */
+export function buildStartupApprovedWriteScript(params: {
+  scope: StartupScope
+  origin: Exclude<StartupOrigin, 'uwp'>
+  name: string
+  enabled: boolean
+}): string {
+  const hive = params.scope === 'usuario' ? 'HKCU:' : 'HKLM:'
+  const key = `${hive}\\${APPROVED_KEY_BY_ORIGIN[params.origin]}`
+  const bytes = Array.from(buildApprovedBytes(params.enabled)).join(',')
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$key = ${psSingleQuote(key)}`,
+    `$name = ${psSingleQuote(params.name)}`,
+    `$bytes = [byte[]]@(${bytes})`,
+    'if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }',
+    'New-ItemProperty -Path $key -Name $name -PropertyType Binary -Value $bytes -Force | Out-Null',
+    'exit 0'
+  ].join('\n')
+}
+
+/** Roda um script elevado via `-EncodedCommand` com um único UAC (-Wait). */
+function runElevatedPowerShell(script: string): Promise<string> {
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  const launcher = [
+    `$p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand', ${psSingleQuote(encoded)}) -Verb RunAs -Wait -PassThru`,
+    'if ($null -eq $p) { exit 1 }',
+    'exit $p.ExitCode'
+  ].join('\n')
+  return psAsync(launcher)
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * Ativa/desativa um item de Run/pasta gravando em `StartupApproved`.
+ * Relê a lista antes (valida id/editable/origem) e depois (confirma o status).
+ */
+export async function toggleStartupItem(payload: unknown): Promise<StartupToggleResult> {
+  const parsed = validateStartupToggle(payload)
+  if (!parsed.ok) return { success: false, error: parsed.error }
+  const { id, enabled } = parsed.value
+
+  let before: StartupItem[]
+  try {
+    before = await listStartupItems()
+  } catch (err) {
+    return { success: false, error: errorMessage(err) }
+  }
+
+  const item = before.find((candidate) => candidate.id === id)
+  if (!item) {
+    return {
+      success: false,
+      error: 'Item de inicialização não encontrado. Atualize a lista e tente novamente.'
+    }
+  }
+  if (!item.editable || item.origin === 'uwp') {
+    return {
+      success: false,
+      error:
+        'Itens da Store são somente leitura. Ative/desative em Configurações > Apps > Inicialização.'
+    }
+  }
+
+  const origin = item.origin
+  const name = item.approvedName ?? item.name
+  if (!name) {
+    return { success: false, error: 'O item não possui um nome de valor válido.' }
+  }
+
+  try {
+    const script = buildStartupApprovedWriteScript({
+      scope: item.scope,
+      origin,
+      name,
+      enabled
+    })
+    // HKCU não pede UAC; HKLM grava em processo elevado (um UAC por clique).
+    if (item.scope === 'sistema') await runElevatedPowerShell(script)
+    else await psAsync(script)
+  } catch (err) {
+    return { success: false, error: errorMessage(err) }
+  }
+
+  let after: StartupItem[]
+  try {
+    after = await listStartupItems()
+  } catch (err) {
+    return {
+      success: false,
+      error: `A alteração foi gravada, mas não foi possível confirmar o novo status: ${errorMessage(err)}`
+    }
+  }
+
+  const updated = after.find((candidate) => candidate.id === id)
+  if (!updated) {
+    return { success: false, error: 'Item não encontrado após a alteração.' }
+  }
+  const expected: StartupStatus = enabled ? 'enabled' : 'disabled'
+  if (updated.status !== expected) {
+    return {
+      success: false,
+      status: updated.status,
+      error: 'O Windows não confirmou a alteração do status. Tente novamente.'
+    }
+  }
+
+  return { success: true, status: updated.status }
 }
 
 /* ── Processos em execução: helper persistente + cache ───────────── */
@@ -339,19 +629,33 @@ export function resetProcessListForTests(): void {
 }
 
 /** Remove um item da inicialização (valor de registro ou atalho da pasta). */
-export function removeStartupItem(item: {
+export async function removeStartupItem(item: {
   location: StartupLocation
   scope: StartupScope
   name: string
-}): { success: boolean; error?: string } {
+  origin?: StartupOrigin
+}): Promise<{ success: boolean; error?: string }> {
+  // Tarefas da Store são somente leitura: o Hub nunca altera o State delas.
+  if (item.origin === 'uwp') {
+    return {
+      success: false,
+      error:
+        'Itens da Store são somente leitura. Ative/desative em Configurações > Apps > Inicialização.'
+    }
+  }
+
   try {
     if (item.location === 'registro') {
-      ps(
-        `$ErrorActionPreference = 'SilentlyContinue'\n$name = $env:KOLND_STARTUP_NAME\nforeach ($path in 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run') { if (Test-Path $path) { try { Remove-ItemProperty -Path $path -Name $name -ErrorAction Stop } catch {} } }\nexit 0`,
+      const runKey =
+        item.origin === 'run32'
+          ? 'Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run'
+          : 'Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+      await psAsync(
+        `$ErrorActionPreference = 'SilentlyContinue'\n$name = $env:KOLND_STARTUP_NAME\nforeach ($path in 'HKCU:\\${runKey}', 'HKLM:\\${runKey}') { if (Test-Path $path) { try { Remove-ItemProperty -Path $path -Name $name -ErrorAction Stop } catch {} } }\nexit 0`,
         { KOLND_STARTUP_NAME: item.name }
       )
     } else {
-      ps(
+      await psAsync(
         `$ErrorActionPreference = 'SilentlyContinue'\n$name = $env:KOLND_STARTUP_NAME\nforeach ($f in @([Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup'))) { if (Test-Path $f) { Get-ChildItem -Path $f -File | Where-Object { $_.BaseName -eq $name -and ($_.Extension -eq '.lnk' -or $_.Extension -eq '.exe') } | ForEach-Object { try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch {} } } }\nexit 0`,
         { KOLND_STARTUP_NAME: item.name }
       )
@@ -362,18 +666,19 @@ export function removeStartupItem(item: {
   }
 }
 
-/** Remove vários itens da inicialização em lote. */
-export function removeStartupItemsBatch(
+/** Remove vários itens da inicialização em lote (sequencial, preserva a ordem). */
+export async function removeStartupItemsBatch(
   items: Array<{
     location: StartupLocation
     scope: StartupScope
     name: string
+    origin?: StartupOrigin
   }>
-): { success: boolean; errors: string[] } {
+): Promise<{ success: boolean; errors: string[] }> {
   const errors: string[] = []
   let ok = true
   for (const item of items) {
-    const result = removeStartupItem(item)
+    const result = await removeStartupItem(item)
     if (!result.success) {
       ok = false
       errors.push(`${item.name}: ${result.error ?? 'erro desconhecido'}`)
@@ -383,12 +688,12 @@ export function removeStartupItemsBatch(
 }
 
 /** Adiciona um item à inicialização (chave de registro Run do usuário atual). */
-export function addStartupItem(item: { name: string; path: string }): {
-  success: boolean
-  error?: string
-} {
+export async function addStartupItem(item: {
+  name: string
+  path: string
+}): Promise<{ success: boolean; error?: string }> {
   try {
-    ps(
+    await psAsync(
       `$ErrorActionPreference = 'SilentlyContinue'\n$name = $env:KOLND_STARTUP_NAME\n$value = $env:KOLND_STARTUP_PATH\n$reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\nif (-not (Test-Path $reg)) { New-Item -Path $reg -Force | Out-Null }\ntry { New-ItemProperty -Path $reg -Name $name -Value $value -PropertyType String -Force -ErrorAction Stop } catch { Set-ItemProperty -Path $reg -Name $name -Value $value -ErrorAction Stop }\nexit 0`,
       { KOLND_STARTUP_NAME: item.name, KOLND_STARTUP_PATH: item.path }
     )
@@ -398,15 +703,15 @@ export function addStartupItem(item: { name: string; path: string }): {
   }
 }
 
-/** Adiciona vários itens à inicialização em lote. */
-export function addStartupItemsBatch(items: Array<{ name: string; path: string }>): {
+/** Adiciona vários itens à inicialização em lote (sequencial, preserva a ordem). */
+export async function addStartupItemsBatch(items: Array<{ name: string; path: string }>): Promise<{
   success: boolean
   errors: string[]
-} {
+}> {
   const errors: string[] = []
   let ok = true
   for (const item of items) {
-    const result = addStartupItem(item)
+    const result = await addStartupItem(item)
     if (!result.success) {
       ok = false
       errors.push(`${item.name}: ${result.error ?? 'erro desconhecido'}`)

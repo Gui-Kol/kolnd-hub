@@ -20,7 +20,10 @@ export default defineConfig({
   workers: 1,
   timeout: 90_000,
   expect: { timeout: 30_000 },
-  retries: 0,
+  // Harness Electron/Windows: `electronApplication.evaluate` ocasionalmente falha
+  // com "Resulting promise was garbage collected" em suítes longas. Uma retentativa
+  // absorve o ruído do harness sem mascarar asserção real (uma falha real repete).
+  retries: 1,
   reporter: [['list']],
   globalSetup: './global-setup.ts',
   globalTeardown: './global-teardown.ts',

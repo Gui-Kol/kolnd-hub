@@ -7,7 +7,8 @@ import {
   HelpCircle,
   KeyRound,
   Loader2,
-  ClipboardCopy
+  ClipboardCopy,
+  Activity
 } from 'lucide-react'
 import { AppConfig, AppState } from '../types'
 import { entranceProps, useReducedMotion } from '../lib/motion'
@@ -43,6 +44,8 @@ interface AppCardProps {
   onClick: () => void
   delay: number
   remote?: RemoteControls
+  /** Abre o modal "Prontidão para streaming" (somente card do Kloud Games). */
+  readiness?: { onOpen: () => void }
   /** Nome da tabela personalizada para o selo (substitui CUSTOM-…). */
   badgeLabel?: string
   /** Abre o modal "Sobre a ferramenta" (botão ?) sem abrir o detalhe. */
@@ -66,6 +69,7 @@ export function AppCard({
   onClick,
   delay,
   remote,
+  readiness,
   badgeLabel,
   onHelp
 }: AppCardProps): JSX.Element {
@@ -116,24 +120,21 @@ export function AppCard({
     <motion.div
       {...entranceProps(reduced, { y: 20, scale: 0.95 }, { delay, duration: 0.5, ease: 'easeOut' })}
       whileTap={reduced ? undefined : { scale: 0.99 }}
-      role="button"
-      tabIndex={0}
-      aria-label={`${app.name} — ${
-        isStopping ? 'parando' : isRunning ? 'em execução' : isError ? 'com erro' : 'parado'
-      }. Abrir detalhes`}
-      onKeyDown={(e) => {
-        // Só ativa o card quando o foco está nele — Enter/Espaço em botões internos
-        // aciona o próprio botão (e o clique já para propagação).
-        if (e.target !== e.currentTarget) return
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onClick()
-        }
-      }}
       className="group relative flex cursor-pointer flex-col items-center gap-3 rounded-card border border-[var(--border-subtle)] bg-surface-1 p-5 pt-12 text-center shadow-elevation-1 transition-all duration-2 ease-standard hover:border-[var(--accent-border)] hover:bg-surface-2 hover:shadow-elevation-2"
-      onClick={onClick}
       data-testid="app-card"
     >
+      {/* Overlay de abertura do detalhe: um <button> real cobre o card em vez de
+          role="button" na raiz, para não aninhar controles interativos dentro de
+          outro elemento interativo (HTML inválido e foco confuso no leitor de tela). */}
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={`${app.name} — ${
+          isStopping ? 'parando' : isRunning ? 'em execução' : isError ? 'com erro' : 'parado'
+        }. Abrir detalhes`}
+        className="absolute inset-0 z-0 rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-border"
+      />
+
       {/* Tag da categoria (canto superior-esquerdo) */}
       <div className="absolute left-4 top-4 z-10">
         <Badge tone={badge.tone}>{badge.label}</Badge>
@@ -210,8 +211,9 @@ export function AppCard({
         ))}
       </div>
 
-      {/* Barra de ação — margin-top auto empurra para o rodapé do card */}
-      <div className="mt-auto w-full">
+      {/* Barra de ação — margin-top auto empurra para o rodapé do card.
+          `relative z-10` mantém os controles acima do overlay de abertura. */}
+      <div className="relative z-10 mt-auto w-full">
         {/* Atalho da API Key (só Absolem): abre o AI Studio sem iniciar o app */}
         {app.id === 'absolem' && (
           <Button
@@ -332,6 +334,24 @@ export function AppCard({
               </p>
             )}
           </>
+        )}
+
+        {/* Prontidão para streaming (só Kloud Games): abre o modal sem abrir o detalhe. */}
+        {readiness && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mb-2 w-full"
+            aria-label="Abrir prontidão para streaming do Kloud Games"
+            title="Verificar o que costuma impedir uma sessão Moonlight de funcionar bem"
+            onClick={(e) => {
+              e.stopPropagation()
+              readiness.onOpen()
+            }}
+          >
+            <Activity size={12} aria-hidden="true" />
+            Prontidão para streaming
+          </Button>
         )}
 
         <Button

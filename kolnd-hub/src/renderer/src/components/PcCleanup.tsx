@@ -1,22 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
+import { formatBytes } from '../lib/formatBytes'
 import { entranceProps, useReducedMotion } from '../lib/motion'
 import { AlertTriangle, FolderOpen, Loader2, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
 import { CleanResult } from '../types'
 import { Button, Card, Modal } from './ui'
+import { GameCacheCleanup } from './GameCacheCleanup'
 
 const TEMP_FOLDER_LABELS = ['%TEMP%', '%LOCALAPPDATA%\\Temp', 'C:\\Windows\\Temp']
-
-/** Formata bytes em KB/MB/GB para o usuário final. */
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB'
-  const gb = 1024 ** 3
-  const mb = 1024 ** 2
-  const kb = 1024
-  if (bytes >= gb) return `${(bytes / gb).toFixed(2)} GB`
-  if (bytes >= mb) return `${(bytes / mb).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / kb))} KB`
-}
 
 export function PcCleanup(): JSX.Element {
   // Entradas decorativas (cards, resultado) viram fade curto com reduce.
@@ -123,7 +114,7 @@ export function PcCleanup(): JSX.Element {
             className="space-y-3 rounded-card border border-success-border bg-success-bg p-5"
           >
             <p className="text-[13px] font-semibold leading-relaxed text-success">
-              {`✅ ${result.filesRemoved} arquivo${result.filesRemoved === 1 ? '' : 's'} removido${result.filesRemoved === 1 ? '' : 's'} · ${formatBytes(result.bytesFreed)} liberados · ${result.skippedLocked} ignorado${result.skippedLocked === 1 ? '' : 's'} (em uso/sem permissão)${result.errors > 0 ? ` · ${result.errors} com erro` : ''}`}
+              {`${result.filesRemoved} arquivo${result.filesRemoved === 1 ? '' : 's'} removido${result.filesRemoved === 1 ? '' : 's'} · ${formatBytes(result.bytesFreed)} liberados · ${result.skippedLocked} ignorado${result.skippedLocked === 1 ? '' : 's'} (em uso/sem permissão)${result.errors > 0 ? ` · ${result.errors} com erro` : ''}`}
             </p>
             {result.filesRemoved === 0 && result.skippedLocked > 0 && (
               <p className="text-[11px] text-success/80">
@@ -208,6 +199,9 @@ export function PcCleanup(): JSX.Element {
           </div>
         </Modal>
       )}
+
+      {/* ── Caches de jogos (seção independente) ─────────── */}
+      <GameCacheCleanup />
     </div>
   )
 }

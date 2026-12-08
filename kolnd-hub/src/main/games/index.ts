@@ -17,13 +17,14 @@ import {
   setGameIcon,
   previewExeIcon,
   restoreExeIcon,
-  getGameIcon,
+  getGameIconAsync,
   reloadGameIcons,
   refreshGameIcons
 } from './icons'
 import type { PickIconResult, IconPathResult, PreviewExeIconResult } from './icons'
-import { pickGameCover, setGameCover, getGameCover } from './covers'
+import { pickGameCover, setGameCover, getGameCoverAsync } from './covers'
 import type { PickCoverResult, CoverPathResult } from './covers'
+import { getGameBannerAsync } from './banners'
 import type { ReloadIconsResult, RefreshIconsResult } from './iconReload'
 import { launchGame, stopGame, runningGamesMap, startPlaytimeMonitoring } from './launch'
 import type { LaunchGameResult } from './launch'
@@ -55,14 +56,16 @@ export {
   previewExeIcon,
   restoreExeIcon,
   getGameIcon,
+  getGameIconAsync,
   reloadGameIcons,
   refreshGameIcons,
   repairGameIconsIfNeeded,
   GAME_ICON_PIPELINE_VERSION
 } from './icons'
 export type { PickIconResult, IconPathResult, PreviewExeIconResult } from './icons'
-export { pickGameCover, setGameCover, getGameCover } from './covers'
+export { pickGameCover, setGameCover, getGameCover, getGameCoverAsync } from './covers'
 export type { PickCoverResult, CoverPathResult } from './covers'
+export { getGameBannerAsync } from './banners'
 export type { ReloadIconsResult, RefreshIconsResult } from './iconReload'
 export {
   findGameProcesses,
@@ -123,7 +126,15 @@ export function registerGamesIpc(): void {
     setGameCover(id, dataUrl)
   )
 
-  ipcMain.handle('games:get-cover', (_event, id: unknown): string | null => getGameCover(id))
+  ipcMain.handle('games:get-cover', (_event, id: unknown): Promise<string | null> =>
+    getGameCoverAsync(id)
+  )
+
+  // Banner online (arte horizontal da Steam por appid) para o fundo do Big
+  // Picture. Assíncrono: pode tocar a rede, então nunca bloqueia o mount.
+  ipcMain.handle('games:get-banner', (_event, id: unknown): Promise<string | null> =>
+    getGameBannerAsync(id)
+  )
 
   ipcMain.handle(
     'games:preview-exe-icon',
@@ -150,7 +161,9 @@ export function registerGamesIpc(): void {
 
   ipcMain.handle('games:running-map', (_event, ids: unknown) => runningGamesMap(ids))
 
-  ipcMain.handle('games:get-icon', (_event, id: unknown): string | null => getGameIcon(id))
+  ipcMain.handle('games:get-icon', (_event, id: unknown): Promise<string | null> =>
+    getGameIconAsync(id)
+  )
 
   // Sem argumentos: o main resolve a lista e re-extrai só os ícones ilegíveis.
   ipcMain.handle('games:reload-icons', (): Promise<ReloadIconsResult> => reloadGameIcons())
