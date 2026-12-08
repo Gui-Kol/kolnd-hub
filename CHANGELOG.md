@@ -8,6 +8,10 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+---
+
+## [1.4.0] - 2026-12-08
+
 ### Corrigido
 
 - **Fila de atualizações resiliente**: a orquestração saiu do componente para `lib/updateQueue.ts` (puro, testado) com `try/catch/finally` por item. Rejeição do IPC agora marca o item como erro, segue para o próximo e **sempre** desliga o estado “rodando”, limpa o progresso e mostra o resumo; cancelar também trata rejeição do `killUpgrade` e não deixa a aba presa
