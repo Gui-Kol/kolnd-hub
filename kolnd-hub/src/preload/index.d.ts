@@ -33,6 +33,23 @@ import type { WingetUpgradeProgress } from '../shared/winget'
 import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type { GameSuspensionPrefs, GameSuspensionStatus } from '../shared/gameSuspension'
 import type {
+  OrganizerDailyPlan,
+  OrganizerDailyReview,
+  OrganizerFrente,
+  OrganizerFrenteInput,
+  OrganizerFrenteUpdateInput,
+  OrganizerMilestone,
+  OrganizerMilestoneInput,
+  OrganizerMilestoneUpdateInput,
+  OrganizerRemovePayload,
+  OrganizerState,
+  OrganizerTask,
+  OrganizerTaskCreateInput,
+  OrganizerTaskMovePayload,
+  OrganizerTaskUpdatePayload,
+  OrganizerWeeklyReview
+} from '../shared/organizador'
+import type {
   SaudeWindowsCancelResult,
   SaudeWindowsProgress,
   SaudeWindowsStartResult
@@ -638,6 +655,34 @@ declare global {
         apps?: Array<Record<string, unknown>>
         startupImportance?: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'>
       }) => Promise<{ success: boolean; error?: string }>
+
+      // ── Organizador (tarefas, frentes, marcos, plano e revisões) ──
+      // Tipos canônicos em `src/shared/organizador.ts`; o main valida e o
+      // renderer revalida o snapshot recebido pelo evento.
+      organizadorGet: () => Promise<OrganizerState>
+      organizadorCreateTask: (input: OrganizerTaskCreateInput) => Promise<OrganizerTask>
+      organizadorUpdateTask: (payload: OrganizerTaskUpdatePayload) => Promise<OrganizerTask>
+      organizadorMoveTask: (payload: OrganizerTaskMovePayload) => Promise<OrganizerTask>
+      organizadorRemoveTask: (payload: OrganizerRemovePayload) => Promise<{ ok: boolean }>
+      organizadorCreateFrente: (input: OrganizerFrenteInput) => Promise<OrganizerFrente>
+      organizadorUpdateFrente: (payload: {
+        id: string
+        patch: OrganizerFrenteUpdateInput
+      }) => Promise<OrganizerFrente>
+      organizadorRemoveFrente: (payload: OrganizerRemovePayload) => Promise<{ ok: boolean }>
+      organizadorCreateMilestone: (input: OrganizerMilestoneInput) => Promise<OrganizerMilestone>
+      organizadorUpdateMilestone: (payload: {
+        id: string
+        patch: OrganizerMilestoneUpdateInput
+        confirmado?: boolean
+      }) => Promise<OrganizerMilestone>
+      organizadorRemoveMilestone: (payload: OrganizerRemovePayload) => Promise<{ ok: boolean }>
+      organizadorSavePlan: (plano: OrganizerDailyPlan) => Promise<OrganizerDailyPlan>
+      organizadorSaveDailyReview: (revisao: OrganizerDailyReview) => Promise<OrganizerDailyReview>
+      organizadorSaveWeeklyReview: (
+        revisao: OrganizerWeeklyReview
+      ) => Promise<OrganizerWeeklyReview>
+      onOrganizadorChanged: (callback: (state: OrganizerState) => void) => () => void
 
       // ── Events from main process ────────────────────
       onStatusChanged: (callback: (appId: string, status: string) => void) => () => void

@@ -68,6 +68,7 @@ import { registerProgramasIpc } from './ipc/programas'
 import { registerProcessEvents } from './ipc/processEvents'
 import { registerProcessWatchIpc } from './ipc/processWatch'
 import { registerGameSuspensionIpc } from './ipc/gameSuspension'
+import { registerOrganizadorIpc } from './ipc/organizador'
 import { onGameSuspensionChange, startGameSuspension, stopGameSuspension } from './gameSuspension'
 import { stopProcessWatch } from './processWatch'
 import { registerDiagnosticIpc } from './ipc/diagnostic'
@@ -636,6 +637,10 @@ app.whenReady().then(() => {
   // (sem segundo timer), respeita a preferência e expõe get/set no IPC.
   startGameSuspension(ctx)
   registerGameSuspensionIpc()
+
+  // Organizador: CRUD, plano e revisões. A fonte da verdade é o store; toda
+  // escrita publica `organizador:changed` para a UI/Absolem recarregarem.
+  registerOrganizadorIpc(ctx)
   // Nas transições: pausa/retoma a limpeza automática de RAM e flusha o tempo
   // de jogo (nunca deixar segundos pendentes por causa da suspensão). FPS,
   // HUD, hwmon e playtime continuam; só o trabalho automático é evitado.

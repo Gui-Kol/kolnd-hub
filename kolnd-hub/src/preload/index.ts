@@ -35,6 +35,23 @@ import type { WingetUpgradeProgress } from '../shared/winget'
 import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type { GameSuspensionPrefs, GameSuspensionStatus } from '../shared/gameSuspension'
 import type {
+  OrganizerDailyPlan,
+  OrganizerDailyReview,
+  OrganizerFrente,
+  OrganizerFrenteInput,
+  OrganizerFrenteUpdateInput,
+  OrganizerMilestone,
+  OrganizerMilestoneInput,
+  OrganizerMilestoneUpdateInput,
+  OrganizerRemovePayload,
+  OrganizerState,
+  OrganizerTask,
+  OrganizerTaskCreateInput,
+  OrganizerTaskMovePayload,
+  OrganizerTaskUpdatePayload,
+  OrganizerWeeklyReview
+} from '../shared/organizador'
+import type {
   SaudeWindowsCancelResult,
   SaudeWindowsProgress,
   SaudeWindowsStartResult
@@ -1046,6 +1063,62 @@ const api = {
     startupImportance?: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'>
   }): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke('config:migrate', payload),
+
+  // ── Organizador (tarefas, frentes, marcos, plano e revisões) ──
+  // O main valida/normaliza tudo; a UI revalida o snapshot que chega por
+  // `onOrganizadorChanged`. Escritas destrutivas exigem `confirmado: true`.
+  organizadorGet: (): Promise<OrganizerState> => ipcRenderer.invoke('organizador:get'),
+
+  organizadorCreateTask: (input: OrganizerTaskCreateInput): Promise<OrganizerTask> =>
+    ipcRenderer.invoke('organizador:task:create', input),
+
+  organizadorUpdateTask: (payload: OrganizerTaskUpdatePayload): Promise<OrganizerTask> =>
+    ipcRenderer.invoke('organizador:task:update', payload),
+
+  organizadorMoveTask: (payload: OrganizerTaskMovePayload): Promise<OrganizerTask> =>
+    ipcRenderer.invoke('organizador:task:move', payload),
+
+  organizadorRemoveTask: (payload: OrganizerRemovePayload): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('organizador:task:remove', payload),
+
+  organizadorCreateFrente: (input: OrganizerFrenteInput): Promise<OrganizerFrente> =>
+    ipcRenderer.invoke('organizador:frente:create', input),
+
+  organizadorUpdateFrente: (payload: {
+    id: string
+    patch: OrganizerFrenteUpdateInput
+  }): Promise<OrganizerFrente> => ipcRenderer.invoke('organizador:frente:update', payload),
+
+  organizadorRemoveFrente: (payload: OrganizerRemovePayload): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('organizador:frente:remove', payload),
+
+  organizadorCreateMilestone: (input: OrganizerMilestoneInput): Promise<OrganizerMilestone> =>
+    ipcRenderer.invoke('organizador:milestone:create', input),
+
+  organizadorUpdateMilestone: (payload: {
+    id: string
+    patch: OrganizerMilestoneUpdateInput
+    confirmado?: boolean
+  }): Promise<OrganizerMilestone> => ipcRenderer.invoke('organizador:milestone:update', payload),
+
+  organizadorRemoveMilestone: (payload: OrganizerRemovePayload): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('organizador:milestone:remove', payload),
+
+  organizadorSavePlan: (plano: OrganizerDailyPlan): Promise<OrganizerDailyPlan> =>
+    ipcRenderer.invoke('organizador:plan:save', { plano }),
+
+  organizadorSaveDailyReview: (revisao: OrganizerDailyReview): Promise<OrganizerDailyReview> =>
+    ipcRenderer.invoke('organizador:review:daily/save', { revisao }),
+
+  organizadorSaveWeeklyReview: (revisao: OrganizerWeeklyReview): Promise<OrganizerWeeklyReview> =>
+    ipcRenderer.invoke('organizador:review:weekly/save', { revisao }),
+
+  onOrganizadorChanged: (callback: (state: OrganizerState) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: OrganizerState): void =>
+      callback(state)
+    ipcRenderer.on('organizador:changed', handler)
+    return () => ipcRenderer.removeListener('organizador:changed', handler)
+  },
 
   // ── Events from main process ────────────────────
   onStatusChanged: (callback: (appId: string, status: string) => void): (() => void) => {

@@ -65,6 +65,11 @@ import {
   type SaudeWindowsLastResult
 } from '../shared/saude-windows'
 import {
+  defaultOrganizerState,
+  normalizeOrganizerState,
+  type OrganizerState
+} from '../shared/organizador'
+import {
   appendSaudeAmostra,
   defaultSaudeAlertasPrefs,
   normalizeSaudeAlertas,
@@ -284,6 +289,11 @@ export interface HubStoreSchema {
    * `normalizeRedeDnsPrefs`. Nada de domínio consultado é persistido.
    */
   redeDns: RedeDnsPrefs
+  /**
+   * Organizador: tarefas, frentes, marcos, planos e revisões. Chave nova só
+   * pelo default do schema + normalizador na leitura/escrita — SEM migração.
+   */
+  organizador: OrganizerState
 }
 
 // ── Legado: controle (gamepad) / Big Picture ─────────────
@@ -1413,6 +1423,16 @@ const schema: Store.Schema<HubStoreSchema> = {
     properties: {
       backup: { type: ['object', 'null'] }
     }
+  },
+  // Organizador: default + normalização na leitura/escrita, SEM migração nova.
+  // O app está em 1.4.x e a migração mais recente (1.15.0) já fica acima da
+  // projectVersion; uma 1.16.0 também não rodaria. O schema interno é frouxo
+  // de propósito: normalizeOrganizerState() aplica enums, limites, caps e poda
+  // sem que um config.json editado à mão derrube a criação do arquivo inteiro.
+  organizador: {
+    type: 'object',
+    default: defaultOrganizerState(),
+    additionalProperties: true
   }
 }
 
@@ -2846,6 +2866,33 @@ export function setRemoteMode(value: unknown): { success: boolean; error?: strin
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar modo remoto:', message)
+    return { success: false, error: message }
+  }
+}
+
+/** Lê o Organizador sempre normalizado, inclusive após edição manual do config. */
+export function getOrganizador(): OrganizerState {
+  const fallback = defaultOrganizerState()
+  if (!store) return fallback
+  try {
+    const raw: unknown = store.get('organizador', fallback)
+    return normalizeOrganizerState(raw)
+  } catch (err) {
+    logger.error('store', 'Falha ao ler organizador:', err)
+    return fallback
+  }
+}
+
+/** Normaliza e persiste o snapshot completo, aplicando caps e poda na escrita. */
+export function setOrganizador(input: unknown): { success: boolean; error?: string } {
+  const normalized = normalizeOrganizerState(input)
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('organizador', normalized)
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar organizador:', message)
     return { success: false, error: message }
   }
 }
