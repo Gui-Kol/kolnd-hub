@@ -403,7 +403,8 @@ describe('store persistente', () => {
         'system.power': 'allow',
         'uia.control': 'allow',
         'web.search': 'allow',
-        'memory.delete': 'ask'
+        'memory.delete': 'ask',
+        organizer: 'allow'
       }
     })
     expect(migrated).not.toHaveProperty('computerControl')
@@ -692,7 +693,8 @@ describe('store persistente', () => {
           'system.power': 'allow',
           'uia.control': 'allow',
           'web.search': 'allow',
-          'memory.delete': 'ask'
+          'memory.delete': 'ask',
+          organizer: 'allow'
         }
       })
 

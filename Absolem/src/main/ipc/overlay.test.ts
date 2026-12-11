@@ -160,7 +160,8 @@ function makeConfig(): AbsolemConfig {
         'system.power': 'deny',
         'uia.control': 'deny',
         'web.search': 'allow',
-        'memory.delete': 'ask'
+        'memory.delete': 'ask',
+        organizer: 'allow'
       }
     },
     ui: { language: 'pt-BR', reducedMotion: false, startMinimized: false },

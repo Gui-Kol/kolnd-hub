@@ -4,6 +4,7 @@ import type { OverlaySetLayoutRequest } from '../shared/ipc'
 import type { AvatarApplyPush, AvatarState } from '../shared/avatar'
 import type { StoreKey } from '../shared/config'
 import type { ThemeConfig } from '../shared/theme'
+import { HUB_UI_COMMAND_EVENT, isHubUiCommand, type HubUiCommand } from '../shared/hubControl'
 import type {
   SettingsSection,
   ChatDeltaPush,
@@ -206,6 +207,17 @@ const absolem: AbsolemApi = {
       subscribe<VoiceAudioPush>(IPC.voiceAudio, listener),
     onTranscript: (listener: (push: VoiceTranscriptPush) => void) =>
       subscribe<VoiceTranscriptPush>(IPC.voiceTranscript, listener)
+  },
+  /**
+   * Listener para comandos UI do Kolnd Hub. Só ativo quando
+   * KOLND_HUB_CONTROL_PIPE/KOLND_HUB_CONTROL_TOKEN estão definidos.
+   */
+  onHubUiCommand: (listener: (command: HubUiCommand) => void) => {
+    return subscribe<HubUiCommand>(HUB_UI_COMMAND_EVENT, (payload: unknown) => {
+      if (isHubUiCommand(payload)) {
+        listener(payload)
+      }
+    })
   }
 }
 
