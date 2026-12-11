@@ -15,14 +15,19 @@ export function registerWindowIpc(ctx: IpcContext): void {
     }
   })
 
-  // Tela cheia da janela pedida pelo renderer (tela cheia HTML do vídeo/chamada
-  // do Chat). Aceita só booleano: string/objeto é ignorado, sem repassar ao
-  // BrowserWindow. Durante a desinstalação destrutiva, como os outros controles,
-  // o comando fica inerte.
+  // Tela cheia da janela pedida pelo renderer. Aceita só booleano: string/objeto
+  // é ignorado, sem repassar ao BrowserWindow. Idempotente: se a janela já está
+  // no estado pedido, não chama de novo — um setFullScreen repetido pode
+  // disparar um restore duplo e deixar o caption não cliente inconsistente
+  // (clique deslocado após sair da tela cheia do Chat). Durante a desinstalação
+  // destrutiva, como os outros controles, o comando fica inerte.
   ipcMain.handle('window:set-full-screen', (_event, value: unknown) => {
     if (typeof value !== 'boolean') return
     if (isAnyUninstallInProgress()) return
-    ctx.getMainWindow()?.setFullScreen(value)
+    const win = ctx.getMainWindow()
+    if (!win) return
+    if (win.isFullScreen() === value) return
+    win.setFullScreen(value)
   })
 
   ipcMain.handle('window:close', () => {

@@ -14,7 +14,7 @@ const { spawnMock, execFileSyncMock } = vi.hoisted(() => ({
 
 const storeMock = vi.hoisted(() => ({
   getStoredGames: vi.fn(() => [] as StoredGame[]),
-  setStoredGames: vi.fn((games: StoredGame[]) => ({ success: true }) as const)
+  setStoredGames: vi.fn((_games: StoredGame[]) => ({ success: true }) as const)
 }))
 
 vi.mock('electron-store', () => ({

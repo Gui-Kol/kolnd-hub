@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HUD_DEFAULT_BACKGROUND_OPACITY, HUD_DEFAULT_ITEMS } from '../shared/hud'
+import { defaultOrganizerState, type OrganizerTask } from '../shared/organizador'
 
 /** Todos os itens ligados — default esperado em config nova/antiga. */
 const HUD_ITEMS = { ...HUD_DEFAULT_ITEMS }
@@ -114,6 +115,8 @@ let clearSaudeHistory: typeof import('./store').clearSaudeHistory
 let getSaudeAlertas: typeof import('./store').getSaudeAlertas
 let setSaudeAlertasPrefs: typeof import('./store').setSaudeAlertasPrefs
 let setSaudeAlertasHabilitado: typeof import('./store').setSaudeAlertasHabilitado
+let getOrganizador: typeof import('./store').getOrganizador
+let setOrganizador: typeof import('./store').setOrganizador
 
 beforeAll(async () => {
   storeMod = await import('./store')
@@ -188,6 +191,8 @@ beforeAll(async () => {
   getSaudeAlertas = storeMod.getSaudeAlertas
   setSaudeAlertasPrefs = storeMod.setSaudeAlertasPrefs
   setSaudeAlertasHabilitado = storeMod.setSaudeAlertasHabilitado
+  getOrganizador = storeMod.getOrganizador
+  setOrganizador = storeMod.setOrganizador
 })
 
 const holder = (): StoreMock => (globalThis as any).__kolndStore
@@ -1242,11 +1247,11 @@ describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
     }
   }
 
-  it('nenhuma migração nova: a maior chave continua 1.15.0', () => {
+  it('nenhuma migração nova: a maior chave continua 1.16.0', () => {
     const versions = Object.keys(migrationsOf())
       .map((version) => ({ version, parts: version.split('.').map(Number) }))
       .sort((a, b) => a.parts[0] - b.parts[0] || a.parts[1] - b.parts[1] || a.parts[2] - b.parts[2])
-    expect(versions.at(-1)?.version).toBe('1.15.0')
+    expect(versions.at(-1)?.version).toBe('1.16.0')
   })
 
   it('config 1.0.0 (sem games/launchKloudOnStart) migra para o formato atual', () => {
@@ -2713,9 +2718,100 @@ describe('saudeHistory / saudeAlertas', () => {
       default: { habilitado: false, estados: {} },
       additionalProperties: true
     })
-    // Chaves novas não entram em migração: a mais recente continua 1.15.0.
+    // 1.16.0 (telemetry) está presente nas migrações.
     const versions = Object.keys(options?.migrations ?? {})
-    expect(versions).not.toContain('1.16.0')
+    expect(versions).toContain('1.16.0')
     expect(options?.migrations && '1.15.0' in options.migrations).toBe(true)
+  })
+})
+
+describe('organizador no store', () => {
+  function organizerTask(patch: Partial<OrganizerTask> = {}): OrganizerTask {
+    return {
+      id: 'task-1',
+      titulo: 'Tarefa',
+      descricao: '',
+      lista: 'backlog',
+      ordem: 0,
+      frenteId: 'frente-trabalho',
+      prioridade: 'media',
+      milestoneId: null,
+      prazoEm: null,
+      tags: [],
+      origem: 'manual',
+      versao: 1,
+      movidaEm: '2026-12-08T10:00:00.000Z',
+      criadaEm: '2026-12-08T10:00:00.000Z',
+      atualizadaEm: '2026-12-08T10:00:00.000Z',
+      ...patch
+    }
+  }
+
+  it('schema tem as quatro frentes-semente e não cria migração nova', () => {
+    const options = (
+      globalThis as {
+        __kolndStoreOptions?: {
+          schema?: { organizador?: { type?: string; default?: unknown } }
+          migrations?: Record<string, unknown>
+        }
+      }
+    ).__kolndStoreOptions
+    expect(options?.schema?.organizador?.type).toBe('object')
+    expect(options?.schema?.organizador?.default).toEqual(defaultOrganizerState())
+    expect(Object.keys(options?.migrations ?? {})).toContain('1.16.0')
+  })
+
+  it('lê valor inválido como default sem lançar', () => {
+    holder().get.mockReturnValue('valor corrompido')
+    expect(getOrganizador()).toEqual(defaultOrganizerState())
+  })
+
+  it('normaliza tarefas e ordens ao ler o valor persistido', () => {
+    holder().get.mockImplementation((key: string, def: unknown) =>
+      key === 'organizador'
+        ? {
+            ...defaultOrganizerState(),
+            tarefas: [
+              organizerTask({ id: 'a', lista: 'desconhecida' as never, ordem: 9 }),
+              organizerTask({ id: 'b', ordem: 9 })
+            ]
+          }
+        : def
+    )
+    const state = getOrganizador()
+    expect(state.tarefas.map((task) => [task.id, task.lista, task.ordem])).toEqual([
+      ['a', 'backlog', 0],
+      ['b', 'backlog', 1]
+    ])
+  })
+
+  it('normaliza e aplica os caps de histórico antes de gravar', () => {
+    holder().get.mockImplementation((_key: string, def: unknown) => def)
+    const planos = Array.from({ length: 61 }, (_, index) => ({
+      data: `2026-12-${String((index % 28) + 1).padStart(2, '0')}`,
+      blocos: [],
+      mitTaskId: null,
+      criadoEm: '2026-12-08T10:00:00.000Z',
+      atualizadoEm: '2026-12-08T10:00:00.000Z'
+    }))
+    expect(
+      setOrganizador({ ...defaultOrganizerState(), tarefas: [organizerTask()], planos })
+    ).toEqual({ success: true })
+    const written = holder().set.mock.calls[0]
+    expect(written[0]).toBe('organizador')
+    expect(written[1].tarefas).toHaveLength(1)
+    expect(written[1].planos.length).toBeLessThanOrEqual(60)
+    expect(written[1].revisoesDiarias).toEqual([])
+    expect(written[1].revisoesSemanais).toEqual([])
+  })
+
+  it('devolve erro real quando a persistência falha', () => {
+    holder().set.mockImplementation(() => {
+      throw new Error('disco cheio')
+    })
+    expect(setOrganizador(defaultOrganizerState())).toEqual({
+      success: false,
+      error: 'disco cheio'
+    })
   })
 })

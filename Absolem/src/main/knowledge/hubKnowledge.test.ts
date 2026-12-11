@@ -26,7 +26,8 @@ const EXPECTED_IDS = [
   'backup-restauracao',
   'temas',
   'atalhos-requisitos',
-  'instalacao-atualizacao'
+  'instalacao-atualizacao',
+  'organizador'
 ]
 
 /** Duas consultas reais por seção, cobrindo os temas adicionados na task 03. */
@@ -49,7 +50,8 @@ const REACH_QUERIES: Record<string, readonly [string, string]> = {
   'backup-restauracao': ['backup e restauração', 'importar configuração'],
   temas: ['mudar o tema do hub', 'temas claros'],
   'atalhos-requisitos': ['requisitos do windows', 'atalhos de teclado'],
-  'instalacao-atualizacao': ['instalador nsis', 'nova atualização disponível']
+  'instalacao-atualizacao': ['instalador nsis', 'nova atualização disponível'],
+  organizador: ['kanban tarefas frentes', 'plano do dia organizador']
 }
 
 /** Telas/extras que `buildHubOverview()` promete e a seção que os sustenta. */
@@ -59,6 +61,7 @@ const OVERVIEW_SECTIONS: Record<string, string> = {
   Chat: 'chat',
   'Meu PC': 'meu-pc',
   Configurações: 'configuracoes',
+  Organizador: 'organizador',
   HUD: 'hud',
   'acesso remoto': 'acesso-remoto'
 }
@@ -75,11 +78,11 @@ const MEU_PC_TABS = [
 ]
 
 describe('base de conhecimento do Kolnd Hub', () => {
-  it('tem versão 1.2.0 e as 19 seções obrigatórias, sem id repetido', () => {
-    expect(HUB_KNOWLEDGE_VERSION).toBe('1.2.0')
-    expect(HUB_KNOWLEDGE_SECTIONS).toHaveLength(19)
+  it('tem versão 1.5.0 e as 20 seções obrigatórias, sem id repetido', () => {
+    expect(HUB_KNOWLEDGE_VERSION).toBe('1.5.0')
+    expect(HUB_KNOWLEDGE_SECTIONS).toHaveLength(20)
     expect(HUB_KNOWLEDGE_SECTIONS.map((section) => section.id)).toEqual(EXPECTED_IDS)
-    expect(new Set(HUB_KNOWLEDGE_SECTIONS.map((section) => section.id)).size).toBe(19)
+    expect(new Set(HUB_KNOWLEDGE_SECTIONS.map((section) => section.id)).size).toBe(20)
   })
 
   it('mantém cada body com até 600 caracteres e a base inteira com até 12 KB', () => {
@@ -113,6 +116,9 @@ describe('base de conhecimento do Kolnd Hub', () => {
     expect(overview).toContain('%APPDATA%\\absolem')
     expect(overview).toContain('não está documentado')
     expect(overview).toContain('não abra telas')
+    expect(overview).toContain('updates.check')
+    expect(overview).toContain('criar tarefa no backlog')
+    expect(overview).toContain('Suas capacidades no Hub')
     expect(Buffer.byteLength(overview, 'utf8')).toBeLessThanOrEqual(1800)
   })
 
@@ -142,6 +148,17 @@ describe('base de conhecimento do Kolnd Hub', () => {
     expect(result.sections[0]?.id).toBe('hud')
   })
 
+  it('roteia "verificar atualização do Hub" e "criar tarefa no backlog" para as seções certas', () => {
+    expect(searchHubKnowledge('verificar atualização do Hub').sections[0]?.id).toBe(
+      'instalacao-atualizacao'
+    )
+    expect(searchHubKnowledge('criar tarefa no backlog').sections[0]?.id).toBe('organizador')
+    expect(searchHubKnowledge('nova tarefa no organizador').sections[0]?.id).toBe('organizador')
+    expect(
+      searchHubKnowledge('o que você pode fazer no Hub').sections.map((section) => section.id)
+    ).toContain('limites')
+  })
+
   it('acha desinstalação, biblioteca, Meu PC e ZeroTier', () => {
     expect(searchHubKnowledge('desinstalar').sections[0]?.id).toBe('desinstalacao')
     expect(searchHubKnowledge('biblioteca').sections[0]?.id).toBe('biblioteca')
@@ -149,11 +166,11 @@ describe('base de conhecimento do Kolnd Hub', () => {
     expect(searchHubKnowledge('zerotier').sections[0]?.id).toBe('acesso-remoto')
   })
 
-  it('sem resultado devolve overview e a lista com os 19 tópicos', () => {
+  it('sem resultado devolve overview e a lista com os 20 tópicos', () => {
     const result = searchHubKnowledge('receita de bolo de cenoura')
     expect(result.sections).toEqual([])
     expect(result.overview).toBe(buildHubOverview())
-    expect(result.topics).toHaveLength(19)
+    expect(result.topics).toHaveLength(20)
     expect(result.topics.map((topic) => topic.title)).toContain('HUD')
   })
 
@@ -194,6 +211,6 @@ describe('base de conhecimento do Kolnd Hub', () => {
   it('respeita o limite de seções', () => {
     const result = searchHubKnowledge('hub kloud games biblioteca', { limit: 1 })
     expect(result.sections).toHaveLength(1)
-    expect(searchHubKnowledge('hub', { limit: 99 }).sections.length).toBeLessThanOrEqual(19)
+    expect(searchHubKnowledge('hub', { limit: 99 }).sections.length).toBeLessThanOrEqual(20)
   })
 })

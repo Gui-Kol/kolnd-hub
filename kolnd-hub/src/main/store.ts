@@ -65,6 +65,11 @@ import {
   type SaudeWindowsLastResult
 } from '../shared/saude-windows'
 import {
+  defaultOrganizerState,
+  normalizeOrganizerState,
+  type OrganizerState
+} from '../shared/organizador'
+import {
   appendSaudeAmostra,
   defaultSaudeAlertasPrefs,
   normalizeSaudeAlertas,
@@ -96,6 +101,7 @@ import {
 } from '../shared/benchmarkProfiles'
 // Tabelas personalizadas da página Ferramentas: validação única no shared.
 import { isCustomSectionId, normalizeAppSections, type AppSection } from '../shared/sections'
+import { normalizeTelemetryPreferences, type TelemetryPreferences } from '../shared/telemetry'
 export type { HudConfig } from '../shared/hud'
 export { isCustomSectionId, normalizeAppSections }
 export type { AppSection }
@@ -284,6 +290,13 @@ export interface HubStoreSchema {
    * `normalizeRedeDnsPrefs`. Nada de domínio consultado é persistido.
    */
   redeDns: RedeDnsPrefs
+  /**
+   * Organizador: tarefas, frentes, marcos, planos e revisões. Chave nova só
+   * pelo default do schema + normalizador na leitura/escrita — SEM migração.
+   */
+  organizador: OrganizerState
+  /** Consentimento e destino de telemetria remota (desligado por padrão). */
+  telemetry: TelemetryPreferences
 }
 
 // ── Legado: controle (gamepad) / Big Picture ─────────────
@@ -1413,6 +1426,27 @@ const schema: Store.Schema<HubStoreSchema> = {
     properties: {
       backup: { type: ['object', 'null'] }
     }
+  },
+  // Organizador: default + normalização na leitura/escrita, SEM migração nova.
+  // O app está em 1.4.x e a migração mais recente (1.15.0) já fica acima da
+  // projectVersion; uma 1.16.0 também não rodaria. O schema interno é frouxo
+  // de propósito: normalizeOrganizerState() aplica enums, limites, caps e poda
+  // sem que um config.json editado à mão derrube a criação do arquivo inteiro.
+  organizador: {
+    type: 'object',
+    default: defaultOrganizerState(),
+    additionalProperties: true
+  },
+  telemetry: {
+    type: 'object',
+    default: { enabled: false, endpoint: '', apiKey: '', installationId: '' },
+    additionalProperties: false,
+    properties: {
+      enabled: { type: 'boolean' },
+      endpoint: { type: 'string' },
+      apiKey: { type: 'string' },
+      installationId: { type: 'string' }
+    }
   }
 }
 
@@ -1591,6 +1625,25 @@ function createStore(): Store<HubStoreSchema> | null {
             )
           } catch {
             // Arquivo inconsistente — o schema cuida do default na leitura/escrita.
+          }
+        },
+        '1.16.0': (s): void => {
+          try {
+            // Instalação sem consentimento explícito nunca começa a transmitir.
+            s.set(
+              'telemetry',
+              normalizeTelemetryPreferences(
+                s.get('telemetry', {
+                  enabled: false,
+                  endpoint: '',
+                  apiKey: '',
+                  installationId: ''
+                })
+              )
+            )
+          } catch {
+            // Entrada inválida fica desativada; telemetria nunca é requisito do boot.
+            s.set('telemetry', { enabled: false, endpoint: '', apiKey: '', installationId: '' })
           }
         }
       }
@@ -2073,6 +2126,56 @@ export function setRedeDnsBackup(input: unknown): { success: boolean; error?: st
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar redeDns:', message)
     return { success: false, error: message }
+  }
+}
+
+/** Lê as preferências de telemetria; qualquer falha mantém o envio desativado. */
+export function getTelemetryPreferences(): TelemetryPreferences {
+  const disabled: TelemetryPreferences = {
+    enabled: false,
+    endpoint: '',
+    apiKey: '',
+    installationId: ''
+  }
+  if (!store) return disabled
+  try {
+    return normalizeTelemetryPreferences(store.get('telemetry', disabled))
+  } catch (err) {
+    logger.error('telemetry', 'Falha ao ler preferências locais de telemetria:', err)
+    return disabled
+  }
+}
+
+export function setTelemetryPreferences(value: unknown): { success: boolean; error?: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return { success: false, error: 'Preferências inválidas.' }
+  const raw = value as Record<string, unknown>
+  const keys = Object.keys(raw)
+  if (
+    keys.length !== 4 ||
+    !['enabled', 'endpoint', 'apiKey', 'installationId'].every((key) => key in raw) ||
+    typeof raw.enabled !== 'boolean' ||
+    typeof raw.endpoint !== 'string' ||
+    typeof raw.apiKey !== 'string' ||
+    typeof raw.installationId !== 'string'
+  )
+    return { success: false, error: 'Preferências inválidas.' }
+  const normalized = normalizeTelemetryPreferences(raw)
+  if (
+    (raw.endpoint && !normalized.endpoint) ||
+    (raw.apiKey && !normalized.apiKey) ||
+    (raw.installationId && !normalized.installationId) ||
+    (raw.enabled && !normalized.enabled)
+  ) {
+    return { success: false, error: 'Dados de configuração inválidos ou incompletos.' }
+  }
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('telemetry', normalized)
+    return { success: true }
+  } catch (err) {
+    logger.error('telemetry', 'Falha ao salvar preferências locais de telemetria:', err)
+    return { success: false, error: 'Não foi possível salvar as preferências.' }
   }
 }
 
@@ -2846,6 +2949,33 @@ export function setRemoteMode(value: unknown): { success: boolean; error?: strin
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     logger.error('store', 'Falha ao salvar modo remoto:', message)
+    return { success: false, error: message }
+  }
+}
+
+/** Lê o Organizador sempre normalizado, inclusive após edição manual do config. */
+export function getOrganizador(): OrganizerState {
+  const fallback = defaultOrganizerState()
+  if (!store) return fallback
+  try {
+    const raw: unknown = store.get('organizador', fallback)
+    return normalizeOrganizerState(raw)
+  } catch (err) {
+    logger.error('store', 'Falha ao ler organizador:', err)
+    return fallback
+  }
+}
+
+/** Normaliza e persiste o snapshot completo, aplicando caps e poda na escrita. */
+export function setOrganizador(input: unknown): { success: boolean; error?: string } {
+  const normalized = normalizeOrganizerState(input)
+  if (!store) return { success: false, error: 'Store persistente indisponível' }
+  try {
+    store.set('organizador', normalized)
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logger.error('store', 'Falha ao salvar organizador:', message)
     return { success: false, error: message }
   }
 }

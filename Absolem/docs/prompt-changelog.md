@@ -26,7 +26,26 @@ base. Toda alteração de texto deve manter `prompts.test.ts` e
 
 ## Versões
 
-### 1.8.0 — atual
+### 1.11.0 — atual
+
+Roteamento explícito das ações do Kolnd Hub (correção do "não consigo fazer"):
+
+- regra: com pedido do usuário, usar a ferramenta correspondente do Hub
+  (`hub_control`, `hub_control_destructive` ou `organizer_*`) em vez de recusar;
+  leitura/verificação (`hub.status`, `updates.check`, listagens) não exige
+  confirmação extra — a confirmação continua obrigatória nas destrutivas;
+- "ver atualizações" do Kolnd Hub roteia para `updates.check` (sem parâmetros),
+  distinguindo da aba **Meu PC > Atualizações** (winget, caso de explicação);
+- pergunta de capacidades ("o que você pode fazer no Kolnd Hub?") lista as
+  capacidades das ferramentas da chamada, com `hub_help` (listagem/tema
+  `limites`) como detalhe — nunca só "não consigo fazer";
+- criação de tarefa no Organizador: campos planos em `organizer_task_create`,
+  sem inventar `frenteId` (omitido, usa a primeira frente ativa);
+- bases de conhecimento atualizadas: Hub `1.5.0` (seções `limites`,
+  `instalacao-atualizacao`, `organizador` e `meu-pc`) e Absolem `1.1.0`
+  (seção `limites`: age no Hub com pedido, não por conta própria).
+
+### 1.8.0
 
 Autoconhecimento do Absolem e Hub completo no prompt:
 

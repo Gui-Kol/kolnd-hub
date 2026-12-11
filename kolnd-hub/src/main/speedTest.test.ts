@@ -101,14 +101,15 @@ describe('medição de velocidade (sem rede real)', () => {
 
     expect(resultado.ok).toBe(true)
     expect(resultado.cancelled).toBeUndefined()
-    // 25 MiB menos 10% (22,5 MiB) em 900 ms ≈ 209,7 Mbps.
-    // 10 MiB menos 10% (9 MiB) em 900 ms ≈ 83,9 Mbps.
-    expect(resultado.downloadMbps).toBe(209.7)
+    // A fase roda por 5 s (download) e 4 s (upload), repetindo blocos. O fake
+    // entrega 25 MiB a cada 1.010 ms e 10 MiB a cada 1.000 ms; o primeiro ~20%
+    // do tempo é descartado.
+    expect(resultado.downloadMbps).toBe(207.6)
     expect(resultado.uploadMbps).toBe(83.9)
-    expect(resultado.downloadBytes).toBe(23_592_960)
-    expect(resultado.uploadBytes).toBe(9_437_184)
-    expect(resultado.downloadMs).toBe(900)
-    expect(resultado.uploadMs).toBe(900)
+    expect(resultado.downloadBytes).toBe(104_857_600)
+    expect(resultado.uploadBytes).toBe(33_554_432)
+    expect(resultado.downloadMs).toBe(4_040)
+    expect(resultado.uploadMs).toBe(3_200)
     expect(resultado.at).not.toBeNull()
     expect(onProgress).toHaveBeenCalled()
     expect(onProgress.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'upload', percent: 100 })
@@ -121,7 +122,8 @@ describe('medição de velocidade (sem rede real)', () => {
     const resultado = await startSpeedTest(deps)
     expect(resultado.ok).toBe(true)
     expect(onProgress.mock.calls.length).toBeGreaterThan(0)
-    expect(onProgress.mock.calls.length).toBeLessThan(40)
+    // ~9 s de teste a cada ~200 ms, não um evento por bloco (dezenas por fase).
+    expect(onProgress.mock.calls.length).toBeLessThan(60)
 
     const doDownload = onProgress.mock.calls
       .map(([progress]) => progress)

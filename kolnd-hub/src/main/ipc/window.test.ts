@@ -28,6 +28,7 @@ const methods = {
   maximize: vi.fn(),
   unmaximize: vi.fn(),
   isMaximized: vi.fn(() => false),
+  isFullScreen: vi.fn(() => false),
   hide: vi.fn(),
   setFullScreen: vi.fn()
 }
@@ -47,6 +48,7 @@ beforeEach(() => {
   mainWindow = methods
   mocks.isAnyUninstallInProgress.mockReturnValue(false)
   methods.isMaximized.mockReturnValue(false)
+  methods.isFullScreen.mockReturnValue(false)
   registerWindowIpc(ctx)
 })
 
@@ -74,12 +76,24 @@ describe('window:minimize / window:maximize', () => {
 
 describe('window:set-full-screen', () => {
   it('entra e sai da tela cheia com booleano', () => {
+    methods.isFullScreen.mockReturnValue(false)
     call('window:set-full-screen', true)
     expect(methods.setFullScreen).toHaveBeenLastCalledWith(true)
 
+    methods.isFullScreen.mockReturnValue(true)
     call('window:set-full-screen', false)
     expect(methods.setFullScreen).toHaveBeenLastCalledWith(false)
     expect(methods.setFullScreen).toHaveBeenCalledTimes(2)
+  })
+
+  it('estado já igual ao pedido não chama de novo (idempotente)', () => {
+    methods.isFullScreen.mockReturnValue(true)
+    call('window:set-full-screen', true)
+    expect(methods.setFullScreen).not.toHaveBeenCalled()
+
+    methods.isFullScreen.mockReturnValue(false)
+    call('window:set-full-screen', false)
+    expect(methods.setFullScreen).not.toHaveBeenCalled()
   })
 
   it('ignora valores que não são booleano', () => {

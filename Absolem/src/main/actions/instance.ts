@@ -30,6 +30,7 @@ import {
 import { createInternalTools, type ToolHandler } from '../gemini/tools/internal'
 import { createHubKnowledgeTool } from '../knowledge/hubTool'
 import { createAbsolemKnowledgeTool } from '../knowledge/absolemKnowledge'
+import { createHubControlClient } from '../hubControl/client'
 import type { GeminiFunctionCall } from '../gemini/transport'
 import type { IpcContext } from '../ipc/lifecycle'
 import { logger, redactForLevel } from '../logger'
@@ -501,6 +502,14 @@ export function createActionsRuntime(ctx: IpcContext): ActionsRuntime {
       ),
     readHubConfig: () =>
       readHubConfigSummary({ fs: { exists, readText: (path) => readFile(path, 'utf8') } }, hub),
+    hubControl: (() => {
+      const client = createHubControlClient({ logger })
+      return {
+        available: client.isAvailable,
+        execute: (action: Parameters<typeof client.request>[0], params?: Record<string, unknown>) =>
+          client.request(action, params)
+      }
+    })(),
     getSystemInfo: () =>
       getSystemInfo({
         platform: process.platform,

@@ -35,6 +35,7 @@ describe('permissões por categoria', () => {
     expect(permissions.categories['uia.control']).toBe('allow')
     expect(permissions.categories['web.search']).toBe('allow')
     expect(permissions.categories['memory.delete']).toBe('ask')
+    expect(permissions.categories.organizer).toBe('allow')
   })
 
   it('valor inválido cai no default', () => {

@@ -12,18 +12,29 @@ const mocks = vi.hoisted(() => ({
   shutdownHub: vi.fn(),
   logWarn: vi.fn(),
   getVersion: vi.fn(() => '1.2.2'),
-  previewAppIcon: vi.fn()
+  previewAppIcon: vi.fn(),
+  rotateHubControlSession: vi.fn(),
+  buildAbsolemLaunchEnv: vi.fn()
 }))
 
-vi.mock('electron', () => ({
-  ipcMain: {
-    handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
-      mocks.handlers.set(channel, handler)
-    }
-  },
-  shell: { openPath: mocks.openPath },
-  app: { getPath: mocks.getPath, getVersion: mocks.getVersion }
-}))
+vi.mock('electron', () => {
+  const mod = {
+    ipcMain: {
+      handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
+        mocks.handlers.set(channel, handler)
+      }
+    },
+    shell: { openPath: mocks.openPath },
+    app: {
+      getPath: mocks.getPath,
+      getVersion: mocks.getVersion,
+      once: vi.fn(),
+      quit: vi.fn()
+    },
+    BrowserWindow: vi.fn()
+  }
+  return { default: mod, ...mod }
+})
 vi.mock('fs', () => ({ mkdirSync: mocks.mkdirSync }))
 vi.mock('../processKiller', () => ({ killProcessesForCommand: mocks.killProcessesForCommand }))
 vi.mock('../kloudGames', () => ({
@@ -31,11 +42,16 @@ vi.mock('../kloudGames', () => ({
   stopKloudGamesElevated: mocks.stopKloudGamesElevated
 }))
 vi.mock('../uninstaller', () => ({ isAnyUninstallInProgress: mocks.isAnyUninstallInProgress }))
-vi.mock('./lifecycle', () => ({ shutdownHub: mocks.shutdownHub }))
+vi.mock('./lifecycle', () => ({
+  shutdownHub: mocks.shutdownHub
+}))
 vi.mock('../logger', () => ({
   logger: { info: vi.fn(), warn: mocks.logWarn, error: vi.fn(), debug: vi.fn() }
 }))
 vi.mock('../appIcon', () => ({ previewAppIcon: mocks.previewAppIcon }))
+vi.mock('../control/register', () => ({ rotateHubControlSession: mocks.rotateHubControlSession }))
+vi.mock('../control/launchEnv', () => ({ buildAbsolemLaunchEnv: mocks.buildAbsolemLaunchEnv }))
+// Do NOT mock appLifecycle - tests expect real launchApp/stopApp to call ctx.processManager
 
 import { registerAppIpc } from './app'
 import type { IpcContext } from './lifecycle'
@@ -59,6 +75,21 @@ beforeEach(() => {
   mocks.handlers.clear()
   vi.clearAllMocks()
   mocks.isAnyUninstallInProgress.mockReturnValue(false)
+  // Default mock returns
+  processManager.getStatus.mockReturnValue({ status: 'stopped' })
+  processManager.launch.mockResolvedValue({ success: true })
+  processManager.stop.mockResolvedValue({ success: true })
+  mocks.killProcessesForCommand.mockResolvedValue({ success: true, killed: [] })
+  mocks.invalidateKloudGamesRunningCache.mockResolvedValue(undefined)
+  mocks.stopKloudGamesElevated.mockResolvedValue({ success: true })
+  mocks.shutdownHub.mockResolvedValue(undefined)
+  mocks.previewAppIcon.mockResolvedValue({ success: true })
+  mocks.rotateHubControlSession.mockResolvedValue(undefined)
+  // buildAbsolemLaunchEnv returns env only for absolem when not running
+  mocks.buildAbsolemLaunchEnv.mockImplementation((appId: string, running: boolean) => {
+    if (appId !== 'absolem' || running) return undefined
+    return { ABSOLEM_HUB_VERSION: '1.2.2' }
+  })
   registerAppIpc(ctx)
 })
 

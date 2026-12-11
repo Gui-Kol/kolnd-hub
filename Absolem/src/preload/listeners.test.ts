@@ -104,7 +104,8 @@ describe('listeners do preload', () => {
       {
         channel: 'voice:transcript',
         subscribe: (listener) => api().voice.onTranscript(listener)
-      }
+      },
+      { channel: 'hub:ui-command', subscribe: (listener) => api().onHubUiCommand(listener) }
     ]
 
     for (let cycle = 0; cycle < 100; cycle += 1) {

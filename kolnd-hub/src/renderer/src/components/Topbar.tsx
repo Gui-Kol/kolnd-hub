@@ -34,11 +34,13 @@ export interface TopbarProps {
 
 // Ordem da topbar (plano 3.1): Ferramentas · Biblioteca · Chat · Meu PC · Configurações.
 // O nome real do PC fica na titlebar e no mega menu — aqui o rótulo é estável.
+// Absolem ganha entrada própria (task v1.4.5/04) — removido da lista de ferramentas.
 const NAV_ITEMS: { id: Page; label: string }[] = [
   { id: 'dashboard', label: 'Ferramentas' },
   { id: 'biblioteca', label: 'Biblioteca' },
   { id: 'chat', label: 'Chat' },
   { id: 'inicializacao', label: 'Meu PC' },
+  { id: 'absolem', label: 'Absolem' },
   { id: 'settings', label: 'Configurações' }
 ]
 

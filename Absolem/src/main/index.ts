@@ -16,6 +16,8 @@ import { setThemeFromRequest } from './ipc/theme'
 import { isQuitting, markQuitting } from './quitState'
 import { flushStore, getStoreSnapshot } from './store'
 import { flushLogger, logger } from './logger'
+import { startAbsolemSettingsFromEnv, stopAbsolemSettings } from './hubControl/settingsRuntime'
+import { startAbsolemUiCommandFromEnv, stopAbsolemUiCommand } from './hubControl/uiCommandRuntime'
 import { getUsageMeter, getGeminiEngine } from './gemini/instance'
 import { getSearchRuntime } from './search/instance'
 import { extractReadable } from './search/extract'
@@ -124,6 +126,14 @@ void app.whenReady().then(() => {
   // Energia sempre avisa por balão; a bandeja nasce depois do runtime de ações.
   getActionsRuntime()?.setNotifier(showTrayBalloon)
 
+  // Controle local (task v1.4.5/03): sem os segredos do processo pai nada sobe.
+  void startAbsolemSettingsFromEnv().catch((err: unknown) => {
+    logger.warn('hubControl', 'falha ao iniciar o canal de configurações', err)
+  })
+  void startAbsolemUiCommandFromEnv().catch((err: unknown) => {
+    logger.warn('hubControl', 'falha ao iniciar o canal de comandos UI', err)
+  })
+
   // screen/globalShortcut exigem app pronto: o controlador só nasce aqui.
   // No harness visual o auto-hide por tela cheia é desligado: o ambiente de
   // captura pode ter uma janela fullscreen e esconderia o overlay no meio.
@@ -206,6 +216,8 @@ if (gotSingleInstanceLock) {
   // Cache de páginas é só memória; ao sair, nada permanece.
   app.on('will-quit', () => {
     getSearchRuntime()?.shutdown()
+    void stopAbsolemSettings()
+    void stopAbsolemUiCommand()
   })
 
   app.on('activate', () => {
