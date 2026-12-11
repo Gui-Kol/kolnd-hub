@@ -218,8 +218,13 @@ describe('preload — contrato de window.api', () => {
       const [channel, handler] = mocks.on.mock.calls.at(-1) as [string, unknown]
       expect(typeof channel).toBe('string')
 
+      // onHubUiCommand valida o payload com isHubUiCommand — precisa de comando válido.
+      let payload: unknown = { value: 1 }
+      if (key === 'onHubUiCommand') {
+        payload = { kind: 'library.canRun' }
+      }
       // O handler repassa o payload (sem o objeto de evento) ao callback.
-      ;(handler as (event: unknown, payload: unknown) => void)({ sender: 'main' }, { value: 1 })
+      ;(handler as (event: unknown, payload: unknown) => void)({ sender: 'main' }, payload)
       expect(callback).toHaveBeenCalled()
 
       unsubscribe()

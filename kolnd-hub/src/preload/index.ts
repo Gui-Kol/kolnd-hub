@@ -118,11 +118,35 @@ import type {
   GameCachePreviewResult,
   GameCacheTargetId
 } from '../shared/gameCaches'
+import { HUB_PAGE_REPORT_CHANNEL, HUB_UI_COMMAND_EVENT, isHubUiCommand } from '../shared/hubControl'
+import type { HubUiCommand } from '../shared/hubControl'
+import {
+  normalizeLicense,
+  normalizePublicTelemetryPreferences,
+  normalizeRemoteConfig,
+  normalizeTelemetryError,
+  normalizeTelemetryEvent,
+  normalizeTelemetryFeedback,
+  normalizeTelemetryOperationResult
+} from '../shared/telemetry'
+import type { RemoteLicenseStatus, RemoteTelemetryConfig } from '../shared/telemetry'
 
 // Handler único do seletor de tela do Chat. O renderer chama `off` ao
 // desmontar; trocar de assinatura remove a anterior para nunca duplicar.
 let chatDisplayRequestHandler:
   ((_event: Electron.IpcRendererEvent, payload: ChatDisplayRequestPayload) => void) | null = null
+
+async function invokeTelemetryOperation(
+  channel: string,
+  payload?: unknown
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const result = normalizeTelemetryOperationResult(await ipcRenderer.invoke(channel, payload))
+    return result ?? { success: false, error: 'Resposta inválida do processo principal.' }
+  } catch {
+    return { success: false, error: 'Telemetria local indisponível.' }
+  }
+}
 
 const api = {
   // ── Sistema ─────────────────────────────────────
@@ -216,6 +240,72 @@ const api = {
       callback(progress)
     ipcRenderer.on('update:progress', handler)
     return () => ipcRenderer.removeListener('update:progress', handler)
+  },
+
+  // ── Telemetria remota (consentimento explícito) ──
+  getTelemetryPreferences: async (): Promise<{
+    enabled: boolean
+    endpoint: string
+    installationId: string
+  } | null> => {
+    try {
+      return normalizePublicTelemetryPreferences(
+        await ipcRenderer.invoke('telemetry:get-preferences')
+      )
+    } catch {
+      return null
+    }
+  },
+
+  setTelemetryPreferences: (patch: {
+    enabled?: boolean
+    endpoint?: string
+    apiKey?: string
+  }): Promise<{ success: boolean; error?: string }> =>
+    invokeTelemetryOperation('telemetry:set-preferences', patch),
+
+  clearTelemetryLocal: (): Promise<{ success: boolean; error?: string }> =>
+    invokeTelemetryOperation('telemetry:clear-local'),
+
+  enqueueTelemetryEvent: (event: unknown): Promise<{ success: boolean; error?: string }> => {
+    const normalized = normalizeTelemetryEvent(event)
+    return normalized
+      ? invokeTelemetryOperation('telemetry:enqueue-event', normalized)
+      : Promise.resolve({ success: false })
+  },
+
+  sendTelemetryError: (error: unknown): Promise<{ success: boolean; error?: string }> => {
+    const normalized = normalizeTelemetryError(error)
+    return normalized
+      ? invokeTelemetryOperation('telemetry:send-error', normalized)
+      : Promise.resolve({ success: false })
+  },
+
+  sendTelemetryFeedback: (feedback: unknown): Promise<{ success: boolean; error?: string }> => {
+    const normalized = normalizeTelemetryFeedback(feedback)
+    return normalized
+      ? invokeTelemetryOperation('telemetry:send-feedback', normalized)
+      : Promise.resolve({ success: false })
+  },
+
+  refreshTelemetryRemote: async (): Promise<{
+    config: RemoteTelemetryConfig | null
+    license: { status: RemoteLicenseStatus; expiresAt: string | null } | null
+  }> => {
+    const fallback = { config: null, license: null }
+    try {
+      const raw = await ipcRenderer.invoke('telemetry:refresh-remote')
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback
+      const result = raw as Record<string, unknown>
+      if (Object.keys(result).length !== 2 || !('config' in result) || !('license' in result))
+        return fallback
+      return {
+        config: result.config === null ? null : normalizeRemoteConfig(result.config),
+        license: result.license === null ? null : normalizeLicense(result.license)
+      }
+    } catch {
+      return fallback
+    }
   },
 
   // ── Preferências do Hub ───────────────────────────
@@ -1134,6 +1224,21 @@ const api = {
     ipcRenderer.on('app:output', handler)
     return () => ipcRenderer.removeListener('app:output', handler)
   },
+
+  // ── Controle local do Hub (task v1.4.5/03) ────────
+  // Comando de UI main -> renderer: o preload e o renderer revalidam o enum
+  // antes de agir (nunca confiam no IPC). O retorno remove o MESMO handler.
+  onHubUiCommand: (callback: (command: HubUiCommand) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, command: unknown): void => {
+      if (isHubUiCommand(command)) callback(command)
+    }
+    ipcRenderer.on(HUB_UI_COMMAND_EVENT, handler)
+    return () => ipcRenderer.removeListener(HUB_UI_COMMAND_EVENT, handler)
+  },
+
+  // Página atual do renderer -> main (usada pelo `hub.status` do controle).
+  reportHubPage: (page: UsagePage): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke(HUB_PAGE_REPORT_CHANNEL, page),
 
   // ── Primeira execução ───────────────────────────
   firstRunCheck: (): Promise<boolean> => ipcRenderer.invoke('firstRun:check'),

@@ -9,18 +9,18 @@ import {
   isSpeedTestPhase,
   normalizeSpeedTestProgress,
   normalizeSpeedTestResult,
-  SPEED_TEST_DOWNLOAD_BYTES,
+  SPEED_TEST_DOWNLOAD_CHUNK_BYTES,
   SPEED_TEST_MAX_BYTES,
-  SPEED_TEST_UPLOAD_BYTES,
+  SPEED_TEST_UPLOAD_CHUNK_BYTES,
   type SpeedTestResult
 } from './speedTest'
 
 describe('buildSpeedTestUrl', () => {
   it('monta os endpoints neutros de download e upload', () => {
-    expect(buildSpeedTestUrl('download', SPEED_TEST_DOWNLOAD_BYTES)).toBe(
+    expect(buildSpeedTestUrl('download', SPEED_TEST_DOWNLOAD_CHUNK_BYTES)).toBe(
       'https://speed.cloudflare.com/__down?bytes=26214400'
     )
-    expect(buildSpeedTestUrl('upload', SPEED_TEST_UPLOAD_BYTES)).toBe(
+    expect(buildSpeedTestUrl('upload', SPEED_TEST_UPLOAD_CHUNK_BYTES)).toBe(
       'https://speed.cloudflare.com/__up?bytes=10485760'
     )
   })
@@ -131,7 +131,7 @@ describe('validação de progresso e resultado do IPC', () => {
       normalizeSpeedTestProgress({
         phase: 'download',
         bytes: 1200,
-        totalBytes: 2400,
+        totalMs: 2400,
         percent: 50,
         mbps: 12.34,
         elapsedMs: 890
@@ -139,7 +139,7 @@ describe('validação de progresso e resultado do IPC', () => {
     ).toEqual({
       phase: 'download',
       bytes: 1200,
-      totalBytes: 2400,
+      totalMs: 2400,
       percent: 50,
       mbps: 12.34,
       elapsedMs: 890
@@ -149,7 +149,7 @@ describe('validação de progresso e resultado do IPC', () => {
       normalizeSpeedTestProgress({
         phase: 'download',
         bytes: 1200,
-        totalBytes: 0,
+        totalMs: 0,
         percent: 50,
         mbps: 12.34,
         elapsedMs: 890

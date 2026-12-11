@@ -16,6 +16,9 @@ const MAX_RESULTS = 8
 
 const normalize = (value: string): string => value.trim().toLowerCase()
 
+// ID do Absolem — excluído da busca global (tem página própria).
+const ABSCOLEM_ID = 'absolem'
+
 // Apps casam por nome, categoria e tags (substring simples — sem score).
 function appMatches(app: AppConfig, query: string): boolean {
   if (normalize(app.name).includes(query)) return true
@@ -44,7 +47,9 @@ export function filterSearch(
 
   const results: SearchResult[] = []
 
+  // Filtra apps, excluindo Absolem da busca (tem página dedicada)
   for (const app of apps) {
+    if (app.id === ABSCOLEM_ID) continue
     if (appMatches(app, q)) {
       results.push({
         kind: 'app',

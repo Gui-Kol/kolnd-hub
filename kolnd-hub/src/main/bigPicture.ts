@@ -236,7 +236,7 @@ function listBigPictureMonitors(): BigPictureMonitor[] {
   })
 }
 
-async function enterBigPicture(ctx: IpcContext): Promise<BigPictureEnterResult> {
+export async function enterBigPicture(ctx: IpcContext): Promise<BigPictureEnterResult> {
   // Durante a desinstalação destrutiva a janela fica travada (mesma regra dos
   // controles de janela) — entrar em tela cheia esconderia o fluxo.
   if (isAnyUninstallInProgress()) {
@@ -300,7 +300,7 @@ export async function toggleBigPicture(ctx: IpcContext): Promise<BigPictureEnter
   return enterBigPicture(ctx)
 }
 
-function exitBigPicture(ctx: IpcContext): { ok: boolean } {
+export function exitBigPicture(ctx: IpcContext): { ok: boolean } {
   if (!active) return { ok: true }
 
   const win = ctx.getMainWindow()
@@ -354,6 +354,11 @@ function exitBigPicture(ctx: IpcContext): { ok: boolean } {
   restoreTimer = setTimeout(finishRestore, RESTORE_FALLBACK_MS)
   logger.info('bigPicture', 'modo Big Picture desativado')
   return { ok: true }
+}
+
+/** Estado para o controle local (`bigPicture.status`), sem captura de tela. */
+export function getBigPictureStatus(): { active: boolean; monitorId: string | null } {
+  return { active, monitorId: activeMonitorId }
 }
 
 export function registerBigPictureIpc(ctx: IpcContext): void {

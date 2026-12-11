@@ -1247,11 +1247,11 @@ describe('migrações de schema (cadeia 1.0.0 → 1.14.0)', () => {
     }
   }
 
-  it('nenhuma migração nova: a maior chave continua 1.15.0', () => {
+  it('nenhuma migração nova: a maior chave continua 1.16.0', () => {
     const versions = Object.keys(migrationsOf())
       .map((version) => ({ version, parts: version.split('.').map(Number) }))
       .sort((a, b) => a.parts[0] - b.parts[0] || a.parts[1] - b.parts[1] || a.parts[2] - b.parts[2])
-    expect(versions.at(-1)?.version).toBe('1.15.0')
+    expect(versions.at(-1)?.version).toBe('1.16.0')
   })
 
   it('config 1.0.0 (sem games/launchKloudOnStart) migra para o formato atual', () => {
@@ -2718,9 +2718,9 @@ describe('saudeHistory / saudeAlertas', () => {
       default: { habilitado: false, estados: {} },
       additionalProperties: true
     })
-    // Chaves novas não entram em migração: a mais recente continua 1.15.0.
+    // 1.16.0 (telemetry) está presente nas migrações.
     const versions = Object.keys(options?.migrations ?? {})
-    expect(versions).not.toContain('1.16.0')
+    expect(versions).toContain('1.16.0')
     expect(options?.migrations && '1.15.0' in options.migrations).toBe(true)
   })
 })
@@ -2758,7 +2758,7 @@ describe('organizador no store', () => {
     ).__kolndStoreOptions
     expect(options?.schema?.organizador?.type).toBe('object')
     expect(options?.schema?.organizador?.default).toEqual(defaultOrganizerState())
-    expect(Object.keys(options?.migrations ?? {})).not.toContain('1.16.0')
+    expect(Object.keys(options?.migrations ?? {})).toContain('1.16.0')
   })
 
   it('lê valor inválido como default sem lançar', () => {

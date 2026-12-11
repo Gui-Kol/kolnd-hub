@@ -15,24 +15,37 @@
 export const SPEED_TEST_DOWNLOAD_URL = 'https://speed.cloudflare.com/__down'
 export const SPEED_TEST_UPLOAD_URL = 'https://speed.cloudflare.com/__up'
 
-/** Download: para no primeiro entre 25 MB e 10 s. */
-export const SPEED_TEST_DOWNLOAD_BYTES = 25 * 1024 * 1024
-export const SPEED_TEST_DOWNLOAD_MAX_MS = 10_000
+/**
+ * Cada requisição pede um bloco de bytes; o teste repete blocos até fechar a
+ * janela de tempo. O Cloudflare limita o corpo a ~95 MB por requisição, então
+ * blocos menores com a mesma conexão (keep-alive) mantêm o link cheio sem
+ * abrir um handshake novo a cada bloco.
+ */
+export const SPEED_TEST_DOWNLOAD_CHUNK_BYTES = 25 * 1024 * 1024
+export const SPEED_TEST_UPLOAD_CHUNK_BYTES = 10 * 1024 * 1024
 
-/** Upload: para no primeiro entre 10 MB e 8 s. */
-export const SPEED_TEST_UPLOAD_BYTES = 10 * 1024 * 1024
-export const SPEED_TEST_UPLOAD_MAX_MS = 8_000
+/**
+ * Janela de medição por fase: a fase roda por tempo (não por bytes). Antes,
+ * numa conexão rápida, 25 MB terminavam em ~0,3 s e a leitura variava demais;
+ * ~5 s de download e ~4 s de upload dão uma amostra estável.
+ */
+export const SPEED_TEST_DOWNLOAD_MAX_MS = 5_000
+export const SPEED_TEST_UPLOAD_MAX_MS = 4_000
 
-/** Descarta o primeiro ~10% (aquecimento/TCP ramp) antes de medir. */
-export const SPEED_TEST_WARMUP_FRACTION = 0.1
+/** Teto de segurança de bytes por fase (links muito rápidos). */
+export const SPEED_TEST_DOWNLOAD_MAX_BYTES = 750 * 1024 * 1024
+export const SPEED_TEST_UPLOAD_MAX_BYTES = 400 * 1024 * 1024
 
-/** Teto total defensivo do teste (download + upload). */
-export const SPEED_TEST_TOTAL_TIMEOUT_MS = 30_000
+/** Descarta o primeiro ~20% do tempo (aquecimento/TCP ramp) antes de medir. */
+export const SPEED_TEST_WARMUP_FRACTION = 0.2
+
+/** Teto total defensivo do teste (download + upload + folga). */
+export const SPEED_TEST_TOTAL_TIMEOUT_MS = 20_000
 
 /** Progresso emitido no máximo a cada ~200 ms. */
 export const SPEED_TEST_PROGRESS_THROTTLE_MS = 200
 
-/** Teto defensivo de bytes aceito ao montar uma URL de teste. */
+/** Teto defensivo de bytes aceito ao montar a URL de um bloco de teste. */
 export const SPEED_TEST_MAX_BYTES = 64 * 1024 * 1024
 
 export const SPEED_TEST_PHASES = ['download', 'upload'] as const
@@ -43,8 +56,8 @@ export interface SpeedTestProgress {
   phase: SpeedTestPhase
   /** Bytes transferidos desde o início da fase (inclui o aquecimento). */
   bytes: number
-  /** Meta de bytes da fase (25 MB no download, 10 MB no upload). */
-  totalBytes: number
+  /** Janela alvo da fase em ms (a barra avança por tempo, não por bytes). */
+  totalMs: number
   /** 0–100 do progresso da fase. */
   percent: number
   /** Mbps da janela medida; null quando ainda não há amostra válida. */
@@ -211,16 +224,16 @@ export function normalizeSpeedTestProgress(input: unknown): SpeedTestProgress | 
   if (!raw) return null
   if (!isSpeedTestPhase(raw.phase)) return null
   const bytes = asFiniteNumber(raw.bytes)
-  const totalBytes = asFiniteNumber(raw.totalBytes)
+  const totalMs = asFiniteNumber(raw.totalMs)
   const percent = asFiniteNumber(raw.percent)
   const elapsedMs = asFiniteNumber(raw.elapsedMs)
   const mbps = asNullableFinite(raw.mbps)
-  if (bytes === null || totalBytes === null || totalBytes <= 0) return null
+  if (bytes === null || totalMs === null || totalMs <= 0) return null
   if (percent === null || elapsedMs === null || mbps === undefined) return null
   return {
     phase: raw.phase,
     bytes: Math.round(bytes),
-    totalBytes: Math.max(1, Math.round(totalBytes)),
+    totalMs: Math.max(1, Math.round(totalMs)),
     percent: Math.min(100, Math.max(0, Math.round(percent))),
     mbps,
     elapsedMs: Math.round(elapsedMs)

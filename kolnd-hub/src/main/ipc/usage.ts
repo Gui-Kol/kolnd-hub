@@ -95,7 +95,8 @@ export function registerUsageIpc(ctx: IpcContext): void {
             settings: 0,
             inicializacao: 0,
             biblioteca: 0,
-            chat: 0
+            chat: 0,
+            absolem: 0
           }
         },
         error: message

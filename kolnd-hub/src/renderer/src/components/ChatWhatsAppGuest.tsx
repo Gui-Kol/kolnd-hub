@@ -95,9 +95,11 @@ export function ChatWhatsAppGuest({
         )
         .catch(() => undefined)
     } catch {
-      // Guest fora do DOM: só restaura a janela/estado do Hub.
+      // Guest fora do DOM: o main normaliza a janela pelo leave-html-full-screen.
     }
-    void window.api.setFullScreen(false).catch(() => undefined)
+    // Sem chamar a API de fullscreen da janela: o Electron já sai do
+    // fullscreen nativo sozinho e o main normaliza a janela na saída do HTML
+    // fullscreen.
   }, [onFullscreenChange])
 
   // Sair da aba com fullscreen ativo deixaria a janela presa; encerra antes.
@@ -190,12 +192,15 @@ export function ChatWhatsAppGuest({
     const handleEnterHtmlFullscreen = (): void => {
       htmlFullscreenRef.current = true
       onFullscreenChange?.(true)
-      void window.api.setFullScreen(true).catch(() => undefined)
+      // Sem chamar a API de fullscreen da janela: o Electron já coloca a janela
+      // em fullscreen nativo sozinho no HTML fullscreen do guest; o main guarda
+      // o estado na entrada e normaliza a janela na saída.
     }
     const handleLeaveHtmlFullscreen = (): void => {
       htmlFullscreenRef.current = false
       onFullscreenChange?.(false)
-      void window.api.setFullScreen(false).catch(() => undefined)
+      // Sem chamar a API de fullscreen da janela: ela sai do fullscreen nativo
+      // sozinha e o main normaliza (maximizado/bounds + invalidate) no leave.
     }
     const genericView = view as HTMLElement
     const handleUnresponsive = (): void => setUnresponsive(true)
@@ -236,7 +241,8 @@ export function ChatWhatsAppGuest({
       if (htmlFullscreenRef.current) {
         htmlFullscreenRef.current = false
         onFullscreenChange?.(false)
-        void window.api.setFullScreen(false).catch(() => undefined)
+        // Sem chamar a API de fullscreen da janela: ela é normalizada pelo
+        // main no leave-html-full-screen do guest.
       }
       view.remove()
       viewRef.current = null

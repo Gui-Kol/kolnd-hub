@@ -69,6 +69,7 @@ import { registerProcessEvents } from './ipc/processEvents'
 import { registerProcessWatchIpc } from './ipc/processWatch'
 import { registerGameSuspensionIpc } from './ipc/gameSuspension'
 import { registerOrganizadorIpc } from './ipc/organizador'
+import { registerHubPageReportIpc, startHubControl } from './control/register'
 import { onGameSuspensionChange, startGameSuspension, stopGameSuspension } from './gameSuspension'
 import { stopProcessWatch } from './processWatch'
 import { registerDiagnosticIpc } from './ipc/diagnostic'
@@ -87,6 +88,7 @@ import { isQuitting, markQuitting } from './quitState'
 import { logger } from './logger'
 import { isEventLoopWatchdogEnabled, startEventLoopWatchdog } from './eventLoopWatchdog'
 import { parseHubCliArgs } from './cliArgs'
+import { enqueueTelemetryEvent, startTelemetry } from './telemetry'
 
 /**
  * Hook de teste (E2E, task 04-4.1): isola o diretório userData (%APPDATA%\\kolnd-hub)
@@ -124,6 +126,14 @@ function endUsageSession(): void {
   if (usageSessionStartedAt === null) return
   const durationSeconds = Math.max(0, Math.round((Date.now() - usageSessionStartedAt) / 1000))
   appendUsageEvent(buildUsageEvent('session-end', { sessionId: usageSessionId, durationSeconds }))
+  void enqueueTelemetryEvent({
+    eventId: randomUUID(),
+    timestamp: new Date().toISOString(),
+    type: 'session_end',
+    area: 'dashboard',
+    action: 'close',
+    version: app.getVersion()
+  })
 }
 // Auto-restart (06-6.4) e log persistente (05-5.7): o ProcessManager NÃO importa
 // o store — a preferência por app é resolvida aqui, via `getAppPrefs(appId)`, e
@@ -250,6 +260,8 @@ function createWindow(
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#0a0a0f',
+    // A mesma arte legível da bandeja também identifica a janela e a barra de tarefas.
+    icon: trayIconPath(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -363,7 +375,8 @@ function createWindow(
 }
 
 /**
- * Caminho do ícone da bandeja (resources/tray-icon.png, 32×32).
+ * Caminho do ícone compartilhado pela janela/barra de tarefas e pela bandeja
+ * (resources/tray-icon.png, 32×32, com variante HiDPI detectada pelo Electron).
  * Mesmo padrão de `getKloudGamesDir()`: resourcesPath em produção (o arquivo
  * chega à raiz de resources/ via extraResources no electron-builder.yml),
  * cwd/resources em dev.
@@ -449,7 +462,7 @@ function createTray(): void {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Sem o lock, o app já recebeu app.quit() e não faz bootstrap nenhum.
   if (!gotSingleInstanceLock) return
   electronApp.setAppUserModelId('com.kolnd.hub')
@@ -472,12 +485,22 @@ app.whenReady().then(() => {
 
   // Registra os canais IPC das preferências do Hub (ex.: iniciar o Kloud Games junto).
   registerPrefsIpc()
+  // Telemetria remota: opt-in e isolada do caminho crítico de inicialização.
+  await startTelemetry(() => mainWindow)
 
   // Registro de uso local: a preferência (ligado/desligado + retenção) decide
   // se os eventos são gravados. Precisa estar pronto antes do session-start.
   setUsageEnabledProvider(() => getUsageLogPrefs().enabled)
   setUsageRetentionProvider(() => getUsageLogPrefs().retentionDays)
   startUsageSession()
+  void enqueueTelemetryEvent({
+    eventId: randomUUID(),
+    timestamp: new Date().toISOString(),
+    type: 'session_start',
+    area: 'dashboard',
+    action: 'open',
+    version: app.getVersion()
+  })
 
   // Registra os canais IPC de exportação/importação da configuração (07-7.6).
   registerConfigTransferIpc(ctx)
@@ -641,6 +664,8 @@ app.whenReady().then(() => {
   // Organizador: CRUD, plano e revisões. A fonte da verdade é o store; toda
   // escrita publica `organizador:changed` para a UI/Absolem recarregarem.
   registerOrganizadorIpc(ctx)
+  // Página atual para o `hub.status` do controle local (o renderer reporta).
+  registerHubPageReportIpc()
   // Nas transições: pausa/retoma a limpeza automática de RAM e flusha o tempo
   // de jogo (nunca deixar segundos pendentes por causa da suspensão). FPS,
   // HUD, hwmon e playtime continuam; só o trabalho automático é evitado.
@@ -700,6 +725,17 @@ app.whenReady().then(() => {
   // (ver runPostWindowWork), fora do caminho da primeira pintura.
   createWindow(firstRun, startHidden, startBigPicture)
   createTray()
+
+  // Controle local do Absolem (task 03): só depois de a janela principal
+  // existir. Falha no pipe não impede o Hub de funcionar — mas nunca fica
+  // muda: o catch registra qualquer falha inesperada de subida do canal.
+  void startHubControl(ctx).catch((err: unknown) => {
+    logger.error(
+      'control',
+      'falha inesperada ao iniciar o controle local; o Hub segue sem o canal',
+      err
+    )
+  })
 })
 
 // Handlers de ciclo de vida: só quando esta é a instância primária. No

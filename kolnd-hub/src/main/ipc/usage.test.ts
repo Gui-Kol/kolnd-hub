@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
     byDay: [],
     topApps: [],
     topGames: [],
-    pageViews: { dashboard: 1, settings: 0, inicializacao: 0, biblioteca: 0 }
+    pageViews: { dashboard: 1, settings: 0, inicializacao: 0, biblioteca: 0, chat: 0, absolem: 0 }
   })),
   usageToCsv: vi.fn(() => 'csv,gerado'),
   clearUsageFiles: vi.fn((): { success: boolean; removed: number; error?: string } => ({
@@ -144,7 +144,14 @@ describe('usage:summary', () => {
         byDay: [],
         topApps: [],
         topGames: [],
-        pageViews: { dashboard: 0, settings: 0, inicializacao: 0, biblioteca: 0, chat: 0 }
+        pageViews: {
+          dashboard: 0,
+          settings: 0,
+          inicializacao: 0,
+          biblioteca: 0,
+          chat: 0,
+          absolem: 0
+        }
       },
       error: 'quebrou'
     })

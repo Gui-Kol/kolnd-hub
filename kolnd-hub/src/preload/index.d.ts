@@ -94,6 +94,7 @@ import type {
   ZeroTierPowerResult
 } from '../shared/remote'
 import type { ProntidaoCheckParams, ProntidaoSnapshot } from '../shared/prontidao-streaming'
+import type { RemoteLicenseStatus, RemoteTelemetryConfig } from '../shared/telemetry'
 import type {
   ChatDisplayRequestPayload,
   ChatDisplayResponsePayload,
@@ -116,6 +117,7 @@ import type {
   GameCachePreviewResult,
   GameCacheTargetId
 } from '../shared/gameCaches'
+import type { HubUiCommand } from '../shared/hubControl'
 
 declare global {
   interface Window {
@@ -168,6 +170,26 @@ declare global {
       installUpdate: (releaseId: number) => Promise<UpdateInstallResult>
       cancelUpdate: () => Promise<{ ok: boolean; cancelled: boolean }>
       onUpdateProgress: (callback: (progress: UpdateProgress) => void) => () => void
+
+      // ── Telemetria remota (consentimento explícito) ──
+      getTelemetryPreferences: () => Promise<{
+        enabled: boolean
+        endpoint: string
+        installationId: string
+      } | null>
+      setTelemetryPreferences: (patch: {
+        enabled?: boolean
+        endpoint?: string
+        apiKey?: string
+      }) => Promise<{ success: boolean; error?: string }>
+      clearTelemetryLocal: () => Promise<{ success: boolean; error?: string }>
+      enqueueTelemetryEvent: (event: unknown) => Promise<{ success: boolean; error?: string }>
+      sendTelemetryError: (error: unknown) => Promise<{ success: boolean; error?: string }>
+      sendTelemetryFeedback: (feedback: unknown) => Promise<{ success: boolean; error?: string }>
+      refreshTelemetryRemote: () => Promise<{
+        config: RemoteTelemetryConfig | null
+        license: { status: RemoteLicenseStatus; expiresAt: string | null } | null
+      }>
 
       // ── Preferências do Hub ───────────────────────────
       getLaunchKloudOnStart: () => Promise<boolean>
@@ -687,6 +709,12 @@ declare global {
       // ── Events from main process ────────────────────
       onStatusChanged: (callback: (appId: string, status: string) => void) => () => void
       onAppOutput: (callback: (appId: string, data: string) => void) => () => void
+
+      // ── Controle local do Hub (task v1.4.5/03) ──────
+      /** Assina `hub:ui-command` (main -> renderer); devolve o unsubscribe. */
+      onHubUiCommand: (callback: (command: HubUiCommand) => void) => () => void
+      /** Reporta a página atual ao main (`hub:report-page`). */
+      reportHubPage: (page: UsagePage) => Promise<{ success: boolean }>
 
       // ── Primeira execução ───────────────────────────
       firstRunCheck: () => Promise<boolean>

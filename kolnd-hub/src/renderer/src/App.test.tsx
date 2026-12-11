@@ -57,7 +57,13 @@ const mocks = vi.hoisted(() => ({
   onGameSuspensionChange: vi.fn((callback: (status: unknown) => void) => {
     mocks.gameSuspensionChange = callback
     return vi.fn()
-  })
+  }),
+  hubUiCommandCallback: null as null | ((command: unknown) => void),
+  unsubscribeHubUiCommand: vi.fn(),
+  onHubUiCommand: vi.fn(),
+  reportHubPage: vi.fn(async () => ({ success: true })),
+  settingsOpenSections: [] as string[],
+  canRunRequests: [] as number[]
 }))
 
 vi.mock('./components/Layout', async () => {
@@ -65,10 +71,12 @@ vi.mock('./components/Layout', async () => {
   return {
     Layout: ({
       children,
-      onEnterBigPicture
+      onEnterBigPicture,
+      onNavigate
     }: {
       children?: ReactNode
       onEnterBigPicture?: () => void
+      onNavigate?: (page: 'chat') => void
     }) =>
       React.createElement(
         'div',
@@ -80,6 +88,13 @@ vi.mock('./components/Layout', async () => {
               'Big Picture'
             )
           : null,
+        onNavigate
+          ? React.createElement(
+              'button',
+              { type: 'button', 'data-testid': 'navigate-chat', onClick: () => onNavigate('chat') },
+              'Chat'
+            )
+          : null,
         children
       )
   }
@@ -87,6 +102,50 @@ vi.mock('./components/Layout', async () => {
 vi.mock('./components/Dashboard', async () => {
   const React = await import('react')
   return { Dashboard: () => React.createElement('div', { 'data-testid': 'dashboard' }) }
+})
+vi.mock('./components/Chat', async () => {
+  const React = await import('react')
+  return { Chat: () => React.createElement('div', { 'data-testid': 'chat' }) }
+})
+// A navegação por `page.open` cai no lazy real; aqui basta um alvo estável.
+vi.mock('./components/Biblioteca', async () => {
+  const React = await import('react')
+  return {
+    Biblioteca: ({
+      openCanRunRequest,
+      onCanRunRequestConsumed
+    }: {
+      openCanRunRequest?: number | null
+      onCanRunRequestConsumed?: () => void
+    }) => {
+      React.useEffect(() => {
+        if (!openCanRunRequest) return
+        mocks.canRunRequests.push(openCanRunRequest)
+        onCanRunRequestConsumed?.()
+      }, [openCanRunRequest, onCanRunRequestConsumed])
+      return React.createElement('div', { 'data-testid': 'biblioteca' })
+    }
+  }
+})
+// Configurações só precisa expor o pedido de seção; o conteúdo real é grande.
+vi.mock('./components/Settings', async () => {
+  const React = await import('react')
+  return {
+    Settings: ({
+      openSection,
+      onOpenSectionConsumed
+    }: {
+      openSection?: { section: string; seq: number } | null
+      onOpenSectionConsumed?: () => void
+    }) => {
+      React.useEffect(() => {
+        if (!openSection) return
+        mocks.settingsOpenSections.push(openSection.section)
+        onOpenSectionConsumed?.()
+      }, [openSection, onOpenSectionConsumed])
+      return React.createElement('div', { 'data-testid': 'settings' })
+    }
+  }
 })
 vi.mock('./components/LoadingScreen', async () => {
   const React = await import('react')
@@ -154,6 +213,13 @@ beforeEach(() => {
     mocks.processUpdate = callback
     return mocks.unsubscribeProcess
   })
+  mocks.hubUiCommandCallback = null
+  mocks.settingsOpenSections = []
+  mocks.canRunRequests = []
+  mocks.onHubUiCommand.mockImplementation((callback: (command: unknown) => void) => {
+    mocks.hubUiCommandCallback = callback
+    return mocks.unsubscribeHubUiCommand
+  })
   ;(window as unknown as { api: Record<string, unknown> }).api = {
     onProcessWatchUpdate: mocks.onProcessWatchUpdate,
     startProcessWatch: mocks.startProcessWatch,
@@ -175,7 +241,9 @@ beforeEach(() => {
     bigPictureStatus: mocks.bigPictureStatus,
     onBigPictureFullscreenChanged: mocks.onBigPictureFullscreenChanged,
     getGameSuspension: mocks.getGameSuspension,
-    onGameSuspensionChange: mocks.onGameSuspensionChange
+    onGameSuspensionChange: mocks.onGameSuspensionChange,
+    onHubUiCommand: mocks.onHubUiCommand,
+    reportHubPage: mocks.reportHubPage
   }
   visibility = 'visible'
   Object.defineProperty(document, 'visibilityState', {
@@ -297,6 +365,98 @@ describe('App — consumidor do agendador de processos', () => {
 
     expect(mocks.processUpdate).toBeTypeOf('function')
     expect(mocks.systemRunningProcesses).not.toHaveBeenCalled()
+  })
+})
+
+describe('App — controle local de UI', () => {
+  async function mountApp(): Promise<void> {
+    await act(async () => {
+      root.render(<App />)
+      await Promise.resolve()
+    })
+  }
+
+  async function sendHubCommand(command: unknown): Promise<void> {
+    await act(async () => {
+      mocks.hubUiCommandCallback?.(command)
+      await Promise.resolve()
+    })
+  }
+
+  it('abre uma página válida, reporta a navegação e limpa a assinatura', async () => {
+    await mountApp()
+
+    expect(mocks.onHubUiCommand).toHaveBeenCalledTimes(1)
+    expect(mocks.reportHubPage).toHaveBeenCalledTimes(1)
+    expect(mocks.reportHubPage).toHaveBeenLastCalledWith('dashboard')
+
+    await sendHubCommand({ kind: 'page.open', page: 'biblioteca' })
+
+    expect(container.querySelector('[data-testid="biblioteca"]')).not.toBeNull()
+    expect(mocks.reportHubPage).toHaveBeenCalledTimes(2)
+    expect(mocks.reportHubPage).toHaveBeenLastCalledWith('biblioteca')
+
+    act(() => root.unmount())
+    mounted = false
+    expect(mocks.unsubscribeHubUiCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejeita chat e ignora payloads inválidos', async () => {
+    await mountApp()
+    mocks.reportHubPage.mockClear()
+
+    await sendHubCommand({ kind: 'page.open', page: 'chat' })
+    await sendHubCommand({ kind: 'page.open', page: 'pagina-livre' })
+    await sendHubCommand({ kind: 'settings.open', section: 'chat' })
+    await sendHubCommand({ kind: 'settings.open' })
+    await sendHubCommand({ kind: 'library.canRunX' })
+
+    expect(container.querySelector('[data-testid="dashboard"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="chat"]')).toBeNull()
+    expect(container.querySelector('[data-testid="biblioteca"]')).toBeNull()
+    expect(container.querySelector('[data-testid="settings"]')).toBeNull()
+    expect(mocks.settingsOpenSections).toEqual([])
+    expect(mocks.canRunRequests).toEqual([])
+    expect(mocks.reportHubPage).not.toHaveBeenCalled()
+  })
+
+  it('settings.open navega para Configurações e entrega a seção pedida', async () => {
+    await mountApp()
+    mocks.reportHubPage.mockClear()
+
+    await sendHubCommand({ kind: 'settings.open', section: 'desempenho' })
+
+    expect(container.querySelector('[data-testid="settings"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="dashboard"]')).toBeNull()
+    expect(mocks.settingsOpenSections).toEqual(['desempenho'])
+    expect(mocks.reportHubPage).toHaveBeenLastCalledWith('settings')
+  })
+
+  it('library.canRun navega para a Biblioteca e pede a abertura do modal', async () => {
+    await mountApp()
+    mocks.reportHubPage.mockClear()
+
+    await sendHubCommand({ kind: 'library.canRun' })
+
+    expect(container.querySelector('[data-testid="biblioteca"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="dashboard"]')).toBeNull()
+    expect(mocks.canRunRequests).toEqual([1])
+    expect(mocks.reportHubPage).toHaveBeenLastCalledWith('biblioteca')
+  })
+
+  it('não reporta a página Chat nem pela navegação normal', async () => {
+    await mountApp()
+    mocks.reportHubPage.mockClear()
+
+    await act(async () => {
+      container
+        .querySelector('[data-testid="navigate-chat"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    expect(container.querySelector('[data-testid="chat"]')).not.toBeNull()
+    expect(mocks.reportHubPage).not.toHaveBeenCalled()
   })
 })
 

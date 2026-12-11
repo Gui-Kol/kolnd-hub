@@ -1,8 +1,9 @@
 import { ipcMain, shell, app } from 'electron'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
-import { killProcessesForCommand } from '../processKiller'
-import { invalidateKloudGamesRunningCache, stopKloudGamesElevated } from '../kloudGames'
+import { launchApp, stopApp } from '../appLifecycle'
+import { rotateHubControlSession } from '../control/register'
+import { buildAbsolemLaunchEnv } from '../control/launchEnv'
 import { isAnyUninstallInProgress } from '../uninstaller'
 import { shutdownHub } from './lifecycle'
 import type { IpcContext } from './lifecycle'
@@ -33,12 +34,27 @@ export function registerAppIpc(ctx: IpcContext): void {
         return { success: false, error: 'Diretório de trabalho longo demais' }
       }
 
-      return processManager.launch(trimmedId, trimmedCommand, trimmedCwd, {
-        shell: useShell !== false,
-        // O Absolem não tem versão própria: a Hub informa a versão do produto no
-        // launch e o Absolem a exibe na aba Sobre/diagnóstico. O processManager
-        // já mescla `process.env`, então só a variável nova precisa ir aqui.
-        ...(trimmedId === 'absolem' ? { env: { ABSOLEM_HUB_VERSION: app.getVersion() } } : {})
+      // T5: cada launch do Absolem pela UI recebe um token novo (só quando
+      // ele não está rodando). Os demais apps nunca recebem esses segredos.
+      const controlEnv = buildAbsolemLaunchEnv(
+        trimmedId,
+        processManager.getStatus(trimmedId).status === 'running',
+        rotateHubControlSession
+      )
+      if (trimmedId === 'absolem' && !controlEnv) {
+        logger.warn(
+          'app',
+          'launch do Absolem sem env de controle (já em execução ou servidor local inativo); ' +
+            'confira o log [control]'
+        )
+      }
+
+      return launchApp(ctx, {
+        appId: trimmedId,
+        command: trimmedCommand,
+        cwd: trimmedCwd,
+        useShell: useShell !== false,
+        env: controlEnv
       })
     }
   )
@@ -47,29 +63,7 @@ export function registerAppIpc(ctx: IpcContext): void {
     if (typeof appId !== 'string' || (command !== undefined && typeof command !== 'string')) {
       return { success: false, error: 'Parâmetros inválidos para app:stop' }
     }
-    const result = await processManager.stop(appId)
-    if (appId === 'kloud-games') {
-      invalidateKloudGamesRunningCache()
-      if (!result.success) {
-        // O Kloud Games é aberto elevado (ver kloud-games:launch), então ele não
-        // é rastreado pelo processManager e um processo de alta integridade não
-        // pode ser encerrado pelo Hub sem elevação. taskkill via UAC primeiro;
-        // o fallback por nome só funciona quando o processo não é elevado.
-        const elevated = await stopKloudGamesElevated()
-        if (elevated.success) return elevated
-        if (command) {
-          const fallback = await killProcessesForCommand(command)
-          if (fallback.success) return fallback
-        }
-        return elevated
-      }
-      return result
-    }
-    if (result.success || !command) return result
-    // O Hub só conhece processos que ele mesmo iniciou nesta sessão. Se o
-    // programa está rodando em segundo plano (ex.: Hub reiniciado e o
-    // processo ficou órfão), encerra pelo executável do comando.
-    return killProcessesForCommand(command)
+    return stopApp(ctx, appId, command)
   })
 
   // Ícone embutido no executável do programa (cards da página Ferramentas).

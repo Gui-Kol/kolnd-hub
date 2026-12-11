@@ -462,12 +462,15 @@ export function Chat({ active }: ChatProps): JSX.Element {
   )
 
   /**
-   * Saída segura da tela cheia: pede ao guest para sair do fullscreen HTML,
-   * devolve a janela ao tamanho normal e limpa o estado local, nesta ordem.
-   * Chamado pela troca de aba, pelo desmonte/cleanup e por Esc com o foco no
-   * Hub; o `leave-html-full-screen` do guest restaura pelo mesmo caminho. O
-   * Esc com o foco no guest é tratado no main (`before-input-event`). Nunca
-   * deixa a janela presa em fullscreen.
+   * Saída segura da tela cheia: pede ao guest para sair do fullscreen HTML e
+   * limpa o estado local, nesta ordem. Chamado pela troca de aba, pelo
+   * desmonte/cleanup e por Esc com o foco no Hub; o `leave-html-full-screen`
+   * do guest dispara a normalização da janela no main. O Esc com o foco no
+   * guest é tratado no main (`before-input-event`).
+   * Não chamamos a API de fullscreen da janela (`window.api`) aqui: o
+   * Electron já sai do fullscreen nativo sozinho e o main normaliza a janela
+   * na saída — a chamada duplicada deixava o caption não cliente
+   * inconsistente e os cliques mapeados ~40 px acima do elemento.
    */
   const exitHtmlFullscreen = useCallback((): void => {
     htmlFullscreenRef.current = false
@@ -483,9 +486,8 @@ export function Chat({ active }: ChatProps): JSX.Element {
         )
         .catch(() => undefined)
     } catch {
-      // Guest fora do DOM: só resta restaurar a janela/estado do Hub.
+      // Guest fora do DOM: o main normaliza a janela pelo leave-html-full-screen.
     }
-    void window.api.setFullScreen(false).catch(() => undefined)
   }, [])
 
   // Última sala: o main devolve só o pathname já normalizado. Revalidamos no
@@ -660,16 +662,17 @@ export function Chat({ active }: ChatProps): JSX.Element {
     const handleEnterHtmlFullscreen = (): void => {
       htmlFullscreenRef.current = true
       setHtmlFullscreen(true)
-      // Normalmente o Electron já colocou a janela em fullscreen; reforça o
-      // estado para o layout e a janela nunca divergirem.
-      void window.api.setFullScreen(true).catch(() => undefined)
+      // Sem chamar a API de fullscreen da janela: o Electron já coloca a janela
+      // em fullscreen nativo sozinho no HTML fullscreen do guest, e o main
+      // guarda o estado da janela na entrada e normaliza na saída — chamar de
+      // novo duplicaria o caminho e quebraria o restore do caption não cliente.
     }
     const handleLeaveHtmlFullscreen = (): void => {
       // Esc no guest (ou `document.exitFullscreen`) encerra o fullscreen HTML;
-      // a janela volta ao tamanho normal junto com o layout do Hub.
+      // a janela volta ao tamanho normal pelo main (normalização no
+      // `leave-html-full-screen`), junto com o layout do Hub.
       htmlFullscreenRef.current = false
       setHtmlFullscreen(false)
-      void window.api.setFullScreen(false).catch(() => undefined)
     }
 
     view.addEventListener('did-start-loading', handleStartLoading)
@@ -713,11 +716,12 @@ export function Chat({ active }: ChatProps): JSX.Element {
       view.removeEventListener('enter-html-full-screen', handleEnterHtmlFullscreen)
       view.removeEventListener('leave-html-full-screen', handleLeaveHtmlFullscreen)
       // Guest recriado/removido: o layout volta ao normal; não deixamos o
-      // estado de tela cheia preso a um webview que não existe mais.
+      // estado de tela cheia preso a um webview que não existe mais. A janela
+      // é normalizada pelo main no `leave-html-full-screen`, sem chamar a API
+      // de fullscreen da janela.
       if (htmlFullscreenRef.current) {
         htmlFullscreenRef.current = false
         setHtmlFullscreen(false)
-        void window.api.setFullScreen(false).catch(() => undefined)
       }
       view.remove()
       viewRef.current = null
