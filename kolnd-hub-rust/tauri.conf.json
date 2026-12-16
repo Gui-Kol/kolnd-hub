@@ -10,12 +10,17 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "Kolnd Hub",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
         "minHeight": 600,
-        "resizable": true
+        "resizable": true,
+        "visible": false,
+        "decorations": false,
+        "backgroundColor": "#0a0a0f"
       }
     ],
     "security": {

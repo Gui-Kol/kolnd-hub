@@ -1,0 +1,254 @@
+//! Janela principal e ciclo de vida do Kolnd Hub.
+//!
+//! A janela principal é configurada em `tauri.conf.json` (1280x800, mín. 900x600,
+//! sem decorações nativas, visível=false, create=false) e criada aqui para que o
+//! backend anexe o handler de fechamento e possa recriá-la a partir da bandeja.
+//!
+//! Regras de ouro:
+//! - X/Alt+F4 ocultam para a bandeja (`prevent_close` + `hide`), sem diálogo e sem
+//!   encerrar o app; a saída só acontece por "Sair"/`app:shutdown` explícitos;
+//! - durante desinstalação destrutiva, X e `app:shutdown` ficam inertes;
+//! - a janela só aparece quando a primeira carga termina (equivalente ao
+//!   `ready-to-show` do Electron), evitando flash de conteúdo;
+//! - sessões do Windows (logoff/desligamento) não são bloqueadas (o Tao encerra o
+//!   processo em `WM_ENDSESSION`; não chamamos `prevent_exit` em `ExitRequested`).
+
+#![allow(dead_code)]
+
+use crate::ipc::{IpcError, IpcFlowState, IpcResponse};
+use crate::logger;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+
+/// Rótulo da janela principal (precisa casar com `tauri.conf.json`).
+pub const MAIN_WINDOW_LABEL: &str = "main";
+/// Título da janela principal; a segunda instância procura a janela por ele.
+pub const MAIN_WINDOW_TITLE: &str = "Kolnd Hub";
+
+/// Ação decidida para um pedido de fechamento da janela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    /// Saída explícita em andamento: deixa o Tauri fechar a janela de verdade.
+    AllowClose,
+    /// Caminho normal de X/Alt+F4: intercepta e esconde para a bandeja.
+    HideToTray,
+    /// Desinstalação destrutiva: ignora o pedido (não oculta, não encerra).
+    Inert,
+}
+
+/// Traduz o estado do app (saída explícita + lock destrutivo) em ação de fechamento.
+/// A desinstalação destrutiva tem precedência: nada fecha/oculta no meio de um wipe.
+pub fn close_action(quitting: bool, destructive_in_progress: bool) -> CloseAction {
+    if destructive_in_progress {
+        CloseAction::Inert
+    } else if quitting {
+        CloseAction::AllowClose
+    } else {
+        CloseAction::HideToTray
+    }
+}
+
+/// Estado de ciclo de vida compartilhado pela janela, bandeja e `app:shutdown`.
+#[derive(Debug)]
+pub struct WindowLifecycle {
+    quitting: AtomicBool,
+    initial_show_pending: AtomicBool,
+}
+
+impl Default for WindowLifecycle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WindowLifecycle {
+    pub fn new() -> Self {
+        Self {
+            quitting: AtomicBool::new(false),
+            initial_show_pending: AtomicBool::new(true),
+        }
+    }
+
+    /// `true` depois da saída explícita (tray "Sair"/`app:shutdown`).
+    pub fn is_quitting(&self) -> bool {
+        self.quitting.load(Ordering::Acquire)
+    }
+
+    /// Marca saída explícita para o close da janela deixar de ser interceptado.
+    pub fn mark_quitting(&self) {
+        self.quitting.store(true, Ordering::Release);
+    }
+
+    pub fn initial_show_pending(&self) -> bool {
+        self.initial_show_pending.load(Ordering::Acquire)
+    }
+
+    /// Consome o direito de exibição inicial ("ready-to-show"); só a primeira
+    /// carga deve exibir a janela para não reaparecer após recarregar oculta.
+    pub fn take_initial_show(&self) -> bool {
+        self.initial_show_pending.swap(false, Ordering::AcqRel)
+    }
+
+    /// Cancela exibição inicial pendente (ex.: bandeja já mostrou a janela).
+    pub fn cancel_initial_show(&self) {
+        self.initial_show_pending.store(false, Ordering::Release);
+    }
+}
+
+/// Cria a janela principal a partir do `tauri.conf.json`, oculta (`visible: false`),
+/// e anexa o handler de fechamento. A exibição inicial fica por conta de
+/// `handle_page_load` (ready-to-show); a bandeja exibe ao recriar.
+pub fn init(app: &tauri::App) -> tauri::Result<WebviewWindow> {
+    create_main_window(app.handle())
+}
+
+pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == MAIN_WINDOW_LABEL)
+        .cloned()
+        .ok_or(tauri::Error::WindowNotFound)?;
+
+    // A janela nasce sempre oculta; quem decide exibir é o ready-to-show ou a bandeja.
+    let window = WebviewWindowBuilder::from_config(app, &config)?
+        .visible(false)
+        .build()?;
+    attach_close_handler(&window, app);
+    Ok(window)
+}
+
+fn attach_close_handler(window: &WebviewWindow, app: &AppHandle) {
+    let app_handle = app.clone();
+    window.on_window_event(move |event| {
+        let WindowEvent::CloseRequested { api, .. } = event else {
+            return;
+        };
+        let lifecycle = app_handle.state::<WindowLifecycle>();
+        let flow = app_handle.state::<IpcFlowState>();
+        let action = close_action(lifecycle.is_quitting(), flow.is_destructive_in_progress());
+        match action {
+            CloseAction::AllowClose => {}
+            CloseAction::HideToTray => {
+                api.prevent_close();
+                logger::info("window", "janela ocultada para a bandeja");
+                if let Some(current) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+                    if let Err(err) = current.hide() {
+                        logger::warn(
+                            "window",
+                            &format!("falha ao ocultar janela principal: {err}"),
+                        );
+                    }
+                }
+            }
+            CloseAction::Inert => {
+                api.prevent_close();
+                logger::warn(
+                    "window",
+                    "fechamento da janela ignorado durante desinstalação destrutiva",
+                );
+            }
+        }
+    });
+}
+
+/// Mostra/focaliza a janela principal; recria se tiver sido destruída.
+pub fn show_main_window(app: &AppHandle) {
+    app.state::<WindowLifecycle>().cancel_initial_show();
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        show_and_focus(&window);
+        return;
+    }
+    match create_main_window(app) {
+        Ok(window) => {
+            logger::info("window", "janela principal recriada a partir da bandeja");
+            show_and_focus(&window);
+        }
+        Err(err) => logger::error(
+            "window",
+            &format!("falha ao recriar janela principal: {err}"),
+        ),
+    }
+}
+
+fn show_and_focus(window: &WebviewWindow) {
+    if let Ok(true) = window.is_minimized() {
+        let _ = window.unminimize();
+    }
+    if let Err(err) = window.show() {
+        logger::warn(
+            "window",
+            &format!("falha ao exibir janela principal: {err}"),
+        );
+        return;
+    }
+    if let Err(err) = window.set_focus() {
+        logger::debug("window", &format!("falha ao focar janela principal: {err}"));
+    }
+}
+
+/// Equivalente do `ready-to-show` do Electron: na primeira carga concluída da
+/// janela principal, exibe e foca (uma única vez por sessão).
+pub fn handle_page_load(app: &AppHandle, label: &str, event: PageLoadEvent) {
+    if label != MAIN_WINDOW_LABEL || !matches!(event, PageLoadEvent::Finished) {
+        return;
+    }
+    if !app.state::<WindowLifecycle>().take_initial_show() {
+        return;
+    }
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        logger::info("window", "janela principal exibida em ready-to-show");
+        show_and_focus(&window);
+    }
+}
+
+/// Checa o travamento de desinstalação destrutiva antes de qualquer saída.
+pub fn ensure_exit_allowed(flow: &IpcFlowState) -> Result<(), IpcError> {
+    flow.ensure_unlocked()
+}
+
+/// Saída explícita (tray "Sair" e comando `app:shutdown`): marca a saída para o
+/// close deixar de ser interceptado, encerra processos filhos (gancho das
+/// próximas tasks) e pede o encerramento ao Tauri. Durante desinstalação
+/// destrutiva permanece inerte, retornando `Locked`.
+pub fn request_explicit_quit(app: &AppHandle) -> Result<(), IpcError> {
+    {
+        let flow = app.state::<IpcFlowState>();
+        ensure_exit_allowed(&flow)?;
+    }
+    let lifecycle = app.state::<WindowLifecycle>();
+    if lifecycle.is_quitting() {
+        return Ok(());
+    }
+    lifecycle.mark_quitting();
+    logger::info("app", "Saída explícita solicitada");
+    terminate_child_processes();
+    app.exit(0);
+    Ok(())
+}
+
+/// Ponto único de encerramento dos processos filhos do Hub. Ainda não há
+/// processos gerenciados no backend Rust; as tasks de processos/desinstalação
+/// conectam aqui o equivalente ao `killAll()` do Electron.
+fn terminate_child_processes() {}
+
+/// Comando IPC equivalente ao `app:shutdown` do Electron (o Tauri não aceita
+/// `:` no nome do comando). Fica inerte durante desinstalação destrutiva.
+#[tauri::command]
+pub fn app_shutdown(app: AppHandle) -> IpcResponse<()> {
+    match request_explicit_quit(&app) {
+        Ok(()) => IpcResponse::done(),
+        Err(err) => {
+            logger::warn("app", &format!("app:shutdown bloqueado: {}", err.message));
+            IpcResponse::fail(err)
+        }
+    }
+}
+
+// Testes co-localizados (lógica pura de fechamento, ciclo de vida e config).
+#[cfg(test)]
+#[path = "window.test.rs"]
+mod tests;
