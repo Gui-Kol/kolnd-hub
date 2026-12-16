@@ -13,6 +13,7 @@ mod store;
 mod store_schema;
 mod system;
 mod tray;
+mod uninstall;
 mod updates;
 mod usage_log;
 mod window;
@@ -178,6 +179,12 @@ fn main() {
             ipc::config::usage_record_app,
             ipc::config::config_flow_status,
             ipc::config::config_uninstall_confirm,
+            ipc::uninstall::uninstall_kloud_status,
+            ipc::uninstall::uninstall_kloud_games,
+            ipc::uninstall::uninstall_hub_status,
+            ipc::uninstall::uninstall_hub,
+            ipc::uninstall::uninstall_backup_data,
+            ipc::uninstall::uninstall_open_logs,
             ipc::updates::updates_check,
             ipc::updates::updates_install,
             ipc::updates::updates_cancel,

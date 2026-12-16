@@ -440,6 +440,196 @@
   opacity: 0.72;
 }
 
+/* ── Desinstalação (Task 16): progresso, log, laudo e escolha de dados ── */
+
+.kolnd-settings__uninstall-running {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.kolnd-settings__uninstall-status {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-settings__uninstall-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kolnd-settings__uninstall-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-settings__uninstall-step--current {
+  color: var(--danger);
+}
+
+.kolnd-settings__uninstall-step--done {
+  color: var(--success);
+}
+
+.kolnd-settings__uninstall-step-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.kolnd-settings__uninstall-step--current .kolnd-settings__uninstall-step-marker {
+  border-color: var(--danger-border);
+}
+
+.kolnd-settings__uninstall-step--done .kolnd-settings__uninstall-step-marker {
+  border-color: var(--success-border);
+}
+
+.kolnd-settings__progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kolnd-settings__progress-bar {
+  flex: 1;
+  height: 8px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-radius: var(--radius-pill);
+}
+
+.kolnd-settings__progress-fill {
+  height: 100%;
+  background: var(--danger);
+  border-radius: var(--radius-pill);
+  transition: width var(--motion-slow) var(--ease-out);
+}
+
+.kolnd-settings__progress-value {
+  min-width: 40px;
+  color: var(--danger);
+  font-size: var(--font-size-caption);
+  text-align: right;
+}
+
+.kolnd-settings__uninstall-logs {
+  padding: 8px 10px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+
+.kolnd-settings__uninstall-logs-summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kolnd-settings__uninstall-log {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  margin-top: 8px;
+  overflow: auto;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-settings__uninstall-log-line {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.kolnd-settings__uninstall-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-settings__uninstall-check--ok {
+  color: var(--success);
+}
+
+.kolnd-settings__uninstall-check--fail {
+  color: var(--danger);
+}
+
+.kolnd-settings__uninstall-remaining {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  color: var(--warning);
+  background: var(--warning-muted);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+}
+
+.kolnd-settings__uninstall-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.kolnd-settings__choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  cursor: pointer;
+}
+
+.kolnd-settings__choice input {
+  margin-top: 2px;
+  accent-color: var(--danger);
+}
+
+.kolnd-settings__uninstall-backup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.kolnd-settings__uninstall-backup .kolnd-settings__field {
+  width: 100%;
+}
+
 @media (pointer: coarse) {
   .kolnd-settings__checkbox {
     width: 24px;
@@ -453,7 +643,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .kolnd-settings__tab {
+  .kolnd-settings__tab,
+  .kolnd-settings__progress-fill {
     transition: none;
   }
 }

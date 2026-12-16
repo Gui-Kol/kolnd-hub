@@ -34,8 +34,38 @@
         error: { code: 'invalid_argument', message }
       })
 
+      const listeners = new Map()
+      const emitEvent = (name, payload) => {
+        for (const handler of listeners.get(name) ?? []) {
+          try {
+            handler({ payload })
+          } catch {
+            // best-effort no mock
+          }
+        }
+      }
+
       const state = {
         locked: false,
+        kloudDetection: {
+          status: 'installed',
+          exePath: 'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe',
+          service: 'running',
+          entry: {
+            productCode: '{12345678-1234-1234-1234-1234567890AB}',
+            uninstallString: 'MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}',
+            displayName: 'KLOUD_GAMES',
+            displayVersion: '2.1.0',
+            installLocation: 'C:\\Program Files\\KLOUD_GAMES',
+            scope: 'machine'
+          }
+        },
+        hubStatus: {
+          available: true,
+          uninstallerPath:
+            'C:\\Users\\Exemplo\\AppData\\Local\\Programs\\Kolnd Hub\\Uninstall Kolnd Hub.exe',
+          isPackaged: true
+        },
         general: {
           theme: 'dark',
           language: 'pt-BR',
@@ -274,8 +304,168 @@
               return ok({ confirmed: true })
             }
             return fail('confirmation: digite Kolnd Hub para confirmar')
+          case 'uninstall_kloud_status':
+            return ok(state.kloudDetection)
+          case 'uninstall_hub_status':
+            return ok(state.hubStatus)
+          case 'uninstall_backup_data': {
+            const target = args?.payload?.targetDir
+            const stamp = '20261216-120000'
+            const base =
+              typeof target === 'string' && target.trim()
+                ? target.trim()
+                : 'C:\\Users\\Exemplo\\Documents'
+            return ok({ success: true, path: `${base}\\KolndHub-Backup-${stamp}` })
+          }
+          case 'uninstall_open_logs':
+            return ok(null)
+          case 'uninstall_kloud_games': {
+            const phrase = args?.confirmation
+            if (typeof phrase !== 'string' || phrase.trim().toLowerCase() !== 'kloud_games') {
+              return fail('confirmation: digite KLOUD_GAMES para confirmar')
+            }
+            const steps = [
+              ['check', 'running', 5, 'Verificando instalação…'],
+              ['check', 'done', 100, 'Instalação verificada.'],
+              ['kill', 'running', 15, 'Encerrando Kloud Games…'],
+              ['kill', 'done', 100, 'Kloud Games encerrado.'],
+              ['msiexec', 'running', 25, 'Desinstalando o Kloud Games…'],
+              ['msiexec', 'done', 80, 'Remoção do MSI concluída.'],
+              ['verify', 'running', 85, 'Verificando a remoção…'],
+              ['verify', 'done', 100, 'Verificação concluída.'],
+              ['cleanup', 'running', 95, 'Limpando configurações e dados temporários…'],
+              ['cleanup', 'done', 100, 'Limpeza concluída.'],
+              ['done', 'done', 100, 'Concluído']
+            ]
+            emitEvent('uninstall:log', '[check] Verificando instalação do Kloud Games…')
+            for (const [stepId, status, progress, message] of steps) {
+              emitEvent('uninstall:progress', { stepId, status, progress, message })
+            }
+            emitEvent('uninstall:log', '[done] Desinstalação do Kloud Games finalizada.')
+            const report = {
+              success: true,
+              cancelled: false,
+              needsReboot: false,
+              remaining: [],
+              logPath:
+                'C:\\Users\\Exemplo\\AppData\\Roaming\\kolnd-hub\\logs\\kloud-games-uninstall.log',
+              report: {
+                exeGone: true,
+                serviceGone: true,
+                registryGone: true,
+                shortcutsGone: true,
+                tempCleaned: true,
+                configGone: true,
+                remaining: [],
+                logPath:
+                  'C:\\Users\\Exemplo\\AppData\\Roaming\\kolnd-hub\\logs\\kloud-games-uninstall.log'
+              }
+            }
+            state.kloudDetection = {
+              status: 'missing',
+              exePath: null,
+              service: 'missing',
+              entry: null
+            }
+            emitEvent('uninstall:complete', report)
+            return ok(report)
+          }
+          case 'uninstall_hub': {
+            const payload = args?.args ?? {}
+            const phrase = payload.confirmation
+            if (typeof phrase !== 'string' || phrase.trim().toLowerCase() !== 'kolnd hub') {
+              return fail('confirmation: digite Kolnd Hub para confirmar')
+            }
+            emitEvent(
+              'uninstall:log',
+              '[spawn] Resolvendo o caminho do desinstalador do Kolnd Hub…'
+            )
+            emitEvent('uninstall:progress', {
+              stepId: 'kloud',
+              status: 'done',
+              progress: 70,
+              message: payload.skipKloud
+                ? 'Kloud Games pulado'
+                : 'Kloud Games não instalado — pulando'
+            })
+            emitEvent('uninstall:progress', {
+              stepId: 'backup',
+              status: 'done',
+              progress: 78,
+              message: payload.backupPath
+                ? `Backup salvo em ${payload.backupPath}`
+                : 'Sem backup (opcional)'
+            })
+            emitEvent('uninstall:progress', {
+              stepId: 'spawn',
+              status: 'running',
+              progress: 80,
+              message: 'Iniciando o desinstalador do Kolnd Hub…'
+            })
+            emitEvent('uninstall:progress', {
+              stepId: 'spawn',
+              status: 'done',
+              progress: 88,
+              message: 'Desinstalador iniciado'
+            })
+            const wipeErrors = []
+            if (payload.wipeUserData === true) {
+              emitEvent('uninstall:progress', {
+                stepId: 'wipe',
+                status: 'running',
+                progress: 91,
+                message: 'Apagando seus dados em %APPDATA%\\kolnd-hub…'
+              })
+              emitEvent('uninstall:log', '[wipe] Apagado: config.json')
+              emitEvent('uninstall:progress', {
+                stepId: 'wipe',
+                status: 'done',
+                progress: 98,
+                message: 'Seus dados e as configurações do Absolem foram apagados'
+              })
+            } else {
+              emitEvent('uninstall:progress', {
+                stepId: 'wipe',
+                status: 'done',
+                progress: 98,
+                message: 'Seus dados e as configurações do Absolem foram mantidos'
+              })
+            }
+            emitEvent('uninstall:progress', {
+              stepId: 'done',
+              status: 'done',
+              progress: 100,
+              message: 'Concluído'
+            })
+            const outcome = {
+              success: true,
+              spawned: true,
+              stage: 'spawn',
+              wipeErrors,
+              logPath:
+                'C:\\Users\\Exemplo\\AppData\\Roaming\\kolnd-hub\\logs\\kloud-games-uninstall.log'
+            }
+            emitEvent('uninstall:complete', outcome)
+            return ok(outcome)
+          }
           default:
             return fail(`Comando não mockado: ${command}`)
+        }
+      }
+
+      // Barramento mínimo de eventos Tauri 2 para o smoke dos modais.
+      window.__TAURI__ = {
+        core: { invoke: mockInvoke },
+        event: {
+          listen: async (name, handler) => {
+            const list = listeners.get(name) ?? []
+            list.push(handler)
+            listeners.set(name, list)
+            return () => {
+              const index = list.indexOf(handler)
+              if (index >= 0) list.splice(index, 1)
+            }
+          }
         }
       }
 

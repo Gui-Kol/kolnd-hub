@@ -21,6 +21,7 @@
 pub mod config;
 pub mod games;
 pub mod system;
+pub mod uninstall;
 pub mod updates;
 pub mod validation;
 

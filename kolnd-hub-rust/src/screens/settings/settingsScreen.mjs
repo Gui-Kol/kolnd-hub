@@ -12,6 +12,13 @@ import { createButton } from '../../components/button.mjs'
 import { createModal } from '../../components/modal.mjs'
 import { createToast, createToastRegion } from '../../components/toast.mjs'
 import { createErrorState } from '../../components/errorState.mjs'
+import {
+  canUninstallHub,
+  canUninstallKloud,
+  createUninstallFlow,
+  describeKloudDetection,
+  getHubGateMessage
+} from './uninstallFlow.mjs'
 
 export const SETTINGS_CLASS = 'kolnd-settings'
 export const UNINSTALL_PHRASE = 'Kolnd Hub'
@@ -554,7 +561,11 @@ export function createSettingsScreen(options = {}) {
     usagePrefs: null,
     usageSummary: null,
     usageEvents: [],
-    usageFilters: { from: '', to: '', type: '', page: '' }
+    usageFilters: { from: '', to: '', type: '', page: '' },
+    kloudDetection: null,
+    kloudStatusOk: false,
+    hubStatus: null,
+    hubStatusOk: false
   }
 
   const ownedModals = new Set()
@@ -609,6 +620,25 @@ export function createSettingsScreen(options = {}) {
     activeErrorState = stateNode
     panel.append(stateNode.getElement())
   }
+
+  // Fluxo de desinstalação (Task 16): modais de confirmação digitada,
+  // progresso/log, laudo e travamento via `config:flow`/`uninstall:state`.
+  const uninstallFlow = createUninstallFlow({
+    doc,
+    win,
+    call,
+    openModal,
+    showToast,
+    listenEvent: (name, handler) => listenTauriEvent(win, name, handler),
+    applyLocked,
+    refreshLockStatus: (opts) => refreshLockStatus(opts),
+    onDismiss: () => {
+      if (state.destroyed) return
+      if (state.activeTab === 'danger') loadTab('danger')
+      else refreshLockStatus({ render: false })
+    },
+    isLocked: () => state.locked
+  })
 
   function applyFocusModeDom() {
     if (!doc.documentElement) return
@@ -727,6 +757,17 @@ export function createSettingsScreen(options = {}) {
     if (force || previous !== tabId) loadTab(tabId)
   }
 
+  async function loadDangerStatuses() {
+    const [kloudResult, hubResult] = await Promise.allSettled([
+      call('uninstall_kloud_status'),
+      call('uninstall_hub_status')
+    ])
+    state.kloudStatusOk = kloudResult.status === 'fulfilled'
+    state.kloudDetection = state.kloudStatusOk ? kloudResult.value : null
+    state.hubStatusOk = hubResult.status === 'fulfilled'
+    state.hubStatus = state.hubStatusOk ? hubResult.value : null
+  }
+
   async function loadTab(tabId) {
     const panel = panelOf(tabId)
     if (!panel) return
@@ -756,6 +797,7 @@ export function createSettingsScreen(options = {}) {
         renderUsage(panel)
       } else if (tabId === 'danger') {
         await refreshLockStatus({ render: false })
+        await loadDangerStatuses()
         renderDanger(panel)
       }
     } catch (err) {
@@ -1515,80 +1557,10 @@ export function createSettingsScreen(options = {}) {
 
   // ── Seção Zona de perigo ───────────────────────────────────────────────
 
-  function openUninstallModal() {
+  async function reloadDangerStatuses() {
     if (state.locked) return
-    let field = null
-    let confirmBinding = null
-    const updateConfirmState = () => {
-      if (!field || !confirmBinding) return
-      const ok = isUninstallActionEnabled({
-        phrase: field.input.value,
-        locked: state.locked,
-        busy: false
-      })
-      const button = confirmBinding.button ?? confirmBinding
-      if (button && 'disabled' in button) button.disabled = !ok
-      if (ok) setFieldError(field, '')
-    }
-    const modal = openModal({
-      title: 'Desinstalar Kolnd Hub',
-      description:
-        'Digite Kolnd Hub para confirmar. A desinstalação é destrutiva e não pode ser desfeita.',
-      destructive: true,
-      content: [
-        createEl(
-          doc,
-          'p',
-          'kolnd-settings__meta',
-          'Durante o fluxo destrutivo a interface fica travada e nenhuma outra configuração pode ser alterada. Nada é apagado sem a confirmação digitada.'
-        )
-      ],
-      actions: [
-        { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
-        {
-          key: 'confirm',
-          label: 'Confirmar desinstalação',
-          variant: 'danger',
-          primary: true,
-          closeOnClick: false,
-          onClick: async ({ close }) => {
-            if (!field) return false
-            if (!matchesUninstallPhrase(field.input.value)) {
-              setFieldError(field, `Digite ${UNINSTALL_PHRASE} para confirmar.`)
-              return false
-            }
-            try {
-              await call('config_uninstall_confirm', { phrase: field.input.value })
-              showToast('info', 'Confirmação aceita. Nenhuma ação destrutiva foi executada ainda.')
-              if (typeof close === 'function') close()
-              await refreshLockStatus({ render: false })
-            } catch (err) {
-              setFieldError(field, errorMessage(err))
-              showToast('error', errorMessage(err))
-            }
-            return false
-          }
-        }
-      ]
-    })
-    confirmBinding = modal.getAction('confirm')
-    const panel = modal.getPanel()
-    field = createTextField(doc, {
-      id: 'kolnd-settings-uninstall-phrase',
-      label: `Digite "${UNINSTALL_PHRASE}" para confirmar`,
-      value: '',
-      placeholder: UNINSTALL_PHRASE,
-      maxLength: 40
-    })
-    field.input.addEventListener('input', () => {
-      setFieldError(field, '')
-      updateConfirmState()
-    })
-    const contentHost = panel?.querySelector?.('.kolnd-modal__body') ?? panel
-    if (contentHost) contentHost.append(field.wrap)
-    else panel?.append(field.wrap)
-    updateConfirmState()
-    field.input.focus()
+    await loadDangerStatuses()
+    if (state.activeTab === 'danger') renderDanger(panelOf('danger'))
   }
 
   function renderDanger(panel) {
@@ -1604,17 +1576,111 @@ export function createSettingsScreen(options = {}) {
         doc,
         'p',
         'kolnd-settings__warning',
-        'As ações desta seção são destrutivas. Elas exigem confirmação digitada (Kolnd Hub) e travam a interface durante o fluxo.'
+        'As ações desta seção são destrutivas. Elas exigem confirmação digitada (KLOUD_GAMES / Kolnd Hub) e travam a interface durante o fluxo.'
       )
     )
-    card.append(
+    const refreshGroup = createButton({
+      doc,
+      label: 'Atualizar status',
+      variant: 'ghost',
+      size: 'sm',
+      onClick: () => {
+        void reloadDangerStatuses()
+      }
+    })
+    applyButtonDisabled(refreshGroup, state.locked)
+    const refreshBar = createEl(doc, 'div', 'kolnd-settings__toolbar')
+    refreshBar.append(refreshGroup)
+    card.append(refreshBar)
+
+    // ── Kloud Games ──────────────────────────────────────────────────
+    const kloudCard = createEl(
+      doc,
+      'div',
+      'kolnd-settings__subcard surface-card kolnd-settings__danger-card'
+    )
+    kloudCard.append(createEl(doc, 'h3', 'kolnd-settings__subtitle', 'Desinstalar Kloud Games'))
+    kloudCard.append(
       createEl(
         doc,
         'p',
         'kolnd-settings__note',
-        'Desinstalação do Kolnd Hub: remove o aplicativo do computador. O desinstalador só é executado após a confirmação digitada.'
+        'Remove o Kloud Games (programa, configurações, serviço, regras de firewall, PATH e atalhos). Suas preferências do Hub continuam salvas.'
       )
     )
+    const kloudStatusRow = createEl(doc, 'div', 'kolnd-settings__toolbar')
+    const kloudStatusText = state.kloudStatusOk
+      ? describeKloudDetection(state.kloudDetection)
+      : 'Status indisponível.'
+    kloudStatusRow.append(createEl(doc, 'p', 'kolnd-settings__meta', kloudStatusText))
+    if (state.kloudStatusOk && state.kloudDetection?.status === 'missing') {
+      kloudStatusRow.append(createBadge(doc, 'Não instalado', 'neutral'))
+    }
+    if (state.kloudStatusOk && state.kloudDetection?.status === 'partial') {
+      kloudStatusRow.append(createBadge(doc, 'Instalação quebrada', 'warning'))
+    }
+    kloudCard.append(kloudStatusRow)
+    const kloudEnabled =
+      !state.locked && state.kloudStatusOk && canUninstallKloud(state.kloudDetection)
+    const kloudGroup = createButton({
+      doc,
+      label: 'Desinstalar Kloud Games',
+      variant: 'danger',
+      helpId: 'uninstall.kloud',
+      helpTitle: 'Desinstalar Kloud Games',
+      onClick: () => {
+        if (kloudEnabled) uninstallFlow.openKloud(state.kloudDetection)
+      }
+    })
+    applyButtonDisabled(kloudGroup, !kloudEnabled)
+    const kloudToolbar = createEl(doc, 'div', 'kolnd-settings__toolbar')
+    kloudToolbar.append(kloudGroup)
+    kloudCard.append(kloudToolbar)
+
+    // ── Kolnd Hub ────────────────────────────────────────────────────
+    const hubCard = createEl(
+      doc,
+      'div',
+      'kolnd-settings__subcard surface-card kolnd-settings__danger-card'
+    )
+    hubCard.append(createEl(doc, 'h3', 'kolnd-settings__subtitle', 'Desinstalar Kolnd Hub'))
+    hubCard.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-settings__note',
+        'Remove o Kolnd Hub e também desinstala o Kloud Games durante o processo (perguntaremos a cada passo). As configurações do Absolem seguem a sua escolha de dados.'
+      )
+    )
+    const hubStatusText = !state.hubStatusOk
+      ? 'Status indisponível.'
+      : !state.hubStatus?.isPackaged
+        ? 'Disponível apenas no app instalado'
+        : state.hubStatus?.available
+          ? 'Disponível no app instalado'
+          : 'Desinstalador não encontrado'
+    hubCard.append(createEl(doc, 'p', 'kolnd-settings__meta', hubStatusText))
+    if (state.hubStatusOk && !canUninstallHub(state.hubStatus)) {
+      hubCard.append(
+        createEl(doc, 'p', 'kolnd-settings__warning', `⚠ ${getHubGateMessage(state.hubStatus)}`)
+      )
+    }
+    const hubEnabled = !state.locked && state.hubStatusOk && canUninstallHub(state.hubStatus)
+    const hubGroup = createButton({
+      doc,
+      label: 'Desinstalar Kolnd Hub',
+      variant: 'danger',
+      helpId: 'uninstall.hub',
+      helpTitle: 'Desinstalar Kolnd Hub',
+      onClick: () => {
+        if (hubEnabled) uninstallFlow.openHub(state.hubStatus)
+      }
+    })
+    applyButtonDisabled(hubGroup, !hubEnabled)
+    const hubToolbar = createEl(doc, 'div', 'kolnd-settings__toolbar')
+    hubToolbar.append(hubGroup)
+    hubCard.append(hubToolbar)
+
     const status = createEl(
       doc,
       'p',
@@ -1623,18 +1689,7 @@ export function createSettingsScreen(options = {}) {
         ? 'Interface travada: desinstalação em andamento.'
         : 'Interface liberada: nenhum fluxo destrutivo em andamento.'
     )
-    const openGroup = createButton({
-      doc,
-      label: 'Desinstalar Kolnd Hub',
-      variant: 'danger',
-      helpId: 'uninstall.hub',
-      helpTitle: 'Desinstalar Kolnd Hub',
-      onClick: () => openUninstallModal()
-    })
-    applyButtonDisabled(openGroup, state.locked)
-    const toolbar = createEl(doc, 'div', 'kolnd-settings__toolbar')
-    toolbar.append(openGroup)
-    card.append(toolbar, status)
+    card.append(kloudCard, hubCard, status)
     panel.append(card)
   }
 
@@ -1696,6 +1751,7 @@ export function createSettingsScreen(options = {}) {
     if (state.destroyed) return
     state.destroyed = true
     stopShortcutCapture()
+    uninstallFlow.destroy()
     for (const modal of Array.from(ownedModals)) {
       try {
         modal.destroy()
