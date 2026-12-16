@@ -2,6 +2,7 @@
 
 mod ipc;
 mod logger;
+mod migration;
 mod single_instance;
 mod store;
 mod store_schema;
@@ -29,6 +30,10 @@ fn main() {
     // Logger disponível antes do bootstrap da janela; escrita em disco é assíncrona.
     logger::init();
     logger::info("app", "Iniciando Kolnd Hub");
+
+    // Migração do config.json antigo do Electron para o formato Rust, antes de
+    // abrir a store/UI. Falhas são logadas e nunca bloqueiam o bootstrap.
+    let _ = migration::migrate_default();
 
     // Store de configuração em %APPDATA%\kolnd-hub\config.json (leitura tolerante).
     let config_store = store::ConfigStore::open_default();
