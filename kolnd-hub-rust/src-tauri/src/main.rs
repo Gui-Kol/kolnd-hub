@@ -1,16 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod first_run;
+mod focus_mode;
 mod games;
 mod hud;
 mod ipc;
 mod logger;
 mod migration;
+mod shortcuts;
 mod single_instance;
 mod store;
 mod store_schema;
 mod system;
 mod tray;
+mod usage_log;
 mod window;
 
 use std::sync::Arc;
@@ -42,9 +45,18 @@ fn main() {
 
     // Store de configuração em %APPDATA%\kolnd-hub\config.json (leitura tolerante).
     let config_store = store::ConfigStore::open_default();
+    // Preferências gerais que não têm chave no schema da Task 03 (prefs.json).
+    let prefs_store = ipc::config::GeneralPrefsStore::open_default();
+    // Estado do modo foco restaurado da chave `modoFoco` do store.
+    let focus_state = focus_mode::FocusModeState::new(config_store.snapshot().modo_foco);
+    // Registro de uso local (JSONL diário) com as preferências persistidas.
+    let usage_service = usage_log::UsageLogService::open_default(prefs_store.snapshot().usage_log);
 
     tauri::Builder::default()
         .manage(config_store)
+        .manage(prefs_store)
+        .manage(focus_state)
+        .manage(usage_service)
         // Invariantes de fluxo do IPC (travamento durante desinstalação destrutiva).
         .manage(ipc::IpcFlowState::new())
         // Estado de saída/exibição compartilhado por janela e bandeja.
@@ -68,6 +80,25 @@ fn main() {
         .setup(|app| {
             window::init(app)?;
             tray::create(app)?;
+
+            // Atalhos globais únicos (HUD, Big Picture e modo foco) restaurados
+            // da store; falha de registro (em uso) fica no status sem travar.
+            let handle = app.handle().clone();
+            let shortcut_manager =
+                shortcuts::ShortcutManager::new_system(shortcuts::default_handlers(&handle));
+            {
+                let store = app.state::<store::ConfigStore>();
+                let snapshot = store.snapshot();
+                shortcut_manager.restore(shortcuts::ShortcutAccelerators::from_config(&snapshot));
+            }
+            app.manage(shortcut_manager);
+
+            // Sessão do registro de uso: `session-start` agora; `session-end`
+            // no RunEvent::Exit (ver abaixo).
+            let usage = app.state::<usage_log::UsageLogService>();
+            let session = usage_log::UsageSession::start(&usage, env!("CARGO_PKG_VERSION"));
+            app.manage(session);
+
             logger::info("app", "Janela principal e bandeja inicializadas");
             Ok(())
         })
@@ -125,8 +156,33 @@ fn main() {
             ipc::system::system_hud_fps,
             ipc::system::system_hud_hotkey_enable,
             ipc::system::system_hud_hotkey_disable,
+            ipc::config::config_general_get,
+            ipc::config::config_general_set,
+            ipc::config::prefs_get,
+            ipc::config::prefs_set,
+            ipc::config::prefs_get_usage_log,
+            ipc::config::prefs_set_usage_log,
+            ipc::config::focus_get,
+            ipc::config::focus_set_active,
+            ipc::config::focus_set_auto_exit,
+            ipc::config::shortcuts_get,
+            ipc::config::shortcuts_set,
+            ipc::config::usage_read,
+            ipc::config::usage_summary,
+            ipc::config::usage_export,
+            ipc::config::usage_clear,
+            ipc::config::usage_page_view,
+            ipc::config::usage_record_app,
+            ipc::config::config_flow_status,
+            ipc::config::config_uninstall_confirm,
             window::app_shutdown
         ])
-        .run(tauri::generate_context!("../tauri.conf.json"))
-        .expect("erro ao executar a aplicação Tauri");
+        .build(tauri::generate_context!("../tauri.conf.json"))
+        .expect("erro ao executar a aplicação Tauri")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let usage = app_handle.state::<usage_log::UsageLogService>();
+                app_handle.state::<usage_log::UsageSession>().end(&usage);
+            }
+        });
 }

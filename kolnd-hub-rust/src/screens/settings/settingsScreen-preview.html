@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Configurações — preview (smoke manual)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="../../components/button.css" />
+    <link rel="stylesheet" href="../../components/actionHelp.css" />
+    <link rel="stylesheet" href="../../components/modal.css" />
+    <link rel="stylesheet" href="../../components/toast.css" />
+    <link rel="stylesheet" href="../../components/errorState.css" />
+    <link rel="stylesheet" href="settingsScreen.css" />
+    <style>
+      body {
+        margin: 0;
+      }
+      #app {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createSettingsScreen } from './settingsScreen.mjs'
+      import { createActionHelp } from '../../components/actionHelp.mjs'
+
+      // Mock local do IPC para smoke manual sem Tauri. Nenhum dado real do usuário.
+      const clone = (value) => JSON.parse(JSON.stringify(value))
+      const ok = (data) => ({ success: true, data: clone(data) })
+      const fail = (message) => ({
+        success: false,
+        error: { code: 'invalid_argument', message }
+      })
+
+      const state = {
+        locked: false,
+        general: {
+          theme: 'dark',
+          language: 'pt-BR',
+          notifyOnCrash: true,
+          startWithWindows: false,
+          launchKloudOnStart: false,
+          usageLog: { enabled: true, retentionDays: 30 },
+          autostartSupported: true
+        },
+        shortcuts: {
+          hud: { accelerator: 'Shift+Insert', registered: true },
+          bigPicture: { accelerator: null, registered: false },
+          focus: { accelerator: 'Control+Alt+M', registered: true }
+        },
+        focus: { ativo: false, sairNoFimDoJogo: true },
+        events: [
+          {
+            ts: '2026-12-16T12:00:00.000Z',
+            type: 'session-start',
+            sessionId: 's1',
+            version: '1.5.0'
+          },
+          {
+            ts: '2026-12-16T12:01:00.000Z',
+            type: 'page-view',
+            page: 'settings'
+          },
+          {
+            ts: '2026-12-16T12:02:00.000Z',
+            type: 'app-launch',
+            appId: 'app-1',
+            name: 'Absolem'
+          },
+          {
+            ts: '2026-12-16T12:05:00.000Z',
+            type: 'game-launch',
+            gameId: 'g1',
+            name: 'Jogo de Exemplo'
+          },
+          {
+            ts: '2026-12-16T12:10:00.000Z',
+            type: 'session-end',
+            sessionId: 's1',
+            durationSeconds: 600
+          }
+        ],
+        summary: {
+          totalSessions: 1,
+          totalSeconds: 600,
+          byDay: [{ date: '2026-12-16', events: 5, seconds: 600 }],
+          topApps: [{ id: 'app-1', name: 'Absolem', launches: 1 }],
+          topGames: [{ id: 'g1', name: 'Jogo de Exemplo', launches: 1 }],
+          pageViews: {
+            dashboard: 0,
+            settings: 1,
+            inicializacao: 0,
+            biblioteca: 0,
+            chat: 0,
+            absolem: 0
+          }
+        }
+      }
+
+      function filterEvents(payload = {}) {
+        return state.events
+          .filter((event) => {
+            if (payload.type && event.type !== payload.type) return false
+            if (payload.page && event.page !== payload.page) return false
+            const day = String(event.ts).slice(0, 10)
+            if (payload.from && day < payload.from) return false
+            if (payload.to && day > payload.to) return false
+            return true
+          })
+          .slice()
+          .reverse()
+          .slice(0, Number(payload.limit) || 2000)
+      }
+
+      function normalizeMockAccelerator(raw) {
+        if (typeof raw !== 'string') return null
+        const trimmed = raw.trim()
+        if (!trimmed) return null
+        const parts = trimmed
+          .split('+')
+          .map((part) => part.trim())
+          .filter(Boolean)
+        if (parts.length < 2) return null
+        const aliases = {
+          ctrl: 'Control',
+          control: 'Control',
+          alt: 'Alt',
+          shift: 'Shift',
+          super: 'Super',
+          meta: 'Super'
+        }
+        const mods = []
+        let key = null
+        for (const part of parts) {
+          const mod = aliases[part.toLowerCase()]
+          if (mod) {
+            if (mods.includes(mod)) return null
+            mods.push(mod)
+            continue
+          }
+          if (key !== null) return null
+          key = part.length === 1 ? part.toUpperCase() : part
+        }
+        if (!key || mods.length === 0) return null
+        const order = ['Control', 'Alt', 'Shift', 'Super'].filter((m) => mods.includes(m))
+        return [...order, key].join('+')
+      }
+
+      const mockInvoke = async (command, args = {}) => {
+        switch (command) {
+          case 'config_flow_status':
+            return ok({ locked: state.locked })
+          case 'config_general_get':
+            return ok(state.general)
+          case 'config_general_set': {
+            const patch = args?.patch ?? {}
+            state.general = {
+              ...state.general,
+              ...patch,
+              usageLog: state.general.usageLog
+            }
+            return ok(state.general)
+          }
+          case 'prefs_get':
+            return ok(state.general.launchKloudOnStart)
+          case 'prefs_set':
+            if (typeof args?.value !== 'boolean') return fail('valor: tipo inválido')
+            state.general.launchKloudOnStart = args.value
+            return ok(args.value)
+          case 'prefs_get_usage_log':
+            return ok(state.general.usageLog)
+          case 'prefs_set_usage_log': {
+            const value = args?.value
+            if (
+              !value ||
+              typeof value.enabled !== 'boolean' ||
+              ![7, 30, 90].includes(value.retentionDays)
+            ) {
+              return fail('retenção inválida: use 7, 30 ou 90 dias')
+            }
+            state.general.usageLog = {
+              enabled: value.enabled,
+              retentionDays: value.retentionDays
+            }
+            return ok(state.general.usageLog)
+          }
+          case 'shortcuts_get':
+            return ok(state.shortcuts)
+          case 'shortcuts_set': {
+            const action = args?.action
+            const input = args?.accelerator
+            if (!['hud', 'bigPicture', 'focus'].includes(action)) {
+              return fail('action: valor fora da allowlist')
+            }
+            let next = null
+            if (input !== null) {
+              if (typeof input !== 'string') return fail('accelerator: tipo inválido')
+              if (input.trim()) {
+                next = normalizeMockAccelerator(input)
+                if (!next) return fail('accelerator: formato inválido')
+              }
+            }
+            for (const other of ['hud', 'bigPicture', 'focus']) {
+              if (other === action) continue
+              const current = state.shortcuts[other].accelerator
+              if (next && current && normalizeMockAccelerator(current) === next) {
+                return ok({
+                  success: false,
+                  status: state.shortcuts,
+                  error: `Este atalho já está em uso por ${other}.`
+                })
+              }
+            }
+            state.shortcuts = {
+              ...state.shortcuts,
+              [action]: { accelerator: next, registered: Boolean(next) }
+            }
+            return ok({ success: true, status: state.shortcuts })
+          }
+          case 'focus_get':
+            return ok(state.focus)
+          case 'focus_set_active':
+            if (typeof args?.value !== 'boolean') return fail('value: tipo inválido')
+            state.focus = { ...state.focus, ativo: args.value }
+            return ok(state.focus)
+          case 'focus_set_auto_exit':
+            if (typeof args?.value !== 'boolean') return fail('value: tipo inválido')
+            state.focus = { ...state.focus, sairNoFimDoJogo: args.value }
+            return ok(state.focus)
+          case 'usage_read':
+            return ok(filterEvents(args?.payload ?? {}))
+          case 'usage_summary':
+            return ok(state.summary)
+          case 'usage_export': {
+            const format = args?.payload?.format
+            if (format !== 'json' && format !== 'csv') {
+              return fail('format: valor fora da allowlist')
+            }
+            return ok({
+              success: true,
+              path: `C:\\Exemplo\\kolnd-hub-uso-20261216.${format}`
+            })
+          }
+          case 'usage_clear': {
+            const removed = state.events.length > 0 ? 2 : 0
+            state.events = []
+            state.summary = {
+              ...state.summary,
+              totalSessions: 0,
+              totalSeconds: 0,
+              byDay: [],
+              topApps: [],
+              topGames: [],
+              pageViews: {
+                dashboard: 0,
+                settings: 0,
+                inicializacao: 0,
+                biblioteca: 0,
+                chat: 0,
+                absolem: 0
+              }
+            }
+            return ok({ success: true, removed })
+          }
+          case 'usage_page_view':
+            return ok(String(args?.page ?? ''))
+          case 'config_uninstall_confirm':
+            if (
+              typeof args?.phrase === 'string' &&
+              args.phrase.trim().toLowerCase() === 'kolnd hub'
+            ) {
+              return ok({ confirmed: true })
+            }
+            return fail('confirmation: digite Kolnd Hub para confirmar')
+          default:
+            return fail(`Comando não mockado: ${command}`)
+        }
+      }
+
+      createActionHelp({ doc: document, win: window })
+
+      const screen = createSettingsScreen({
+        doc: document,
+        win: window,
+        container: document.getElementById('app'),
+        invoke: mockInvoke
+      })
+      screen.start()
+      window.__settingsScreen = screen
+    </script>
+  </body>
+</html>
