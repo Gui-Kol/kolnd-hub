@@ -1,5 +1,248 @@
 # Componentes do frontend — Kolnd Hub (v1.5.0)
 
+## Componentes base genéricos (Task 11)
+
+Quatro componentes reutilizáveis em vanilla ESM sem dependências, estilizados com o
+tema da Task 08 e compartilhando o Button (Task 09) nas ações. Todos montam DOM só
+com `createElement`/`textContent` (sem `innerHTML`), não fazem requisições externas
+e não emitem telemetria.
+
+| Componente    | Arquivos                                                              |
+| ------------- | --------------------------------------------------------------------- |
+| `Modal`       | `modal.mjs`, `modal.css`, `modal.test.mjs`                            |
+| `Toast`       | `toast.mjs`, `toast.css`, `toast.test.mjs`                            |
+| `ErrorState`  | `errorState.mjs`, `errorState.css`, `errorState.test.mjs`             |
+| `SearchInput` | `searchInput.mjs`, `searchInput.css`, `searchInput.test.mjs`          |
+| Smoke manual  | `baseComponents-preview.html` (os quatro componentes na mesma página) |
+
+Dependências de estilo: `../styles/index.css` (tokens/base, incluindo `.surface-card`,
+`.surface-toast` e `.surface-modal`) e `./button.css` (ações/recuperação reutilizam
+`.kolnd-btn`), carregados antes dos CSS de cada componente.
+
+### Modal (`createModal`)
+
+```js
+import { createModal } from './modal.mjs'
+
+const modal = createModal({
+  title: 'Excluir jogo',
+  description: 'Essa ação não pode ser desfeita.', // opcional (aria-describedby)
+  destructive: true, // foco inicial em Cancelar; comum foca a ação primária
+  initialFocus: 'primary', // opcional: 'primary' | 'cancel' | 'first'
+  disableClose: false, // true desliga Esc, backdrop clicável e botão X
+  closeOnEsc: true, // false desliga só Esc/X
+  content: 'Remover "Jogo X" da biblioteca?', // string, Node ou array
+  actions: [
+    { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
+    {
+      key: 'confirm',
+      label: 'Excluir',
+      variant: 'danger',
+      primary: true,
+      closeOnClick: true, // fecha após o onClick (padrão de ações cancel)
+      onClick: ({ event, close }) => excluir()
+    }
+  ],
+  onClose: ({ reason }) => {} // 'escape' | 'backdrop' | 'close-button' | key da ação | ...
+})
+modal.open()
+modal.close('programmatic')
+modal.isOpen() // boolean
+modal.getElement() // raiz `.kolnd-modal` (backdrop + painel)
+modal.getPanel() // painel role="dialog"
+modal.getBackdrop()
+modal.getAction('confirm') // botão de uma ação
+modal.destroy()
+```
+
+Comportamento e acessibilidade:
+
+- **Backdrop** `button` translúcido (`--bg-sunken` 90%, `tabindex="-1"`, `aria-label`
+  = `closeLabel`) fecha ao clicar quando `!disableClose`; com `disableClose` vira um
+  `div` `aria-hidden="true"` estático. O painel é `.kolnd-modal__panel.surface-modal`
+  com `role="dialog"`, `aria-modal="true"`, `aria-labelledby` (título) ou `aria-label`
+  (`ariaLabel` obrigatório quando não há título) e `aria-describedby` quando há
+  `description`.
+- **Focus trap:** Tab/Shift+Tab ciclam dentro do painel (primeiro/último dão a volta;
+  foco fora do painel entra pela ponta certa; painel sem focáveis recebe o foco em si
+  com `tabindex="-1"`). O trap ignora Tab enquanto um popover `.kolnd-action-help`
+  estiver aberto (o ActionHelp tem trap próprio acima do modal).
+- **Foco inicial:** `[data-autofocus]` (ações com `autofocus: true`) vence; senão
+  modal `destructive` foca a ação Cancelar (`cancel: true`/`key: 'cancel'`) e modal
+  comum foca a ação primária (`primary: true`/`key: 'primary'`/última ação não
+  Cancelar), com fallback para o primeiro focável. `initialFocus: 'first'` escolhe o
+  primeiro focável (o X, quando existe).
+- **Esc** fecha (quando `shouldCloseOnEscape`), com `preventDefault` +
+  `stopPropagation`; **clique no backdrop** e **botão X** também fecham, conforme
+  `disableClose`/`closeOnEsc`. O listener de Esc é de bolha (um SearchInput dentro do
+  modal pode consumir Esc para limpar o campo antes).
+- Ao fechar (Esc, backdrop, X, ação ou `close()`), o foco volta ao elemento que estava
+  focado antes de `open()` se ele ainda existir no DOM e não estiver desabilitado.
+  `destroy()` remove a raiz sem devolver foco.
+- Ações são construídas com `createButton` (variantes/tamanhos do Button; `helpId`
+  repassa o gatilho `?`); `onClick` recebe `{ event, action, close }`. Ação `cancel`
+  fecha por padrão após o `onClick`, salvo `closeOnClick: false`; as demais só fecham
+  com `closeOnClick: true` (e não fecham se `onClick` retornar `false`).
+
+Funções puras exportadas: `resolveModalCloseLabel`, `resolveFocusPreference`,
+`resolveTabTrap`, `shouldCloseOnEscape`, `shouldCloseOnBackdrop`, `modalClassNames`,
+`isCancelAction`, `isPrimaryAction`, `normalizeModalActions`, `getFocusableElements`,
+`nextModalId`, além das constantes `MODAL_CLASS`, `MODAL_BACKDROP_CLASS`,
+`MODAL_PANEL_CLASS`, `MODAL_FOCUSABLE_SELECTOR`, `MODAL_INITIAL_FOCUS_OPTIONS`.
+
+### Toast (`createToast` / `createToastRegion`)
+
+```js
+import { createToast, createToastRegion } from './toast.mjs'
+
+createToastRegion() // região fixa no canto inferior direito (uma vez por janela)
+const toast = createToast({
+  kind: 'success', // info (padrão) | success | error
+  title: 'Tudo certo', // opcional
+  message: 'Biblioteca atualizada.',
+  duration: 2000, // padrão 2 s; 0 desliga o auto-dismiss
+  onClose: ({ id, kind, reason }) => {} // 'timeout' | 'button' | 'dismiss' | 'destroy'
+})
+toast.isOpen()
+toast.pause() / toast.resume() // pausa/retoma o temporizador (hover/foco já fazem)
+toast.close('dismiss')
+toast.destroy()
+toast.getElement()
+```
+
+- **Semântica ARIA:** `success`/`info` usam `role="status"` + `aria-live="polite"`;
+  `error` usa `role="alert"` + `aria-live="assertive"`; todos têm
+  `aria-atomic="true"` e o botão fechar com `aria-label="Fechar aviso"` (customizável
+  por `closeLabel`).
+- **Auto-dismiss:** padrão `2000` ms (`DEFAULT_TOAST_DURATION`); `0`/negativo desliga
+  (o toast fica até o botão fechar ou `close()`); valores inválidos caem no padrão.
+  O temporizador pausa enquanto o ponteiro (`mouseenter`/`mouseleave`) ou o foco
+  (`focusin`/`focusout`) estão sobre o toast e retoma com o tempo restante.
+- **Visual:** `.kolnd-toast.surface-toast.kolnd-toast--<tom>` com ícone SVG decorativo
+  por tom, barra lateral e borda na cor semântica (`--accent`/`--success`/`--danger`),
+  animação de entrada de 180 ms desligada em `prefers-reduced-motion`; botão fechar
+  44 × 44 px em `pointer: coarse`.
+- `createToast` insere o elemento em `container` (padrão `doc.body`); para empilhar
+  vários, passe a região retornada por `createToastRegion({ doc, container, className })`
+  como `container`. `message` vazia lança `TypeError`.
+
+Funções puras exportadas: `isValidToastKind`, `resolveToastKind`, `toastSemantics`,
+`resolveToastDuration`, `shouldAutoDismiss`, `normalizeToastMessage`,
+`resolveToastCloseLabel`, `toastClassNames`, `computeRemainingMs`, além das
+constantes `TOAST_KINDS`, `DEFAULT_TOAST_KIND`, `DEFAULT_TOAST_DURATION`,
+`DEFAULT_TOAST_CLOSE_LABEL`, `TOAST_CLASS`, `TOAST_REGION_CLASS`.
+
+### ErrorState (`createErrorState`)
+
+```js
+import { createErrorState } from './errorState.mjs'
+
+const erro = createErrorState({
+  title: 'Não foi possível carregar sua biblioteca.', // padrão 'Algo deu errado'
+  message: 'Verifique sua conexão e tente novamente.', // obrigatória (pt-BR)
+  technical: 'Error: fetch failed\n  at loadLibrary (library.mjs:42)', // opcional
+  retryLabel: 'Tentar novamente', // ou 'Reiniciar'
+  onRetry: () => void carregar(), // se ausente, não há botão de recuperação
+  autoFocus: true, // padrão true: foca a ação de recuperação
+  technicalLabel: 'Detalhes técnicos'
+})
+host.append(erro.getElement())
+erro.getRetryButton()
+erro.focusAction()
+erro.isTechnicalExpanded() / erro.toggleTechnical()
+erro.destroy()
+```
+
+- **Acessibilidade:** raiz `<section class="kolnd-error-state surface-card"
+role="alert">` com `aria-labelledby` no título e `aria-describedby` na mensagem;
+  ícone de alerta decorativo (`aria-hidden="true"`). O bloco "Detalhes técnicos" é um
+  `<button type="button">` nativo com `aria-expanded` e `aria-controls` ligado ao
+  `<pre>` oculto até ser expandido; `technical` vazio/whitespace não renderiza o bloco.
+- **Foco na recuperação:** com `onRetry` e `autoFocus !== false`, o botão de
+  recuperação (`.kolnd-btn` via Button, variante `secondary` por padrão ou
+  `retryVariant`) recebe foco; como o consumidor normalmente anexa o elemento depois
+  de criar, o foco é tentado na hora e refeito numa microtarefa após a montagem
+  síncrona. Use `autoFocus: false` + `focusAction()` para controlar o momento.
+- **Sem `onRetry`:** nenhum botão é renderizado. `message` vazia lança `TypeError`.
+- `retryLabel` aceita "Reiniciar"/"Tentar novamente" etc. (padrão "Tentar novamente").
+  O visual segue o cartão de erro do Hub: borda `--danger-border`, ícone em
+  `--danger` sobre `--danger-muted`, detalhe técnico mono em `--bg-sunken`.
+
+Funções puras exportadas: `resolveErrorStateTitle`, `resolveErrorRetryLabel`,
+`resolveErrorTechnical`, `resolveErrorRetryAction`, `nextTechnicalExpanded`,
+`errorStateClassNames`, `nextErrorStateId`, além das constantes
+`ERROR_STATE_CLASS`, `ERROR_STATE_DEFAULT_TITLE`, `ERROR_STATE_DEFAULT_RETRY_LABEL`,
+`ERROR_STATE_DEFAULT_RETRY_VARIANT`, `ERROR_STATE_TECHNICAL_LABEL`.
+
+### SearchInput (`createSearchInput`)
+
+```js
+import { createSearchInput } from './searchInput.mjs'
+
+const busca = createSearchInput({
+  label: 'Buscar jogos', // label associado; cai para placeholder → 'Buscar'
+  placeholder: 'Nome do jogo…',
+  hideLabel: false, // true deixa o label só para leitores de tela (.sr-only)
+  value: '',
+  clearLabel: 'Limpar busca',
+  disabled: false,
+  invalid: false,
+  onInput: (valor, event) => filtrar(valor),
+  onClear: () => {}, // opcional; sem ele o limpar chama onInput('', null)
+  onKeyDown: (event, valor) => {}
+})
+host.append(busca.getElement())
+busca.getInput() / busca.getLabel() / busca.getClearButton()
+busca.getValue()
+busca.setValue('portal')
+busca.clear({ focus: true, notify: true })
+busca.focus()
+busca.setDisabled(true) / busca.setInvalid(true)
+busca.destroy()
+```
+
+- **Estrutura e acessibilidade:** `<div class="kolnd-search">` com
+  `<label for="id">` associado ao `<input type="search">` (id único gerado por
+  `nextSearchInputId` quando ausente), lupa SVG decorativa (`aria-hidden="true"`) e
+  botão "Limpar busca" (`aria-label` customizável) que só aparece quando há texto
+  (`hidden` + `data-has-value`). `aria-invalid="true"`/`data-invalid` no estado
+  inválido; `disabled`/`data-disabled` no desabilitado.
+- **Foco:** o conjunto (lupa + input + limpar) recebe o anel global de 2 px
+  `--focus-ring` via `.kolnd-search__field:focus-within`, com borda `--accent`; o
+  outline nativo do input é suprimido apenas nesse contexto (mesmo contraste do anel).
+  O "X" nativo do `type="search"` é removido por CSS para não duplicar o botão limpar.
+- **Limpar:** clicar no botão ou pressionar Esc com texto limpa o campo, devolve o
+  foco ao input e chama `onClear('')` (ou `onInput('', null)` se não houver `onClear`).
+  Esc com o campo vazio não é consumido (`resolveSearchKeyAction` → `'none'`), então
+  segue para o Modal. `setValue` não dispara callbacks;
+  `clear({ notify: false })` limpa em silêncio.
+- `onChange` é aceito como alias de `onInput` (o callback recebe `(valor, event)`).
+
+Funções puras exportadas: `normalizeSearchValue`, `isSearchInputClearable`,
+`resolveSearchLabelText`, `resolveSearchClearLabel`, `resolveSearchKeyAction`,
+`resolveSearchFieldState`, `searchInputClassNames`, `nextSearchInputId`, além das
+constantes `SEARCH_INPUT_CLASS`, `SEARCH_INPUT_DEFAULT_LABEL`,
+`SEARCH_INPUT_DEFAULT_CLEAR_LABEL`.
+
+### Testes e smoke dos componentes base
+
+```powershell
+node --test kolnd-hub-rust/src/components/modal.test.mjs `
+  kolnd-hub-rust/src/components/toast.test.mjs `
+  kolnd-hub-rust/src/components/errorState.test.mjs `
+  kolnd-hub-rust/src/components/searchInput.test.mjs
+```
+
+Smoke manual: servir `kolnd-hub-rust/src` por HTTP (módulos ESM não carregam via
+`file://`) e abrir `components/baseComponents-preview.html` (ex.: `python -m http.server`
+dentro de `kolnd-hub-rust/src`). Conferir: modal padrão abre com foco em "Salvar" e
+Tab cicla; Esc/backdrop/X fecham e devolvem o foco ao gatilho; modal destrutivo foca
+"Cancelar"; modal travado ignora Esc/backdrop e não tem X; toasts info/sucesso/erro
+aparecem no canto inferior direito e somem (os fixos ficam até fechar; erro usa
+`role="alert"`); ErrorState mostra título/mensagem, expande "Detalhes técnicos" e foca
+"Tentar novamente" (que dispara o contador de tentativas); SearchInput associa o
+label, digita/filtra, mostra o botão limpar e limpa por botão ou Esc mantendo o foco.
+
 ## ActionHelp (Task 10)
 
 Popover de ajuda contextual acessível, consumido pelo gatilho `?` do Button. O

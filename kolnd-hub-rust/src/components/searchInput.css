@@ -1,0 +1,182 @@
+/*
+ * Estilos do SearchInput (Task 11).
+ * Depende dos tokens/base da Task 08 (`../styles/index.css` vinculado antes).
+ * Cores/raios/foco/motion vêm exclusivamente de `styles/tokens.css`.
+ */
+
+.kolnd-search {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  font-family: var(--font-sans);
+}
+
+.kolnd-search__label {
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.05em;
+  line-height: var(--line-height-tight);
+  text-transform: uppercase;
+}
+
+.kolnd-search__field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-input);
+  background: var(--bg-sunken);
+  color: var(--text-primary);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.kolnd-search__field:hover {
+  border-color: var(--text-tertiary);
+}
+
+/* Foco visível no conjunto (lupa + input + limpar), com o anel global de 2 px */
+.kolnd-search__field:focus-within {
+  border-color: var(--accent);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-search__icon {
+  display: block;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.kolnd-search__field:focus-within .kolnd-search__icon {
+  color: var(--accent);
+}
+
+.kolnd-search__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+}
+
+/* O anel de foco é desenhado pelo `.kolnd-search__field:focus-within`. */
+.kolnd-search__input:focus,
+.kolnd-search__input:focus-visible {
+  outline: none;
+}
+
+.kolnd-search__input::placeholder {
+  color: var(--text-tertiary);
+}
+
+/* Remove o "X" nativo do input type=search (o componente tem o próprio) */
+.kolnd-search__input::-webkit-search-cancel-button,
+.kolnd-search__input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.kolnd-search__input:disabled {
+  cursor: not-allowed;
+}
+
+.kolnd-search__clear {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.kolnd-search__clear[hidden] {
+  display: none;
+}
+
+.kolnd-search__clear:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+
+.kolnd-search__clear:active {
+  background: var(--surface-3);
+}
+
+.kolnd-search__clear:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-search__clear-icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+/* Estado inválido: borda/ícone em danger, anel de foco continua visível */
+.kolnd-search[data-invalid='true'] .kolnd-search__field {
+  border-color: var(--danger);
+}
+
+.kolnd-search[data-invalid='true'] .kolnd-search__field:focus-within {
+  border-color: var(--danger);
+}
+
+.kolnd-search[data-invalid='true'] .kolnd-search__icon {
+  color: var(--danger);
+}
+
+/* Estado desabilitado */
+.kolnd-search[data-disabled='true'] {
+  opacity: 0.55;
+}
+
+.kolnd-search[data-disabled='true'] .kolnd-search__field {
+  cursor: not-allowed;
+}
+
+.kolnd-search[data-disabled='true'] .kolnd-search__clear {
+  cursor: not-allowed;
+}
+
+/* Alvos confortáveis em dispositivos coarse */
+@media (pointer: coarse) {
+  .kolnd-search__field {
+    min-height: 44px;
+  }
+
+  .kolnd-search__clear {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-search__field,
+  .kolnd-search__clear {
+    transition: none;
+  }
+}
