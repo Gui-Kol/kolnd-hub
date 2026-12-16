@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chat;
 mod first_run;
 mod focus_mode;
 mod games;
@@ -77,6 +78,8 @@ fn main() {
         .manage(hud::hotkey::HotkeyManager::new())
         // Estado de instalação/cancelamento das atualizações do Hub.
         .manage(updates::UpdateState::new())
+        // WebViews do Chat (sessões isoladas persist:golive/persist:whatsapp).
+        .manage(chat::webview::ChatWebviewState::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -189,6 +192,11 @@ fn main() {
             ipc::updates::updates_install,
             ipc::updates::updates_cancel,
             ipc::updates::updates_open_release_page,
+            ipc::chat::chat_webview_ensure,
+            ipc::chat::chat_webview_set_bounds,
+            ipc::chat::chat_webview_set_visible,
+            ipc::chat::chat_inspect_allowed,
+            ipc::chat::chat_open_devtools,
             window::app_shutdown
         ])
         .build(tauri::generate_context!("../tauri.conf.json"))

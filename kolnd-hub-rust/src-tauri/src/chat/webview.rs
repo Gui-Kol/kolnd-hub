@@ -1,0 +1,518 @@
+//! Ciclo de vida dos WebViews do Chat (WebView2/Tauri) com sessões isoladas.
+//!
+//! Cada partição vira um WebView filho da janela principal, criado com sua
+//! própria pasta de dados do WebView2 (`data_directory`), handlers de
+//! navegação/popup da política de `origin` e devtools conforme a política de
+//! inspeção. A sessão de cada guest é persistente no disco local e isolada da
+//! outra: Go Live e WhatsApp nunca compartilham cookies/localStorage/cache.
+//!
+//! O frontend só manda a partição (`persist:golive`/`persist:whatsapp`) e a
+//! geometria (coordenadas lógicas relativas à janela principal). Trocar de aba
+//! só esconde/mostra o WebView: ele continua montado e a sessão não cai.
+
+#![allow(dead_code)]
+
+use super::origin::{
+    classify_navigation, classify_popup, inspect_element_allowed, redact_chat_url,
+    ChatNavigationDecision, ChatPartition, PopupDecision,
+};
+use crate::ipc::validation::is_allowed_external_url;
+use crate::logger;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
+
+/// Nome da pasta do Hub em `%LOCALAPPDATA%` usada pelas sessões do WebView2.
+pub const CHAT_APP_DIR: &str = "com.kolnd.hub";
+/// Subpasta que guarda as sessões isoladas do Chat.
+pub const CHAT_DATA_DIR_NAME: &str = "webview2";
+
+/// Geometria do WebView em pixels lógicos relativos ao canto superior esquerdo
+/// da área cliente da janela principal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChatBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Configuração pura de criação de um guest (testável sem abrir janela).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChatWebviewConfig {
+    pub label: &'static str,
+    pub url: &'static str,
+    pub data_dir_name: &'static str,
+}
+
+/// Informação segura devolvida ao renderer após criar/garantir o guest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatWebviewInfo {
+    pub partition: String,
+    pub origin: String,
+}
+
+/// Falha interna do gerenciamento do WebView (nunca carrega URL crua).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatWebviewError {
+    WindowUnavailable,
+    DataDirUnavailable,
+    DataDirCreateFailed,
+    CreateFailed(String),
+    DispatchFailed(String),
+    NotCreated,
+    NoBounds,
+}
+
+impl fmt::Display for ChatWebviewError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WindowUnavailable => write!(f, "janela principal indisponível"),
+            Self::DataDirUnavailable => write!(f, "pasta local de dados indisponível"),
+            Self::DataDirCreateFailed => {
+                write!(f, "não foi possível preparar a pasta da sessão isolada")
+            }
+            Self::CreateFailed(detail) => {
+                write!(f, "não foi possível criar o WebView do Chat: {detail}")
+            }
+            Self::DispatchFailed(detail) => {
+                write!(f, "não foi possível atualizar o WebView do Chat: {detail}")
+            }
+            Self::NotCreated => write!(f, "WebView do Chat não foi criado"),
+            Self::NoBounds => write!(f, "geometria do WebView do Chat não foi informada"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct PartitionRuntime {
+    created: bool,
+    visible: bool,
+    bounds: Option<ChatBounds>,
+}
+
+/// Estado de criação/visibilidade/geometria dos guests, compartilhado entre os
+/// comandos IPC e a janela. Os handles reais continuam no Tauri (`AppHandle`).
+#[derive(Debug, Default)]
+pub struct ChatWebviewState {
+    inner: Mutex<HashMap<ChatPartition, PartitionRuntime>>,
+}
+
+impl ChatWebviewState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, HashMap<ChatPartition, PartitionRuntime>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Marca que o WebView foi criado agora: estado limpo, oculto e sem geometria.
+    pub fn mark_created(&self, partition: ChatPartition) {
+        self.lock_state().insert(
+            partition,
+            PartitionRuntime {
+                created: true,
+                visible: false,
+                bounds: None,
+            },
+        );
+    }
+
+    /// Registra que o WebView já existe, preservando geometria/visibilidade.
+    pub fn mark_present(&self, partition: ChatPartition) {
+        let mut map = self.lock_state();
+        let entry = map.entry(partition).or_default();
+        entry.created = true;
+    }
+
+    /// Remove o estado de um WebView que não existe mais (janela recriada etc.).
+    pub fn mark_missing(&self, partition: ChatPartition) {
+        self.lock_state().remove(&partition);
+    }
+
+    pub fn record_bounds(&self, partition: ChatPartition, bounds: ChatBounds, visible: bool) {
+        let mut map = self.lock_state();
+        let entry = map.entry(partition).or_default();
+        entry.created = true;
+        entry.bounds = Some(bounds);
+        entry.visible = visible;
+    }
+
+    pub fn record_visible(&self, partition: ChatPartition, visible: bool) {
+        let mut map = self.lock_state();
+        let entry = map.entry(partition).or_default();
+        entry.created = true;
+        entry.visible = visible;
+    }
+
+    pub fn is_created(&self, partition: ChatPartition) -> bool {
+        self.lock_state()
+            .get(&partition)
+            .is_some_and(|state| state.created)
+    }
+
+    pub fn is_visible(&self, partition: ChatPartition) -> bool {
+        self.lock_state()
+            .get(&partition)
+            .is_some_and(|state| state.visible)
+    }
+
+    pub fn last_bounds(&self, partition: ChatPartition) -> Option<ChatBounds> {
+        self.lock_state()
+            .get(&partition)
+            .and_then(|state| state.bounds)
+    }
+}
+
+/// Configuração do guest por partição: rótulo único, URL inicial permitida e
+/// subpasta exclusiva de dados (isolamento de cookies/localStorage).
+pub fn webview_config(partition: ChatPartition) -> ChatWebviewConfig {
+    ChatWebviewConfig {
+        label: partition.webview_label(),
+        url: partition.initial_url(),
+        data_dir_name: partition.data_dir_name(),
+    }
+}
+
+/// Pasta da sessão de uma partição dentro da raiz local do Hub.
+/// As duas partições são irmãs e distintas (`.../webview2/golive` e
+/// `.../webview2/whatsapp`), nunca compartilhando `data_directory`.
+pub fn partition_data_dir_in(base: &Path, partition: ChatPartition) -> PathBuf {
+    base.join(CHAT_DATA_DIR_NAME)
+        .join(partition.data_dir_name())
+}
+
+fn local_app_data_root() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .map(|value| PathBuf::from(value).join(CHAT_APP_DIR))
+}
+
+/// Pasta padrão da sessão isolada: `%LOCALAPPDATA%\com.kolnd.hub\webview2\<partição>`.
+pub fn default_partition_data_dir(partition: ChatPartition) -> Result<PathBuf, ChatWebviewError> {
+    let root = local_app_data_root().ok_or(ChatWebviewError::DataDirUnavailable)?;
+    Ok(partition_data_dir_in(&root, partition))
+}
+
+fn open_external_chat_link(partition: ChatPartition, raw_url: &str) {
+    // Defesa em profundidade: só https/http/mailto chegam aqui pela política.
+    if !is_allowed_external_url(raw_url) {
+        logger::warn(
+            "chat",
+            &format!(
+                "link externo bloqueado ({}): {}",
+                partition.kind(),
+                redact_chat_url(raw_url)
+            ),
+        );
+        return;
+    }
+    match open_external_url(raw_url) {
+        Ok(()) => logger::info(
+            "chat",
+            &format!(
+                "link externo aberto no navegador ({}): {}",
+                partition.kind(),
+                redact_chat_url(raw_url)
+            ),
+        ),
+        Err(()) => logger::warn(
+            "chat",
+            &format!(
+                "não foi possível abrir o link externo ({}): {}",
+                partition.kind(),
+                redact_chat_url(raw_url)
+            ),
+        ),
+    }
+}
+
+/// Handler equivalente ao `will-navigate`/`will-redirect` do Electron: só a
+/// origem exata da partição continua no guest; externo permitido abre no
+/// navegador e o resto é bloqueado.
+fn handle_navigation(partition: ChatPartition, raw_url: &str) -> bool {
+    match classify_navigation(partition, raw_url) {
+        ChatNavigationDecision::Allow => true,
+        ChatNavigationDecision::External => {
+            open_external_chat_link(partition, raw_url);
+            false
+        }
+        ChatNavigationDecision::Block => {
+            logger::warn(
+                "chat",
+                &format!(
+                    "navegação bloqueada ({}): {}",
+                    partition.kind(),
+                    redact_chat_url(raw_url)
+                ),
+            );
+            false
+        }
+    }
+}
+
+/// Handler equivalente ao `setWindowOpenHandler` do Electron: nenhuma janela é
+/// criada no Hub (`Deny` sempre). Popup da própria origem navega o guest; link
+/// externo https/http/mailto abre no navegador; o resto é bloqueado.
+fn handle_new_window(partition: ChatPartition, app: &AppHandle, label: &str, raw_url: &str) {
+    match classify_popup(partition, raw_url) {
+        PopupDecision::Guest => match Url::parse(raw_url) {
+            Ok(url) => match app.get_webview(label) {
+                Some(webview) => {
+                    if let Err(err) = webview.navigate(url) {
+                        logger::warn(
+                            "chat",
+                            &format!(
+                                "falha ao navegar popup interno ({}): {err}",
+                                partition.kind()
+                            ),
+                        );
+                    }
+                }
+                None => logger::warn(
+                    "chat",
+                    &format!(
+                        "popup interno ignorado: WebView indisponível ({})",
+                        partition.kind()
+                    ),
+                ),
+            },
+            Err(_) => logger::warn(
+                "chat",
+                &format!(
+                    "popup interno bloqueado: URL inválida ({})",
+                    partition.kind()
+                ),
+            ),
+        },
+        PopupDecision::External => open_external_chat_link(partition, raw_url),
+        PopupDecision::Block => logger::info(
+            "chat",
+            &format!(
+                "popup bloqueado ({}): {}",
+                partition.kind(),
+                redact_chat_url(raw_url)
+            ),
+        ),
+    }
+}
+
+fn dispatch_error(partition: ChatPartition, action: &str, err: tauri::Error) -> ChatWebviewError {
+    logger::warn(
+        "chat",
+        &format!("falha ao {action} o WebView ({})", partition.kind()),
+    );
+    ChatWebviewError::DispatchFailed(err.to_string())
+}
+
+/// Garante o WebView filho da partição na janela principal. Idempotente: se já
+/// existe, devolve a mesma configuração sem recriar (sessão preservada).
+pub fn ensure_chat_webview(
+    app: &AppHandle,
+    state: &ChatWebviewState,
+    partition: ChatPartition,
+) -> Result<ChatWebviewInfo, ChatWebviewError> {
+    let config = webview_config(partition);
+    let info = ChatWebviewInfo {
+        partition: partition.id().to_owned(),
+        origin: partition.origin().to_owned(),
+    };
+
+    if app.get_webview(config.label).is_some() {
+        state.mark_present(partition);
+        return Ok(info);
+    }
+
+    let window = app
+        .get_window(crate::window::MAIN_WINDOW_LABEL)
+        .ok_or(ChatWebviewError::WindowUnavailable)?;
+    let data_dir = default_partition_data_dir(partition)?;
+    if std::fs::create_dir_all(&data_dir).is_err() {
+        return Err(ChatWebviewError::DataDirCreateFailed);
+    }
+    let initial_url = Url::parse(config.url).map_err(|_| ChatWebviewError::WindowUnavailable)?;
+    let inspect = inspect_element_allowed();
+
+    let label_for_popup = config.label.to_owned();
+    let app_for_popup = app.clone();
+    let builder = WebviewBuilder::new(config.label, WebviewUrl::External(initial_url))
+        // Pasta de dados exclusiva => cookies/localStorage/IndexedDB/cache
+        // isolados entre Go Live e WhatsApp (e do restante do Hub).
+        .data_directory(data_dir)
+        .devtools(inspect)
+        .focused(false)
+        .on_navigation(move |url| handle_navigation(partition, url.as_str()))
+        .on_new_window(move |url, _features| {
+            handle_new_window(partition, &app_for_popup, &label_for_popup, url.as_str());
+            // Nenhuma janela nova é criada no Hub, em nenhum caminho.
+            NewWindowResponse::Deny
+        });
+
+    let webview = window
+        .add_child(
+            builder,
+            LogicalPosition::new(0.0, 0.0),
+            LogicalSize::new(1.0, 1.0),
+        )
+        .map_err(|err| {
+            logger::warn(
+                "chat",
+                &format!("falha ao criar o WebView do Chat ({})", partition.kind()),
+            );
+            ChatWebviewError::CreateFailed(err.to_string())
+        })?;
+    let _ = webview.hide();
+    state.mark_created(partition);
+    logger::info(
+        "chat",
+        &format!(
+            "WebView do Chat criado ({}) em sessão isolada",
+            partition.kind()
+        ),
+    );
+    Ok(info)
+}
+
+/// Aplica geometria/visibilidade ao guest. O WebView permanece montado quando
+/// oculto (troca de aba não destrói a sessão).
+pub fn set_chat_bounds(
+    app: &AppHandle,
+    state: &ChatWebviewState,
+    partition: ChatPartition,
+    bounds: ChatBounds,
+    visible: bool,
+) -> Result<(), ChatWebviewError> {
+    let label = partition.webview_label();
+    let Some(webview) = app.get_webview(label) else {
+        state.mark_missing(partition);
+        return Err(ChatWebviewError::NotCreated);
+    };
+
+    if visible && bounds.width > 0.0 && bounds.height > 0.0 {
+        webview
+            .set_position(LogicalPosition::new(bounds.x, bounds.y))
+            .map_err(|err| dispatch_error(partition, "posicionar", err))?;
+        webview
+            .set_size(LogicalSize::new(bounds.width, bounds.height))
+            .map_err(|err| dispatch_error(partition, "redimensionar", err))?;
+        webview
+            .show()
+            .map_err(|err| dispatch_error(partition, "exibir", err))?;
+        state.record_bounds(partition, bounds, true);
+        let _ = webview.set_focus();
+    } else {
+        webview
+            .hide()
+            .map_err(|err| dispatch_error(partition, "ocultar", err))?;
+        state.record_bounds(partition, bounds, false);
+    }
+    Ok(())
+}
+
+/// Mostra/oculta o guest sem recriá-lo. Ao mostrar, reaplica a última
+/// geometria conhecida.
+pub fn set_chat_visible(
+    app: &AppHandle,
+    state: &ChatWebviewState,
+    partition: ChatPartition,
+    visible: bool,
+) -> Result<(), ChatWebviewError> {
+    let label = partition.webview_label();
+    let Some(webview) = app.get_webview(label) else {
+        state.mark_missing(partition);
+        return Err(ChatWebviewError::NotCreated);
+    };
+
+    if !visible {
+        webview
+            .hide()
+            .map_err(|err| dispatch_error(partition, "ocultar", err))?;
+        state.record_visible(partition, false);
+        return Ok(());
+    }
+
+    let bounds = state
+        .last_bounds(partition)
+        .ok_or(ChatWebviewError::NoBounds)?;
+    if bounds.width <= 0.0 || bounds.height <= 0.0 {
+        webview
+            .hide()
+            .map_err(|err| dispatch_error(partition, "ocultar", err))?;
+        state.record_visible(partition, false);
+        return Ok(());
+    }
+    webview
+        .set_position(LogicalPosition::new(bounds.x, bounds.y))
+        .map_err(|err| dispatch_error(partition, "posicionar", err))?;
+    webview
+        .set_size(LogicalSize::new(bounds.width, bounds.height))
+        .map_err(|err| dispatch_error(partition, "redimensionar", err))?;
+    webview
+        .show()
+        .map_err(|err| dispatch_error(partition, "exibir", err))?;
+    state.record_visible(partition, true);
+    let _ = webview.set_focus();
+    Ok(())
+}
+
+#[cfg(windows)]
+fn open_external_url(url: &str) -> Result<(), ()> {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    const SW_SHOWNORMAL: i32 = 1;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show_cmd: i32,
+        ) -> *mut c_void;
+    }
+
+    fn to_wide(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    let operation = to_wide("open");
+    let file = to_wide(url);
+    // SAFETY: strings terminam em NUL e permanecem vivas durante a chamada;
+    // parâmetros/diretório nulos são permitidos pela API.
+    let result = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
+#[cfg(not(windows))]
+fn open_external_url(_url: &str) -> Result<(), ()> {
+    Err(())
+}
+
+// Testes co-localizados (configuração por partição, isolamento de pastas e estado).
+#[cfg(test)]
+#[path = "webview.test.rs"]
+mod tests;

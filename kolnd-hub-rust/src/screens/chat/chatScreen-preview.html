@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kolnd Hub — Preview Chat/WebView2 (Task 17)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="./chatScreen.css" />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      #app {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+      #preview-shell {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+      }
+      #preview-log {
+        flex-shrink: 0;
+        max-height: 180px;
+        margin: 0;
+        padding: 8px 12px;
+        overflow: auto;
+        border-top: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+        color: var(--text-secondary);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="preview-shell">
+        <div id="chat-root" style="display: flex; flex: 1; min-height: 0"></div>
+      </div>
+      <pre id="preview-log" aria-label="Chamadas IPC simuladas"></pre>
+    </div>
+    <script type="module">
+      import { createChatScreen, CHAT_COMMANDS } from './chatScreen.mjs'
+
+      const logEl = document.getElementById('preview-log')
+      const log = (entry) => {
+        logEl.textContent = `${logEl.textContent}${entry}\n`
+        logEl.scrollTop = logEl.scrollHeight
+      }
+
+      // Mock do backend Tauri: sem WebView2 real, só registra os comandos e
+      // devolve respostas no envelope `IpcResponse`.
+      const ensureByPartition = new Set()
+      async function invoke(command, args) {
+        log(`invoke ${command} ${args ? JSON.stringify(args) : ''}`)
+        if (command === CHAT_COMMANDS.ensure) {
+          const partition = args?.partition
+          if (partition !== 'persist:golive' && partition !== 'persist:whatsapp') {
+            return {
+              success: false,
+              error: { code: 'not_allowed', message: 'Partição inválida.' }
+            }
+          }
+          ensureByPartition.add(partition)
+          return {
+            success: true,
+            data: {
+              partition,
+              origin:
+                partition === 'persist:golive'
+                  ? 'https://golive.nemtudo.me'
+                  : 'https://web.whatsapp.com'
+            }
+          }
+        }
+        if (command === CHAT_COMMANDS.setBounds) {
+          if (!args?.args || !ensureByPartition.has(args.args.partition)) {
+            return {
+              success: false,
+              error: { code: 'invalid_argument', message: 'O Chat ainda não foi iniciado.' }
+            }
+          }
+          return { success: true }
+        }
+        if (command === CHAT_COMMANDS.setVisible) {
+          return { success: true }
+        }
+        if (command === CHAT_COMMANDS.inspectAllowed) {
+          return { success: true, data: true }
+        }
+        if (command === CHAT_COMMANDS.openDevtools) {
+          return { success: true }
+        }
+        return {
+          success: false,
+          error: { code: 'invalid_argument', message: 'Comando desconhecido.' }
+        }
+      }
+
+      const screen = createChatScreen({
+        doc: document,
+        win: window,
+        container: document.getElementById('chat-root'),
+        invoke,
+        onError: (message) => log(`erro: ${message}`)
+      })
+
+      window.kolndChatPreview = screen
+      await screen.start()
+      log(`aba ativa: ${screen.getActiveTab()?.id} — inspeção: ${await screen.isInspectAllowed()}`)
+    </script>
+  </body>
+</html>
