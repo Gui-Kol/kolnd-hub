@@ -19,5 +19,7 @@
 
 #![allow(dead_code)]
 
+pub mod media;
 pub mod origin;
+pub mod sources;
 pub mod webview;

@@ -1,4 +1,4 @@
-# Tela Chat / WebView2 (Task 17)
+# Tela Chat / WebView2 (Task 17) + Mídia do Chat (Task 18)
 
 Tela do novo Hub em vanilla ESM sem dependências (mesma decisão das Tasks
 08–16), consumindo os tokens do tema. O backend Rust fica em
@@ -6,13 +6,20 @@ Tela do novo Hub em vanilla ESM sem dependências (mesma decisão das Tasks
 
 ## Arquivos
 
-| Arquivo                   | Conteúdo                                                    |
-| ------------------------- | ----------------------------------------------------------- |
-| `chatScreen.mjs`          | Helpers puros + `createChatScreen` (controlador da tela)    |
-| `chatScreen.css`          | Estilos com tokens da Task 08                               |
-| `chatScreen.test.mjs`     | Testes de lógica pura (`node --test`, sem DOM)              |
-| `chatScreen-preview.html` | Smoke manual com `invoke` mockado (sem Tauri/WebView2 real) |
-| `README.md`               | Este documento                                              |
+| Arquivo                     | Conteúdo                                                     |
+| --------------------------- | ------------------------------------------------------------ |
+| `chatScreen.mjs`            | Helpers puros + `createChatScreen` (controlador da tela)     |
+| `chatScreen.css`            | Estilos com tokens da Task 08                                |
+| `chatScreen.test.mjs`       | Testes de lógica pura (`node --test`, sem DOM)               |
+| `chatScreen-preview.html`   | Smoke manual com `invoke` mockado (sem Tauri/WebView2 real)  |
+| `chatMedia.mjs`             | Controles de mídia + integração do seletor de fontes         |
+| `chatMedia.css`             | Estilos dos controles de mídia                               |
+| `chatMedia.test.mjs`        | Testes de lógica pura da mídia (`node --test`)               |
+| `chatMedia-preview.html`    | Smoke manual dos controles/seletor com `invoke` mockado      |
+| `shareSourceModal.mjs`      | Modal seletor de fontes (Telas × Janelas) reutilizando Modal |
+| `shareSourceModal.css`      | Estilos do seletor de fontes                                 |
+| `shareSourceModal.test.mjs` | Testes de lógica pura do seletor (`node --test`)             |
+| `README.md`                 | Este documento                                               |
 
 Dependência de estilo: `../../styles/index.css` antes de `chatScreen.css`.
 
@@ -94,3 +101,45 @@ viewport e arredonda, e `buildBoundsPayload` monta o objeto estrito do IPC
 `ResizeObserver` do contêiner e no `visualViewport`. O `WebView2` nativo é
 desenhado por cima do placeholder; o DOM permanece nos dois painéis (o inativo
 fica `hidden`).
+
+## Mídia do Chat (Task 18)
+
+Backend: `src-tauri/src/chat/media.rs` (permissões, normalização de fontes,
+pedidos pendentes com timeout de 30 s, loopback), `src-tauri/src/chat/sources.rs`
+(enumeração Win32/GDI de telas/janelas com miniaturas estáticas 320×180 e
+ícones em PNG data URL) e `src-tauri/src/ipc/chat_media.rs`. O
+`WebviewBuilder::on_permission_request` dos guests consulta a política: só a
+origem exata da partição; microfone/câmera seguem a decisão do usuário
+(`allowed`/`blocked`/`prompt`); notificações são concedidas na origem exata;
+compartilhamento de tela só no Go Live e só depois de uma resposta explícita
+com `sourceId`; todo o resto é negado. Em `prompt`, o WebView2 pergunta ao
+usuário e o Hub emite `chat:media-permission-request` para a janela principal.
+
+O renderer (`chatMedia.mjs`) monta controles de Microfone/Câmera (estado +
+alternância permitido/bloqueado via IPC), indicador de disponibilidade do áudio
+do sistema (loopback só no Windows) e botão **Compartilhar tela**. O botão abre
+`shareSourceModal.mjs`, que reutiliza o Modal/focus trap da Task 11:
+
+- separa **Telas** e **Janelas**, com miniatura/ícone (só `data:image/…`);
+- pré-seleciona a primeira tela (foco inicial nela; sem telas, a primeira
+  janela); navegação por setas/Home/End no grupo de rádio;
+- checkbox **Compartilhar áudio do sistema** só quando `audioAvailable` é
+  `true` (Windows);
+- **Cancelar**/Esc/backdrop/X responde `sourceId: null`; **Compartilhar**
+  devolve apenas o id escolhido (e `audio` só com loopback disponível);
+- nada é capturado no renderer nem antes da resposta explícita; a listagem
+  gera apenas miniaturas estáticas e um pedido pendente no backend.
+
+| Comando                            | Uso                                                                                                        |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `chat_media_status()`              | `{ microphone, camera, loopbackAvailable, maxSources, thumbnailWidth, thumbnailHeight, requestTimeoutMs }` |
+| `chat_media_permission_get()`      | `{ microphone, camera, loopbackAvailable }`                                                                |
+| `chat_media_permission_set(args)`  | `{ kind: 'microphone'\|'camera', state: 'allowed'\|'blocked'\|'prompt' }`                                  |
+| `chat_media_list_sources()`        | Lista fontes normalizadas (até 50) e abre pedido pendente (30 s)                                           |
+| `chat_media_respond_display(args)` | `{ requestId, sourceId: string\|null, audio }` → `{ requestId, sourceId, audio, cancelled }`               |
+
+Smoke manual: abrir `chatMedia-preview.html` em navegador/servidor local,
+alternar microfone/câmera, clicar **Compartilhar tela**, escolher tela/janela e
+confirmar (log registra `sourceId` escolhido) e repetir cancelando com Esc
+(log registra `sourceId: null`). Para o backend real, o smoke manual no app
+depende do shell que monta `createChatMediaController`.

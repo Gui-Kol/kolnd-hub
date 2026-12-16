@@ -80,6 +80,8 @@ fn main() {
         .manage(updates::UpdateState::new())
         // WebViews do Chat (sessões isoladas persist:golive/persist:whatsapp).
         .manage(chat::webview::ChatWebviewState::new())
+        // Mídia do Chat: permissões mic/câmera, seletor de fontes e loopback.
+        .manage(Arc::new(chat::media::ChatMediaState::new()))
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -197,6 +199,11 @@ fn main() {
             ipc::chat::chat_webview_set_visible,
             ipc::chat::chat_inspect_allowed,
             ipc::chat::chat_open_devtools,
+            ipc::chat_media::chat_media_status,
+            ipc::chat_media::chat_media_permission_get,
+            ipc::chat_media::chat_media_permission_set,
+            ipc::chat_media::chat_media_list_sources,
+            ipc::chat_media::chat_media_respond_display,
             window::app_shutdown
         ])
         .build(tauri::generate_context!("../tauri.conf.json"))

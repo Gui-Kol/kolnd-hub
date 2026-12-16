@@ -12,6 +12,10 @@
 
 #![allow(dead_code)]
 
+use super::media::{
+    evaluate_permission_request, permission_kind_label, ChatMediaPermissionRequestPayload,
+    ChatMediaState, MediaPermissionStates, CHAT_MEDIA_PERMISSION_EVENT,
+};
 use super::origin::{
     classify_navigation, classify_popup, inspect_element_allowed, redact_chat_url,
     ChatNavigationDecision, ChatPartition, PopupDecision,
@@ -22,9 +26,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder,
+    WebviewUrl,
+};
 
 /// Nome da pasta do Hub em `%LOCALAPPDATA%` usada pelas sessões do WebView2.
 pub const CHAT_APP_DIR: &str = "com.kolnd.hub";
@@ -313,6 +321,64 @@ fn dispatch_error(partition: ChatPartition, action: &str, err: tauri::Error) -> 
     ChatWebviewError::DispatchFailed(err.to_string())
 }
 
+/// Aplica a política de permissões de mídia do Chat ao pedido do guest
+/// (microfone/câmera seguem a decisão do usuário; compartilhamento de tela só
+/// com consentimento explícito do seletor; demais permissões são negadas).
+/// Nada é concedido para origem fora da allowlist exata da partição.
+fn handle_permission_request(
+    webview: &Webview,
+    partition: ChatPartition,
+    kind: PermissionKind,
+    media_state: Option<&ChatMediaState>,
+) -> PermissionResponse {
+    let requesting_url = webview.url().ok().map(|url| url.to_string());
+    let now = Instant::now();
+    let (states, display_consent) = match media_state {
+        Some(state) => (state.permission_states(), state.has_display_consent(now)),
+        None => (MediaPermissionStates::default(), false),
+    };
+    let decision = evaluate_permission_request(
+        partition,
+        kind,
+        requesting_url.as_deref(),
+        states,
+        display_consent,
+    );
+    let label = permission_kind_label(kind);
+    if let Some(requested) = decision.request_to_renderer {
+        if let Some(state) = media_state {
+            state.record_permission_request(requested, partition);
+        }
+        let payload = ChatMediaPermissionRequestPayload {
+            kind: requested,
+            partition: partition.kind().to_owned(),
+        };
+        let _ = webview.app_handle().emit_to(
+            crate::window::MAIN_WINDOW_LABEL,
+            CHAT_MEDIA_PERMISSION_EVENT,
+            payload,
+        );
+        logger::info(
+            "chat",
+            &format!(
+                "permissão de mídia aguardando decisão do usuário: {label} ({})",
+                partition.kind()
+            ),
+        );
+    } else if decision.granted {
+        logger::info(
+            "chat",
+            &format!("permissão concedida: {label} ({})", partition.kind()),
+        );
+    } else {
+        logger::info(
+            "chat",
+            &format!("permissão negada: {label} ({})", partition.kind()),
+        );
+    }
+    decision.response
+}
+
 /// Garante o WebView filho da partição na janela principal. Idempotente: se já
 /// existe, devolve a mesma configuração sem recriar (sessão preservada).
 pub fn ensure_chat_webview(
@@ -343,6 +409,9 @@ pub fn ensure_chat_webview(
 
     let label_for_popup = config.label.to_owned();
     let app_for_popup = app.clone();
+    let media_state = app
+        .try_state::<Arc<ChatMediaState>>()
+        .map(|state| Arc::clone(state.inner()));
     let builder = WebviewBuilder::new(config.label, WebviewUrl::External(initial_url))
         // Pasta de dados exclusiva => cookies/localStorage/IndexedDB/cache
         // isolados entre Go Live e WhatsApp (e do restante do Hub).
@@ -354,6 +423,9 @@ pub fn ensure_chat_webview(
             handle_new_window(partition, &app_for_popup, &label_for_popup, url.as_str());
             // Nenhuma janela nova é criada no Hub, em nenhum caminho.
             NewWindowResponse::Deny
+        })
+        .on_permission_request(move |webview, kind| {
+            handle_permission_request(&webview, partition, kind, media_state.as_deref())
         });
 
     let webview = window

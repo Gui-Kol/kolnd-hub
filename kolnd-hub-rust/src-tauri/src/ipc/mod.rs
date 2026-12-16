@@ -19,6 +19,7 @@
 #![allow(dead_code)]
 
 pub mod chat;
+pub mod chat_media;
 pub mod config;
 pub mod games;
 pub mod system;
