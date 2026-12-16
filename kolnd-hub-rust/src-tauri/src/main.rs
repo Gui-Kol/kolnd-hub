@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod first_run;
 mod ipc;
 mod logger;
 mod migration;
@@ -44,6 +45,8 @@ fn main() {
         .manage(ipc::IpcFlowState::new())
         // Estado de saída/exibição compartilhado por janela e bandeja.
         .manage(window::WindowLifecycle::new())
+        // Controle de reentrância do fluxo de primeira execução.
+        .manage(first_run::FirstRunState::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -64,6 +67,8 @@ fn main() {
             ipc::prefs_validate_flag,
             ipc::app_validate_launch,
             ipc::shell_validate_clipboard_text,
+            first_run::first_run_check,
+            first_run::first_run_start,
             window::app_shutdown
         ])
         .run(tauri::generate_context!("../tauri.conf.json"))
