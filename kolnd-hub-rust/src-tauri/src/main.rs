@@ -13,6 +13,7 @@ mod store;
 mod store_schema;
 mod system;
 mod tray;
+mod updates;
 mod usage_log;
 mod window;
 
@@ -73,6 +74,8 @@ fn main() {
         .manage(system::hwmon::HwmonStream::new())
         // Atalho global do HUD (RegisterHotKey) configuração/registro.
         .manage(hud::hotkey::HotkeyManager::new())
+        // Estado de instalação/cancelamento das atualizações do Hub.
+        .manage(updates::UpdateState::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -175,6 +178,10 @@ fn main() {
             ipc::config::usage_record_app,
             ipc::config::config_flow_status,
             ipc::config::config_uninstall_confirm,
+            ipc::updates::updates_check,
+            ipc::updates::updates_install,
+            ipc::updates::updates_cancel,
+            ipc::updates::updates_open_release_page,
             window::app_shutdown
         ])
         .build(tauri::generate_context!("../tauri.conf.json"))

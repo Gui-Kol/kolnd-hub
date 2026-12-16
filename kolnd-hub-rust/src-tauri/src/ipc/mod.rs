@@ -21,6 +21,7 @@
 pub mod config;
 pub mod games;
 pub mod system;
+pub mod updates;
 pub mod validation;
 
 use crate::logger;
