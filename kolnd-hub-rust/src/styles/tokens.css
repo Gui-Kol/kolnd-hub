@@ -1,0 +1,186 @@
+/*
+ * ─────────────────────────────────────────────────────────────
+ * TOKENS DE DESIGN — identidade visual do Kolnd Hub (v1.5.0)
+ * ─────────────────────────────────────────────────────────────
+ * Preserva o tema escuro/acento âmbar/fonte Inter do kolnd-hub/ Electron
+ * (tokens 13.2–13.5). Dark-only. Nada aqui faz requisição externa.
+ *
+ * Acento: âmbar #e2a33f (cor de destaque da marca Kolnd; D1 do Modelo 03).
+ * Todos os componentes das tasks 09–11 devem consumir estes tokens em vez
+ * de cores/raios/sombras literais. Aliases apontam para os tokens canônicos
+ * com `var(...)` (não duplicam valores).
+ *
+ * Mapa token → uso:
+ *   --bg-base           Fundo do app (body)                    · #0e141b
+ *   --bg-sunken         Wells/tracks/inputs, scrollbar track   · #090e13
+ *   --surface-1         Cards (elevado 1)                      · #151d26
+ *   --surface-2         Painéis, hover elevado                 · #1b2430
+ *   --surface-3         Modais/toast/popover, thumb scrollbar  · #222d3a
+ *   --border-subtle     Borda padrão 1px (white/6%)            · rgba(255,255,255,.06)
+ *   --border-strong     Borda hover/ênfase 1px (white/10%)     · rgba(255,255,255,.10)
+ *   --text-primary      Títulos/corpo                          · #e8eaed
+ *   --text-secondary    Metadados/descrições                   · #a8b3bd
+ *   --text-tertiary     Labels/legendas                        · #7d8894
+ *   --accent            Acento único (botões, links, ativo)    · #e2a33f
+ *   --color-accent-amber  Alias explícito do acento âmbar      · = --accent
+ *   --accent-hover      Hover do acento                        · #f0bb63
+ *   --accent-active     Pressionado/active do acento           · #c98d2f
+ *   --accent-contrast   Texto sobre acento                     · #241705
+ *   --accent-muted      Fundo translúcido do acento (12%)      · rgba(226,163,63,.12)
+ *   --accent-border     Borda translúcida do acento (32%)      · rgba(226,163,63,.32)
+ *   --focus-ring        Anel de foco global (= acento)         · #e2a33f
+ *   --focus-ring-width / --focus-ring-offset / --focus-ring-color
+ *   --success / --warning / --danger  (+ -muted / -border)
+ *   --shadow-sm/md/lg   Elevação fria curta (surface, não glow)
+ *   --highlight         Inset highlight opcional (só surface-3)
+ *   --radius-sm/control/card/pill  8 / 10 / 12 / 9999 px
+ *   --radius-button/input/modal/popover/toast  aliases por camada
+ *   --motion-fast/base/slow/screen 120/180/240/360 ms (+ --ease-out)
+ *   --z-rail … --z-modal  30 / 40 / 50 / 60 / 80 / 100 (+ --z-backdrop 90)
+ *
+ * Contraste AA medido (L = 0.2126·R + 0.7152·G + 0.0722·B):
+ *   text-primary   sobre surface-1/2/3 = 14.10 / 12.99 / 11.58  ✓ AA (≥4.5)
+ *   text-secondary sobre surface-1/2/3 =  7.97 /  7.34 /  6.55  ✓ AA
+ *   text-tertiary  sobre surface-1     =  4.71                  ✓ AA (meta)
+ *   text-tertiary  sobre surface-2/3   =  4.34 /  3.87          ✗ AA texto pequeno —
+ *                  usar text-secondary em labels sobre surface-2/3
+ *   accent         sobre bg-base       =  8.41                  ✓ AA
+ *   accent         sobre surface-1/3   =  7.72 /  6.34          ✓ AA
+ *   accent-contrast sobre accent       =  7.95                  ✓ AA
+ *   success/danger sobre surface-1     =  7.63 /  5.24          ✓ AA
+ *   warning (#f5d76e) sobre surface-1  = 12.00                  ✓ AA
+ * ─────────────────────────────────────────────────────────────
+ */
+:root {
+  color-scheme: dark;
+
+  /* ── Superfícies ── */
+  --bg-base: #0e141b;
+  --bg-sunken: #090e13;
+  --surface-1: #151d26;
+  --surface-2: #1b2430;
+  --surface-3: #222d3a;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.1);
+
+  /* Aliases semânticos de superfície (mesmos valores via var) */
+  --surface-base: var(--bg-base);
+  --surface-sunken: var(--bg-sunken);
+
+  /* ── Texto ── */
+  --text-primary: #e8eaed;
+  --text-secondary: #a8b3bd;
+  --text-tertiary: #7d8894;
+
+  /* ── Acento (âmbar da marca Kolnd) ── */
+  --accent: #e2a33f;
+  --color-accent-amber: var(--accent);
+  --accent-hover: #f0bb63;
+  --accent-active: #c98d2f;
+  --accent-contrast: #241705;
+  --accent-muted: rgba(226, 163, 63, 0.12);
+  --accent-border: rgba(226, 163, 63, 0.32);
+
+  /* ── Foco visível (WCAG 2.4.7) ── */
+  --focus-ring: #e2a33f;
+  --focus-ring-color: var(--focus-ring);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* ── Semânticas (funcionais, fixas) ── */
+  --success: #47c476;
+  --success-muted: rgba(71, 196, 118, 0.12);
+  --success-border: rgba(71, 196, 118, 0.3);
+  --warning: #f5d76e;
+  --warning-muted: rgba(245, 215, 110, 0.12);
+  --warning-border: rgba(245, 215, 110, 0.3);
+  --danger: #f06048;
+  --danger-muted: rgba(240, 96, 72, 0.12);
+  --danger-border: rgba(240, 96, 72, 0.3);
+
+  /* ── Elevação (fria, curta — sem glow) ── */
+  --shadow-sm: 0 1px 2px rgba(2, 8, 16, 0.4);
+  --shadow-md: 0 8px 24px rgba(2, 8, 16, 0.45);
+  --shadow-lg: 0 16px 48px rgba(2, 8, 16, 0.55);
+  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+
+  /* ── Raios ── */
+  --radius-sm: 8px;
+  --radius-control: 10px;
+  --radius-card: 12px;
+  --radius-pill: 9999px;
+
+  /* Raios por camada (tasks 09–11) — aliases, não novos valores */
+  --radius-button: var(--radius-control);
+  --radius-input: var(--radius-control);
+  --radius-modal: var(--radius-card);
+  --radius-popover: var(--radius-card);
+  --radius-toast: var(--radius-card);
+
+  /* ── Tipografia ── */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Escala tipográfica (13.5):
+     caption 11–12 · body-sm 13–14 · body 14–15 · title-sm 16–18 ·
+     title 20–24 · display 28–40. Pesos: 400 corpo · 500 ênfase ·
+     600 títulos · 700/800 display. */
+  --font-size-caption: 11px;
+  --font-size-body-sm: 13px;
+  --font-size-body: 14px;
+  --font-size-title-sm: 16px;
+  --font-size-title: 20px;
+  --font-size-display: 28px;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.5;
+
+  /* ── Motion ── */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+  --motion-screen: 360ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* ── Z-index ── */
+  --z-rail: 30;
+  --z-chrome: 40;
+  --z-dropdown: 50;
+  --z-toast: 60;
+  --z-overlay: 80;
+  --z-backdrop: 90;
+  --z-modal: 100;
+
+  /* ── Aliases do plano 13.4 (mesmos valores dos tokens acima) ── */
+  --shadow-1: var(--shadow-sm);
+  --shadow-2: var(--shadow-md);
+  --shadow-3: var(--shadow-lg);
+  --dur-1: var(--motion-fast);
+  --dur-2: var(--motion-base);
+  --dur-3: var(--motion-slow);
+  --dur-4: var(--motion-screen);
+  --ease-standard: var(--ease-out);
+
+  /* ── Superfícies por camada (tasks 09–11): fundo + borda + sombra ── */
+  --surface-card-bg: var(--surface-1);
+  --surface-card-border: var(--border-subtle);
+  --surface-card-shadow: var(--shadow-sm);
+
+  --surface-popover-bg: var(--surface-3);
+  --surface-popover-border: var(--border-subtle);
+  --surface-popover-shadow: var(--shadow-md);
+
+  --surface-toast-bg: var(--surface-3);
+  --surface-toast-border: var(--border-subtle);
+  --surface-toast-shadow: var(--shadow-md);
+
+  --surface-modal-bg: var(--surface-3);
+  --surface-modal-border: var(--border-subtle);
+  --surface-modal-shadow: var(--shadow-lg);
+}
