@@ -1,5 +1,96 @@
 # Componentes do frontend — Kolnd Hub (v1.5.0)
 
+## ActionHelp (Task 10)
+
+Popover de ajuda contextual acessível, consumido pelo gatilho `?` do Button. O
+conteúdo vem do catálogo tipado em pt-BR `src/content/actionHelpContent.mjs`
+(`actionHelpContent`), buscado pelo id da ação (`detail.actionId`).
+
+### Arquivos
+
+| Arquivo                   | Conteúdo                                                                 |
+| ------------------------- | ------------------------------------------------------------------------ |
+| `actionHelp.mjs`          | `createActionHelp` + lógica pura (pedido, toggle, posição, foco, clique) |
+| `actionHelp.css`          | Estilos do popover (tokens da Task 08 + `.surface-popover`)              |
+| `actionHelp.test.mjs`     | Testes de lógica pura (Node `node:test`, sem DOM)                        |
+| `actionHelp-preview.html` | Página de smoke manual do popover e da navegação por teclado             |
+
+Dependências de estilo: `../styles/index.css` (tokens/base) e `./button.css` (o
+botão "Fechar" do rodapé reutiliza `.kolnd-btn`), carregados antes de
+`actionHelp.css`.
+
+### API
+
+```js
+import { createActionHelp } from './actionHelp.mjs'
+
+const help = createActionHelp({
+  onOpen: ({ actionId, title, trigger }) => {},
+  onClose: ({ actionId, title, reason }) => {}
+})
+// Já escuta `kolnd:action-help` no document (crie uma instância global).
+help.open({ actionId: 'common.save', title: 'Salvar', trigger: botaoHelp })
+help.close() // fecha e devolve o foco ao gatilho
+help.isOpen()
+help.getActionId()
+help.getTrigger()
+help.getElement()
+help.destroy() // remove listeners e o popover
+```
+
+Comportamento:
+
+- **Abertura:** clique/Enter/Espaço no `?` (botão nativo) disparam
+  `kolnd:action-help`; o ActionHelp chama `preventDefault()` e abre o popover
+  ancorado em `detail.trigger`. Acionar o mesmo `?` de novo fecha (toggle);
+  acionar outro `?` troca a âncora e o conteúdo.
+- **Conteúdo:** `resolveActionHelpContent({ actionId, title })` usa a entrada
+  de `actionHelpContent` ou um fallback pt-BR com o título do gatilho.
+- **Acessibilidade:** `role="dialog"` com `aria-labelledby` (título) e
+  `aria-describedby` (resumo); foco inicial no primeiro elemento interativo
+  (botão "Fechar ajuda" do cabeçalho); Tab/Shift+Tab ciclam dentro do popover;
+  setas ↑/↓ e Home/End alternam entre os controles quando há mais de um; Escape
+  e clique fora fecham; ao fechar (incluindo toggle e botão Fechar) o foco volta
+  ao `?` de origem se ele ainda existir. `aria-expanded` é atualizado via
+  `setHelpExpanded` e `aria-controls` aponta para o id do popover enquanto aberto
+  (o valor anterior do gatilho é restaurado ao fechar).
+- **Posição:** `position: fixed` calculada por `computePopoverPosition`
+  (abaixo do gatilho, acima se faltar espaço, com margem de 8 px da viewport);
+  reposiciona em `resize` e `scroll`; fecha sem devolver foco se o gatilho sair
+  do DOM. O z-index fica acima de `--z-modal` para funcionar dentro de modais.
+- **Segurança/CSP:** conteúdo montado só com `createElement`/`textContent`
+  (sem `innerHTML`) e sem requisições externas/telemetria.
+
+Funções puras exportadas (testadas em `actionHelp.test.mjs`):
+`normalizeActionHelpId`, `normalizeActionHelpRequest`, `isSameHelpSource`,
+`resolveHelpTriggerAction`, `computePopoverPosition`, `cycleFocusIndex`,
+`isOutsideActionHelp`, `getFocusableElements`.
+
+### Catálogo `actionHelpContent`
+
+`src/content/actionHelpContent.mjs` exporta `actionHelpContent` (mapa congelado
+id → entrada), `ACTION_HELP_ENTRIES`, `ACTION_HELP_IDS`,
+`ACTION_HELP_CATEGORIES`, `ACTION_HELP_CATEGORY_LABELS` (pt-BR),
+`getActionHelpContent`, `hasActionHelpContent`, `resolveActionHelpContent` e
+`validateActionHelpCatalog`. Cada entrada tem `id` (`area.acao`), `title`,
+`category` (`button` | `shortcut` | `screen` | `general`), `summary`, `details`
+(lista de itens) e `shortcut` (atalho fixo conhecido ou `null`). Os tipos estão
+em JSDoc (`ActionHelpContentEntry`, `ActionHelpCategory`). Conteúdo é
+estritamente pt-BR.
+
+### Testes e smoke
+
+```powershell
+node --test kolnd-hub-rust/src/components/actionHelp.test.mjs kolnd-hub-rust/src/content/actionHelpContent.test.mjs
+```
+
+Smoke manual: servir `kolnd-hub-rust/src` por HTTP (módulos ESM não carregam via
+`file://`) e abrir `components/actionHelp-preview.html`, por exemplo com
+`python -m http.server` dentro de `kolnd-hub-rust/src`. Conferir: `?` abre o
+popover com o selo/categoria e o conteúdo; Escape fecha; clique fora fecha;
+acionar o mesmo `?` fecha; foco volta ao `?`; Tab/Shift+Tab ciclam; setas
+alternam entre os dois botões Fechar; fallback aparece para id sem catálogo.
+
 ## Button (Task 09)
 
 Primitivo único de botão do novo Hub, com as cinco variantes do `kolnd-hub/` Electron
