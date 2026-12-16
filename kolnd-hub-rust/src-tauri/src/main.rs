@@ -2,15 +2,18 @@
 
 mod first_run;
 mod games;
+mod hud;
 mod ipc;
 mod logger;
 mod migration;
 mod single_instance;
 mod store;
 mod store_schema;
+mod system;
 mod tray;
 mod window;
 
+use std::sync::Arc;
 use tauri::Manager;
 
 fn main() {
@@ -52,6 +55,12 @@ fn main() {
         .manage(games::launch::RunningGames::new())
         // Trava de reentrância da busca de jogos instalados.
         .manage(games::import::ImportState::new())
+        // Cache/controle do winget (lista + upgrade cancelável) da tela Meu PC.
+        .manage(Arc::new(system::winget::WingetState::new()))
+        // Stream de amostragem leve do monitor de hardware (evento system:hwmon).
+        .manage(system::hwmon::HwmonStream::new())
+        // Atalho global do HUD (RegisterHotKey) configuração/registro.
+        .manage(hud::hotkey::HotkeyManager::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -89,6 +98,33 @@ fn main() {
             ipc::games::games_import_all,
             ipc::games::games_import_source,
             ipc::games::games_can_run,
+            ipc::system::system_startup_get,
+            ipc::system::system_startup_toggle,
+            ipc::system::system_startup_set_importance,
+            ipc::system::system_video_get,
+            ipc::system::system_winget_list,
+            ipc::system::system_winget_upgrade,
+            ipc::system::system_winget_cancel,
+            ipc::system::system_network_get,
+            ipc::system::system_temp_preview,
+            ipc::system::system_temp_clean,
+            ipc::system::system_programs_get,
+            ipc::system::system_health_collect,
+            ipc::system::system_health_history,
+            ipc::system::system_ram_get,
+            ipc::system::system_ram_optimize,
+            ipc::system::system_ram_purge,
+            ipc::system::system_benchmark_cpu,
+            ipc::system::system_benchmark_save_gpu,
+            ipc::system::system_benchmark_results,
+            ipc::system::system_hwmon_sample,
+            ipc::system::system_hwmon_start,
+            ipc::system::system_hwmon_stop,
+            ipc::system::system_hud_status,
+            ipc::system::system_hud_config_set,
+            ipc::system::system_hud_fps,
+            ipc::system::system_hud_hotkey_enable,
+            ipc::system::system_hud_hotkey_disable,
             window::app_shutdown
         ])
         .run(tauri::generate_context!("../tauri.conf.json"))
