@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod first_run;
+mod games;
 mod ipc;
 mod logger;
 mod migration;
@@ -47,6 +48,10 @@ fn main() {
         .manage(window::WindowLifecycle::new())
         // Controle de reentrância do fluxo de primeira execução.
         .manage(first_run::FirstRunState::new())
+        // Processos de jogos iniciados pelo Hub (tempo de jogo/stop).
+        .manage(games::launch::RunningGames::new())
+        // Trava de reentrância da busca de jogos instalados.
+        .manage(games::import::ImportState::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -69,6 +74,21 @@ fn main() {
             ipc::shell_validate_clipboard_text,
             first_run::first_run_check,
             first_run::first_run_start,
+            ipc::games::games_get,
+            ipc::games::games_add,
+            ipc::games::games_update,
+            ipc::games::games_remove,
+            ipc::games::games_get_icon,
+            ipc::games::games_set_icon,
+            ipc::games::games_get_cover,
+            ipc::games::games_set_cover,
+            ipc::games::games_launch,
+            ipc::games::games_stop,
+            ipc::games::games_running,
+            ipc::games::games_collections,
+            ipc::games::games_import_all,
+            ipc::games::games_import_source,
+            ipc::games::games_can_run,
             window::app_shutdown
         ])
         .run(tauri::generate_context!("../tauri.conf.json"))

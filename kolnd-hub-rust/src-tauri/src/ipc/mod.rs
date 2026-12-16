@@ -18,6 +18,7 @@
 
 #![allow(dead_code)]
 
+pub mod games;
 pub mod validation;
 
 use crate::logger;
