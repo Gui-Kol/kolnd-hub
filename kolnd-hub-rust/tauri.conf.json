@@ -9,6 +9,7 @@
     "frontendDist": "dist"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "label": "main",
@@ -26,7 +27,14 @@
     ],
     "security": {
       "csp": null,
-      "capabilities": []
+      "capabilities": [
+        {
+          "identifier": "main-window-events",
+          "description": "Permite à janela principal ouvir e remover ouvintes de eventos Tauri (event.listen).",
+          "windows": ["main"],
+          "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+        }
+      ]
     }
   },
   "bundle": {
@@ -53,6 +61,7 @@
         "languages": ["PortugueseBR", "English"],
         "displayLanguageSelector": false,
         "compression": "lzma",
+        "installerHooks": "scripts/nsis-hooks.nsh",
         "installerIcon": "src-tauri/icons/icon.ico",
         "uninstallerIcon": "src-tauri/icons/icon.ico"
       }

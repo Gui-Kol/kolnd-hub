@@ -225,7 +225,11 @@ fn main() {
             ipc::kolnd_ia::kolnd_ia_resize,
             ipc::kolnd_ia::kolnd_ia_stop,
             ipc::kolnd_ia::kolnd_ia_state_get,
-            window::app_shutdown
+            window::app_shutdown,
+            window::window_minimize,
+            window::window_toggle_maximize,
+            window::window_start_dragging,
+            window::window_close
         ])
         .build(tauri::generate_context!("../tauri.conf.json"))
         .expect("erro ao executar a aplicação Tauri")

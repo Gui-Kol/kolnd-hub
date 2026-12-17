@@ -16,7 +16,7 @@
 
 #![allow(dead_code)]
 
-use crate::ipc::{IpcError, IpcFlowState, IpcResponse};
+use crate::ipc::{run_normal_command, IpcError, IpcErrorCode, IpcFlowState, IpcResponse};
 use crate::logger;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::webview::PageLoadEvent;
@@ -265,6 +265,147 @@ pub fn app_shutdown(app: AppHandle) -> IpcResponse<()> {
             IpcResponse::fail(err)
         }
     }
+}
+
+/// Próximo estado de maximização ao alternar Maximizar/Restaurar (lógica pura).
+pub fn next_maximized_state(current: bool) -> bool {
+    !current
+}
+
+/// Rótulo acessível pt-BR do controle de maximizar/restaurar (paridade com o
+/// titlebar do frontend).
+pub fn maximize_control_label(maximized: bool) -> &'static str {
+    if maximized {
+        "Restaurar"
+    } else {
+        "Maximizar"
+    }
+}
+
+fn window_unavailable() -> IpcError {
+    IpcError::new(
+        IpcErrorCode::InvalidArgument,
+        "Janela principal indisponível.",
+    )
+}
+
+fn main_window_for_control(app: &AppHandle) -> Result<WebviewWindow, IpcError> {
+    app.get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(window_unavailable)
+}
+
+fn window_action_error(message: &'static str) -> IpcError {
+    IpcError::new(IpcErrorCode::InvalidArgument, message)
+}
+
+// ── Controles da titlebar custom (janela sem decorações nativas) ────────────
+
+/// Minimiza a janela principal. Falhas são logadas e devolvidas sem pânico.
+#[tauri::command]
+pub fn window_minimize(app: AppHandle) -> IpcResponse<()> {
+    let flow = app.state::<IpcFlowState>();
+    run_normal_command(&flow, || {
+        let window = match main_window_for_control(&app) {
+            Ok(window) => window,
+            Err(err) => return IpcResponse::fail(err),
+        };
+        match window.minimize() {
+            Ok(()) => IpcResponse::done(),
+            Err(err) => {
+                logger::warn("window", &format!("falha ao minimizar janela: {err}"));
+                IpcResponse::fail(window_action_error("Não foi possível minimizar a janela."))
+            }
+        }
+    })
+}
+
+/// Alterna maximizar/restaurar e devolve o novo estado (`true` = maximizada).
+#[tauri::command]
+pub fn window_toggle_maximize(app: AppHandle) -> IpcResponse<bool> {
+    let flow = app.state::<IpcFlowState>();
+    run_normal_command(&flow, || {
+        let window = match main_window_for_control(&app) {
+            Ok(window) => window,
+            Err(err) => return IpcResponse::fail(err),
+        };
+        let current = match window.is_maximized() {
+            Ok(maximized) => maximized,
+            Err(err) => {
+                logger::warn(
+                    "window",
+                    &format!("falha ao consultar maximização da janela: {err}"),
+                );
+                false
+            }
+        };
+        let next = next_maximized_state(current);
+        let result = if next {
+            window.maximize()
+        } else {
+            window.unmaximize()
+        };
+        match result {
+            Ok(()) => {
+                logger::info(
+                    "window",
+                    &format!(
+                        "janela {} (controle: {})",
+                        if next { "maximizada" } else { "restaurada" },
+                        maximize_control_label(next)
+                    ),
+                );
+                IpcResponse::ok(next)
+            }
+            Err(err) => {
+                logger::warn(
+                    "window",
+                    &format!("falha ao alternar maximização da janela: {err}"),
+                );
+                IpcResponse::fail(window_action_error(
+                    "Não foi possível alterar o estado da janela.",
+                ))
+            }
+        }
+    })
+}
+
+/// Inicia o arraste da janela (mousedown na região drag da titlebar).
+#[tauri::command]
+pub fn window_start_dragging(app: AppHandle) -> IpcResponse<()> {
+    let flow = app.state::<IpcFlowState>();
+    run_normal_command(&flow, || {
+        let window = match main_window_for_control(&app) {
+            Ok(window) => window,
+            Err(err) => return IpcResponse::fail(err),
+        };
+        match window.start_dragging() {
+            Ok(()) => IpcResponse::done(),
+            Err(err) => {
+                logger::warn("window", &format!("falha ao arrastar janela: {err}"));
+                IpcResponse::fail(window_action_error("Não foi possível arrastar a janela."))
+            }
+        }
+    })
+}
+
+/// Fecha a janela pelo fluxo normal: `close()` dispara `CloseRequested`, que
+/// oculta para a bandeja (ou permite fechar apenas em saída explícita).
+#[tauri::command]
+pub fn window_close(app: AppHandle) -> IpcResponse<()> {
+    let flow = app.state::<IpcFlowState>();
+    run_normal_command(&flow, || {
+        let window = match main_window_for_control(&app) {
+            Ok(window) => window,
+            Err(err) => return IpcResponse::fail(err),
+        };
+        match window.close() {
+            Ok(()) => IpcResponse::done(),
+            Err(err) => {
+                logger::warn("window", &format!("falha ao fechar janela: {err}"));
+                IpcResponse::fail(window_action_error("Não foi possível fechar a janela."))
+            }
+        }
+    })
 }
 
 // Testes co-localizados (lógica pura de fechamento, ciclo de vida e config).

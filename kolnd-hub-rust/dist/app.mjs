@@ -9,6 +9,7 @@
 // atualização e as telas existentes.
 
 import { createActionHelp } from './src/components/actionHelp.mjs'
+import { createTitlebar } from './src/components/titlebar.mjs'
 import { createTopbar } from './src/navigation/topbar.mjs'
 import { createMegaMenu } from './src/navigation/megaMenu.mjs'
 import { createGlobalSearch } from './src/navigation/globalSearch.mjs'
@@ -27,12 +28,13 @@ function boot() {
   const doc = document
   const win = window
 
+  const titlebarHost = doc.getElementById('titlebar')
   const topbarHost = doc.getElementById('topbar')
   const megaHost = doc.getElementById('megamenu-host')
   const updateHost = doc.getElementById('update-banner-host')
   const mainEl = doc.getElementById('kolnd-main')
   const searchHost = doc.getElementById('search-host')
-  if (!topbarHost || !megaHost || !updateHost || !mainEl || !searchHost) {
+  if (!titlebarHost || !topbarHost || !megaHost || !updateHost || !mainEl || !searchHost) {
     throw new Error('Estrutura HTML do shell não encontrada em dist/index.html.')
   }
 
@@ -55,6 +57,10 @@ function boot() {
 
   // Ajuda contextual global (botões com helpId disparam kolnd:action-help).
   createActionHelp({ doc, win })
+
+  // Titlebar custom (janela sem decorações nativas): marca, arraste e
+  // controles Minimizar/Maximizar/Fechar via comandos Tauri do backend.
+  createTitlebar({ doc, win, container: titlebarHost })
 
   const topbar = createTopbar({
     doc,

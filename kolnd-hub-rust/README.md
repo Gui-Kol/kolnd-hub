@@ -9,7 +9,7 @@ com tokens), em `src/`, e o entrypoint de desenvolvimento fica em `dist/`.
 | Caminho                         | Conteúdo                                                                 |
 | ------------------------------- | ------------------------------------------------------------------------ |
 | `dist/index.html`               | Entrypoint do frontend (carrega CSS de `src/`, shell e `./app.mjs`)        |
-| `dist/app.mjs`                  | Shell: topbar, mega menu, busca global, ajuda contextual, banner e telas |
+| `dist/app.mjs`                  | Shell: titlebar, topbar, mega menu, busca global, ajuda, banner e telas |
 | `dist/app.css`                  | Layout do shell (altura total, área principal rolável, mega menu)        |
 | `src/styles/`                   | Tema base (Inter offline, tokens, reset, foco, reduced motion)            |
 | `src/components/`               | Componentes base (Button, Modal, Toast, SearchInput, ErrorState, ActionHelp) |
@@ -85,8 +85,15 @@ retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
 - O Absolem é iniciado por um backend futuro (`app_launch`); enquanto isso, o
   gancho `onLaunchAbsolem` não é ligado e a página IA exibe o erro acessível de
   integração indisponível ao tentar iniciar.
-- Alguns eventos Tauri do frontend (`listenTauriEvent`) usam
-  `window.__TAURI__.event.listen`, que depende de `withGlobalTauri`/camada de
-  eventos; comandos IPC via `__TAURI_INTERNALS__.invoke` funcionam normalmente.
+- A janela usa titlebar custom de 40 px (`src/components/titlebar.mjs`), pois
+  abre sem decorações nativas (`decorations: false`): marca, região arrastável e
+  controles Minimizar, Maximizar/Restaurar e Fechar via comandos Tauri
+  (`window_minimize`, `window_toggle_maximize`, `window_start_dragging`,
+  `window_close`). Fechar passa pelo `CloseRequested` e oculta para a bandeja.
+- `withGlobalTauri: true` e a capability inline `main-window-events` (janela
+  `main`, permissões `core:event:allow-listen` e `core:event:allow-unlisten`)
+  habilitam `window.__TAURI__.event.listen`/`unlisten` usados pelos eventos do
+  backend; comandos IPC via `__TAURI__.core.invoke`/`__TAURI_INTERNALS__.invoke`
+  seguem funcionando normalmente.
 - O build de produção (`frontendDist: "dist"`) ainda não empacota `src/` dentro
   de `dist/`; a execução completa da UI nesta etapa é via devUrl/servidor dev.

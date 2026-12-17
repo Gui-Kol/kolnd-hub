@@ -57,6 +57,28 @@ fn shutdown_bloqueado_durante_desinstalacao_destrutiva() {
 }
 
 #[test]
+fn alternar_maximizacao_inverte_o_estado_atual() {
+    assert!(next_maximized_state(false));
+    assert!(!next_maximized_state(true));
+}
+
+#[test]
+fn rotulo_do_controle_de_maximizar_restaurar_segue_pt_br() {
+    assert_eq!(maximize_control_label(false), "Maximizar");
+    assert_eq!(maximize_control_label(true), "Restaurar");
+}
+
+#[test]
+fn erro_de_controle_de_janela_e_estruturado_e_sem_panico() {
+    let unavailable = window_unavailable();
+    assert_eq!(unavailable.code, IpcErrorCode::InvalidArgument);
+    assert!(unavailable.message.contains("Janela principal"));
+    let action = window_action_error("Não foi possível minimizar a janela.");
+    assert_eq!(action.code, IpcErrorCode::InvalidArgument);
+    assert_eq!(action.message, "Não foi possível minimizar a janela.");
+}
+
+#[test]
 fn config_da_janela_principal_confere_com_a_task() {
     let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json"))
         .expect("tauri.conf.json válido");
@@ -74,4 +96,41 @@ fn config_da_janela_principal_confere_com_a_task() {
     assert_eq!(window["decorations"].as_bool(), Some(false));
     // O Tauri cria a janela no setup; `window::init` reutiliza e anexa o ciclo de vida.
     assert_eq!(window["create"].as_bool(), Some(true));
+}
+
+#[test]
+fn config_habilita_global_tauri_e_capability_minima_de_eventos_na_janela_main() {
+    let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json"))
+        .expect("tauri.conf.json válido");
+
+    assert_eq!(config["app"]["withGlobalTauri"].as_bool(), Some(true));
+
+    let capabilities = config["app"]["security"]["capabilities"]
+        .as_array()
+        .expect("capabilities deve ser uma lista");
+    assert_eq!(capabilities.len(), 1, "uma única capability inline");
+    let capability = &capabilities[0];
+    assert_eq!(
+        capability["identifier"].as_str(),
+        Some("main-window-events")
+    );
+    let windows: Vec<&str> = capability["windows"]
+        .as_array()
+        .expect("windows da capability")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(windows, vec![MAIN_WINDOW_LABEL]);
+
+    let permissions: Vec<&str> = capability["permissions"]
+        .as_array()
+        .expect("permissions da capability")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(permissions.contains(&"core:event:allow-listen"));
+    assert!(permissions.contains(&"core:event:allow-unlisten"));
+    // Não abrir permissões amplas (janela/app/etc.) sem necessidade.
+    assert!(!permissions.contains(&"core:default"));
+    assert!(!permissions.iter().any(|p| p.starts_with("core:window")));
 }
