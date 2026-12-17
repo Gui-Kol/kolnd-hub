@@ -19,6 +19,9 @@
 
 #![allow(dead_code)]
 
+pub mod adblock;
+pub mod errors;
+pub mod load;
 pub mod media;
 pub mod origin;
 pub mod prefs;

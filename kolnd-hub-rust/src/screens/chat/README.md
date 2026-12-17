@@ -1,28 +1,31 @@
-# Tela Chat / WebView2 (Task 17) + Mídia (Task 18) + Não lidas (Task 19)
+# Tela Chat / WebView2 (Task 17) + Mídia (Task 18) + Não lidas (Task 19) + Erros/Recarga (Task 20)
 
 Tela do novo Hub em vanilla ESM sem dependências (mesma decisão das Tasks
 08–16), consumindo os tokens do tema. O backend Rust fica em
 `src-tauri/src/chat/` (`origin.rs`, `webview.rs`, `media.rs`, `sources.rs`,
-`unread.rs`, `prefs.rs`) e `src-tauri/src/ipc/{chat,chat_media,chat_prefs}.rs`.
+`unread.rs`, `prefs.rs`, `adblock.rs`, `errors.rs`, `load.rs`) e
+`src-tauri/src/ipc/{chat,chat_media,chat_prefs,chat_errors}.rs`.
 
 ## Arquivos
 
-| Arquivo                      | Conteúdo                                                     |
-| ---------------------------- | ------------------------------------------------------------ |
-| `chatScreen.mjs`             | Helpers puros + `createChatScreen` (controlador da tela)     |
-| `chatScreen.css`             | Estilos com tokens da Task 08                                |
-| `chatScreen.test.mjs`        | Testes de lógica pura (`node --test`, sem DOM)               |
-| `chatScreen-preview.html`    | Smoke manual com `invoke` mockado (sem Tauri/WebView2 real)  |
-| `chatMedia.mjs`              | Controles de mídia + integração do seletor de fontes         |
-| `chatMedia.css`              | Estilos dos controles de mídia                               |
-| `chatMedia.test.mjs`         | Testes de lógica pura da mídia (`node --test`)               |
-| `chatMedia-preview.html`     | Smoke manual dos controles/seletor com `invoke` mockado      |
-| `shareSourceModal.mjs`       | Modal seletor de fontes (Telas × Janelas) reutilizando Modal |
-| `shareSourceModal.css`       | Estilos do seletor de fontes                                 |
-| `shareSourceModal.test.mjs`  | Testes de lógica pura do seletor (`node --test`)             |
-| `chatNotifications.mjs`      | Não lidas, badge, som local e `lastPath` (Task 19)           |
-| `chatNotifications.test.mjs` | Testes de lógica pura de não lidas/badge/som/`lastPath`      |
-| `README.md`                  | Este documento                                               |
+| Arquivo                      | Conteúdo                                                       |
+| ---------------------------- | -------------------------------------------------------------- |
+| `chatScreen.mjs`             | Helpers puros + `createChatScreen` (controlador da tela)       |
+| `chatScreen.css`             | Estilos com tokens da Task 08                                  |
+| `chatScreen.test.mjs`        | Testes de lógica pura (`node --test`, sem DOM)                 |
+| `chatScreen-preview.html`    | Smoke manual com `invoke` mockado (sem Tauri/WebView2 real)    |
+| `chatMedia.mjs`              | Controles de mídia + integração do seletor de fontes           |
+| `chatMedia.css`              | Estilos dos controles de mídia                                 |
+| `chatMedia.test.mjs`         | Testes de lógica pura da mídia (`node --test`)                 |
+| `chatMedia-preview.html`     | Smoke manual dos controles/seletor com `invoke` mockado        |
+| `shareSourceModal.mjs`       | Modal seletor de fontes (Telas × Janelas) reutilizando Modal   |
+| `shareSourceModal.css`       | Estilos do seletor de fontes                                   |
+| `shareSourceModal.test.mjs`  | Testes de lógica pura do seletor (`node --test`)               |
+| `chatNotifications.mjs`      | Não lidas, badge, som local e `lastPath` (Task 19)             |
+| `chatNotifications.test.mjs` | Testes de lógica pura de não lidas/badge/som/`lastPath`        |
+| `chatErrors.mjs`             | Erro de carga, painel de erro, ações e faixa offline (Task 20) |
+| `chatErrors.test.mjs`        | Testes de lógica pura de erro/ações/offline (Task 20)          |
+| `README.md`                  | Este documento                                                 |
 
 Dependência de estilo: `../../styles/index.css` antes de `chatScreen.css`.
 
@@ -87,15 +90,19 @@ chat.destroy() // esconde os guests e remove listeners/DOM (sessão persiste)
 Todos devolvem o envelope `{ success, data?, error? }`; o renderer valida o
 formato com `unwrapIpcResponse`.
 
-| Comando                          | Uso na tela                                                                   |
-| -------------------------------- | ----------------------------------------------------------------------------- |
-| `chat_webview_ensure(partition)` | Cria/reaproveita o WebView isolado da partição (`{ partition, origin }`)      |
-| `chat_webview_set_bounds(args)`  | Objeto estrito `{ partition, x, y, width, height, visible }` (pixels lógicos) |
-| `chat_webview_set_visible(args)` | Objeto estrito `{ partition, visible }`; oculta/mostra sem destruir a sessão  |
-| `chat_inspect_allowed()`         | `boolean`: se inspeção é permitida neste build                                |
-| `chat_open_devtools(partition)`  | Abre o inspetor do guest (só build não empacotado + log debug)                |
-| `chat_prefs_get()`               | `{ lastPath }` já normalizado (só pathname, ≤ 300, sem query/hash)            |
-| `chat_unread_get()`              | Snapshot `{ golive, whatsapp }` de `{ count, hasUnread }` (só sessão)         |
+| Comando                           | Uso na tela                                                                   |
+| --------------------------------- | ----------------------------------------------------------------------------- |
+| `chat_webview_ensure(partition)`  | Cria/reaproveita o WebView isolado da partição (`{ partition, origin }`)      |
+| `chat_webview_set_bounds(args)`   | Objeto estrito `{ partition, x, y, width, height, visible }` (pixels lógicos) |
+| `chat_webview_set_visible(args)`  | Objeto estrito `{ partition, visible }`; oculta/mostra sem destruir a sessão  |
+| `chat_inspect_allowed()`          | `boolean`: se inspeção é permitida neste build                                |
+| `chat_open_devtools(partition)`   | Abre o inspetor do guest (só build não empacotado + log debug)                |
+| `chat_prefs_get()`                | `{ lastPath }` já normalizado (só pathname, ≤ 300, sem query/hash)            |
+| `chat_unread_get()`               | Snapshot `{ golive, whatsapp }` de `{ count, hasUnread }` (só sessão)         |
+| `chat_error_state_get(partition)` | Snapshot `{ partition, state, retries, error? }` da carga/erro (Task 20)      |
+| `chat_load_retry(partition)`      | "Tentar novamente": recarrega o guest e reinicia timeout/contador             |
+| `chat_restart(partition)`         | "Reiniciar Chat": recria o WebView na mesma partição/sessão                   |
+| `chat_open_in_browser(partition)` | "Abrir no navegador": abre a URL fixa (sem query) no navegador padrão         |
 
 ## Geometria do WebView
 
@@ -189,3 +196,57 @@ host exato `golive.nemtudo.me`, sem query/hash/credenciais/porta alternativa,
   (3)** (badge `3` + som), **Simular Go Live (•)** (ponto), **Simular WhatsApp
   (12)** (badge `9+` na aba WhatsApp), **Zerar eventos**; o log mostra
   `chat_prefs_get` retornando `/rooms/42` e os eventos simulados.
+
+## Erros de carga, recarga controlada, tela de erro e offline (Task 20)
+
+Backend: `src-tauri/src/chat/adblock.rs` (lista estática curada, allowlist,
+matcher por sufixo e script local de inicialização), `chat/errors.rs`
+(classificação `offline`/`dns`/`timeout`/`refused`/`cert`/`blocked`/`unknown`/
+`aborted`, mensagens pt-BR e payloads `ChatErrorPayload`), `chat/load.rs`
+(máquina de estados `ChatLoadMachine` + `ChatLoadState`) e
+`src-tauri/src/ipc/chat_errors.rs` (4 comandos registrados em `main.rs`).
+
+- **Bloqueador de anúncios da sessão**: lista local estática curada (mesma do
+  Electron), sem download remoto e sem telemetria; allowlist tem precedência
+  (site, login/Discord, captcha); `mainFrame`/`webSocket`/IP literal nunca são
+  bloqueados; vale somente para a partição `persist:golive`. Como o wry 0.58
+  não expõe `webRequest.onBeforeRequest`, a decisão canônica fica em Rust
+  (`should_block_chat_request`, testada) e um script de inicialização local
+  gerado da MESMA lista cancela `fetch`/XHR/`sendBeacon` e neutraliza
+  elementos de anúncio inseridos no guest do Go Live.
+- **Classificação de erro**: `describe_chat_load_error(code, description,
+is_main_frame, site)` traduz falhas em mensagens pt-BR distintas, com
+  `retryable` (offline/DNS/timeout/recusa/desconhecida = sim; certificado/
+  bloqueio/abortada = não). Falha de subframe não cobre o Chat.
+- **Recarga controlada**: cada navegação (`on_page_load Started`) inicia
+  timeout de **45 s**; falhas repetíveis ganham no máximo **2 recargas
+  automáticas** com intervalo de **1,5 s**; o contador só zera quando a
+  página termina de carregar. Timeout gera classificação `timeout`. Página
+  concluída fora da origem exata (ex.: página de erro do WebView2) vira falha
+  `unknown` repetível. O wry/Tauri 2.13 não expõe `did-fail-load` por código
+  nem `render-process-gone`; o suporte a crash (`ChatLoadMachine::on_crash`) e
+  a classificação por código ficam prontos e testados para quando o evento
+  estiver disponível.
+- **Tela de erro**: o backend oculta o guest e emite `chat:load-error`
+  (`{ partition, kind, reason, title, message, retryable, retries }`) +
+  `chat:load-state`. O painel (`createChatErrorPanel`, reusando
+  `createErrorState`/`createButton`) mostra título/mensagem e ações:
+  **Tentar novamente** (carga), **Reiniciar Chat** (recria o WebView na mesma
+  partição/sessão preservando geometria/visibilidade) e **Abrir no
+  navegador** (URL fixa e sem query: `https://golive.nemtudo.me/groups` ou
+  `https://web.whatsapp.com/`, aberta pelo backend via `ShellExecuteW`).
+  Crash mostra apenas **Reiniciar Chat** e **Abrir no navegador**.
+- **Offline/online**: eventos da janela só atualizam a faixa
+  `role="status"` (`.kolnd-chat-offline`); uma página já carregada NUNCA é
+  recarregada por evento tardio. A única recuperação é para um carregamento
+  preso offline (`shouldRecoverOnOnline`: transição offline→online, estado
+  `loading`/`retrying`, uma vez por transição) via `chat_load_retry`.
+- **Inspeção só em debug**: mantida da Task 17 (`chat_inspect_allowed`/
+  `chat_open_devtools`, `debug_assertions` + `KOLND_HUB_LOG_LEVEL=debug`).
+
+Smoke manual (preview): abrir `chatScreen-preview.html`, clicar **Simular
+erro de carga** (painel com Tentar novamente/Reiniciar Chat/Abrir no
+navegador), **Simular crash** (painel sem Tentar novamente), **Simular
+offline**/**Simular online** (faixa de status; sem recarregar página já
+carregada). No app real, os comandos `chat_load_retry`, `chat_restart` e
+`chat_open_in_browser` são registrados no `main.rs`.

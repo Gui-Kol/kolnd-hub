@@ -119,7 +119,49 @@
   display: none;
 }
 
+/* Faixa de status offline (Task 20): não bloqueia a página nem recarrega. */
+.kolnd-chat-offline {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-chat-offline[hidden] {
+  display: none;
+}
+
+/* Tela de erro (Task 20): overlay HTML; o guest é oculto pelo backend. */
+.kolnd-chat-error-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+  background: var(--bg-base);
+}
+
+.kolnd-chat-error-layer[hidden] {
+  display: none;
+}
+
+.kolnd-chat-error-panel {
+  max-width: 640px;
+}
+
+.kolnd-chat-error__actions {
+  margin-top: 8px;
+}
+
 .kolnd-chat-panel {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-height: 0;

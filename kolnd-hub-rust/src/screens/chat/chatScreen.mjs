@@ -20,8 +20,22 @@ import {
   applyChatUnreadAriaLabel,
   createChatUnreadBadge,
   createChatUnreadController,
+  listenTauriEvent,
   normalizeChatLastPath
 } from './chatNotifications.mjs'
+import {
+  CHAT_LOAD_ERROR_EVENT,
+  CHAT_LOAD_STATE_EVENT,
+  CHAT_OFFLINE_BANNER_TEXT,
+  clearElement,
+  createChatErrorPanel,
+  normalizeChatErrorPartition,
+  normalizeChatErrorPayload,
+  normalizeChatErrorSnapshot,
+  normalizeChatLoadStateEvent,
+  shouldRecoverOnOnline,
+  shouldShowOfflineBanner
+} from './chatErrors.mjs'
 
 export const CHAT_PARTITION_GOLIVE = 'persist:golive'
 export const CHAT_PARTITION_WHATSAPP = 'persist:whatsapp'
@@ -53,7 +67,11 @@ export const CHAT_COMMANDS = Object.freeze({
   inspectAllowed: 'chat_inspect_allowed',
   openDevtools: 'chat_open_devtools',
   prefsGet: 'chat_prefs_get',
-  unreadGet: 'chat_unread_get'
+  unreadGet: 'chat_unread_get',
+  errorStateGet: 'chat_error_state_get',
+  loadRetry: 'chat_load_retry',
+  restart: 'chat_restart',
+  openInBrowser: 'chat_open_in_browser'
 })
 
 // Mesmo limite do backend (`CHAT_BOUNDS_LIMIT` em `ipc/chat.rs`).
@@ -196,7 +214,11 @@ export function createChatScreen({
     lastBounds: new Map(),
     destroyed: false,
     status: '',
-    lastPath: ''
+    lastPath: '',
+    // Erro/recarga (Task 20): estado só de sessão, por partição.
+    errors: new Map(),
+    loadStates: new Map(),
+    offline: win.navigator?.onLine === false
   }
 
   let root = null
@@ -205,6 +227,11 @@ export function createChatScreen({
   const tabBadges = new Map()
   const panels = new Map()
   const hosts = new Map()
+  const errorLayers = new Map()
+  const errorPanels = new Map()
+  const eventUnsubscribers = []
+  let offlineBanner = null
+  let offlineRecoveryUsed = false
   let statusEl = null
   let resizeObserver = null
   let rafId = 0
@@ -266,6 +293,223 @@ export function createChatScreen({
     return error instanceof Error && error.message ? error.message : fallback
   }
 
+  // ── Erro de carga, recarga e offline (Task 20) ────────────────────────────
+
+  function updateOfflineBanner() {
+    if (!offlineBanner) return
+    offlineBanner.hidden = !shouldShowOfflineBanner({ offline: state.offline })
+  }
+
+  function destroyErrorPanel(partition) {
+    const panel = errorPanels.get(partition)
+    if (panel) {
+      panel.destroy()
+      errorPanels.delete(partition)
+    }
+    for (const tab of CHAT_TABS) {
+      if (tab.partition !== partition) continue
+      const layer = errorLayers.get(tab.id)
+      if (!layer) continue
+      clearElement(layer)
+      layer.hidden = true
+    }
+  }
+
+  function clearPartitionError(partition) {
+    state.errors.delete(partition)
+    destroyErrorPanel(partition)
+  }
+
+  function renderPartitionError(partition) {
+    const error = state.errors.get(partition)
+    if (!error) return
+    const tab = CHAT_TABS.find((candidate) => candidate.partition === partition)
+    if (!tab) return
+    const layer = errorLayers.get(tab.id)
+    if (!layer) return
+    destroyErrorPanel(partition)
+    const panel = createChatErrorPanel({
+      doc,
+      error,
+      onRetry: () => {
+        void retryLoad(partition)
+      },
+      onRestart: () => {
+        void restartChat(partition)
+      },
+      onOpenInBrowser: () => {
+        void openInBrowser(partition)
+      }
+    })
+    errorPanels.set(partition, panel)
+    clearElement(layer)
+    layer.appendChild(panel.element)
+    layer.hidden = false
+    if (state.activeTabId === tab.id) panel.focusPrimary()
+  }
+
+  function handleLoadErrorPayload(payload) {
+    const error = normalizeChatErrorPayload(payload)
+    if (!error || state.destroyed) return null
+    state.errors.set(error.partition, error)
+    state.loadStates.set(error.partition, 'error')
+    renderPartitionError(error.partition)
+    return error
+  }
+
+  function handleLoadStatePayload(payload) {
+    const event = normalizeChatLoadStateEvent(payload)
+    if (!event || state.destroyed) return null
+    state.loadStates.set(event.partition, event.state)
+    // Qualquer transição que não seja erro limpa a tela de erro da partição
+    // (retry manual, restart ou carga concluída).
+    if (event.state !== 'error' && state.errors.has(event.partition)) {
+      clearPartitionError(event.partition)
+    }
+    if (event.state === 'loaded' || event.state === 'idle') offlineRecoveryUsed = false
+    return event
+  }
+
+  async function retryLoad(value) {
+    const tab = getChatTab(value)
+    if (!tab || state.destroyed) return false
+    try {
+      const response = await resolveInvoke(CHAT_COMMANDS.loadRetry, {
+        partition: tab.partition
+      })
+      unwrapIpcResponse(response)
+    } catch (error) {
+      reportError(errorMessage(error, 'Não foi possível tentar novamente.'))
+      return false
+    }
+    if (state.destroyed) return false
+    clearPartitionError(tab.partition)
+    state.loadStates.set(tab.partition, 'loading')
+    if (state.activeTabId === tab.id && state.created.has(tab.partition)) {
+      await syncBounds(true)
+    }
+    return true
+  }
+
+  async function restartChat(value) {
+    const tab = getChatTab(value)
+    if (!tab || state.destroyed) return false
+    try {
+      const response = await resolveInvoke(CHAT_COMMANDS.restart, {
+        partition: tab.partition
+      })
+      unwrapIpcResponse(response)
+    } catch (error) {
+      reportError(errorMessage(error, 'Não foi possível reiniciar o Chat.'))
+      return false
+    }
+    if (state.destroyed) return false
+    state.created.add(tab.partition)
+    clearPartitionError(tab.partition)
+    state.loadStates.set(tab.partition, 'loading')
+    if (state.activeTabId === tab.id) await syncBounds(true)
+    return true
+  }
+
+  async function openInBrowser(value) {
+    const tab = getChatTab(value)
+    if (!tab || state.destroyed) return false
+    try {
+      const response = await resolveInvoke(CHAT_COMMANDS.openInBrowser, {
+        partition: tab.partition
+      })
+      unwrapIpcResponse(response)
+      return true
+    } catch (error) {
+      reportError(errorMessage(error, 'Não foi possível abrir o Chat no navegador.'))
+      return false
+    }
+  }
+
+  function onOffline() {
+    state.offline = true
+    offlineRecoveryUsed = false
+    updateOfflineBanner()
+  }
+
+  function onOnline() {
+    const wasOffline = state.offline
+    state.offline = false
+    updateOfflineBanner()
+    const tab = getChatTab(state.activeTabId)
+    const currentState = tab ? state.loadStates.get(tab.partition) : null
+    const loading = Boolean(
+      tab &&
+      state.created.has(tab.partition) &&
+      (currentState === 'loading' || currentState === 'retrying')
+    )
+    if (
+      !tab ||
+      !shouldRecoverOnOnline({
+        wasOffline,
+        loading,
+        alreadyRecovered: offlineRecoveryUsed
+      })
+    ) {
+      return
+    }
+    offlineRecoveryUsed = true
+    void retryLoad(tab.partition)
+  }
+
+  function subscribeErrorEvents() {
+    const subscribe =
+      typeof providedListenEvent === 'function'
+        ? providedListenEvent
+        : (name, handler) => listenTauriEvent(win, name, handler)
+    const entries = [
+      [
+        CHAT_LOAD_ERROR_EVENT,
+        (event) => {
+          const payload =
+            event && typeof event === 'object' && 'payload' in event ? event.payload : event
+          handleLoadErrorPayload(payload)
+        }
+      ],
+      [
+        CHAT_LOAD_STATE_EVENT,
+        (event) => {
+          const payload =
+            event && typeof event === 'object' && 'payload' in event ? event.payload : event
+          handleLoadStatePayload(payload)
+        }
+      ]
+    ]
+    for (const [name, handler] of entries) {
+      try {
+        const unsubscribe = subscribe(name, handler)
+        if (typeof unsubscribe === 'function') eventUnsubscribers.push(unsubscribe)
+      } catch {
+        // Sem barramento de eventos (preview/jsdom): segue com snapshot/IPC.
+      }
+    }
+  }
+
+  async function refreshErrorSnapshot(partition) {
+    if (typeof invoke !== 'function') return null
+    try {
+      const response = await resolveInvoke(CHAT_COMMANDS.errorStateGet, { partition })
+      const snapshot = normalizeChatErrorSnapshot(unwrapIpcResponse(response))
+      if (!snapshot || snapshot.partition !== partition) return null
+      state.loadStates.set(partition, snapshot.state)
+      if (snapshot.error) {
+        state.errors.set(partition, snapshot.error)
+        renderPartitionError(partition)
+      } else {
+        clearPartitionError(partition)
+      }
+      return snapshot
+    } catch {
+      // Snapshot acessório: os eventos atualizam o estado quando chegarem.
+      return null
+    }
+  }
+
   async function resolveInvoke(command, args) {
     if (typeof invoke !== 'function') {
       throw new Error('Chat indisponível: integração com o aplicativo não encontrada.')
@@ -303,6 +547,9 @@ export function createChatScreen({
     if (state.destroyed) return false
     const tab = getChatTab(state.activeTabId)
     if (!tab || !state.created.has(tab.partition)) return false
+    // Com tela de erro visível o guest fica oculto no backend: não reexibir
+    // o WebView nativo por cima do overlay HTML.
+    if (visible && state.errors.has(tab.partition)) return false
     const host = hosts.get(tab.id)
     if (!host) return false
     const bounds = computeWebviewBounds(host.getBoundingClientRect(), defaultViewport(win, doc))
@@ -364,6 +611,11 @@ export function createChatScreen({
       const ensured = await ensureTab(tab)
       if (!ensured) return false
       if (state.destroyed || state.activeTabId !== tab.id) return false
+    }
+    if (state.errors.has(tab.partition)) {
+      const panel = errorPanels.get(tab.partition)
+      if (panel) panel.focusPrimary()
+      return true
     }
     clearStatus()
     return syncBounds(true)
@@ -435,6 +687,13 @@ export function createChatScreen({
     root.appendChild(tablist)
     root.appendChild(statusEl)
 
+    offlineBanner = createElement('div', 'kolnd-chat-offline')
+    offlineBanner.setAttribute('role', 'status')
+    offlineBanner.setAttribute('aria-live', 'polite')
+    offlineBanner.appendChild(createElement('span', null, CHAT_OFFLINE_BANNER_TEXT))
+    offlineBanner.hidden = !shouldShowOfflineBanner({ offline: state.offline })
+    root.appendChild(offlineBanner)
+
     for (const tab of CHAT_TABS) {
       const panel = createElement('div', 'kolnd-chat-panel')
       panel.id = `kolnd-chat-panel-${screenId}-${tab.id}`
@@ -449,6 +708,13 @@ export function createChatScreen({
       host.setAttribute('aria-label', tab.webviewLabel)
       host.title = tab.origin
       panel.appendChild(host)
+
+      const errorLayer = createElement('div', 'kolnd-chat-error-layer')
+      errorLayer.dataset.chatError = tab.partition
+      errorLayer.hidden = true
+      panel.appendChild(errorLayer)
+      errorLayers.set(tab.id, errorLayer)
+
       hosts.set(tab.id, host)
       panels.set(tab.id, panel)
       root.appendChild(panel)
@@ -476,6 +742,15 @@ export function createChatScreen({
     syncUnreadBadges()
     await unread.start()
     await refreshPreferences()
+    // Erro/recarga/offline: assina eventos e sincroniza o snapshot antes de
+    // criar/exibir o guest (um erro já ativo não pode ser coberto pelo WebView).
+    subscribeErrorEvents()
+    win.addEventListener('offline', onOffline)
+    win.addEventListener('online', onOnline)
+    updateOfflineBanner()
+    for (const tab of CHAT_TABS) {
+      await refreshErrorSnapshot(tab.partition)
+    }
     win.addEventListener('resize', scheduleSync)
     if (win.visualViewport && typeof win.visualViewport.addEventListener === 'function') {
       win.visualViewport.addEventListener('resize', scheduleSync)
@@ -534,6 +809,19 @@ export function createChatScreen({
       win.visualViewport.removeEventListener('resize', scheduleSync)
     }
     if (tablist) tablist.removeEventListener('keydown', onTablistKeyDown)
+    for (const unsubscribe of eventUnsubscribers) {
+      try {
+        unsubscribe()
+      } catch {
+        // best-effort
+      }
+    }
+    eventUnsubscribers.length = 0
+    win.removeEventListener('offline', onOffline)
+    win.removeEventListener('online', onOnline)
+    for (const partition of [...errorPanels.keys()]) destroyErrorPanel(partition)
+    errorPanels.clear()
+    state.errors.clear()
     // Esconde os guests sem destruí-los: a sessão persistente continua no
     // backend e é retomada na próxima montagem da tela.
     for (const partition of state.created) {
@@ -549,10 +837,12 @@ export function createChatScreen({
     root = null
     tablist = null
     statusEl = null
+    offlineBanner = null
     tabButtons.clear()
     tabBadges.clear()
     panels.clear()
     hosts.clear()
+    errorLayers.clear()
   }
 
   function setPageActive(active) {
@@ -585,6 +875,9 @@ export function createChatScreen({
       lastPath: state.lastPath,
       unread: unread.getSnapshot(),
       status: state.status,
+      errors: Object.fromEntries(state.errors),
+      loadStates: Object.fromEntries(state.loadStates),
+      offline: state.offline,
       destroyed: state.destroyed
     }
   }
@@ -595,6 +888,15 @@ export function createChatScreen({
     selectTab: activateTab,
     syncBounds,
     hidePartition,
+    retryLoad,
+    restartChat,
+    openInBrowser,
+    handleLoadError: handleLoadErrorPayload,
+    handleLoadState: handleLoadStatePayload,
+    getError: (partition) => {
+      const normalized = normalizeChatErrorPartition(partition)
+      return normalized ? (state.errors.get(normalized) ?? null) : null
+    },
     isInspectAllowed,
     openDevtools,
     setPageActive,

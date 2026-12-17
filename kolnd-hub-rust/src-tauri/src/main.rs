@@ -86,6 +86,8 @@ fn main() {
         .manage(chat::prefs::ChatPrefsState::open_default())
         // Não lidas do Chat: estado só de sessão (memória do processo).
         .manage(chat::unread::ChatUnreadState::new())
+        // Carga/erro/recarga controlada do Chat (timeout de 45 s, até 2 retries).
+        .manage(chat::load::ChatLoadState::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -210,6 +212,10 @@ fn main() {
             ipc::chat_media::chat_media_respond_display,
             ipc::chat_prefs::chat_prefs_get,
             ipc::chat_prefs::chat_unread_get,
+            ipc::chat_errors::chat_error_state_get,
+            ipc::chat_errors::chat_load_retry,
+            ipc::chat_errors::chat_restart,
+            ipc::chat_errors::chat_open_in_browser,
             window::app_shutdown
         ])
         .build(tauri::generate_context!("../tauri.conf.json"))

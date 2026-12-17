@@ -58,6 +58,10 @@
         <button type="button" data-sim="clear">Zerar eventos</button>
         <button type="button" data-sim="sound-off">Som: desligado</button>
         <button type="button" data-sim="sound-on">Som: ligado</button>
+        <button type="button" data-sim="load-error">Simular erro de carga</button>
+        <button type="button" data-sim="crash">Simular crash</button>
+        <button type="button" data-sim="offline">Simular offline</button>
+        <button type="button" data-sim="online">Simular online</button>
       </div>
       <div id="preview-shell">
         <div id="chat-root" style="display: flex; flex: 1; min-height: 0"></div>
@@ -66,6 +70,7 @@
     </div>
     <script type="module">
       import { createChatScreen, CHAT_COMMANDS } from './chatScreen.mjs'
+      import { CHAT_LOAD_ERROR_EVENT, CHAT_LOAD_STATE_EVENT } from './chatErrors.mjs'
 
       const logEl = document.getElementById('preview-log')
       const log = (entry) => {
@@ -128,6 +133,33 @@
             }
           }
         }
+        if (command === CHAT_COMMANDS.errorStateGet) {
+          const partition = args?.partition
+          return {
+            success: true,
+            data: { partition, state: 'idle', retries: 0, error: null }
+          }
+        }
+        if (command === CHAT_COMMANDS.loadRetry) {
+          return { success: true }
+        }
+        if (command === CHAT_COMMANDS.restart) {
+          const partition = args?.partition
+          ensureByPartition.add(partition)
+          return {
+            success: true,
+            data: {
+              partition,
+              origin:
+                partition === 'persist:golive'
+                  ? 'https://golive.nemtudo.me'
+                  : 'https://web.whatsapp.com'
+            }
+          }
+        }
+        if (command === CHAT_COMMANDS.openInBrowser) {
+          return { success: true }
+        }
         return {
           success: false,
           error: { code: 'invalid_argument', message: 'Comando desconhecido.' }
@@ -176,6 +208,30 @@
           emitEvent('chat:whatsapp-unread', { count: 0, hasUnread: false })
         } else if (sim === 'sound-off') screen.setSoundEnabled(false)
         else if (sim === 'sound-on') screen.setSoundEnabled(true)
+        else if (sim === 'load-error') {
+          emitEvent(CHAT_LOAD_ERROR_EVENT, {
+            partition: 'persist:golive',
+            kind: 'load',
+            reason: 'offline',
+            title: 'Não foi possível abrir o Chat',
+            message: 'Você está sem conexão. Verifique sua rede e tente novamente.',
+            retryable: true,
+            retries: 2
+          })
+          emitEvent(CHAT_LOAD_STATE_EVENT, { partition: 'persist:golive', state: 'error' })
+        } else if (sim === 'crash') {
+          emitEvent(CHAT_LOAD_ERROR_EVENT, {
+            partition: 'persist:golive',
+            kind: 'crash',
+            reason: 'crash',
+            title: 'O Chat parou de responder',
+            message:
+              'A página do Go Live foi encerrada inesperadamente. Reinicie o Chat para voltar a usar a sala.',
+            retryable: false,
+            retries: 0
+          })
+        } else if (sim === 'offline') window.dispatchEvent(new Event('offline'))
+        else if (sim === 'online') window.dispatchEvent(new Event('online'))
       })
     </script>
   </body>

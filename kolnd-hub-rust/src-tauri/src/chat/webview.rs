@@ -12,13 +12,15 @@
 
 #![allow(dead_code)]
 
+use super::adblock::{adblock_applies_to, chat_adblock_init_script};
+use super::load::ChatLoadState;
 use super::media::{
     evaluate_permission_request, permission_kind_label, ChatMediaPermissionRequestPayload,
     ChatMediaState, MediaPermissionStates, CHAT_MEDIA_PERMISSION_EVENT,
 };
 use super::origin::{
-    classify_navigation, classify_popup, inspect_element_allowed, is_golive_url, redact_chat_url,
-    ChatNavigationDecision, ChatPartition, PopupDecision,
+    classify_navigation, classify_popup, inspect_element_allowed, is_allowed_url_for,
+    is_golive_url, redact_chat_url, ChatNavigationDecision, ChatPartition, PopupDecision,
 };
 use super::prefs::{golive_start_url, ChatPrefsState};
 use super::unread::{handle_chat_title, reset_chat_unread};
@@ -30,7 +32,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
-use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder,
     WebviewUrl,
@@ -457,7 +459,7 @@ pub fn ensure_chat_webview(
     let media_state = app
         .try_state::<Arc<ChatMediaState>>()
         .map(|state| Arc::clone(state.inner()));
-    let builder = WebviewBuilder::new(config.label, WebviewUrl::External(initial_url))
+    let mut builder = WebviewBuilder::new(config.label, WebviewUrl::External(initial_url))
         // Pasta de dados exclusiva => cookies/localStorage/IndexedDB/cache
         // isolados entre Go Live e WhatsApp (e do restante do Hub).
         .data_directory(data_dir)
@@ -476,8 +478,19 @@ pub fn ensure_chat_webview(
             NewWindowResponse::Deny
         })
         .on_page_load(move |webview, payload| {
-            if partition == ChatPartition::GoLive {
-                remember_chat_path_from_url(webview.app_handle(), payload.url().as_str());
+            let app = webview.app_handle();
+            let allowed = is_allowed_url_for(partition, payload.url().as_str());
+            if allowed && partition == ChatPartition::GoLive {
+                remember_chat_path_from_url(app, payload.url().as_str());
+            }
+            let Some(load_state) = app.try_state::<ChatLoadState>() else {
+                return;
+            };
+            match payload.event() {
+                PageLoadEvent::Started => load_state.handle_page_started(app, partition),
+                PageLoadEvent::Finished => {
+                    load_state.handle_page_finished(app, partition, allowed);
+                }
             }
         })
         .on_document_title_changed(move |webview, title| {
@@ -486,6 +499,13 @@ pub fn ensure_chat_webview(
         .on_permission_request(move |webview, kind| {
             handle_permission_request(&webview, partition, kind, media_state.as_deref())
         });
+    // Bloqueador de anúncios: script local gerado da mesma lista estática do
+    // Rust, injetado SOMENTE no guest do Go Live (equivalente ao
+    // `webRequest.onBeforeRequest` registrado só na sessão do Chat no
+    // Electron). Nenhum download remoto acontece.
+    if adblock_applies_to(partition) {
+        builder = builder.initialization_script(chat_adblock_init_script());
+    }
 
     let webview = window
         .add_child(
@@ -594,6 +614,101 @@ pub fn set_chat_visible(
     state.record_visible(partition, true);
     let _ = webview.set_focus();
     Ok(())
+}
+
+/// "Tentar novamente" (Task 20): reinicia o estado de carga/timeout e recarrega
+/// o guest existente sem trocar a partição/sessão. O frontend reaplica a
+/// geometria em seguida (`chat_webview_set_bounds`).
+pub fn reload_chat_webview(
+    app: &AppHandle,
+    partition: ChatPartition,
+) -> Result<(), ChatWebviewError> {
+    let label = partition.webview_label();
+    let Some(webview) = app.get_webview(label) else {
+        return Err(ChatWebviewError::NotCreated);
+    };
+    webview
+        .reload()
+        .map_err(|err| dispatch_error(partition, "recarregar", err))?;
+    if let Some(load_state) = app.try_state::<ChatLoadState>() {
+        load_state.begin_manual_retry(app, partition);
+    }
+    logger::info(
+        "chat",
+        &format!("recarga manual do Chat solicitada ({})", partition.kind()),
+    );
+    Ok(())
+}
+
+/// "Reiniciar Chat" (Task 20): encerra o guest atual e cria outro na MESMA
+/// partição (`data_directory` exclusivo preservado), reaplicando a última
+/// geometria/visibilidade conhecida. Usado após crash/travamento ou como
+/// recuperação explícita da tela de erro.
+pub fn restart_chat_webview(
+    app: &AppHandle,
+    state: &ChatWebviewState,
+    partition: ChatPartition,
+) -> Result<ChatWebviewInfo, ChatWebviewError> {
+    let previous_bounds = state.last_bounds(partition);
+    let previous_visible = state.is_visible(partition);
+    if let Some(webview) = app.get_webview(partition.webview_label()) {
+        if webview.close().is_err() {
+            logger::warn(
+                "chat",
+                &format!("falha ao encerrar o WebView antigo ({})", partition.kind()),
+            );
+        }
+    }
+    state.mark_missing(partition);
+    if let Some(load_state) = app.try_state::<ChatLoadState>() {
+        load_state.reset_for_restart(app, partition);
+    }
+    let info = ensure_chat_webview(app, state, partition)?;
+    if let Some(bounds) = previous_bounds {
+        let _ = set_chat_bounds(app, state, partition, bounds, previous_visible);
+    }
+    logger::info(
+        "chat",
+        &format!("Chat reiniciado na mesma partição ({})", partition.kind()),
+    );
+    Ok(info)
+}
+
+/// "Abrir no navegador" (Task 20): abre a URL FIXA e sem query da partição
+/// (`https://golive.nemtudo.me/groups` ou `https://web.whatsapp.com/`) no
+/// navegador padrão. O renderer nunca informa URL.
+pub fn open_chat_in_browser(partition: ChatPartition) -> Result<(), ()> {
+    let url = partition.initial_url();
+    if !is_allowed_external_url(url) {
+        logger::warn(
+            "chat",
+            &format!(
+                "URL fixa inválida para abrir no navegador ({})",
+                partition.kind()
+            ),
+        );
+        return Err(());
+    }
+    match open_external_url(url) {
+        Ok(()) => {
+            logger::info(
+                "chat",
+                &format!(
+                    "Chat aberto no navegador ({}) em {}",
+                    partition.kind(),
+                    redact_chat_url(url)
+                ),
+            );
+            Ok(())
+        }
+        Err(()) => {
+            logger::warn(
+                "chat",
+                &format!("falha ao abrir o Chat no navegador ({})", partition.kind()),
+            );
+            Err(())
+        }
+    }
 }
 
 #[cfg(windows)]
