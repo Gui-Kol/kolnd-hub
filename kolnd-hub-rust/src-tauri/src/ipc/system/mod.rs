@@ -42,6 +42,14 @@ use crate::system::memory::{
 use crate::system::network::{self, NetworkInfo};
 use crate::system::now_ms;
 use crate::system::programs::{self, InstalledProgram, ProgramUninstallState};
+use crate::system::ram_auto::{
+    RamAutoPrefs, RamAutoService, RamAutoStatus, RAM_AUTO_MAX_INTERVAL_MINUTES,
+    RAM_AUTO_MIN_INTERVAL_MINUTES,
+};
+use crate::system::speedtest::{
+    run_speed_test, SpeedTestCancelResult, SpeedTestProgress, SpeedTestResult, SpeedTestState,
+    SPEEDTEST_PROGRESS_EVENT,
+};
 use crate::system::startup::{
     self, list_startup_items, set_startup_enabled, set_startup_importance, validate_startup_toggle,
     StartupItem, StartupToggle,
@@ -171,6 +179,35 @@ pub fn validate_hwmon_interval_payload(payload: Option<&Value>) -> Result<u64, V
         .as_u64()
         .ok_or_else(|| ValidationError::invalid_type("intervalMs"))?;
     Ok(normalize_interval_ms(Some(interval)))
+}
+
+/// `system_speedtest_start`/`cancel` não aceitam argumentos: apenas
+/// `None`/`null` são aceitos (qualquer objeto/valor é recusado).
+pub fn validate_no_payload(payload: Option<&Value>) -> Result<(), ValidationError> {
+    match payload {
+        None | Some(Value::Null) => Ok(()),
+        Some(_) => Err(ValidationError::invalid_format("payload")),
+    }
+}
+
+pub const RAM_AUTO_KEYS: [&str; 2] = ["enabled", "intervalMinutes"];
+
+/// Payload `system_ram_auto_set`: objeto estrito
+/// `{ enabled: boolean, intervalMinutes: inteiro 1..60 }`.
+pub fn validate_ram_auto_payload(payload: &Value) -> Result<RamAutoPrefs, ValidationError> {
+    let map = validate_strict_object(payload, "payload", &RAM_AUTO_KEYS, &RAM_AUTO_KEYS)?;
+    let enabled = validate_bool(map.get("enabled").unwrap_or(&Value::Null), "enabled")?;
+    let raw = map.get("intervalMinutes").unwrap_or(&Value::Null);
+    let minutes = raw
+        .as_u64()
+        .filter(|value| {
+            (RAM_AUTO_MIN_INTERVAL_MINUTES..=RAM_AUTO_MAX_INTERVAL_MINUTES).contains(value)
+        })
+        .ok_or_else(|| ValidationError::invalid_format("intervalMinutes"))?;
+    Ok(RamAutoPrefs {
+        enabled,
+        interval_minutes: minutes,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -695,6 +732,65 @@ pub async fn system_network_get(app: AppHandle) -> IpcResponse<NetworkInfo> {
     blocking("system:network-get", || Ok(network::query_network_info())).await
 }
 
+fn speedtest_state_of(app: &AppHandle) -> Arc<SpeedTestState> {
+    let state = app.state::<Arc<SpeedTestState>>();
+    Arc::clone(state.inner())
+}
+
+#[tauri::command]
+pub async fn system_speedtest_start(
+    app: AppHandle,
+    payload: Option<Value>,
+) -> IpcResponse<SpeedTestResult> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    if let Err(error) = map_validation(
+        "system:speedtest-start",
+        validate_no_payload(payload.as_ref()),
+    ) {
+        return IpcResponse::fail(error);
+    }
+    let state = speedtest_state_of(&app);
+    let cancel_state = Arc::clone(&state);
+    let Some(guard) = state.try_begin() else {
+        let error = IpcError::new(
+            IpcErrorCode::Busy,
+            "Já existe um teste de velocidade em andamento.",
+        );
+        rejected("system:speedtest-start", &error);
+        return IpcResponse::fail(error);
+    };
+    blocking("system:speedtest-start", move || {
+        let _guard = guard;
+        let progress_app = app;
+        let cancel = move || cancel_state.is_cancel_requested();
+        let mut on_progress = |progress: SpeedTestProgress| {
+            let _ = progress_app.emit(SPEEDTEST_PROGRESS_EVENT, progress);
+        };
+        Ok(run_speed_test(&cancel, &mut on_progress))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn system_speedtest_cancel(
+    app: AppHandle,
+    payload: Option<Value>,
+) -> IpcResponse<SpeedTestCancelResult> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    if let Err(error) = map_validation(
+        "system:speedtest-cancel",
+        validate_no_payload(payload.as_ref()),
+    ) {
+        return IpcResponse::fail(error);
+    }
+    let state = speedtest_state_of(&app);
+    blocking("system:speedtest-cancel", move || Ok(state.cancel())).await
+}
+
 #[tauri::command]
 pub async fn system_temp_preview(app: AppHandle) -> IpcResponse<TempPreview> {
     if let Err(error) = flow_check(&app) {
@@ -796,6 +892,46 @@ pub async fn system_ram_purge(app: AppHandle) -> IpcResponse<RamOptimizeResult> 
         return IpcResponse::fail(error);
     }
     blocking("system:ram-purge", || Ok(purge_standby_memory())).await
+}
+
+fn ram_auto_service_of(app: &AppHandle) -> Arc<RamAutoService> {
+    let state = app.state::<Arc<RamAutoService>>();
+    Arc::clone(state.inner())
+}
+
+#[tauri::command]
+pub async fn system_ram_auto_get(app: AppHandle) -> IpcResponse<RamAutoStatus> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let service = ram_auto_service_of(&app);
+    blocking("system:ram-auto-get", move || Ok(service.status())).await
+}
+
+#[tauri::command]
+pub async fn system_ram_auto_set(app: AppHandle, payload: Value) -> IpcResponse<RamAutoStatus> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let prefs = match map_validation("system:ram-auto-set", validate_ram_auto_payload(&payload)) {
+        Ok(prefs) => prefs,
+        Err(error) => return IpcResponse::fail(error),
+    };
+    let service = ram_auto_service_of(&app);
+    blocking("system:ram-auto-set", move || {
+        let status = service
+            .set_prefs(prefs)
+            .map_err(|message| IpcError::new(IpcErrorCode::InvalidArgument, message))?;
+        logger::info(
+            "system",
+            &format!(
+                "ram-auto: preferência salva (ativa={}, intervalo={} min)",
+                status.enabled, status.interval_minutes
+            ),
+        );
+        Ok(status)
+    })
+    .await
 }
 
 // ── Benchmark CPU/GPU ─────────────────────────────────────────────────────

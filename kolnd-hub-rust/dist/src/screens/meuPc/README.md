@@ -5,8 +5,11 @@ Tela do novo Hub em vanilla ESM sem dependências (mesma decisão das Tasks
 `ErrorState`, `SearchInput`) e os tokens do tema. O backend Rust fica em
 `src-tauri/src/system/`, `src-tauri/src/hud/` e `src-tauri/src/ipc/system/`.
 
-Nenhum dado do PC sai da máquina: sem telemetria, sem requisições externas e
-sem log de valores do sistema. O motor PresentMon é **embarcado** em
+Nenhum dado do PC sai da máquina: sem telemetria e sem log de valores do
+sistema. A única requisição externa é o **teste de velocidade**, iniciado por
+ação explícita do usuário contra endpoints neutros da Cloudflare Speed
+(`speed.cloudflare.com/__down` e `__up`), com bytes anônimos e sem salvar o
+resultado. O motor PresentMon é **embarcado** em
 `resources/fps/PresentMon-2.6.0-x64.exe` e nunca é baixado em runtime.
 
 ## Arquivos
@@ -51,19 +54,19 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 
 ## Abas e comandos Tauri
 
-| Aba             | Comandos Tauri                                                                                                                                                                                                                   |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Início          | `system_startup_get`, `system_startup_toggle`, `system_startup_set_importance`                                                                                                                                                   |
+| Aba             | Comandos Tauri                                                                                                                                                                                                                                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Início          | `system_startup_get`, `system_startup_toggle`, `system_startup_set_importance`                                                                                                                                                                                                                                       |
 | Vídeo e energia | `system_video_get`, `system_video_power_plan_set({ payload: { id } })`, `system_video_mode_set({ payload: { displayId, width, height, refreshHz } })`, `system_video_scale_set({ payload: { displayId, percent } })`, `system_video_change_confirm`, `system_video_change_revert` + evento `system:display-reverted` |
-| Atualizações    | `system_winget_list({ force })`, `system_winget_upgrade({ payload: { id } })`, `system_winget_cancel`                                                                                                                            |
-| Rede/DNS        | `system_network_get`                                                                                                                                                                                                             |
-| Limpeza         | `system_temp_preview`, `system_temp_clean`                                                                                                                                                                                       |
-| Programas       | `system_programs_get`, `system_programs_uninstall({ payload: { id, elevated? } })`                                                                                                                                               |
-| Saúde           | `system_health_history`, `system_health_collect`                                                                                                                  |
-| Memória         | `system_ram_get`, `system_ram_optimize`, `system_ram_purge`                                                                                                       |
-| Benchmark       | `system_benchmark_results`, `system_benchmark_cpu({ payload })`, `system_benchmark_save_gpu({ payload: { score } })`                                              |
-| Monitor         | `system_hwmon_start({ payload: { intervalMs } })`, `system_hwmon_stop`, `system_hwmon_sample` + evento `system:hwmon`                                             |
-| HUD FPS         | `system_hud_status`, `system_hud_config_set({ payload })`, `system_hud_fps`, `system_hud_hotkey_enable`, `system_hud_hotkey_disable` + evento `system:hud-toggle` |
+| Atualizações    | `system_winget_list({ force })`, `system_winget_upgrade({ payload: { id } })`, `system_winget_cancel`                                                                                                                                                                                                                |
+| Rede/DNS        | `system_network_get`, `system_speedtest_start`, `system_speedtest_cancel` + evento `system:speedtest-progress`                                                                                                                                                                                                       |
+| Limpeza         | `system_temp_preview`, `system_temp_clean`                                                                                                                                                                                                                                                                           |
+| Programas       | `system_programs_get`, `system_programs_uninstall({ payload: { id, elevated? } })`                                                                                                                                                                                                                                   |
+| Saúde           | `system_health_history`, `system_health_collect`                                                                                                                                                                                                                                                                     |
+| Memória         | `system_ram_get`, `system_ram_optimize`, `system_ram_purge`, `system_ram_auto_get`, `system_ram_auto_set({ payload: { enabled, intervalMinutes } })` + evento `system:ram-auto`                                                                                                                                      |
+| Benchmark       | `system_benchmark_results`, `system_benchmark_cpu({ payload })`, `system_benchmark_save_gpu({ payload: { score } })`                                                                                                                                                                                                 |
+| Monitor         | `system_hwmon_start({ payload: { intervalMs } })`, `system_hwmon_stop`, `system_hwmon_sample` + evento `system:hwmon`                                                                                                                                                                                                |
+| HUD FPS         | `system_hud_status`, `system_hud_config_set({ payload })`, `system_hud_fps`, `system_hud_hotkey_enable`, `system_hud_hotkey_disable` + evento `system:hud-toggle`                                                                                                                                                    |
 
 ## Recursos
 
@@ -85,7 +88,20 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   rodapés, saída degenerada das flags `--accept-*`, markers de "nenhuma
   atualização"), atualização individual, fila "Atualizar todos" sequencial com
   progresso, cancelamento cooperativo e detalhes/erro por item.
-- **Rede/DNS**: adaptadores ativos e servidores DNS — somente leitura.
+- **Rede/DNS**: adaptadores ativos e servidores DNS — somente leitura. Também
+  traz o **teste de velocidade** sob demanda (botão "Testar conexão" →
+  confirmação "Iniciar teste"/"Agora não"): download (~5 s) e upload (~4 s) em
+  Mbps com o primeiro ~20% descartado como aquecimento, latência (TTFB do
+  download), progresso acessível (`role="progressbar"` + `aria-live`),
+  cancelamento e cards de resultado (Download/Upload/Latência). O backend
+  (`src-tauri/src/system/speedtest.rs`, WinHTTP nativo sem dependências novas)
+  usa os endpoints públicos `https://speed.cloudflare.com/__down?bytes=N`
+  (GET) e `https://speed.cloudflare.com/__up?bytes=N` (POST) com blocos
+  moderados (10 MB download / 5 MB upload, tetos de 200 MB / 100 MB), timeouts
+  por requisição, total de 20 s e um teste por vez (`IpcFlowState` +
+  `SpeedTestState`). Nada é salvo em disco; IP/URL/host não entram em log nem
+  no resultado. Erros de rede/timeout/HTTP não-2xx viram mensagens amigáveis
+  com retry.
 - **Limpeza**: pré-visualização (total e lista) e limpeza confirmada por modal
   destrutivo; somente arquivos com mais de 24 h nas raízes TEMP/TMP,
   `%LOCALAPPDATA%\Temp` e `%SystemRoot%\Temp`.
@@ -100,7 +116,16 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   limitado a 500 amostras / 30 dias na chave `saudeHistory`.
 - **Memória**: total/em uso/disponível/cache/standby/commit, top 10 processos
   por working set, otimização de working sets (sem elevação) e limpeza da
-  standby list com UAC explícito (cancelar o UAC não altera nada).
+  standby list com UAC explícito (cancelar o UAC não altera nada). A seção
+  **Limpeza automática** permite ativar/desativar e programar o intervalo
+  (inteiro de 1 a 60 min; padrão **ativada a cada 10 min**), com validação
+  inline, feedback acessível e estado real (próxima execução, última execução e
+  resultado). O backend (`src-tauri/src/system/ram_auto.rs`) persiste em
+  `%APPDATA%\kolnd-hub\system\ram-auto.json` (escrita atômica, leitura
+  tolerante), agenda a primeira execução só depois do intervalo completo, roda
+  somente `trim_working_sets` (sem UAC, sem fechar programas) em thread própria
+  `kolnd-ram-auto` sem sobreposição, para ao desabilitar e no shutdown, e emite
+  `system:ram-auto` a cada início/término/alteração de preferência.
 - **Benchmark**: CPU determinístico em Rust (1 thread por núcleo, máx. 8) e GPU
   via WebGL no WebView; resultados (últimos 20) salvos localmente em
   `%APPDATA%\kolnd-hub\system\benchmark.json`.
@@ -124,14 +149,19 @@ Cobrem: `normalizeSearchText`, `formatBytes`/`formatPercent`/`formatNumber`,
 `importanceLabel`, `unwrapIpcResponse`, `createTauriInvoke`, `listenTauriEvent`,
 resumos de temporários/winget/RAM, `filterPrograms`, normalização e formatação
 da leitura de FPS, `normalizeAccelerator`/`acceleratorFromKeyEvent`/
-`formatAcceleratorLabel` e `validateHudForm`; e, nos testes de fluxo com fake
-DOM (`../../test/fakeDom.mjs`, sem jsdom), o carregamento acessível
-(`role="status"`/`aria-busy`) e as 11 abas (Início, Vídeo e energia,
-Atualizações, Rede/DNS, Limpeza, Programas, Saúde, Memória, Benchmark,
-Monitor e HUD FPS) com respostas realistas, ações, modais, erros/retry,
-eventos Tauri, fallback de polling do monitor, overlay do HUD e `destroy`.
-Abas com falha de IPC exibem `ErrorState` (`role="alert"`) com "Tentar
-novamente"; estados vazios e bloqueios ficam visíveis.
+`formatAcceleratorLabel`, `validateHudForm`, os helpers puros do teste de
+velocidade (`formatSpeedTestMbps`/`formatSpeedTestLatency`/
+`speedTestMeasurementDetail`/`normalizeSpeedTestProgress`/
+`normalizeSpeedTestResult`) e da limpeza automática (`validateRamAutoForm`,
+`normalizeRamAutoStatus`, `describeRamAutoState`/`NextRun`/`LastRun`); e, nos
+testes de fluxo com fake DOM (`../../test/fakeDom.mjs`, sem jsdom), o
+carregamento acessível (`role="status"`/`aria-busy`) e as 11 abas (Início,
+Vídeo e energia, Atualizações, Rede/DNS, Limpeza, Programas, Saúde, Memória,
+Benchmark, Monitor e HUD FPS) com respostas realistas, ações, modais,
+erros/retry, eventos Tauri (incluindo progresso/cancelamento do teste de
+velocidade e `system:ram-auto`), fallback de polling do monitor, overlay do HUD
+e `destroy`. Abas com falha de IPC exibem `ErrorState` (`role="alert"`) com
+"Tentar novamente"; estados vazios e bloqueios ficam visíveis.
 
 ## Smoke manual
 
@@ -147,15 +177,21 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
 3. **Atualizações** lista 2 itens; “Atualizar” e “Atualizar todos” executam a
    fila (com barra de progresso/detalhes); “Cancelar atualização em andamento”
    mostra o retorno do mock.
-4. **Rede/DNS** mostra adaptadores e chips de DNS; **Limpeza** mostra resumo e
-   lista; confirmar no modal destrutivo exibe o toast do resultado.
+4. **Rede/DNS** mostra adaptadores, chips de DNS e o cartão "Velocidade da
+   conexão": "Testar conexão" → "Iniciar teste"/"Agora não"; "Iniciar teste"
+   exibe progresso/cancelar e depois os cards de Download/Upload/Latência
+   (mock responde 120,4 Mbps / 45,6 Mbps / 18 ms) e "Testar novamente".
+   **Limpeza** mostra resumo e lista; confirmar no modal destrutivo exibe o
+   toast do resultado.
 5. **Programas** filtra por nome/fabricante/versão sem acento e oferece
    “Desinstalar” (modal de confirmação; mock mostra sucesso, “Executar como
    administrador” e erro com laudo).
 6. **Saúde** mostra a amostra mais recente e o histórico; “Coletar amostra
    agora” adiciona uma nova.
-7. **Memória** mostra cartões, barra e processos; otimizar e limpar standby
-   exibem toasts (limpar standby abre confirmação).
+7. **Memória** mostra cartões, barra, processos e a seção "Limpeza automática"
+   (ativada a cada 10 min por padrão, intervalo editável de 1 a 60 min,
+   validação inline, salvar com feedback, status/última execução); otimizar e
+   limpar standby exibem toasts (limpar standby abre confirmação).
 8. **Benchmark** executa CPU e GPU (WebGL no Edge) e adiciona resultados.
 9. **Monitor** inicia/para a amostragem e atualiza os cartões.
 10. **HUD FPS** mostra motor embarcado, FPS `live`, salvar configuração,

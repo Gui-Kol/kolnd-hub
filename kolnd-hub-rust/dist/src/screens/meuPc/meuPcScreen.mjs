@@ -18,6 +18,10 @@ export const MEU_PC_CLASS = 'kolnd-meu-pc'
 export const MAX_PROGRAMS_RENDER = 300
 export const MAX_TEMP_FILES_RENDER = 80
 export const MAX_HEALTH_SAMPLES_RENDER = 30
+export const RAM_AUTO_MIN_MINUTES = 1
+export const RAM_AUTO_MAX_MINUTES = 60
+export const RAM_AUTO_DEFAULT_MINUTES = 10
+export const RAM_AUTO_STATES = Object.freeze(['disabled', 'scheduled', 'running'])
 
 export const IMPORTANCE_LEVELS = Object.freeze(['critico', 'recomendado', 'opcional', 'inutil'])
 export const IMPORTANCE_LABELS = Object.freeze({
@@ -308,7 +312,8 @@ export function pickRefreshRate(resolution, preferredHz) {
 
 /** Resumo em pt-BR do resultado da desinstalação de um programa. */
 export function summarizeProgramUninstall(result, fallbackName) {
-  const name = (result && typeof result.name === 'string' && result.name.trim()) || fallbackName || 'Programa'
+  const name =
+    (result && typeof result.name === 'string' && result.name.trim()) || fallbackName || 'Programa'
   if (!result || typeof result !== 'object') {
     return { tone: 'error', message: `Não foi possível desinstalar ${name}.` }
   }
@@ -521,6 +526,220 @@ export function validateHudForm(input = {}) {
   }
 }
 
+// ── Teste de velocidade e limpeza automática de RAM ───────────────────────
+
+function finiteOrNull(value, minimum = 0) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum) return null
+  return value
+}
+
+function nullableFinite(value, minimum = 0) {
+  if (value === null) return null
+  return finiteOrNull(value, minimum) ?? undefined
+}
+
+/** Formata Mbps em pt-BR determinístico; null/inválido vira "—". */
+export function formatSpeedTestMbps(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—'
+  return `${formatDecimal(Math.round(value * 10) / 10, 1)} Mbps`
+}
+
+/** Latência (TTFB) em ms; ausente/inválida vira "—". */
+export function formatSpeedTestLatency(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—'
+  return `${Math.round(value)} ms`
+}
+
+/** Detalhe "X MB em Y s" do card de download/upload. */
+export function speedTestMeasurementDetail(bytes, durationMs) {
+  const size = Number(bytes)
+  const duration = Number(durationMs)
+  if (!Number.isFinite(size) || size <= 0 || !Number.isFinite(duration) || duration <= 0) {
+    return 'Sem medição.'
+  }
+  return `${formatBytes(size)} em ${formatDecimal(duration / 1000, 1)} s`
+}
+
+/** Revalida o progresso vindo do evento `system:speedtest-progress`. */
+export function normalizeSpeedTestProgress(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  if (input.phase !== 'download' && input.phase !== 'upload') return null
+  const bytes = finiteOrNull(input.bytes)
+  const totalMs = finiteOrNull(input.totalMs)
+  const percent = finiteOrNull(input.percent)
+  const elapsedMs = finiteOrNull(input.elapsedMs)
+  const mbps = nullableFinite(input.mbps)
+  if (bytes === null || totalMs === null || totalMs <= 0) return null
+  if (percent === null || elapsedMs === null || mbps === undefined) return null
+  return {
+    phase: input.phase,
+    bytes: Math.round(bytes),
+    totalMs: Math.max(1, Math.round(totalMs)),
+    percent: Math.min(100, Math.max(0, Math.round(percent))),
+    mbps,
+    elapsedMs: Math.round(elapsedMs)
+  }
+}
+
+/** Revalida o resultado final de `system_speedtest_start` antes de exibir. */
+export function normalizeSpeedTestResult(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  if (typeof input.ok !== 'boolean') return null
+  if (input.cancelled !== undefined && typeof input.cancelled !== 'boolean') return null
+  let at = null
+  if (input.at !== null && input.at !== undefined) {
+    if (typeof input.at !== 'string') return null
+    const text = input.at.trim()
+    if (!text || text.length > 40 || Number.isNaN(Date.parse(text))) return null
+    at = text
+  }
+  const downloadMbps = nullableFinite(input.downloadMbps)
+  const uploadMbps = nullableFinite(input.uploadMbps)
+  const downloadBytes = finiteOrNull(input.downloadBytes)
+  const uploadBytes = finiteOrNull(input.uploadBytes)
+  const downloadMs = nullableFinite(input.downloadMs)
+  const uploadMs = nullableFinite(input.uploadMs)
+  const latencyMs = nullableFinite(input.latencyMs)
+  const jitterMs = nullableFinite(input.jitterMs)
+  if (
+    downloadMbps === undefined ||
+    uploadMbps === undefined ||
+    downloadBytes === null ||
+    uploadBytes === null ||
+    downloadMs === undefined ||
+    uploadMs === undefined ||
+    latencyMs === undefined ||
+    jitterMs === undefined
+  ) {
+    return null
+  }
+  const error = typeof input.error === 'string' ? input.error.trim().slice(0, 240) : ''
+  return {
+    ok: input.ok,
+    ...(input.cancelled === true ? { cancelled: true } : {}),
+    at,
+    downloadMbps,
+    uploadMbps,
+    downloadBytes: Math.round(downloadBytes),
+    uploadBytes: Math.round(uploadBytes),
+    downloadMs: downloadMs === null ? null : Math.round(downloadMs),
+    uploadMs: uploadMs === null ? null : Math.round(uploadMs),
+    latencyMs: latencyMs === null ? null : Math.round(latencyMs),
+    jitterMs: jitterMs === null ? null : Math.round(jitterMs),
+    ...(error ? { error } : {})
+  }
+}
+
+/** Valida o formulário da limpeza automática (inteiro de 1 a 60). */
+export function validateRamAutoForm(input = {}) {
+  const enabled = Boolean(input.enabled)
+  const raw = input.intervalMinutes
+  let parsed = null
+  if (typeof raw === 'number') parsed = raw
+  else if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (/^\d+$/.test(trimmed)) parsed = Number(trimmed)
+  }
+  if (
+    parsed === null ||
+    !Number.isInteger(parsed) ||
+    parsed < RAM_AUTO_MIN_MINUTES ||
+    parsed > RAM_AUTO_MAX_MINUTES
+  ) {
+    return {
+      ok: false,
+      error: `Informe um número inteiro entre ${RAM_AUTO_MIN_MINUTES} e ${RAM_AUTO_MAX_MINUTES} minutos.`,
+      values: null
+    }
+  }
+  return { ok: true, error: null, values: { enabled, intervalMinutes: parsed } }
+}
+
+/** Revalida o estado da limpeza automática vindo do IPC/evento. */
+export function normalizeRamAutoStatus(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  if (typeof input.enabled !== 'boolean') return null
+  const interval = finiteOrNull(input.intervalMinutes)
+  if (interval === null || interval < 1) return null
+  const intervalMinutes = Math.min(
+    RAM_AUTO_MAX_MINUTES,
+    Math.max(RAM_AUTO_MIN_MINUTES, Math.round(interval))
+  )
+  const state = RAM_AUTO_STATES.includes(input.state)
+    ? input.state
+    : input.enabled
+      ? 'scheduled'
+      : 'disabled'
+  const optionalText = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+  return {
+    enabled: input.enabled,
+    intervalMinutes,
+    state,
+    running: input.running === true || state === 'running',
+    lastRunAt: optionalText(input.lastRunAt),
+    lastOk: typeof input.lastOk === 'boolean' ? input.lastOk : null,
+    lastFreedBytes: finiteOrNull(input.lastFreedBytes),
+    lastTrimmedProcesses: finiteOrNull(input.lastTrimmedProcesses),
+    lastError: optionalText(input.lastError),
+    nextRunAt: optionalText(input.nextRunAt),
+    nextRunInMs: finiteOrNull(input.nextRunInMs),
+    minIntervalMinutes: RAM_AUTO_MIN_MINUTES,
+    maxIntervalMinutes: RAM_AUTO_MAX_MINUTES,
+    defaultIntervalMinutes: RAM_AUTO_DEFAULT_MINUTES
+  }
+}
+
+function formatRamAutoDate(iso) {
+  if (typeof iso !== 'string' || iso.length < 16) return String(iso ?? '')
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** Linha de estado da limpeza automática ("Ativada • a cada 10 min"). */
+export function describeRamAutoState(status) {
+  if (!status || typeof status !== 'object') return 'Limpeza automática indisponível.'
+  const interval = Number(status.intervalMinutes) || RAM_AUTO_DEFAULT_MINUTES
+  if (!status.enabled) return `Desativada • Limpeza a cada ${interval} min`
+  if (status.running || status.state === 'running') {
+    return `Executando limpeza automática… • a cada ${interval} min`
+  }
+  return `Ativada • Limpeza a cada ${interval} min`
+}
+
+/** Texto da próxima execução agendada (ou aviso quando desativada). */
+export function describeRamAutoNextRun(status) {
+  if (!status || typeof status !== 'object' || !status.enabled) {
+    return 'Sem execução agendada (limpeza automática desativada).'
+  }
+  if (status.running || status.state === 'running') return 'Limpeza automática em andamento…'
+  const remaining = finiteOrNull(status.nextRunInMs)
+  if (remaining !== null) {
+    const minutes = Math.max(1, Math.ceil(remaining / 60000))
+    const when = status.nextRunAt ? ` (${formatRamAutoDate(status.nextRunAt)})` : ''
+    return `Próxima execução em cerca de ${minutes} min${when}.`
+  }
+  return 'A próxima execução será reagendada pelo aplicativo.'
+}
+
+/** Texto da última execução automática (sucesso/falha/sem registro). */
+export function describeRamAutoLastRun(status) {
+  if (!status || typeof status !== 'object' || !status.lastRunAt) {
+    return 'Nenhuma execução automática registrada ainda.'
+  }
+  const when = formatRamAutoDate(status.lastRunAt)
+  if (status.lastOk === true) {
+    const count = Number(status.lastTrimmedProcesses) || 0
+    const processes = count === 1 ? '1 processo' : `${count} processos`
+    return `Última execução automática: ${when} — ${processes}, ${formatBytes(status.lastFreedBytes)} liberados.`
+  }
+  if (status.lastOk === false) {
+    return `Última execução automática: ${when} — falhou${status.lastError ? `: ${status.lastError}` : '.'}`
+  }
+  return `Última execução automática: ${when}.`
+}
+
 // ── Helpers de DOM (sem innerHTML) ────────────────────────────────────────
 
 function createEl(doc, tag, className, text) {
@@ -640,6 +859,17 @@ export function createMeuPcScreen(options = {}) {
     wingetTotal: 0,
     wingetDone: 0,
     network: null,
+    speedtest: {
+      confirming: false,
+      running: false,
+      cancelling: false,
+      progress: null,
+      result: null,
+      error: null,
+      notice: null,
+      host: null,
+      refs: null
+    },
     temp: null,
     programs: null,
     programsQuery: '',
@@ -647,6 +877,15 @@ export function createMeuPcScreen(options = {}) {
     programBusyId: null,
     health: null,
     ram: null,
+    ramAuto: {
+      status: null,
+      draftInterval: String(RAM_AUTO_DEFAULT_MINUTES),
+      feedback: null,
+      feedbackMessage: '',
+      fieldError: null,
+      saving: false,
+      refs: null
+    },
     benchmark: null,
     monitor: { running: false, intervalMs: 500, snapshot: null, error: null },
     hud: null,
@@ -1218,7 +1457,12 @@ export function createMeuPcScreen(options = {}) {
         const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
         const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
         head.append(
-          createEl(doc, 'strong', 'kolnd-meu-pc__item-title', `${plan.name}${active ? ' (ativo)' : ''}`)
+          createEl(
+            doc,
+            'strong',
+            'kolnd-meu-pc__item-title',
+            `${plan.name}${active ? ' (ativo)' : ''}`
+          )
         )
         if (active) head.append(createBadge(doc, 'Ativo', 'accent'))
         li.append(head)
@@ -1335,7 +1579,10 @@ export function createMeuPcScreen(options = {}) {
       await reloadVideoData()
       state.videoNotice = {
         tone: 'danger',
-        message: videoErrorMessage(err, 'Não foi possível alterar a escala da tela. Tente novamente.')
+        message: videoErrorMessage(
+          err,
+          'Não foi possível alterar a escala da tela. Tente novamente.'
+        )
       }
     }
     renderVideo(panelOf('video'))
@@ -1352,10 +1599,7 @@ export function createMeuPcScreen(options = {}) {
       })
       await reloadVideoData()
       state.videoBusy = false
-      showToast(
-        'success',
-        `Plano de energia alterado para ${active?.name || plan.name}.`
-      )
+      showToast('success', `Plano de energia alterado para ${active?.name || plan.name}.`)
     } catch (err) {
       state.videoBusy = false
       await reloadVideoData()
@@ -1394,7 +1638,8 @@ export function createMeuPcScreen(options = {}) {
   function startVideoCountdown() {
     stopVideoCountdown()
     updateVideoCountdown()
-    const schedule = win && typeof win.setTimeout === 'function' ? win.setTimeout.bind(win) : setTimeout
+    const schedule =
+      win && typeof win.setTimeout === 'function' ? win.setTimeout.bind(win) : setTimeout
     const tick = () => {
       if (!state.videoPending || !state.videoCountdownEl) return
       updateVideoCountdown()
@@ -1453,7 +1698,12 @@ export function createMeuPcScreen(options = {}) {
         state.videoCountdownEl = null
         stopVideoCountdown()
         const reason = info?.reason
-        if (reason === 'confirm' || reason === 'revert' || reason === 'timeout' || reason === 'destroy') {
+        if (
+          reason === 'confirm' ||
+          reason === 'revert' ||
+          reason === 'timeout' ||
+          reason === 'destroy'
+        ) {
           return
         }
         if (state.videoPending) {
@@ -1726,13 +1976,7 @@ export function createMeuPcScreen(options = {}) {
               : outcome.status === 'cancelado' || outcome.status === 'aguardando'
                 ? 'warning'
                 : 'accent'
-        head.append(
-          createBadge(
-            doc,
-            WINGET_OUTCOME_LABELS[outcome.status] || outcome.status,
-            tone
-          )
-        )
+        head.append(createBadge(doc, WINGET_OUTCOME_LABELS[outcome.status] || outcome.status, tone))
       }
       li.append(head)
       li.append(
@@ -1910,10 +2154,12 @@ export function createMeuPcScreen(options = {}) {
     const parts = [`${okCount} atualizado(s)`]
     if (cancelledCount > 0) parts.push(`${cancelledCount} cancelado(s)`)
     if (errorCount > 0) parts.push(`${errorCount} com erro`)
-    const tone =
-      errorCount > 0 || cancelledCount > 0 ? (okCount > 0 ? 'warning' : 'error') : 'ok'
+    const tone = errorCount > 0 || cancelledCount > 0 ? (okCount > 0 ? 'warning' : 'error') : 'ok'
     state.wingetSummary = { text: `Fila concluída: ${parts.join(', ')}.`, tone }
-    showToast(tone === 'ok' ? 'success' : tone === 'warning' ? 'info' : 'error', state.wingetSummary.text)
+    showToast(
+      tone === 'ok' ? 'success' : tone === 'warning' ? 'info' : 'error',
+      state.wingetSummary.text
+    )
     try {
       await loadWinget(true)
     } catch {
@@ -1951,6 +2197,10 @@ export function createMeuPcScreen(options = {}) {
         'Leitura apenas: servidores DNS e adaptadores vêm do Windows e não são alterados aqui.'
       )
     )
+    const speedHost = createEl(doc, 'div', 'kolnd-meu-pc__speedtest-host')
+    state.speedtest.host = speedHost
+    renderSpeedTest(speedHost)
+    panel.append(speedHost)
     if (adapters.length === 0) {
       panel.append(
         createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum adaptador de rede ativo foi encontrado.')
@@ -1979,6 +2229,281 @@ export function createMeuPcScreen(options = {}) {
       list.append(li)
     }
     panel.append(list)
+  }
+
+  function updateSpeedTestProgressNodes(progress) {
+    const refs = state.speedtest.refs
+    if (!refs || !refs.statusEl) return
+    const current = progress ?? state.speedtest.progress
+    if (!current) {
+      refs.statusEl.textContent = 'Conectando ao servidor neutro…'
+      if (refs.progressEl) {
+        refs.progressEl.value = 0
+        refs.progressEl.setAttribute('aria-valuenow', '0')
+        refs.progressEl.setAttribute('aria-label', 'Progresso do download')
+      }
+      if (refs.detailEl) {
+        refs.detailEl.textContent =
+          'O primeiro ~20% do tempo é descartado como aquecimento; nada é salvo.'
+      }
+      return
+    }
+    const phaseLabel = current.phase === 'upload' ? 'Enviando' : 'Baixando'
+    refs.statusEl.textContent = `${phaseLabel}… ${current.percent}% · ${formatSpeedTestMbps(current.mbps)}`
+    if (refs.progressEl) {
+      refs.progressEl.value = current.percent
+      refs.progressEl.setAttribute('aria-valuenow', String(current.percent))
+      refs.progressEl.setAttribute('aria-label', `Progresso do ${current.phase}`)
+    }
+    if (refs.detailEl) {
+      const elapsed = formatDecimal(Math.max(0, Number(current.elapsedMs) || 0) / 1000, 1)
+      const total = formatDecimal(Math.max(0, Number(current.totalMs) || 0) / 1000, 1)
+      refs.detailEl.textContent = `${formatBytes(current.bytes)} · ${elapsed} s de ${total} s · o primeiro ~20% do tempo é descartado`
+    }
+  }
+
+  function renderSpeedTest(host) {
+    if (!host) return
+    clearNode(host)
+    const st = state.speedtest
+    const card = createEl(doc, 'section', 'kolnd-meu-pc__speedtest surface-card')
+    card.setAttribute('aria-label', 'Teste de velocidade da conexão')
+    card.setAttribute('aria-busy', st.running ? 'true' : 'false')
+    const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+    head.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Velocidade da conexão'))
+    head.append(createBadge(doc, 'Sob demanda', 'accent'))
+    card.append(head)
+    card.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Download e upload em Mbps, com aquecimento descartado e possibilidade de cancelar. Só roda quando você confirma; nenhum dado pessoal é enviado ou salvo.'
+      )
+    )
+
+    if (st.running) {
+      const wrap = createEl(doc, 'div', 'kolnd-meu-pc__speedtest-running')
+      const status = createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__speedtest-status',
+        'Conectando ao servidor neutro…'
+      )
+      status.setAttribute('role', 'status')
+      status.setAttribute('aria-live', 'polite')
+      const progress = createEl(doc, 'progress', 'kolnd-meu-pc__progress')
+      progress.max = 100
+      progress.value = 0
+      progress.setAttribute('role', 'progressbar')
+      progress.setAttribute('aria-valuemin', '0')
+      progress.setAttribute('aria-valuemax', '100')
+      progress.setAttribute('aria-valuenow', '0')
+      progress.setAttribute('aria-label', 'Progresso do download')
+      const detail = createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta',
+        'O primeiro ~20% do tempo é descartado como aquecimento; nada é salvo.'
+      )
+      const cancelGroup = createButton({
+        doc,
+        label: st.cancelling ? 'Cancelando…' : 'Cancelar',
+        variant: 'ghost',
+        size: 'sm',
+        onClick: () => {
+          void cancelSpeedTest(host)
+        }
+      })
+      cancelGroup.button.disabled = Boolean(st.cancelling)
+      wrap.append(status, progress, detail, cancelGroup)
+      card.append(wrap)
+      st.refs = {
+        statusEl: status,
+        progressEl: progress,
+        detailEl: detail,
+        cancelButton: cancelGroup.button
+      }
+      updateSpeedTestProgressNodes(st.progress)
+    } else {
+      st.refs = null
+      if (st.confirming) {
+        const confirmWrap = createEl(doc, 'div', 'kolnd-meu-pc__speedtest-confirm')
+        confirmWrap.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__note',
+            'O teste baixa e envia bytes anônimos por cerca de 10 s (download ~5 s, upload ~4 s) para um servidor neutro (Cloudflare Speed). Nenhum dado pessoal é enviado ou salvo; o resultado não é gravado em disco.'
+          )
+        )
+        const startGroup = createButton({
+          doc,
+          label: 'Iniciar teste',
+          variant: 'primary',
+          onClick: () => {
+            void startSpeedTest(host)
+          }
+        })
+        const dismissGroup = createButton({
+          doc,
+          label: 'Agora não',
+          variant: 'ghost',
+          onClick: () => {
+            state.speedtest.confirming = false
+            renderSpeedTest(host)
+          }
+        })
+        confirmWrap.append(startGroup, dismissGroup)
+        card.append(confirmWrap)
+      } else {
+        const hasOutcome = Boolean(st.result || st.error || st.notice)
+        const testGroup = createButton({
+          doc,
+          label: hasOutcome ? 'Testar novamente' : 'Testar conexão',
+          variant: 'secondary',
+          onClick: () => {
+            if (state.speedtest.running) return
+            state.speedtest.confirming = true
+            state.speedtest.error = null
+            state.speedtest.notice = null
+            renderSpeedTest(host)
+          }
+        })
+        card.append(testGroup)
+        card.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            'Download por ~5 s e upload por ~4 s, com o primeiro trecho descartado como aquecimento. Em conexões rápidas o teste pode passar de dezenas de MB.'
+          )
+        )
+      }
+      if (st.error) {
+        const alert = createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__notice kolnd-meu-pc__notice--danger',
+          st.error
+        )
+        alert.setAttribute('role', 'alert')
+        card.append(alert)
+      }
+      if (st.notice) {
+        const notice = createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__notice kolnd-meu-pc__notice--success',
+          st.notice
+        )
+        notice.setAttribute('role', 'status')
+        card.append(notice)
+      }
+      const result = st.result
+      if (result && (result.downloadMbps !== null || result.uploadMbps !== null)) {
+        const results = createEl(doc, 'div', 'kolnd-meu-pc__stats kolnd-meu-pc__speedtest-results')
+        results.append(
+          createInfoCard(
+            doc,
+            'Download',
+            formatSpeedTestMbps(result.downloadMbps),
+            speedTestMeasurementDetail(result.downloadBytes, result.downloadMs)
+          ),
+          createInfoCard(
+            doc,
+            'Upload',
+            formatSpeedTestMbps(result.uploadMbps),
+            speedTestMeasurementDetail(result.uploadBytes, result.uploadMs)
+          ),
+          createInfoCard(
+            doc,
+            'Latência',
+            formatSpeedTestLatency(result.latencyMs),
+            'TTFB do download'
+          )
+        )
+        card.append(results)
+        card.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            'O resultado é descartado ao fechar a aba e não é salvo em disco.'
+          )
+        )
+      }
+    }
+    host.append(card)
+  }
+
+  function renderSpeedTestIfCurrent(host) {
+    const target = state.speedtest.host ?? host
+    if (target) renderSpeedTest(target)
+  }
+
+  async function startSpeedTest(host) {
+    const st = state.speedtest
+    if (st.running) return
+    st.confirming = false
+    st.running = true
+    st.cancelling = false
+    st.progress = null
+    st.result = null
+    st.error = null
+    st.notice = null
+    renderSpeedTest(host)
+    try {
+      const raw = await call('system_speedtest_start')
+      if (state.destroyed) return
+      const result = normalizeSpeedTestResult(raw)
+      st.running = false
+      st.cancelling = false
+      st.progress = null
+      st.refs = null
+      if (!result) {
+        st.result = null
+        st.error = 'O teste de velocidade respondeu em um formato inesperado.'
+      } else {
+        st.result = result
+        if (result.cancelled) {
+          st.notice = 'Teste de velocidade cancelado; nenhum resultado foi salvo.'
+        } else if (!result.ok) {
+          st.error = result.error || 'O teste de velocidade não foi concluído.'
+        }
+      }
+      renderSpeedTestIfCurrent(host)
+    } catch (err) {
+      if (state.destroyed) return
+      st.running = false
+      st.cancelling = false
+      st.progress = null
+      st.refs = null
+      st.result = null
+      st.error = errorMessage(err)
+      renderSpeedTestIfCurrent(host)
+    }
+  }
+
+  async function cancelSpeedTest(host) {
+    const st = state.speedtest
+    if (!st.running || st.cancelling) return
+    st.cancelling = true
+    renderSpeedTestIfCurrent(host)
+    try {
+      const outcome = await call('system_speedtest_cancel')
+      if (state.destroyed) return
+      if (outcome && outcome.ok === false && outcome.error) {
+        st.cancelling = false
+        renderSpeedTestIfCurrent(host)
+        showToast('error', outcome.error)
+      }
+    } catch (err) {
+      if (state.destroyed) return
+      st.cancelling = false
+      renderSpeedTestIfCurrent(host)
+      showToast('error', errorMessage(err))
+    }
   }
 
   // ── Limpeza de temporários ─────────────────────────────────────────────
@@ -2155,11 +2680,7 @@ export function createMeuPcScreen(options = {}) {
         if (outcome) {
           if (outcome.ok) {
             head.append(
-              createBadge(
-                doc,
-                `Concluído${outcome.needsReboot ? ' (reinicie)' : ''}`,
-                'success'
-              )
+              createBadge(doc, `Concluído${outcome.needsReboot ? ' (reinicie)' : ''}`, 'success')
             )
           } else if (outcome.needsAdmin) {
             head.append(createBadge(doc, 'Precisa de administrador', 'warning'))
@@ -2245,9 +2766,7 @@ export function createMeuPcScreen(options = {}) {
     if (state.programBusyId) return
     const name = program.name || 'Programa'
     openModal({
-      title: elevated
-        ? 'Desinstalar com permissão de administrador?'
-        : 'Desinstalar programa?',
+      title: elevated ? 'Desinstalar com permissão de administrador?' : 'Desinstalar programa?',
       description: elevated
         ? `"${name}" será removido com elevação (UAC).`
         : `"${name}" será removido do computador.`,
@@ -2418,8 +2937,241 @@ export function createMeuPcScreen(options = {}) {
 
   async function loadRam() {
     const panel = panelOf('ram')
-    state.ram = await call('system_ram_get')
+    const [snapshot, autoStatus] = await Promise.all([
+      call('system_ram_get'),
+      call('system_ram_auto_get')
+    ])
+    state.ram = snapshot
+    applyRamAutoStatus(autoStatus, { resetDraft: true })
+    state.ramAuto.feedback = null
+    state.ramAuto.feedbackMessage = ''
+    state.ramAuto.fieldError = null
     renderRam(panel)
+  }
+
+  function applyRamAutoStatus(raw, options = {}) {
+    const status = normalizeRamAutoStatus(raw)
+    if (!status) return null
+    const previous = state.ramAuto.status
+    state.ramAuto.status = status
+    if (
+      options.resetDraft ||
+      !previous ||
+      state.ramAuto.draftInterval === String(previous.intervalMinutes)
+    ) {
+      state.ramAuto.draftInterval = String(status.intervalMinutes)
+    }
+    return status
+  }
+
+  function renderRamAutoStatusNodes(host) {
+    if (!host) return
+    clearNode(host)
+    const status = state.ramAuto.status
+    if (!status) return
+    const line = createEl(doc, 'p', 'kolnd-meu-pc__meta tnum', describeRamAutoState(status))
+    line.setAttribute('role', 'status')
+    line.setAttribute('aria-live', 'polite')
+    host.append(line)
+    host.append(createEl(doc, 'p', 'kolnd-meu-pc__note', describeRamAutoNextRun(status)))
+    host.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', describeRamAutoLastRun(status)))
+  }
+
+  function updateRamAutoNodes() {
+    const st = state.ramAuto
+    const refs = st.refs
+    if (!refs) return
+    const status = st.status
+    if (status) {
+      if (refs.checkbox) {
+        refs.checkbox.checked = Boolean(status.enabled)
+        refs.checkbox.disabled = Boolean(st.saving)
+      }
+      if (refs.field?.input) refs.field.input.disabled = Boolean(st.saving) || !status.enabled
+      if (refs.summary) {
+        refs.summary.textContent = `Limpeza configurada: a cada ${status.intervalMinutes} min`
+      }
+    }
+    if (refs.statusHost) renderRamAutoStatusNodes(refs.statusHost)
+    if (refs.saveButton) refs.saveButton.disabled = Boolean(st.saving) || !status?.enabled
+    if (refs.feedback) {
+      refs.feedback.textContent = st.feedbackMessage || ''
+      refs.feedback.hidden = !st.feedbackMessage
+      refs.feedback.setAttribute('role', st.feedback === 'error' ? 'alert' : 'status')
+      refs.feedback.setAttribute('aria-live', st.feedback === 'error' ? 'assertive' : 'polite')
+    }
+  }
+
+  function renderRamAutoSection(panel) {
+    const st = state.ramAuto
+    const status = st.status
+    const section = createEl(doc, 'section', 'kolnd-meu-pc__ram-auto surface-card')
+    section.setAttribute('aria-label', 'Limpeza automática de memória')
+    section.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Limpeza automática'))
+    section.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Libera a memória ociosa dos programas no intervalo escolhido, sem pedir administrador (UAC) e sem fechar programas. O Hub precisa estar aberto; a primeira limpeza acontece depois do intervalo. Padrão: a cada 10 min.'
+      )
+    )
+    if (!status) {
+      section.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          'Não foi possível ler a configuração da limpeza automática.'
+        )
+      )
+      panel.append(section)
+      return
+    }
+
+    const controls = createEl(doc, 'div', 'kolnd-meu-pc__ram-auto-controls')
+    const toggleLabel = createEl(doc, 'label', 'kolnd-meu-pc__toggle')
+    toggleLabel.htmlFor = 'kolnd-ram-auto-enabled'
+    const checkbox = createEl(doc, 'input', 'kolnd-meu-pc__checkbox')
+    checkbox.id = 'kolnd-ram-auto-enabled'
+    checkbox.type = 'checkbox'
+    checkbox.checked = Boolean(status.enabled)
+    checkbox.disabled = Boolean(st.saving)
+    checkbox.setAttribute('role', 'switch')
+    checkbox.setAttribute('aria-label', 'Ativar limpeza automática de memória')
+    checkbox.addEventListener('change', () => {
+      const current = state.ramAuto.status
+      if (!current) return
+      void saveRamAutoPrefs({
+        enabled: Boolean(checkbox.checked),
+        intervalMinutes: current.intervalMinutes
+      })
+    })
+    toggleLabel.append(checkbox, createEl(doc, 'span', null, 'Limpeza automática ativada'))
+
+    const field = createField(doc, {
+      id: 'kolnd-ram-auto-interval',
+      label: `Intervalo em minutos (${RAM_AUTO_MIN_MINUTES}–${RAM_AUTO_MAX_MINUTES})`,
+      type: 'number',
+      value: st.draftInterval,
+      min: RAM_AUTO_MIN_MINUTES,
+      max: RAM_AUTO_MAX_MINUTES,
+      step: 1
+    })
+    field.input.disabled = Boolean(st.saving) || !status.enabled
+    if (st.fieldError) setFieldError(field, st.fieldError)
+    field.input.addEventListener('input', () => {
+      state.ramAuto.draftInterval = field.input.value
+      if (state.ramAuto.fieldError) {
+        state.ramAuto.fieldError = null
+        setFieldError(field, '')
+      }
+    })
+
+    const saveGroup = createButton({
+      doc,
+      label: 'Salvar limpeza automática',
+      variant: 'primary',
+      size: 'sm',
+      onClick: () => saveRamAutoFromForm(field)
+    })
+    saveGroup.button.disabled = Boolean(st.saving) || !status.enabled
+    controls.append(toggleLabel, field.wrap, saveGroup)
+    section.append(controls)
+
+    const summary = createEl(
+      doc,
+      'p',
+      'kolnd-meu-pc__meta tnum',
+      `Limpeza configurada: a cada ${status.intervalMinutes} min`
+    )
+    section.append(summary)
+
+    const statusHost = createEl(doc, 'div', 'kolnd-meu-pc__ram-auto-status')
+    renderRamAutoStatusNodes(statusHost)
+    section.append(statusHost)
+
+    const feedback = createEl(doc, 'p', 'kolnd-meu-pc__ram-auto-feedback', st.feedbackMessage || '')
+    feedback.setAttribute('role', st.feedback === 'error' ? 'alert' : 'status')
+    feedback.setAttribute('aria-live', st.feedback === 'error' ? 'assertive' : 'polite')
+    feedback.hidden = !st.feedbackMessage
+    section.append(feedback)
+
+    st.refs = {
+      section,
+      statusHost,
+      summary,
+      checkbox,
+      field,
+      saveButton: saveGroup.button,
+      feedback
+    }
+    panel.append(section)
+  }
+
+  function saveRamAutoFromForm(field) {
+    const current = state.ramAuto.status
+    if (!current || state.ramAuto.saving) return
+    const value = field?.input?.value ?? state.ramAuto.draftInterval
+    state.ramAuto.draftInterval = value
+    const validation = validateRamAutoForm({
+      enabled: current.enabled,
+      intervalMinutes: value
+    })
+    if (!validation.ok) {
+      state.ramAuto.fieldError = validation.error
+      state.ramAuto.feedback = null
+      state.ramAuto.feedbackMessage = ''
+      if (field) setFieldError(field, validation.error)
+      updateRamAutoNodes()
+      return
+    }
+    state.ramAuto.fieldError = null
+    if (field) setFieldError(field, '')
+    void saveRamAutoPrefs(validation.values)
+  }
+
+  async function saveRamAutoPrefs(next) {
+    const st = state.ramAuto
+    if (st.saving) return
+    const previous = st.status
+    st.saving = true
+    st.feedback = null
+    st.feedbackMessage = ''
+    st.fieldError = null
+    updateRamAutoNodes()
+    try {
+      const raw = await call('system_ram_auto_set', {
+        payload: {
+          enabled: Boolean(next.enabled),
+          intervalMinutes: Number(next.intervalMinutes)
+        }
+      })
+      if (state.destroyed) return
+      const status = applyRamAutoStatus(raw, { resetDraft: true })
+      if (!status) throw new Error('O aplicativo respondeu em um formato inesperado.')
+      st.saving = false
+      st.feedback = 'saved'
+      st.feedbackMessage = status.enabled
+        ? `Limpeza automática salva: a cada ${status.intervalMinutes} min.`
+        : 'Limpeza automática desativada.'
+      if (st.refs?.field) {
+        st.refs.field.input.value = String(status.intervalMinutes)
+        setFieldError(st.refs.field, '')
+      }
+      updateRamAutoNodes()
+    } catch (err) {
+      if (state.destroyed) return
+      st.saving = false
+      if (previous) st.draftInterval = String(previous.intervalMinutes)
+      st.feedback = 'error'
+      st.feedbackMessage = errorMessage(err)
+      if (st.refs?.field) {
+        st.refs.field.input.value = st.draftInterval
+        setFieldError(st.refs.field, '')
+      }
+      updateRamAutoNodes()
+    }
   }
 
   function renderRam(panel) {
@@ -2492,6 +3244,7 @@ export function createMeuPcScreen(options = {}) {
     })
     actions.append(optimizeGroup, purgeGroup)
     panel.append(actions)
+    renderRamAutoSection(panel)
 
     const processes = Array.isArray(snapshot.topProcesses) ? snapshot.topProcesses : []
     if (processes.length > 0) {
@@ -3219,6 +3972,30 @@ export function createMeuPcScreen(options = {}) {
   if (typeof displayRevertedUnlisten === 'function') {
     destroyHandlers.push(displayRevertedUnlisten)
   }
+  const speedProgressUnlisten = listenTauriEvent(win, 'system:speedtest-progress', (event) => {
+    const progress = normalizeSpeedTestProgress(event?.payload ?? event)
+    if (!progress) return
+    if (!state.speedtest.running) return
+    state.speedtest.progress = progress
+    updateSpeedTestProgressNodes(progress)
+  })
+  if (typeof speedProgressUnlisten === 'function') {
+    destroyHandlers.push(speedProgressUnlisten)
+  }
+  const ramAutoUnlisten = listenTauriEvent(win, 'system:ram-auto', (event) => {
+    const status = applyRamAutoStatus(event?.payload ?? event)
+    if (!status) return
+    state.ramAuto.feedback = null
+    state.ramAuto.feedbackMessage = ''
+    const refs = state.ramAuto.refs
+    if (refs?.field?.input && doc.activeElement !== refs.field.input) {
+      refs.field.input.value = state.ramAuto.draftInterval
+    }
+    updateRamAutoNodes()
+  })
+  if (typeof ramAutoUnlisten === 'function') {
+    destroyHandlers.push(ramAutoUnlisten)
+  }
 
   // ── API do controlador ─────────────────────────────────────────────────
 
@@ -3239,6 +4016,16 @@ export function createMeuPcScreen(options = {}) {
   function destroy() {
     if (state.destroyed) return
     state.destroyed = true
+    if (state.speedtest.running) {
+      try {
+        void call('system_speedtest_cancel').catch(() => {})
+      } catch {
+        // best-effort: o socket fecha junto com a janela
+      }
+    }
+    state.speedtest.host = null
+    state.speedtest.refs = null
+    state.ramAuto.refs = null
     stopMonitor()
     stopHudOverlay()
     stopVideoCountdown()

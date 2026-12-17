@@ -15,6 +15,8 @@ pub mod memory;
 pub mod network;
 pub mod process;
 pub mod programs;
+pub mod ram_auto;
+pub mod speedtest;
 pub mod startup;
 pub mod temp_clean;
 pub mod video;

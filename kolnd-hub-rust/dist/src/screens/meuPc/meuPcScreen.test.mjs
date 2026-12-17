@@ -4,6 +4,9 @@ import assert from 'node:assert/strict'
 import {
   acceleratorFromKeyEvent,
   createTauriInvoke,
+  describeRamAutoLastRun,
+  describeRamAutoNextRun,
+  describeRamAutoState,
   describeRamOptimize,
   describeWingetList,
   displayLabel,
@@ -13,20 +16,27 @@ import {
   formatFpsReading,
   formatNumber,
   formatPercent,
+  formatSpeedTestLatency,
+  formatSpeedTestMbps,
   importanceLabel,
   listenTauriEvent,
   normalizeAccelerator,
   normalizeHudFpsReading,
+  normalizeRamAutoStatus,
   normalizeSearchText,
+  normalizeSpeedTestProgress,
+  normalizeSpeedTestResult,
   pickRefreshRate,
   refreshLabel,
   resolutionLabel,
   scaleLabel,
+  speedTestMeasurementDetail,
   summarizeProgramUninstall,
   summarizeTempClean,
   summarizeTempPreview,
   unwrapIpcResponse,
-  validateHudForm
+  validateHudForm,
+  validateRamAutoForm
 } from './meuPcScreen.mjs'
 
 test('normalizeSearchText remove acentos e caixa', () => {
@@ -296,10 +306,7 @@ test('rotulos de video e selecao de taxa seguem o padrao do Windows', () => {
     resolutionLabel({ width: 1920, height: 1080, recommended: true }),
     '1920 × 1080 (Recomendado)'
   )
-  assert.equal(
-    resolutionLabel({ width: 1280, height: 720, recommended: false }),
-    '1280 × 720'
-  )
+  assert.equal(resolutionLabel({ width: 1280, height: 720, recommended: false }), '1280 × 720')
   assert.equal(resolutionLabel({}), '? × ?')
   assert.equal(refreshLabel(144, 144), '144 Hz (Recomendado)')
   assert.equal(refreshLabel(60, 144), '60 Hz')
@@ -322,10 +329,10 @@ test('summarizeProgramUninstall cobre sucesso, reinicio, admin e erro', () => {
     ),
     { tone: 'success', message: 'Firefox desinstalado.' }
   )
-  assert.deepEqual(
-    summarizeProgramUninstall({ ok: true, name: '', needsReboot: true }, 'App'),
-    { tone: 'success', message: 'App desinstalado. Reinicie o PC para concluir.' }
-  )
+  assert.deepEqual(summarizeProgramUninstall({ ok: true, name: '', needsReboot: true }, 'App'), {
+    tone: 'success',
+    message: 'App desinstalado. Reinicie o PC para concluir.'
+  })
   assert.deepEqual(
     summarizeProgramUninstall(
       { ok: false, name: 'App', needsAdmin: true, error: 'Precisa de admin.' },
@@ -333,12 +340,15 @@ test('summarizeProgramUninstall cobre sucesso, reinicio, admin e erro', () => {
     ),
     { tone: 'warning', message: 'Precisa de admin.' }
   )
+  assert.deepEqual(summarizeProgramUninstall({ ok: false, name: 'App', needsAdmin: true }, 'App'), {
+    tone: 'warning',
+    message: 'App precisa de permissão de administrador.'
+  })
   assert.deepEqual(
-    summarizeProgramUninstall({ ok: false, name: 'App', needsAdmin: true }, 'App'),
-    { tone: 'warning', message: 'App precisa de permissão de administrador.' }
-  )
-  assert.deepEqual(
-    summarizeProgramUninstall({ ok: false, name: 'App', needsAdmin: false, error: 'Falhou.' }, 'App'),
+    summarizeProgramUninstall(
+      { ok: false, name: 'App', needsAdmin: false, error: 'Falhou.' },
+      'App'
+    ),
     { tone: 'error', message: 'Falhou.' }
   )
   assert.deepEqual(summarizeProgramUninstall({ ok: false, name: 'App' }, 'App'), {
@@ -349,6 +359,295 @@ test('summarizeProgramUninstall cobre sucesso, reinicio, admin e erro', () => {
     tone: 'error',
     message: 'Não foi possível desinstalar App.'
   })
+})
+
+test('teste de velocidade: formatacao e detalhes', () => {
+  assert.equal(formatSpeedTestMbps(120.44), '120,4 Mbps')
+  assert.equal(formatSpeedTestMbps(0), '0,0 Mbps')
+  assert.equal(formatSpeedTestMbps(null), '—')
+  assert.equal(formatSpeedTestMbps(-1), '—')
+  assert.equal(formatSpeedTestMbps('x'), '—')
+  assert.equal(formatSpeedTestLatency(18.4), '18 ms')
+  assert.equal(formatSpeedTestLatency(null), '—')
+  assert.equal(formatSpeedTestLatency(-2), '—')
+  assert.equal(speedTestMeasurementDetail(15_000_000, 1000), '14,3 MB em 1,0 s')
+  assert.equal(speedTestMeasurementDetail(0, 1000), 'Sem medição.')
+  assert.equal(speedTestMeasurementDetail(1000, 0), 'Sem medição.')
+  assert.equal(speedTestMeasurementDetail(1000, null), 'Sem medição.')
+})
+
+test('normalizeSpeedTestProgress valida e limita campos', () => {
+  const progress = normalizeSpeedTestProgress({
+    phase: 'download',
+    bytes: 1000.4,
+    totalMs: 5000,
+    percent: 140,
+    mbps: 80.55,
+    elapsedMs: 1000.6
+  })
+  assert.deepEqual(progress, {
+    phase: 'download',
+    bytes: 1000,
+    totalMs: 5000,
+    percent: 100,
+    mbps: 80.55,
+    elapsedMs: 1001
+  })
+  const zero = normalizeSpeedTestProgress({
+    phase: 'upload',
+    bytes: 0,
+    totalMs: 4000,
+    percent: 0,
+    mbps: null,
+    elapsedMs: 10
+  })
+  assert.equal(zero.percent, 0)
+  assert.equal(zero.mbps, null)
+  assert.equal(
+    normalizeSpeedTestProgress({
+      phase: 'upload',
+      bytes: 0,
+      totalMs: 4000,
+      percent: -5,
+      mbps: null,
+      elapsedMs: 10
+    }),
+    null
+  )
+  assert.equal(normalizeSpeedTestProgress(null), null)
+  assert.equal(normalizeSpeedTestProgress([]), null)
+  assert.equal(
+    normalizeSpeedTestProgress({
+      phase: 'ping',
+      bytes: 1,
+      totalMs: 1,
+      percent: 1,
+      elapsedMs: 1,
+      mbps: null
+    }),
+    null
+  )
+  assert.equal(
+    normalizeSpeedTestProgress({
+      phase: 'download',
+      bytes: -1,
+      totalMs: 1,
+      percent: 1,
+      elapsedMs: 1,
+      mbps: null
+    }),
+    null
+  )
+  assert.equal(
+    normalizeSpeedTestProgress({
+      phase: 'download',
+      bytes: 1,
+      totalMs: 0,
+      percent: 1,
+      elapsedMs: 1,
+      mbps: null
+    }),
+    null
+  )
+  assert.equal(
+    normalizeSpeedTestProgress({
+      phase: 'download',
+      bytes: 1,
+      totalMs: 10,
+      percent: 1,
+      elapsedMs: 1
+    }),
+    null
+  )
+  assert.equal(
+    normalizeSpeedTestProgress({
+      phase: 'download',
+      bytes: 1,
+      totalMs: 10,
+      percent: 1,
+      elapsedMs: 1,
+      mbps: -1
+    }),
+    null
+  )
+})
+
+test('normalizeSpeedTestResult valida contrato completo', () => {
+  const base = {
+    ok: true,
+    at: '2026-12-17T12:00:00.000Z',
+    downloadMbps: 120.4,
+    uploadMbps: 45.6,
+    downloadBytes: 15000000.4,
+    uploadBytes: 5000000.6,
+    downloadMs: 1000.4,
+    uploadMs: 900.6,
+    latencyMs: 18.2,
+    jitterMs: null
+  }
+  const result = normalizeSpeedTestResult(base)
+  assert.equal(result.ok, true)
+  assert.equal(result.downloadMbps, 120.4)
+  assert.equal(result.uploadMbps, 45.6)
+  assert.equal(result.downloadBytes, 15000000)
+  assert.equal(result.uploadBytes, 5000001)
+  assert.equal(result.downloadMs, 1000)
+  assert.equal(result.uploadMs, 901)
+  assert.equal(result.latencyMs, 18)
+  assert.equal(result.jitterMs, null)
+  assert.equal('error' in result, false)
+  assert.equal('cancelled' in result, false)
+
+  const cancelled = normalizeSpeedTestResult({
+    ok: false,
+    cancelled: true,
+    at: null,
+    downloadMbps: null,
+    uploadMbps: null,
+    downloadBytes: 0,
+    uploadBytes: 0,
+    downloadMs: null,
+    uploadMs: null,
+    latencyMs: null,
+    jitterMs: null,
+    error: '  Teste cancelado.  '
+  })
+  assert.equal(cancelled.cancelled, true)
+  assert.equal(cancelled.at, null)
+  assert.equal(cancelled.error, 'Teste cancelado.')
+
+  assert.equal(normalizeSpeedTestResult(null), null)
+  assert.equal(normalizeSpeedTestResult([]), null)
+  assert.equal(normalizeSpeedTestResult({ ...base, ok: 'sim' }), null)
+  assert.equal(normalizeSpeedTestResult({ ...base, cancelled: 'sim' }), null)
+  assert.equal(normalizeSpeedTestResult({ ...base, at: 123 }), null)
+  assert.equal(normalizeSpeedTestResult({ ...base, at: 'x' }), null)
+  assert.equal(normalizeSpeedTestResult({ ...base, at: 'a'.repeat(41) }), null)
+  assert.equal(normalizeSpeedTestResult({ ...base, downloadBytes: -1 }), null)
+  assert.equal(normalizeSpeedTestResult({ ...base, downloadMbps: 'x' }), null)
+  assert.equal(normalizeSpeedTestResult({ ...base, uploadMs: 'x' }), null)
+  const withoutAt = normalizeSpeedTestResult({ ...base, at: undefined })
+  assert.equal(withoutAt.at, null)
+})
+
+test('validateRamAutoForm valida inteiro de 1 a 60', () => {
+  assert.deepEqual(validateRamAutoForm({ enabled: true, intervalMinutes: '15' }), {
+    ok: true,
+    error: null,
+    values: { enabled: true, intervalMinutes: 15 }
+  })
+  assert.deepEqual(validateRamAutoForm({ enabled: false, intervalMinutes: 60 }).values, {
+    enabled: false,
+    intervalMinutes: 60
+  })
+  for (const invalid of ['', 'abc', '12.5', '0', '61', '-1', 0, 61, 10.5, null]) {
+    const result = validateRamAutoForm({ enabled: true, intervalMinutes: invalid })
+    assert.equal(result.ok, false, `valor aceito: ${String(invalid)}`)
+    assert.match(result.error, /entre 1 e 60 minutos/)
+    assert.equal(result.values, null)
+  }
+})
+
+test('normalizeRamAutoStatus e textos de estado', () => {
+  const status = normalizeRamAutoStatus({
+    enabled: true,
+    intervalMinutes: 99,
+    state: 'running',
+    running: true,
+    lastRunAt: ' 2026-12-17T12:00:00.000Z ',
+    lastOk: true,
+    lastFreedBytes: 2048,
+    lastTrimmedProcesses: 3,
+    lastError: ' ',
+    nextRunAt: '2026-12-17T12:10:00.000Z',
+    nextRunInMs: 600000
+  })
+  assert.equal(status.intervalMinutes, 60)
+  assert.equal(status.state, 'running')
+  assert.equal(status.running, true)
+  assert.equal(status.lastRunAt, '2026-12-17T12:00:00.000Z')
+  assert.equal(status.lastError, null)
+  assert.equal(status.minIntervalMinutes, 1)
+  assert.equal(status.maxIntervalMinutes, 60)
+  assert.equal(status.defaultIntervalMinutes, 10)
+
+  const fallback = normalizeRamAutoStatus({ enabled: false, intervalMinutes: 10 })
+  assert.equal(fallback.state, 'disabled')
+  assert.equal(fallback.running, false)
+  assert.equal(
+    normalizeRamAutoStatus({ enabled: true, intervalMinutes: 10, state: 'x' }).state,
+    'scheduled'
+  )
+  assert.equal(normalizeRamAutoStatus({ enabled: true, intervalMinutes: 0 }), null)
+  assert.equal(normalizeRamAutoStatus({ enabled: 'sim', intervalMinutes: 10 }), null)
+  assert.equal(normalizeRamAutoStatus(null), null)
+  assert.equal(normalizeRamAutoStatus([]), null)
+
+  assert.equal(describeRamAutoState(null), 'Limpeza automática indisponível.')
+  assert.match(describeRamAutoState(status), /Executando limpeza automática/)
+  assert.match(
+    describeRamAutoState({ ...status, running: false, state: 'scheduled' }),
+    /^Ativada • Limpeza a cada 60 min/
+  )
+  assert.match(
+    describeRamAutoState({ ...status, enabled: false, running: false, state: 'disabled' }),
+    /^Desativada • Limpeza a cada 60 min/
+  )
+
+  assert.equal(
+    describeRamAutoNextRun(null),
+    'Sem execução agendada (limpeza automática desativada).'
+  )
+  assert.equal(
+    describeRamAutoNextRun({ enabled: false }),
+    'Sem execução agendada (limpeza automática desativada).'
+  )
+  assert.equal(describeRamAutoNextRun(status), 'Limpeza automática em andamento…')
+  assert.match(
+    describeRamAutoNextRun({
+      enabled: true,
+      state: 'scheduled',
+      nextRunInMs: 60000,
+      nextRunAt: 'curto'
+    }),
+    /Próxima execução em cerca de 1 min \(curto\)\./
+  )
+  assert.match(
+    describeRamAutoNextRun({ enabled: true, state: 'scheduled', nextRunInMs: 0 }),
+    /Próxima execução em cerca de 1 min\./
+  )
+  assert.match(
+    describeRamAutoNextRun({ enabled: true, state: 'scheduled' }),
+    /reagendada pelo aplicativo/
+  )
+
+  assert.equal(describeRamAutoLastRun(null), 'Nenhuma execução automática registrada ainda.')
+  assert.equal(
+    describeRamAutoLastRun({ lastRunAt: null }),
+    'Nenhuma execução automática registrada ainda.'
+  )
+  assert.match(
+    describeRamAutoLastRun({
+      lastRunAt: '2026-12-17T12:00:00.000Z',
+      lastOk: true,
+      lastTrimmedProcesses: 1,
+      lastFreedBytes: 2048
+    }),
+    /— 1 processo, 2,00 KB liberados\./
+  )
+  assert.match(
+    describeRamAutoLastRun({
+      lastRunAt: 'curto',
+      lastOk: false,
+      lastError: 'falha fixa'
+    }),
+    /^Última execução automática: curto — falhou: falha fixa$/
+  )
+  assert.match(
+    describeRamAutoLastRun({ lastRunAt: 'curto', lastOk: false, lastError: null }),
+    /falhou\.$/
+  )
+  assert.match(describeRamAutoLastRun({ lastRunAt: 'curto' }), /curto\.$/)
 })
 
 test('validateHudForm valida campos e normaliza valores', () => {

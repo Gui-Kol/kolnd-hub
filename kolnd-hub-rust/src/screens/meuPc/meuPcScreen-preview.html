@@ -196,6 +196,29 @@
           ],
           source: 'cim'
         },
+        speedtestResult: {
+          ok: true,
+          at: new Date().toISOString(),
+          downloadMbps: 120.4,
+          uploadMbps: 45.6,
+          downloadBytes: 15 * 1024 ** 2,
+          uploadBytes: 5 * 1024 ** 2,
+          downloadMs: 1000,
+          uploadMs: 900,
+          latencyMs: 18,
+          jitterMs: 12
+        },
+        ramAuto: {
+          enabled: true,
+          intervalMinutes: 10,
+          state: 'scheduled',
+          running: false,
+          minIntervalMinutes: 1,
+          maxIntervalMinutes: 60,
+          defaultIntervalMinutes: 10,
+          nextRunAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+          nextRunInMs: 10 * 60 * 1000
+        },
         hudConfig: {
           shortcut: 'Shift+Insert',
           visible: true,
@@ -306,6 +329,31 @@
                 }
               ]
             })
+          case 'system_speedtest_start':
+            return ok({
+              ...state.speedtestResult,
+              at: new Date().toISOString()
+            })
+          case 'system_speedtest_cancel':
+            return ok({ ok: true })
+          case 'system_ram_auto_get':
+            return ok(state.ramAuto)
+          case 'system_ram_auto_set': {
+            const enabled = Boolean(args?.payload?.enabled)
+            const intervalMinutes = Number(args?.payload?.intervalMinutes) || 10
+            state.ramAuto = {
+              ...state.ramAuto,
+              enabled,
+              intervalMinutes,
+              state: enabled ? 'scheduled' : 'disabled',
+              running: false,
+              nextRunInMs: enabled ? intervalMinutes * 60 * 1000 : null,
+              nextRunAt: enabled
+                ? new Date(Date.now() + intervalMinutes * 60 * 1000).toISOString()
+                : null
+            }
+            return ok(state.ramAuto)
+          }
           case 'system_temp_preview':
             return ok({
               roots: ['C:\\Users\\Exemplo\\AppData\\Local\\Temp'],

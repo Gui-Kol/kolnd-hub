@@ -22,7 +22,7 @@ mod usage_log;
 mod window;
 
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 fn main() {
     // Instância única: o lock é pedido ANTES de qualquer bootstrap (logger,
@@ -83,6 +83,8 @@ fn main() {
         .manage(Arc::new(system::display::DisplayChangeState::new()))
         // Trava de reentrância da desinstalação de programas instalados.
         .manage(Arc::new(system::programs::ProgramUninstallState::new()))
+        // Teste de velocidade da aba Rede/DNS (um por vez, cancelável).
+        .manage(Arc::new(system::speedtest::SpeedTestState::new()))
         // Stream de amostragem leve do monitor de hardware (evento system:hwmon).
         .manage(system::hwmon::HwmonStream::new())
         // Atalho global do HUD (RegisterHotKey) configuração/registro.
@@ -133,6 +135,17 @@ fn main() {
             let session = usage_log::UsageSession::start(&usage, env!("CARGO_PKG_VERSION"));
             app.manage(session);
 
+            // Limpeza automática de RAM (trim sem UAC): lê a preferência
+            // persistida e agenda a primeira execução só depois do intervalo.
+            let ram_auto_emit = app.handle().clone();
+            let ram_auto = Arc::new(system::ram_auto::RamAutoService::open_default(
+                move |status| {
+                    let _ = ram_auto_emit.emit(system::ram_auto::RAM_AUTO_EVENT, status);
+                },
+            ));
+            ram_auto.start();
+            app.manage(ram_auto);
+
             logger::info("app", "Janela principal e bandeja inicializadas");
             Ok(())
         })
@@ -177,6 +190,8 @@ fn main() {
             ipc::system::system_winget_upgrade,
             ipc::system::system_winget_cancel,
             ipc::system::system_network_get,
+            ipc::system::system_speedtest_start,
+            ipc::system::system_speedtest_cancel,
             ipc::system::system_temp_preview,
             ipc::system::system_temp_clean,
             ipc::system::system_programs_get,
@@ -186,6 +201,8 @@ fn main() {
             ipc::system::system_ram_get,
             ipc::system::system_ram_optimize,
             ipc::system::system_ram_purge,
+            ipc::system::system_ram_auto_get,
+            ipc::system::system_ram_auto_set,
             ipc::system::system_benchmark_cpu,
             ipc::system::system_benchmark_save_gpu,
             ipc::system::system_benchmark_results,
@@ -270,6 +287,11 @@ fn main() {
                 // antes de sair; nenhum processo filho fica órfão.
                 app_handle.state::<kolnd_ia::KolndIaManager>().shutdown();
                 app_handle.state::<absolem::AbsolemManager>().shutdown();
+                // Para o timer da limpeza automática de RAM e faz join da thread.
+                app_handle
+                    .state::<Arc<system::ram_auto::RamAutoService>>()
+                    .inner()
+                    .shutdown();
                 let usage = app_handle.state::<usage_log::UsageLogService>();
                 app_handle.state::<usage_log::UsageSession>().end(&usage);
             }

@@ -56,6 +56,59 @@ fn hwmon_payload_normaliza_intervalo() {
 }
 
 #[test]
+fn speedtest_nao_aceita_argumentos() {
+    assert!(validate_no_payload(None).is_ok());
+    assert!(validate_no_payload(Some(&Value::Null)).is_ok());
+    assert!(validate_no_payload(Some(&json!({}))).is_err());
+    assert!(validate_no_payload(Some(&json!({"bytes": 10}))).is_err());
+    assert!(validate_no_payload(Some(&json!("x"))).is_err());
+}
+
+#[test]
+fn ram_auto_payload_valida_objeto_estrito_tipos_e_faixa() {
+    assert_eq!(
+        validate_ram_auto_payload(&json!({"enabled": true, "intervalMinutes": 10})),
+        Ok(RamAutoPrefs {
+            enabled: true,
+            interval_minutes: 10
+        })
+    );
+    assert_eq!(
+        validate_ram_auto_payload(&json!({"enabled": false, "intervalMinutes": 1})),
+        Ok(RamAutoPrefs {
+            enabled: false,
+            interval_minutes: 1
+        })
+    );
+    assert_eq!(
+        validate_ram_auto_payload(&json!({"enabled": true, "intervalMinutes": 60}))
+            .unwrap()
+            .interval_minutes,
+        60
+    );
+    for invalid in [
+        json!({}),
+        json!({"enabled": true}),
+        json!({"intervalMinutes": 10}),
+        json!({"enabled": 1, "intervalMinutes": 10}),
+        json!({"enabled": "true", "intervalMinutes": 10}),
+        json!({"enabled": true, "intervalMinutes": 0}),
+        json!({"enabled": true, "intervalMinutes": 61}),
+        json!({"enabled": true, "intervalMinutes": -1}),
+        json!({"enabled": true, "intervalMinutes": 10.5}),
+        json!({"enabled": true, "intervalMinutes": "10"}),
+        json!({"enabled": true, "intervalMinutes": 10, "extra": true}),
+        json!([]),
+        json!("lixo"),
+    ] {
+        assert!(
+            validate_ram_auto_payload(&invalid).is_err(),
+            "payload inválido aceito: {invalid}"
+        );
+    }
+}
+
+#[test]
 fn display_mode_payload_valida_objeto_estrito_e_limites() {
     let parsed = validate_display_mode_payload(&json!({
         "displayId": "\\\\.\\DISPLAY1",

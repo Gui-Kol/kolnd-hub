@@ -202,6 +202,37 @@ function defaultHealth() {
   ]
 }
 
+function defaultRamAutoStatus(overrides = {}) {
+  return {
+    enabled: true,
+    intervalMinutes: 10,
+    state: 'scheduled',
+    running: false,
+    minIntervalMinutes: 1,
+    maxIntervalMinutes: 60,
+    defaultIntervalMinutes: 10,
+    nextRunAt: '2026-12-16T12:44:56.000Z',
+    nextRunInMs: 600000,
+    ...overrides
+  }
+}
+
+function defaultSpeedTestResult(overrides = {}) {
+  return {
+    ok: true,
+    at: NOW,
+    downloadMbps: 120.4,
+    uploadMbps: 45.6,
+    downloadBytes: 15_000_000,
+    uploadBytes: 5_000_000,
+    downloadMs: 1000,
+    uploadMs: 900,
+    latencyMs: 18,
+    jitterMs: null,
+    ...overrides
+  }
+}
+
 function defaultRam() {
   return {
     ok: true,
@@ -274,6 +305,8 @@ function createMeuPcFixture(options = {}) {
     programs: defaultPrograms(),
     health: defaultHealth(),
     ram: defaultRam(),
+    ramAuto: defaultRamAutoStatus(),
+    speedtest: defaultSpeedTestResult(),
     benchmark: defaultBenchmark(),
     hwmon: defaultHwmon(),
     hud: defaultHudStatus(),
@@ -313,6 +346,10 @@ function createMeuPcFixture(options = {}) {
         return ok({ ok: true })
       case 'system_network_get':
         return ok(data.network)
+      case 'system_speedtest_start':
+        return ok(data.speedtest)
+      case 'system_speedtest_cancel':
+        return ok({ ok: true })
       case 'system_temp_preview':
         return ok(data.temp)
       case 'system_temp_clean':
@@ -349,6 +386,23 @@ function createMeuPcFixture(options = {}) {
         })
       case 'system_ram_purge':
         return ok({ ok: true, mode: 'purge', freedBytes: 2 * 1024 * 1024 * 1024 })
+      case 'system_ram_auto_get':
+        return ok(data.ramAuto)
+      case 'system_ram_auto_set': {
+        const enabled = Boolean(args?.payload?.enabled)
+        const intervalMinutes = Number(args?.payload?.intervalMinutes) || 10
+        data.ramAuto = {
+          ...defaultRamAutoStatus(),
+          ...(data.ramAuto ?? {}),
+          enabled,
+          intervalMinutes,
+          state: enabled ? 'scheduled' : 'disabled',
+          running: false,
+          nextRunInMs: enabled ? intervalMinutes * 60000 : undefined,
+          nextRunAt: enabled ? (data.ramAuto?.nextRunAt ?? NOW) : undefined
+        }
+        return ok(data.ramAuto)
+      }
       case 'system_benchmark_results':
         return ok(data.benchmark)
       case 'system_benchmark_cpu':
@@ -792,7 +846,10 @@ test('Vídeo e energia: aplica resolução/taxa/escala com confirmação, revers
   await flushPromises()
   assert.equal(doc.body.querySelector('.kolnd-modal'), null)
   panel = panelOf(fixture, 'video')
-  assert.match(panel.textContent, /Nenhuma confirmação em 10 s — voltamos para a configuração anterior\./)
+  assert.match(
+    panel.textContent,
+    /Nenhuma confirmação em 10 s — voltamos para a configuração anterior\./
+  )
 
   select = inputById(fixture, 'kolnd-video-resolution')
   select.value = '1280x720'
@@ -816,14 +873,14 @@ test('Vídeo e energia: aplica resolução/taxa/escala com confirmação, revers
   delete fixture.overrides.system_video_mode_set
 
   // Erro ao aplicar escala e falha na confirmação/reversão.
-  fixture.overrides.system_video_scale_set = () => Promise.resolve(ok({ id: 3, deadline: Date.now() + 10000 }))
+  fixture.overrides.system_video_scale_set = () =>
+    Promise.resolve(ok({ id: 3, deadline: Date.now() + 10000 }))
   select = inputById(fixture, 'kolnd-video-scale')
   select.value = '100'
   select.dispatch('change')
   await flushPromises()
   modal = doc.body.querySelector('.kolnd-modal')
-  fixture.overrides.system_video_change_confirm = () =>
-    Promise.reject(new Error('confirm falhou'))
+  fixture.overrides.system_video_change_confirm = () => Promise.reject(new Error('confirm falhou'))
   buttonByText(modal, 'Manter alteração').dispatch('click')
   await flushPromises()
   assert.ok(doc.body.querySelector('.kolnd-modal'))
@@ -874,8 +931,7 @@ test('Vídeo e energia: aplica resolução/taxa/escala com confirmação, revers
   select.value = '1280x720'
   select.dispatch('change')
   await flushPromises()
-  fixture.overrides.system_video_change_revert = () =>
-    Promise.reject(new Error('revert caiu'))
+  fixture.overrides.system_video_change_revert = () => Promise.reject(new Error('revert caiu'))
   modal = doc.body.querySelector('.kolnd-modal')
   buttonByText(modal, 'Reverter agora').dispatch('click')
   await flushPromises()
@@ -1023,10 +1079,7 @@ test('Atualizações: atualizar todos em fila, cancelar, progresso e detalhes', 
   assert.equal(panel.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '1')
   secondDeferred.resolve(ok({ ok: false, exitCode: 1603, log: 'saida detalhada' }))
   await flushPromises()
-  assert.equal(
-    fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length,
-    2
-  )
+  assert.equal(fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length, 2)
   panel = panelOf(fixture, 'winget')
   assert.match(panel.textContent, /Fila concluída: 1 atualizado\(s\), 1 com erro\./)
   assert.equal(panel.querySelector('.kolnd-meu-pc__notice').getAttribute('role'), 'status')
@@ -1052,10 +1105,7 @@ test('Atualizações: atualizar todos em fila, cancelar, progresso e detalhes', 
   assert.equal(lastToast(fixture), 'Cancelamento solicitado ao winget.')
   cancelDeferred.resolve(ok({ ok: false, cancelled: true, exitCode: null, log: 'cancelado' }))
   await flushPromises()
-  assert.equal(
-    fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length,
-    3
-  )
+  assert.equal(fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length, 3)
   panel = panelOf(fixture, 'winget')
   assert.match(panel.textContent, /Fila concluída: 0 atualizado\(s\), 1 cancelado\(s\)\./)
   assert.match(panel.textContent, /Cancelado/)
@@ -2348,4 +2398,443 @@ test('tela sem invoke/win mostra erro de integração em todas as abas', async (
   assert.ok(container.querySelector('#kolnd-meu-pc-panel-video [role="alert"]'))
   assert.ok(fixture.calls.length >= 0)
   screen.destroy()
+})
+
+test('Rede/DNS: teste de velocidade com confirmação, progresso, cancelamento, sucesso, erro e retry', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'network')
+  await flushPromises()
+  const { bus } = fixture
+  let panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Velocidade da conexão/)
+  assert.match(panel.textContent, /Sob demanda/)
+  // Progresso fora de execução e inválido é ignorado sem quebrar a tela.
+  bus.emit('system:speedtest-progress', {
+    phase: 'download',
+    bytes: 1,
+    totalMs: 5000,
+    percent: 10,
+    elapsedMs: 100,
+    mbps: null
+  })
+
+  const testButton = buttonByText(panel, 'Testar conexão')
+  assert.ok(testButton)
+  testButton.dispatch('click')
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /O teste baixa e envia bytes anônimos/)
+  assert.ok(buttonByText(panel, 'Iniciar teste'))
+  buttonByText(panel, 'Agora não').dispatch('click')
+  panel = panelOf(fixture, 'network')
+  assert.ok(buttonByText(panel, 'Testar conexão'))
+  assert.equal(fixture.calls.filter((call) => call.command === 'system_speedtest_start').length, 0)
+
+  // Inicia com deferred para observar estado de execução e progresso em tempo real.
+  const started = deferred()
+  fixture.overrides.system_speedtest_start = () => started.promise
+  buttonByText(panel, 'Testar conexão').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Conectando ao servidor neutro…/)
+  const statusNode = panel.querySelector('.kolnd-meu-pc__speedtest-status')
+  assert.equal(statusNode.getAttribute('role'), 'status')
+  assert.equal(statusNode.getAttribute('aria-live'), 'polite')
+  const progressNode = panel.querySelector('[role="progressbar"]')
+  assert.ok(progressNode)
+  assert.equal(Number(progressNode.value), 0)
+  assert.ok(buttonByText(panel, 'Cancelar'))
+
+  bus.emit('system:speedtest-progress', {
+    phase: 'download',
+    bytes: -1,
+    totalMs: 5000,
+    percent: 1,
+    elapsedMs: 1,
+    mbps: null
+  })
+  bus.emit('system:speedtest-progress', {
+    phase: 'download',
+    bytes: 1048576,
+    totalMs: 5000,
+    percent: 40,
+    elapsedMs: 2000,
+    mbps: 80.55
+  })
+  assert.match(panel.textContent, /Baixando… 40% · 80,6 Mbps/)
+  const liveProgress = panel.querySelector('[role="progressbar"]')
+  assert.equal(Number(liveProgress.value), 40)
+  assert.equal(liveProgress.getAttribute('aria-valuenow'), '40')
+  assert.equal(liveProgress.getAttribute('aria-label'), 'Progresso do download')
+  assert.match(panel.textContent, /1,00 MB · 2,0 s de 5,0 s/)
+  bus.emit('system:speedtest-progress', {
+    phase: 'upload',
+    bytes: 2097152,
+    totalMs: 4000,
+    percent: 75,
+    elapsedMs: 3000,
+    mbps: 30
+  })
+  assert.match(panel.textContent, /Enviando… 75% · 30,0 Mbps/)
+  assert.equal(
+    panel.querySelector('[role="progressbar"]').getAttribute('aria-label'),
+    'Progresso do upload'
+  )
+
+  started.resolve(ok(defaultSpeedTestResult()))
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Download/)
+  assert.match(panel.textContent, /120,4 Mbps/)
+  assert.match(panel.textContent, /45,6 Mbps/)
+  assert.match(panel.textContent, /18 ms/)
+  assert.match(panel.textContent, /14,3 MB em 1,0 s/)
+  assert.ok(buttonByText(panel, 'Testar novamente'))
+  assert.equal(panel.querySelector('[role="alert"]'), null)
+
+  // Erro de IPC na execução: mensagem amigável e retry.
+  fixture.overrides.system_speedtest_start = () => Promise.reject(new Error('rede caiu'))
+  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  const alert = panel.querySelector('[role="alert"]')
+  assert.ok(alert)
+  assert.match(alert.textContent, /rede caiu/)
+  assert.ok(buttonByText(panel, 'Testar novamente'))
+
+  // Resultado parcial (upload falhou) mostra cards + erro.
+  fixture.overrides.system_speedtest_start = () =>
+    Promise.resolve(
+      ok({
+        ...defaultSpeedTestResult({
+          ok: false,
+          uploadMbps: null,
+          uploadBytes: 0,
+          uploadMs: null,
+          error: 'O upload falhou.'
+        })
+      })
+    )
+  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /120,4 Mbps/)
+  assert.match(panel.textContent, /—/)
+  assert.match(panel.querySelector('[role="alert"]').textContent, /O upload falhou\./)
+
+  // Cancelado: aviso de status, sem cards.
+  fixture.overrides.system_speedtest_start = () =>
+    Promise.resolve(
+      ok({
+        ok: false,
+        cancelled: true,
+        at: null,
+        downloadMbps: null,
+        uploadMbps: null,
+        downloadBytes: 0,
+        uploadBytes: 0,
+        downloadMs: null,
+        uploadMs: null,
+        latencyMs: null,
+        jitterMs: null,
+        error: 'Teste de velocidade cancelado.'
+      })
+    )
+  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  const notice = panel.querySelector('[role="status"].kolnd-meu-pc__notice')
+  assert.ok(notice)
+  assert.match(notice.textContent, /Teste de velocidade cancelado; nenhum resultado foi salvo\./)
+
+  // Resposta em formato inesperado.
+  fixture.overrides.system_speedtest_start = () => Promise.resolve(ok({ ok: 'sim' }))
+  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /formato inesperado/)
+
+  // Cancelamento pelo botão: pede cancelamento, mostra Cancelando…; erro vira toast.
+  const activeStart = deferred()
+  fixture.overrides.system_speedtest_start = () => activeStart.promise
+  let cancelDeferred = deferred()
+  fixture.overrides.system_speedtest_cancel = () => cancelDeferred.promise
+  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  buttonByText(panel, 'Cancelar').dispatch('click')
+  await flushPromises()
+  const cancellingButton = buttonByText(panelOf(fixture, 'network'), 'Cancelando…')
+  assert.ok(cancellingButton)
+  assert.equal(cancellingButton.disabled, true)
+  // Clique duplicado enquanto cancela é ignorado.
+  cancellingButton.dispatch('click')
+  cancelDeferred.resolve(ok({ ok: false, error: 'Nada em andamento.' }))
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Nada em andamento.')
+  assert.ok(buttonByText(panelOf(fixture, 'network'), 'Cancelar'))
+
+  fixture.overrides.system_speedtest_cancel = () => Promise.reject(new Error('cancel caiu'))
+  buttonByText(panelOf(fixture, 'network'), 'Cancelar').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'cancel caiu')
+  assert.ok(buttonByText(panelOf(fixture, 'network'), 'Cancelar'))
+
+  fixture.overrides.system_speedtest_cancel = () => Promise.resolve(ok({ ok: true }))
+  buttonByText(panelOf(fixture, 'network'), 'Cancelar').dispatch('click')
+  await flushPromises()
+  assert.ok(buttonByText(panelOf(fixture, 'network'), 'Cancelando…'))
+  activeStart.resolve(
+    ok({
+      ok: false,
+      cancelled: true,
+      at: null,
+      downloadMbps: null,
+      uploadMbps: null,
+      downloadBytes: 0,
+      uploadBytes: 0,
+      downloadMs: null,
+      uploadMs: null,
+      latencyMs: null,
+      jitterMs: null,
+      error: 'Teste de velocidade cancelado.'
+    })
+  )
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Teste de velocidade cancelado; nenhum resultado foi salvo\./)
+  assert.ok(buttonByText(panel, 'Testar novamente'))
+
+  // Sem adaptadores, o teste de velocidade continua disponível.
+  fixture.overrides.system_network_get = () => Promise.resolve(ok({ adapters: [] }))
+  await fixture.screen.loadTab('network', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Nenhum adaptador de rede ativo foi encontrado\./)
+  assert.match(panel.textContent, /Velocidade da conexão/)
+  assert.ok(buttonByText(panel, 'Testar novamente'))
+})
+
+test('destruir a tela durante o teste de velocidade pede cancelamento', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'network')
+  await flushPromises()
+  const pending = deferred()
+  fixture.overrides.system_speedtest_start = () => pending.promise
+  buttonByText(panelOf(fixture, 'network'), 'Testar conexão').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
+  await flushPromises()
+  // Simula falha síncrona do invoke ao cancelar no destroy: o catch é best-effort.
+  let cancelAttempted = false
+  fixture.win.__TAURI__.core.invoke = (command) => {
+    if (command === 'system_speedtest_cancel') {
+      cancelAttempted = true
+      throw new Error('cancel síncrono falhou')
+    }
+    return Promise.resolve(ok(null))
+  }
+  fixture.screen.destroy()
+  await flushPromises()
+  assert.equal(cancelAttempted, true)
+  assert.equal(fixture.screen.getActiveTab(), 'network')
+})
+
+test('Memória: limpeza automática com toggle, intervalo, validação, salvar, erros e evento', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  const { bus } = fixture
+  clickTab(fixture, 'ram')
+  await flushPromises()
+  let panel = panelOf(fixture, 'ram')
+  assert.match(panel.textContent, /Limpeza automática/)
+  assert.match(panel.textContent, /Padrão: a cada 10 min/)
+  let checkbox = inputById(fixture, 'kolnd-ram-auto-enabled')
+  assert.equal(checkbox.checked, true)
+  assert.equal(checkbox.getAttribute('role'), 'switch')
+  let intervalInput = inputById(fixture, 'kolnd-ram-auto-interval')
+  assert.equal(intervalInput.value, '10')
+  assert.match(panel.textContent, /Limpeza configurada: a cada 10 min/)
+  assert.match(panel.textContent, /Ativada • Limpeza a cada 10 min/)
+  assert.match(panel.textContent, /Próxima execução em cerca de 10 min/)
+  assert.match(panel.textContent, /Nenhuma execução automática registrada ainda\./)
+  const statusLine = panel.querySelector('.kolnd-meu-pc__ram-auto-status [role="status"]')
+  assert.ok(statusLine)
+  assert.equal(statusLine.getAttribute('aria-live'), 'polite')
+
+  // Validação inline: valor fora da faixa não chama o IPC e exibe erro acessível.
+  const callsBefore = fixture.calls.filter((call) => call.command === 'system_ram_auto_set').length
+  intervalInput.value = '0'
+  intervalInput.dispatch('input')
+  buttonByText(panel, 'Salvar limpeza automática').dispatch('click')
+  panel = panelOf(fixture, 'ram')
+  const inlineError = panel.querySelector('.kolnd-meu-pc__field-error')
+  assert.equal(inlineError.hidden, false)
+  assert.equal(inlineError.getAttribute('role'), 'alert')
+  assert.match(inlineError.textContent, /entre 1 e 60 minutos/)
+  assert.equal(inputById(fixture, 'kolnd-ram-auto-interval').getAttribute('aria-invalid'), 'true')
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_ram_auto_set').length,
+    callsBefore
+  )
+
+  // Digitar novamente limpa o erro inline.
+  intervalInput = inputById(fixture, 'kolnd-ram-auto-interval')
+  intervalInput.value = '15'
+  intervalInput.dispatch('input')
+  panel = panelOf(fixture, 'ram')
+  assert.equal(panel.querySelector('.kolnd-meu-pc__field-error').hidden, true)
+  assert.equal(inputById(fixture, 'kolnd-ram-auto-interval').hasAttribute('aria-invalid'), false)
+
+  // Salvar intervalo válido atualiza o estado real com feedback status.
+  buttonByText(panel, 'Salvar limpeza automática').dispatch('click')
+  await flushPromises()
+  const intervalCall = fixture.calls.filter((call) => call.command === 'system_ram_auto_set').pop()
+  assert.deepEqual(intervalCall.args, {
+    payload: { enabled: true, intervalMinutes: 15 }
+  })
+  panel = panelOf(fixture, 'ram')
+  assert.match(panel.textContent, /Limpeza configurada: a cada 15 min/)
+  assert.match(panel.textContent, /Limpeza automática salva: a cada 15 min\./)
+  assert.match(panel.textContent, /Próxima execução em cerca de 15 min/)
+  const feedback = panel.querySelector('.kolnd-meu-pc__ram-auto-feedback')
+  assert.equal(feedback.getAttribute('role'), 'status')
+  assert.equal(feedback.hidden, false)
+
+  // Desligar: input/salvar ficam desabilitados e o status reflete desativada.
+  checkbox = inputById(fixture, 'kolnd-ram-auto-enabled')
+  checkbox.checked = false
+  checkbox.dispatch('change')
+  await flushPromises()
+  const disableCall = fixture.calls.filter((call) => call.command === 'system_ram_auto_set').pop()
+  assert.deepEqual(disableCall.args, {
+    payload: { enabled: false, intervalMinutes: 15 }
+  })
+  panel = panelOf(fixture, 'ram')
+  checkbox = inputById(fixture, 'kolnd-ram-auto-enabled')
+  assert.equal(checkbox.checked, false)
+  assert.equal(inputById(fixture, 'kolnd-ram-auto-interval').disabled, true)
+  assert.equal(buttonByText(panel, 'Salvar limpeza automática').disabled, true)
+  assert.match(panel.textContent, /Desativada • Limpeza a cada 15 min/)
+  assert.match(panel.textContent, /Sem execução agendada/)
+  assert.match(panel.textContent, /Limpeza automática desativada\./)
+
+  // Religar.
+  checkbox.checked = true
+  checkbox.dispatch('change')
+  await flushPromises()
+  panel = panelOf(fixture, 'ram')
+  assert.equal(inputById(fixture, 'kolnd-ram-auto-enabled').checked, true)
+  assert.equal(inputById(fixture, 'kolnd-ram-auto-interval').disabled, false)
+  assert.equal(buttonByText(panel, 'Salvar limpeza automática').disabled, false)
+
+  // Erro do IPC ao salvar: reverte o rascunho, mantém o estado e mostra alerta.
+  fixture.overrides.system_ram_auto_set = () => Promise.reject(new Error('disco cheio'))
+  intervalInput = inputById(fixture, 'kolnd-ram-auto-interval')
+  intervalInput.value = '30'
+  intervalInput.dispatch('input')
+  buttonByText(panel, 'Salvar limpeza automática').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'ram')
+  const saveError = panel.querySelector('.kolnd-meu-pc__ram-auto-feedback')
+  assert.equal(saveError.getAttribute('role'), 'alert')
+  assert.equal(saveError.hidden, false)
+  assert.match(saveError.textContent, /disco cheio/)
+  assert.equal(inputById(fixture, 'kolnd-ram-auto-interval').value, '15')
+  assert.match(panel.textContent, /Limpeza configurada: a cada 15 min/)
+  delete fixture.overrides.system_ram_auto_set
+
+  // Resposta malformada do backend vira erro amigável.
+  fixture.overrides.system_ram_auto_set = () => Promise.resolve(ok({}))
+  intervalInput = inputById(fixture, 'kolnd-ram-auto-interval')
+  intervalInput.value = '20'
+  intervalInput.dispatch('input')
+  buttonByText(panel, 'Salvar limpeza automática').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'ram')
+  assert.match(
+    panel.querySelector('.kolnd-meu-pc__ram-auto-feedback').textContent,
+    /formato inesperado/
+  )
+  delete fixture.overrides.system_ram_auto_set
+
+  // Evento system:ram-auto: em andamento e concluído atualizam status e textos.
+  bus.emit('system:ram-auto', {
+    enabled: true,
+    intervalMinutes: 15,
+    state: 'running',
+    running: true,
+    nextRunInMs: 0
+  })
+  panel = panelOf(fixture, 'ram')
+  assert.match(panel.textContent, /Executando limpeza automática…/)
+  assert.match(panel.textContent, /Limpeza automática em andamento…/)
+  bus.emit('system:ram-auto', {
+    enabled: true,
+    intervalMinutes: 20,
+    state: 'scheduled',
+    running: false,
+    lastRunAt: '2026-12-17T12:00:00.000Z',
+    lastOk: true,
+    lastTrimmedProcesses: 4,
+    lastFreedBytes: 2 * 1024 * 1024,
+    nextRunAt: '2026-12-17T12:20:00.000Z',
+    nextRunInMs: 20 * 60000
+  })
+  panel = panelOf(fixture, 'ram')
+  assert.match(panel.textContent, /Ativada • Limpeza a cada 20 min/)
+  assert.match(
+    panel.textContent,
+    /Última execução automática: .* — 4 processos, 2,00 MB liberados\./
+  )
+  assert.match(panel.textContent, /Próxima execução em cerca de 20 min/)
+  assert.equal(inputById(fixture, 'kolnd-ram-auto-interval').value, '20')
+  assert.equal(panel.querySelector('.kolnd-meu-pc__ram-auto-feedback').hidden, true)
+  bus.emit('system:ram-auto', 'lixo')
+  bus.emit('system:ram-auto', {
+    enabled: false,
+    intervalMinutes: 20,
+    state: 'disabled',
+    running: false,
+    lastRunAt: '2026-12-17T12:20:00.000Z',
+    lastOk: false,
+    lastError: 'trim falhou'
+  })
+  panel = panelOf(fixture, 'ram')
+  assert.match(panel.textContent, /Desativada • Limpeza a cada 20 min/)
+  assert.match(panel.textContent, /falhou: trim falhou/)
+  assert.equal(inputById(fixture, 'kolnd-ram-auto-enabled').checked, false)
+})
+
+test('Memória: limpeza automática indisponível e erro de carga com retry', async () => {
+  const fixture = createMeuPcFixture({
+    overrides: {
+      system_ram_auto_get: () => Promise.resolve(ok({ enabled: 'x' }))
+    }
+  })
+  await startScreen(fixture)
+  clickTab(fixture, 'ram')
+  await flushPromises()
+  let panel = panelOf(fixture, 'ram')
+  assert.match(panel.textContent, /Não foi possível ler a configuração da limpeza automática\./)
+  assert.match(panel.textContent, /Memória em uso/)
+
+  const broken = createMeuPcFixture()
+  broken.overrides.system_ram_auto_get = () => Promise.reject(new Error('auto falhou'))
+  await startScreen(broken)
+  clickTab(broken, 'ram')
+  await flushPromises()
+  panel = panelOf(broken, 'ram')
+  assert.match(panel.textContent, /auto falhou/)
+  delete broken.overrides.system_ram_auto_get
+  buttonByText(panel, 'Tentar novamente').dispatch('click')
+  await flushPromises()
+  panel = panelOf(broken, 'ram')
+  assert.match(panel.textContent, /Ativada • Limpeza a cada 10 min/)
 })
