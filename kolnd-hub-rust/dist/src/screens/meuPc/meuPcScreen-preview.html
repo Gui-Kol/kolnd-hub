@@ -483,6 +483,9 @@
             state.benchmarks.unshift(entry)
             return ok({ entry, entries: state.benchmarks })
           }
+          case 'system_benchmark_clear':
+            state.benchmarks = []
+            return ok([])
           case 'system_hwmon_sample':
             return ok({
               capturedAt: new Date().toISOString(),
@@ -492,7 +495,26 @@
               ramUsedPercent: 62.5,
               ramUsedBytes: 10 * 1024 ** 3,
               ramTotalBytes: 16 * 1024 ** 3,
-              systemDiskFreePercent: 38.2
+              systemDiskFreePercent: 38.2,
+              systemDiskFreeBytes: 195 * 1024 ** 3,
+              systemDiskTotalBytes: 512 * 1024 ** 3,
+              netRxBytesTotal: 100000 + Math.round(Date.now() / 1000) * 3500,
+              netTxBytesTotal: 50000 + Math.round(Date.now() / 1000) * 1200,
+              sensorsInstalled: false,
+              processes: [
+                {
+                  pid: 100,
+                  name: 'exemplo.exe',
+                  workingSetBytes: 2 * 1024 ** 3,
+                  cpuTimeMs: Math.round(Date.now() / 100) * 5
+                },
+                {
+                  pid: 200,
+                  name: 'outro.exe',
+                  workingSetBytes: 512 * 1024 ** 2,
+                  cpuTimeMs: Math.round(Date.now() / 100)
+                }
+              ]
             })
           case 'system_hwmon_start':
             return ok({ running: true, intervalMs: args?.payload?.intervalMs ?? 500 })
@@ -512,6 +534,18 @@
             return ok(state.hudConfig)
           case 'system_hud_fps':
             return ok({ reading: state.hudFpsReading, engineBundled: true })
+          case 'system_hud_fps_activate':
+            state.hudFpsReading = {
+              state: 'live',
+              fps: 144,
+              frametimeMs: 6.94,
+              processName: 'Jogo'
+            }
+            return ok({
+              ok: true,
+              reading: state.hudFpsReading,
+              engineBundled: true
+            })
           case 'system_hud_hotkey_enable':
             state.hudShortcutRegistered = true
             return ok({ registered: true })

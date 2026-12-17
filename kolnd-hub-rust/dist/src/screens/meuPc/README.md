@@ -64,9 +64,9 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 | Programas       | `system_programs_get`, `system_programs_uninstall({ payload: { id, elevated? } })`                                                                                                                                                                                                                                   |
 | Saúde           | `system_health_history`, `system_health_collect`                                                                                                                                                                                                                                                                     |
 | Memória         | `system_ram_get`, `system_ram_optimize`, `system_ram_purge`, `system_ram_auto_get`, `system_ram_auto_set({ payload: { enabled, intervalMinutes } })` + evento `system:ram-auto`                                                                                                                                      |
-| Benchmark       | `system_benchmark_results`, `system_benchmark_cpu({ payload })`, `system_benchmark_save_gpu({ payload: { score } })`                                                                                                                                                                                                 |
+| Benchmark       | `system_benchmark_results`, `system_benchmark_cpu({ payload })`, `system_benchmark_save_gpu({ payload: { score } })`, `system_benchmark_clear`                                                                                                                                                                        |
 | Monitor         | `system_hwmon_start({ payload: { intervalMs } })`, `system_hwmon_stop`, `system_hwmon_sample` + evento `system:hwmon`                                                                                                                                                                                                |
-| HUD FPS         | `system_hud_status`, `system_hud_config_set({ payload })`, `system_hud_fps`, `system_hud_hotkey_enable`, `system_hud_hotkey_disable` + evento `system:hud-toggle`                                                                                                                                                    |
+| HUD FPS         | `system_hud_status`, `system_hud_config_set({ payload })`, `system_hud_fps`, `system_hud_fps_activate`, `system_hud_hotkey_enable`, `system_hud_hotkey_disable` + evento `system:hud-toggle`                                                                                                                           |
 
 ## Recursos
 
@@ -126,17 +126,36 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   somente `trim_working_sets` (sem UAC, sem fechar programas) em thread própria
   `kolnd-ram-auto` sem sobreposição, para ao desabilitar e no shutdown, e emite
   `system:ram-auto` a cada início/término/alteração de preferência.
-- **Benchmark**: CPU determinístico em Rust (1 thread por núcleo, máx. 8) e GPU
-  via WebGL no WebView; resultados (últimos 20) salvos localmente em
+- **Benchmark**: tecla "Executar benchmark" roda GPU (WebGL no WebView, com
+  fallback 2D) e CPU (carga determinística em Rust, 1 thread por núcleo, máx.
+  8) na sequência; também há botões individuais. Visual com hero card,
+  perfil Games/IA local/Geral (só muda o destaque), gauge de aproveitamento,
+  cards de CPU/GPU com recorde pessoal e delta (`↑/↓ %`) vs. execução anterior,
+  histórico com badge de variação, modal destrutivo "Limpar histórico"
+  (`system_benchmark_clear`) e persistência local dos últimos 20 resultados em
   `%APPDATA%\kolnd-hub\system\benchmark.json`.
-- **Monitor**: amostragem leve de CPU/RAM/disco; usa o evento `system:hwmon`
-  quando o Tauri está disponível e cai em polling de `system_hwmon_sample` no
-  preview/fallback.
-- **HUD FPS**: motor PresentMon embarcado em `resources/fps` (conferido pelo
-  tamanho; nunca baixado em runtime), leitura do sink `latest.json` do agente
-  (`%ProgramData%\Kolnd Hub\capture`), sobreposição local com FPS/frametime/
-  processo, configuração validada (atalho, visibilidade, largura, escala,
-  opacidade) e atalho global via `RegisterHotKey` (Win32, sem dependência nova).
+- **Monitor**: amostragem leve de CPU/RAM/disco/GPU/rede/processos; usa o
+  evento `system:hwmon` quando o Tauri está disponível e cai em polling de
+  `system_hwmon_sample` no preview/fallback. Mostra barras acessíveis
+  (`role="progressbar"`), gráficos sparkline SVG de CPU e RAM (últimas 40
+  amostras), taxa de rede (bytes/s) a partir dos contadores Win32
+  `GetIfTable`, lista dos 8 maiores processos por memória ou CPU aproximada
+  (variação de `GetProcessTimes`), status do PawnIO (sensores avançados
+  indicados como indisponíveis quando não instalados), pausar/retomar,
+  intervalo, erro com "Tentar novamente" e estado vazio.
+- **HUD FPS**: motor PresentMon 2.6.0 embarcado em `resources/fps` (cópia
+  versionada de `kolnd-hub/resources/fps`, SHA-256 conferido; nunca baixado em
+  runtime) e PawnIO em `resources/pawnio`. O backend (`hud/capture.rs`) mantém
+  heartbeat de 2 s, tenta o PresentMon direto quando já elevado e, no botão
+  "Ativar captura de FPS" (`system_hud_fps_activate`), faz o estágio protegido
+  em `%ProgramData%\Kolnd Hub\capture` (ACL antes da cópia + SHA-256) via UAC
+  único (`-EncodedCommand`) e executa o supervisor que grava `latest.json`
+  (schema 2) a cada 1 s. A sobreposição é uma janela Tauri própria
+  (`label: hud`, `hud.html`) transparente, sempre no topo, sem foco e com
+  clique atravessando, exibindo `123 FPS` + frametime/processo ou `—` + motivo;
+  `hud.visible/width/scale/backgroundOpacity/shortcut` são respeitados e o
+  atalho global (dono único `ShortcutManager`) alterna mostrar/ocultar. O
+  preview local da aba continua disponível como espelho.
 
 ## Testes
 

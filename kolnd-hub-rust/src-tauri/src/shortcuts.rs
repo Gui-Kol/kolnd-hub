@@ -466,6 +466,84 @@ impl ShortcutManager {
         }
     }
 
+    /// `true` quando a ação está registrada globalmente agora.
+    pub fn is_action_registered(&self, action: ShortcutAction) -> bool {
+        self.lock().get(action).registered
+    }
+
+    /// Registra (ou mantém) um accelerator sem alterar o store — usado pelos
+    /// comandos `system_hud_hotkey_enable` (dono único: `ShortcutManager`).
+    pub fn ensure_registered(
+        &self,
+        action: ShortcutAction,
+        accelerator: &str,
+    ) -> Result<(), String> {
+        let candidate =
+            normalize_accelerator(accelerator).ok_or_else(|| INVALID_SHORTCUT_ERROR.to_owned())?;
+        let mut inner = self.lock();
+        let previous = inner.get(action).clone();
+        if previous.accelerator.as_deref() == Some(candidate.as_str()) && previous.registered {
+            return Ok(());
+        }
+        if previous.registered {
+            self.registrar.unregister(action);
+        }
+        let handler = self.handler_for(action);
+        match self.registrar.register(action, &candidate, handler.clone()) {
+            Ok(()) => {
+                inner.set(
+                    action,
+                    Binding {
+                        accelerator: Some(candidate),
+                        registered: true,
+                        error: None,
+                    },
+                );
+                Ok(())
+            }
+            Err(message) => {
+                if previous.registered {
+                    if let Some(previous_acc) = previous.accelerator.clone() {
+                        let restored = self
+                            .registrar
+                            .register(action, &previous_acc, handler)
+                            .is_ok();
+                        inner.set(
+                            action,
+                            Binding {
+                                accelerator: Some(previous_acc),
+                                registered: restored,
+                                error: Some(message.clone()),
+                            },
+                        );
+                    }
+                } else {
+                    inner.set(
+                        action,
+                        Binding {
+                            accelerator: previous.accelerator.clone(),
+                            registered: false,
+                            error: Some(message.clone()),
+                        },
+                    );
+                }
+                Err(message)
+            }
+        }
+    }
+
+    /// Desregistra a ação sem apagar o accelerator salvo (desativar atalho).
+    pub fn unregister_action(&self, action: ShortcutAction) {
+        let mut inner = self.lock();
+        if inner.get(action).registered {
+            self.registrar.unregister(action);
+        }
+        let mut binding = inner.get(action).clone();
+        binding.registered = false;
+        binding.error = None;
+        inner.set(action, binding);
+    }
+
     /// Valida, registra (com rollback) e persiste um atalho.
     ///
     /// `persist` recebe o accelerator já canônico (`None` = desativado) e deve
@@ -642,7 +720,9 @@ pub fn dispatch_shortcut(app: &AppHandle, action: ShortcutAction) {
     );
     match action {
         ShortcutAction::Hud => {
-            let _ = app.emit("system:hud-toggle", ());
+            // Alterna a sobreposição real (store + janela) e emite
+            // `system:hud-toggle` depois de aplicar; o frontend acompanha.
+            crate::hud::overlay::toggle_from_shortcut(app);
         }
         ShortcutAction::BigPicture => {
             // Mantém o evento avisando o toggle e alterna o modo no backend

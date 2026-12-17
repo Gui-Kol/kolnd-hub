@@ -48,6 +48,51 @@ fn drive_do_sistema_termina_com_barra() {
     assert!(path.len() >= 3);
 }
 
+#[test]
+fn disco_percentual_deriva_de_livre_e_total() {
+    assert_eq!(disk_free_percent_from(None), None);
+    assert_eq!(disk_free_percent_from(Some((0, 0))), None);
+    let percent = disk_free_percent_from(Some((25, 100))).unwrap();
+    assert!((percent - 25.0).abs() < 0.001);
+    let clamped = disk_free_percent_from(Some((200, 100))).unwrap();
+    assert_eq!(clamped, 100.0);
+}
+
+#[test]
+fn pawnio_dll_fica_em_program_files_pawnio() {
+    let path = pawnio_dll_path(std::path::Path::new("C:\\Program Files"));
+    assert_eq!(
+        path,
+        std::path::Path::new("C:\\Program Files")
+            .join("PawnIO")
+            .join("PawnIOLib.dll")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn tabela_mib_if_soma_interfaces_ativas_sem_loopback() {
+    // Tabela sintética com 2 linhas de 860 bytes: 1 ativa Ethernet (rx 100, tx 50)
+    // e 1 loopback (ignorada).
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    let mut row_active = vec![0u8; 860];
+    row_active[516..520].copy_from_slice(&6u32.to_le_bytes()); // ifType ethernet
+    row_active[544..548].copy_from_slice(&1u32.to_le_bytes()); // oper up
+    row_active[552..556].copy_from_slice(&100u32.to_le_bytes());
+    row_active[576..580].copy_from_slice(&50u32.to_le_bytes());
+    let mut row_loopback = vec![0u8; 860];
+    row_loopback[516..520].copy_from_slice(&24u32.to_le_bytes());
+    row_loopback[544..548].copy_from_slice(&1u32.to_le_bytes());
+    row_loopback[552..556].copy_from_slice(&999u32.to_le_bytes());
+    row_loopback[576..580].copy_from_slice(&999u32.to_le_bytes());
+    bytes.extend_from_slice(&row_active);
+    bytes.extend_from_slice(&row_loopback);
+    assert_eq!(parse_if_table_for_test(&bytes), Some((100, 50)));
+    assert_eq!(parse_if_table_for_test(&[1, 2]), None);
+    assert_eq!(parse_if_table_for_test(&[1, 0, 0, 0]), None);
+}
+
 #[cfg(windows)]
 #[test]
 fn coleta_amostra_real_com_campos_plausiveis() {
@@ -65,6 +110,19 @@ fn coleta_amostra_real_com_campos_plausiveis() {
     let json = serde_json::to_value(&snapshot).unwrap();
     assert!(json.get("capturedAt").is_some());
     assert!(json.get("ramUsedPercent").is_some());
+    assert!(snapshot.processes.len() <= 12);
+    if let Some(process) = snapshot.processes.first() {
+        assert!(process.pid > 0);
+        assert!(!process.name.is_empty());
+        assert!(process.working_set_bytes > 0);
+    }
+    if let Some(total) = snapshot.system_disk_total_bytes {
+        assert!(total > 0);
+        assert!(snapshot.system_disk_free_bytes.unwrap_or(0) <= total);
+    }
+    if let (Some(rx), Some(tx)) = (snapshot.net_rx_bytes_total, snapshot.net_tx_bytes_total) {
+        let _ = (rx, tx);
+    }
 }
 
 #[cfg(windows)]

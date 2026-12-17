@@ -11,7 +11,9 @@
 
 #![allow(dead_code)]
 
+pub mod capture;
 pub mod hotkey;
+pub mod overlay;
 
 use crate::ipc::validation::{validate_bool, validate_strict_object, ValidationError};
 use crate::logger;
@@ -109,6 +111,26 @@ pub fn sink_path(capture_dir: &Path) -> PathBuf {
     capture_dir.join("latest.json")
 }
 
+/// Diretório do sink: `%ProgramData%\Kolnd Hub\capture`, ou
+/// `<userData>/fps-sink` quando `KOLDND_HUB_TEST_USERDATA` é um caminho
+/// absoluto válido (mesmo contrato de teste do Electron; nunca é usado para
+/// elevar nada — só redireciona a leitura local do sink).
+pub fn resolve_fps_sink_dir(program_data_dir: &Path, test_userdata: Option<&Path>) -> PathBuf {
+    if let Some(dir) = test_userdata.filter(|path| path.is_absolute()) {
+        return dir.join("fps-sink");
+    }
+    resolve_capture_dir(program_data_dir)
+}
+
+/// Sink usado pela leitura de status/FPS do processo atual.
+pub fn default_sink_path() -> PathBuf {
+    let test_userdata = std::env::var_os("KOLDND_HUB_TEST_USERDATA").map(PathBuf::from);
+    sink_path(&resolve_fps_sink_dir(
+        &default_program_data_dir(),
+        test_userdata.as_deref(),
+    ))
+}
+
 /// Heartbeat do Hub em `%APPDATA%\kolnd-hub\fps\heartbeat`.
 pub fn resolve_heartbeat_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("fps").join("heartbeat")
@@ -167,9 +189,69 @@ fn sample_fps(
     }
 }
 
+/// Processos que nunca são alvo de FPS (Hub, shell, DWM) — mesmo contrato do
+/// Electron (`fps/target.ts`).
+pub const IGNORED_PROCESS_NAMES: [&str; 10] = [
+    "electron",
+    "kolnd hub",
+    "explorer",
+    "dwm",
+    "searchhost",
+    "startmenuexperiencehost",
+    "shellexperiencehost",
+    "textinputhost",
+    "lockapp",
+    "applicationframehost",
+];
+
+fn normalized_process_name(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    lower
+        .strip_suffix(".exe")
+        .map(str::to_owned)
+        .unwrap_or(lower)
+        .trim()
+        .to_owned()
+}
+
+/// `true` para processos que nunca devem mostrar FPS (Hub, Explorer, DWM...).
+pub fn is_ignored_process(name: &str) -> bool {
+    let normalized = normalized_process_name(name);
+    !normalized.is_empty() && IGNORED_PROCESS_NAMES.contains(&normalized.as_str())
+}
+
+/// Nome de exibição do processo (sem `.exe`, limitado a 260 chars).
+pub fn display_process_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let without_exe = trimmed
+        .strip_suffix(".exe")
+        .or_else(|| trimmed.strip_suffix(".EXE"))
+        .unwrap_or(trimmed)
+        .trim();
+    if without_exe.is_empty() {
+        return None;
+    }
+    Some(
+        without_exe
+            .chars()
+            .take(FPS_MAX_PROCESS_NAME_LENGTH)
+            .collect(),
+    )
+}
+
 /// Interpreta o `latest.json` do sink (schema 2) em uma leitura de FPS.
 /// Qualquer dado inválido/desatualizado vira estado neutro, nunca número.
 pub fn parse_sink(raw: &str, now_ms_value: i64) -> HudFpsReading {
+    parse_sink_with_self(raw, now_ms_value, None)
+}
+
+/// Igual a `parse_sink`, mas aplica a política de alvo do Electron: o próprio
+/// Hub (`self_pid`) vira `no-target/self-focus` e processos ignorados
+/// (Explorer/DWM...) viram `no-target/foreground-ignored`.
+pub fn parse_sink_with_self(raw: &str, now_ms_value: i64, self_pid: Option<u32>) -> HudFpsReading {
     let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
         return reading_with_reason("warming", Some("warming"));
     };
@@ -191,10 +273,22 @@ pub fn parse_sink(raw: &str, now_ms_value: i64) -> HudFpsReading {
     let foreground_pid = map
         .get("foregroundPid")
         .and_then(Value::as_u64)
-        .filter(|pid| *pid > 0);
+        .filter(|pid| *pid > 0)
+        .and_then(|pid| u32::try_from(pid).ok());
     let Some(foreground_pid) = foreground_pid else {
         return reading_with_reason("no-target", Some("no-foreground"));
     };
+    if self_pid == Some(foreground_pid) {
+        return reading_with_reason("no-target", Some("self-focus"));
+    }
+    let foreground_name = map
+        .get("foregroundName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if foreground_name.is_some_and(is_ignored_process) {
+        return reading_with_reason("no-target", Some("foreground-ignored"));
+    }
     let window_ms = map
         .get("windowMs")
         .and_then(Value::as_f64)
@@ -208,7 +302,7 @@ pub fn parse_sink(raw: &str, now_ms_value: i64) -> HudFpsReading {
             continue;
         };
         let pid = sample_map.get("pid").and_then(Value::as_u64).unwrap_or(0);
-        if pid != foreground_pid {
+        if pid != u64::from(foreground_pid) {
             continue;
         }
         let presents = sample_map
@@ -222,9 +316,15 @@ pub fn parse_sink(raw: &str, now_ms_value: i64) -> HudFpsReading {
         let Some((fps, frametime_ms)) = sample_fps(presents, frametime, window_ms) else {
             return reading_with_reason("no-presents", Some("no-presents"));
         };
-        let raw_name = sample_map
+        let sample_name = sample_map
             .get("name")
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        if sample_name.is_some_and(is_ignored_process) {
+            return reading_with_reason("no-target", Some("foreground-ignored"));
+        }
+        let raw_name = sample_name
             .or_else(|| {
                 if sample_map.get("name").is_none() {
                     map.get("foregroundName").and_then(Value::as_str)
@@ -232,18 +332,13 @@ pub fn parse_sink(raw: &str, now_ms_value: i64) -> HudFpsReading {
                     None
                 }
             })
-            .map(str::trim)
-            .filter(|name| {
-                !name.is_empty()
-                    && name.chars().count() <= FPS_MAX_PROCESS_NAME_LENGTH
-                    && !name.chars().any(char::is_control)
-            })
-            .unwrap_or("Processo");
+            .and_then(display_process_name)
+            .unwrap_or_else(|| "Processo".to_owned());
         return HudFpsReading {
             state: "live".to_owned(),
             fps: Some(fps),
             frametime_ms: Some(frametime_ms),
-            process_name: Some(raw_name.to_owned()),
+            process_name: Some(raw_name),
             reason: None,
         };
     }
@@ -252,6 +347,11 @@ pub fn parse_sink(raw: &str, now_ms_value: i64) -> HudFpsReading {
 
 /// Lê o sink do agente; ausente → `not-activated`, inválido → `warming`.
 pub fn read_fps(sink: &Path, now_ms_value: i64) -> HudFpsReading {
+    read_fps_with_self(sink, now_ms_value, None)
+}
+
+/// Leitura do sink aplicando a política de alvo (self pid).
+pub fn read_fps_with_self(sink: &Path, now_ms_value: i64, self_pid: Option<u32>) -> HudFpsReading {
     let Ok(metadata) = fs::metadata(sink) else {
         return reading_with_reason("not-activated", Some("not-activated"));
     };
@@ -259,9 +359,80 @@ pub fn read_fps(sink: &Path, now_ms_value: i64) -> HudFpsReading {
         return reading_with_reason("warming", Some("warming"));
     }
     match fs::read_to_string(sink) {
-        Ok(raw) => parse_sink(&raw, now_ms_value),
+        Ok(raw) => parse_sink_with_self(&raw, now_ms_value, self_pid),
         Err(_) => reading_with_reason("warming", Some("warming")),
     }
+}
+
+/// Leitura completa para o status/IPC: motor ausente → `engine-missing`.
+pub fn read_fps_with_engine(
+    sink: &Path,
+    now_ms_value: i64,
+    engine_bundled: bool,
+    self_pid: Option<u32>,
+) -> HudFpsReading {
+    if !engine_bundled {
+        return reading_with_reason("unavailable", Some("engine-missing"));
+    }
+    read_fps_with_self(sink, now_ms_value, self_pid)
+}
+
+/// Candidatos de caminho do PresentMon embarcado (produção e desenvolvimento).
+pub fn presentmon_candidates(
+    resource_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+    manifest_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = resource_dir {
+        candidates.push(resolve_bundled_presentmon(dir));
+        candidates.push(dir.join("resources").join("fps").join(PRESENTMON_FILE));
+    }
+    if let Some(dir) = exe_dir {
+        candidates.push(resolve_bundled_presentmon(dir));
+        candidates.push(dir.join("resources").join("fps").join(PRESENTMON_FILE));
+        if let Some(parent) = dir.parent() {
+            candidates.push(resolve_bundled_presentmon(&parent.join("resources")));
+            candidates.push(resolve_bundled_presentmon(parent));
+        }
+    }
+    if let Some(dir) = manifest_dir {
+        if let Some(parent) = dir.parent() {
+            candidates.push(resolve_bundled_presentmon(&parent.join("resources")));
+        }
+        candidates.push(resolve_bundled_presentmon(&dir.join("resources")));
+        candidates.push(resolve_bundled_presentmon(dir));
+    }
+    candidates
+}
+
+/// Resolve o primeiro candidato com o tamanho pinado do PresentMon.
+pub fn resolve_presentmon_in(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find(|candidate| is_presentmon_binary(candidate))
+        .cloned()
+}
+
+/// Resolve o PresentMon embarcado para um `AppHandle` do Tauri.
+pub fn resolve_presentmon_for_app(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    let resource_dir = app.path().resource_dir().ok();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    let manifest_dir = Some(Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf());
+    let candidates = presentmon_candidates(
+        resource_dir.as_deref(),
+        exe_dir.as_deref(),
+        manifest_dir.as_deref(),
+    );
+    resolve_presentmon_in(&candidates)
+}
+
+/// Verifica o SHA-256 pinado do PresentMon embarcado.
+pub fn verify_presentmon_sha256(path: &Path) -> bool {
+    crate::updates::hash::verify_file_digest(path, PRESENTMON_SHA256)
 }
 
 /// Status completo do HUD (config + motor embutido + leitura + atalho).

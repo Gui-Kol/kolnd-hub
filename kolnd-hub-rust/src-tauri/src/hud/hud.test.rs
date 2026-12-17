@@ -152,6 +152,19 @@ fn caminhos_do_motor_e_do_sink_ficam_em_locais_esperados() {
             .join("capture")
     );
     assert!(sink_path(&capture).ends_with("latest.json"));
+    let default_dir = resolve_fps_sink_dir(Path::new("C:\\ProgramData"), None);
+    assert_eq!(default_dir, capture);
+    let override_dir = resolve_fps_sink_dir(
+        Path::new("C:\\ProgramData"),
+        Some(Path::new("C:\\Users\\X\\AppData\\Roaming\\kolnd-hub")),
+    );
+    assert_eq!(
+        override_dir,
+        Path::new("C:\\Users\\X\\AppData\\Roaming\\kolnd-hub").join("fps-sink")
+    );
+    let relative_ignored =
+        resolve_fps_sink_dir(Path::new("C:\\ProgramData"), Some(Path::new("relativo")));
+    assert_eq!(relative_ignored, capture);
     let heartbeat = resolve_heartbeat_path(Path::new("C:\\Users\\X\\AppData\\Roaming\\kolnd-hub"));
     assert!(heartbeat.ends_with(Path::new("fps").join("heartbeat")));
 }
@@ -244,6 +257,94 @@ fn patch_e_mesclado_e_persistido_no_store() {
     assert!(updated.shortcut.is_none());
     assert!(updated.visible);
     let _ = fs::remove_file(path);
+}
+
+#[test]
+fn alvo_segue_politica_do_electron_self_e_ignorados() {
+    let raw = json!({
+        "schema": 2,
+        "timestamp": "2026-12-16T12:00:09.000Z",
+        "foregroundPid": 4242,
+        "foregroundName": "kolnd hub.exe",
+        "windowMs": 1000,
+        "pids": [{ "pid": 4242, "name": "kolnd hub.exe", "presents": 60, "frametimeMs": 16.6 }]
+    })
+    .to_string();
+    let self_focus = parse_sink_with_self(&raw, now_ms_ref(), Some(4242));
+    assert_eq!(self_focus.state, "no-target");
+    assert_eq!(self_focus.reason.as_deref(), Some("self-focus"));
+    assert!(self_focus.fps.is_none());
+
+    let explorer = json!({
+        "schema": 2,
+        "timestamp": "2026-12-16T12:00:09.000Z",
+        "foregroundPid": 10,
+        "foregroundName": "explorer.exe",
+        "windowMs": 1000,
+        "pids": [{ "pid": 10, "name": "explorer.exe", "presents": 60, "frametimeMs": 16.6 }]
+    });
+    let ignored = parse_sink_with_self(&explorer.to_string(), now_ms_ref(), Some(4242));
+    assert_eq!(ignored.state, "no-target");
+    assert_eq!(ignored.reason.as_deref(), Some("foreground-ignored"));
+
+    let sample_ignored = json!({
+        "schema": 2,
+        "timestamp": "2026-12-16T12:00:09.000Z",
+        "foregroundPid": 11,
+        "windowMs": 1000,
+        "pids": [{ "pid": 11, "name": "dwm.exe", "presents": 60, "frametimeMs": 16.6 }]
+    });
+    let result = parse_sink_with_self(&sample_ignored.to_string(), now_ms_ref(), Some(4242));
+    assert_eq!(result.state, "no-target");
+    assert_eq!(result.reason.as_deref(), Some("foreground-ignored"));
+
+    assert!(is_ignored_process("EXPLORER.EXE"));
+    assert!(!is_ignored_process("jogo.exe"));
+    assert!(!is_ignored_process(""));
+    assert_eq!(display_process_name(" Jogo.exe ").as_deref(), Some("Jogo"));
+    assert_eq!(display_process_name("  "), None);
+    assert_eq!(display_process_name("bad\nname"), None);
+    assert_eq!(display_process_name(".exe"), None);
+}
+
+#[test]
+fn leitura_com_engine_ausente_vira_engine_missing() {
+    let dir = temp_dir();
+    let sink = sink_path(&dir);
+    let reading = read_fps_with_engine(&sink, now_ms_ref(), false, Some(1));
+    assert_eq!(reading.state, "unavailable");
+    assert_eq!(reading.reason.as_deref(), Some("engine-missing"));
+    let not_activated = read_fps_with_engine(&sink, now_ms_ref(), true, Some(1));
+    assert_eq!(not_activated.state, "not-activated");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn candidatos_encontram_presentmon_em_producao_e_debug() {
+    let root = temp_dir();
+    let resources = root.join("prod");
+    let prod_exe = resolve_bundled_presentmon(&resources);
+    fs::create_dir_all(prod_exe.parent().unwrap()).unwrap();
+    fs::File::create(&prod_exe)
+        .unwrap()
+        .set_len(PRESENTMON_SIZE)
+        .unwrap();
+    let candidates = presentmon_candidates(Some(&resources), None, None);
+    assert_eq!(resolve_presentmon_in(&candidates), Some(prod_exe));
+
+    let debug_root = temp_dir();
+    let manifest_dir = debug_root.join("kolnd-hub-rust");
+    let dev_resources = manifest_dir.join("resources");
+    let dev_exe = resolve_bundled_presentmon(&dev_resources);
+    fs::create_dir_all(dev_exe.parent().unwrap()).unwrap();
+    fs::File::create(&dev_exe)
+        .unwrap()
+        .set_len(PRESENTMON_SIZE)
+        .unwrap();
+    let candidates = presentmon_candidates(None, None, Some(&manifest_dir));
+    assert_eq!(resolve_presentmon_in(&candidates), Some(dev_exe));
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&debug_root);
 }
 
 #[test]

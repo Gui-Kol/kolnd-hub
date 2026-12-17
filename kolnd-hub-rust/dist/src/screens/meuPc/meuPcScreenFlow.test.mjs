@@ -2838,3 +2838,279 @@ test('Memória: limpeza automática indisponível e erro de carga com retry', as
   panel = panelOf(broken, 'ram')
   assert.match(panel.textContent, /Ativada • Limpeza a cada 10 min/)
 })
+
+test('Benchmark: visual, perfil, execução combinada, delta e modal de limpar histórico', async () => {
+  const entries = [
+    { kind: 'cpu', score: 200, threads: 8, cpuModel: 'CPU X', capturedAt: NOW },
+    { kind: 'gpu', score: 90.5, gpuModel: 'GPU X', capturedAt: NOW },
+    { kind: 'cpu', score: 160, threads: 8, cpuModel: 'CPU X', capturedAt: NOW }
+  ]
+  const fixture = createMeuPcFixture({ data: { benchmark: entries } })
+  await startScreen(fixture)
+  clickTab(fixture, 'benchmark')
+  await flushPromises()
+  let panel = panelOf(fixture, 'benchmark')
+  assert.match(panel.textContent, /Benchmark de CPU e GPU/)
+  assert.match(panel.textContent, /Pontuação final/)
+  assert.match(panel.textContent, /Recorde pessoal: 200,00 pts/)
+  const gamesButton = buttonByText(panel, 'Games')
+  const iaButton = buttonByText(panel, 'IA local')
+  const geralButton = buttonByText(panel, 'Geral')
+  assert.equal(gamesButton.getAttribute('aria-pressed'), 'true')
+  gamesButton.dispatch('click')
+  buttonByText(panelOf(fixture, 'benchmark'), 'IA local').dispatch('click')
+  panel = panelOf(fixture, 'benchmark')
+  assert.equal(buttonByText(panel, 'IA local').getAttribute('aria-pressed'), 'true')
+  buttonByText(panel, 'Geral').dispatch('click')
+  panel = panelOf(fixture, 'benchmark')
+  assert.equal(buttonByText(panel, 'Geral').getAttribute('aria-pressed'), 'true')
+  assert.match(panel.textContent, /↑ 25,0% vs\. execução anterior/)
+  assert.ok(panel.querySelector('.kolnd-bench-gauge'))
+  assert.ok(panel.querySelector('[aria-hidden="true"]'))
+  assert.ok(iaButton && geralButton)
+
+  // Execução combinada: GPU (WebGL mockado) e depois CPU.
+  let tick = 0
+  fixture.win.performance.now = () => {
+    tick += 100
+    return tick
+  }
+  fixture.win.requestAnimationFrame = (callback) => callback()
+  const originalCreate = fixture.doc.createElement.bind(fixture.doc)
+  const glMock = {
+    VERTEX_SHADER: 1,
+    FRAGMENT_SHADER: 2,
+    COMPILE_STATUS: 3,
+    LINK_STATUS: 4,
+    ARRAY_BUFFER: 5,
+    STATIC_DRAW: 6,
+    FLOAT: 7,
+    TRIANGLES: 8,
+    createShader: () => ({}),
+    shaderSource() {},
+    compileShader() {},
+    getShaderParameter: () => true,
+    createProgram: () => ({}),
+    attachShader() {},
+    linkProgram() {},
+    getProgramParameter: () => true,
+    useProgram() {},
+    createBuffer: () => ({}),
+    bindBuffer() {},
+    bufferData() {},
+    getAttribLocation: () => 0,
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    getUniformLocation: () => ({}),
+    uniform1f() {},
+    drawArrays() {},
+    finish() {}
+  }
+  fixture.doc.createElement = (tag) => {
+    const node = originalCreate(tag)
+    if (tag === 'canvas') node.getContext = (type) => (type === 'webgl' ? glMock : null)
+    return node
+  }
+  fixture.overrides.system_benchmark_cpu = () =>
+    Promise.resolve(
+      ok({
+        entry: { kind: 'cpu', score: 210, threads: 8, cpuModel: 'CPU X', capturedAt: NOW },
+        entries
+      })
+    )
+  const beforeGpu = fixture.calls.filter((call) => call.command === 'system_benchmark_save_gpu').length
+  const runAll = buttonByText(panelOf(fixture, 'benchmark'), 'Executar benchmark')
+  runAll.dispatch('click')
+  await flushPromises()
+  const after = fixture.calls.filter((call) => call.command === 'system_benchmark_save_gpu').length
+  assert.equal(after, beforeGpu + 1)
+  assert.ok(fixture.calls.some((call) => call.command === 'system_benchmark_cpu'))
+  assert.match(toastMessages(fixture).join(' | '), /CPU: 210,00 pontos\./)
+
+  // CPU combinada com GPU indisponível continua para a CPU.
+  fixture.doc.createElement = (tag) => {
+    const node = originalCreate(tag)
+    if (tag === 'canvas') node.getContext = () => null
+    return node
+  }
+  fixture.overrides.system_benchmark_cpu = () =>
+    Promise.resolve(
+      ok({
+        entry: { kind: 'cpu', score: 200, threads: 8, cpuModel: 'CPU X', capturedAt: NOW },
+        entries
+      })
+    )
+  buttonByText(panelOf(fixture, 'benchmark'), 'Executar benchmark').dispatch('click')
+  await flushPromises()
+  assert.match(toastMessages(fixture).join(' | '), /WebGL indisponível/)
+
+  // Erro na CPU combinada mostra alerta inline e toast.
+  fixture.overrides.system_benchmark_cpu = () => Promise.reject(new Error('cpu combinada falhou'))
+  fixture.doc.createElement = (tag) => {
+    const node = originalCreate(tag)
+    if (tag === 'canvas') node.getContext = (type) => (type === 'webgl' ? glMock : null)
+    return node
+  }
+  tick = 0
+  buttonByText(panelOf(fixture, 'benchmark'), 'Executar benchmark').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'benchmark')
+  assert.match(panel.textContent, /cpu combinada falhou/)
+  assert.ok(panel.querySelector('[role="alert"]'))
+
+  // Limpar histórico: abre modal, confirma e zera a lista.
+  fixture.overrides.system_benchmark_clear = () => Promise.resolve(ok([]))
+  buttonByText(panelOf(fixture, 'benchmark'), 'Limpar histórico').dispatch('click')
+  const modal = fixture.doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  assert.match(modal.textContent, /Limpar histórico do benchmark\?/)
+  findButtonByText(modal, 'Limpar histórico').dispatch('click')
+  await flushPromises()
+  assert.equal(fixture.calls.some((call) => call.command === 'system_benchmark_clear'), true)
+  assert.match(toastMessages(fixture).join(' | '), /Histórico do benchmark limpo\./)
+  panel = panelOf(fixture, 'benchmark')
+  assert.match(panel.textContent, /Nenhum resultado de benchmark salvo ainda\./)
+
+  // Erro ao limpar mantém o modal aberto e mostra toast.
+  fixture.overrides.system_benchmark_results = () => Promise.resolve(ok(entries))
+  await fixture.screen.loadTab('benchmark', true)
+  await flushPromises()
+  fixture.overrides.system_benchmark_clear = () => Promise.reject(new Error('limpar falhou'))
+  buttonByText(panelOf(fixture, 'benchmark'), 'Limpar histórico').dispatch('click')
+  const modal2 = fixture.doc.body.querySelector('.kolnd-modal')
+  findButtonByText(modal2, 'Limpar histórico').dispatch('click')
+  await flushPromises()
+  assert.match(toastMessages(fixture).join(' | '), /limpar falhou/)
+  findButtonByText(fixture.doc.body.querySelector('.kolnd-modal'), 'Cancelar').dispatch('click')
+})
+
+test('Monitor: gráfico, rede, processos, pausa, ordenação e sensores', async () => {
+  const extended = {
+    ...defaultHwmon(),
+    systemDiskFreeBytes: 700,
+    systemDiskTotalBytes: 1000,
+    netRxBytesTotal: 1000,
+    netTxBytesTotal: 500,
+    sensorsInstalled: false,
+    processes: [
+      { pid: 1, name: 'a.exe', workingSetBytes: 2 * 1024 * 1024, cpuTimeMs: 100 },
+      { pid: 2, name: 'b.exe', workingSetBytes: 1 * 1024 * 1024, cpuTimeMs: 100 }
+    ]
+  }
+  const fixture = createMeuPcFixture({ data: { hwmon: extended } })
+  await startScreen(fixture)
+  clickTab(fixture, 'monitor')
+  await flushPromises()
+  let panel = panelOf(fixture, 'monitor')
+  assert.match(panel.textContent, /Histórico ao vivo/)
+  assert.match(panel.textContent, /PawnIO não instalado/)
+  assert.match(panel.textContent, /Processos principais/)
+  assert.match(panel.textContent, /a\.exe/)
+  assert.ok(panel.querySelector('.kolnd-monitor-spark__svg'))
+  assert.ok(panel.querySelector('[role="progressbar"]'))
+  assert.match(panel.textContent, /Aguardando segunda amostra/)
+
+  // Segunda amostra calcula rede e CPU por processo.
+  const second = {
+    ...extended,
+    capturedAt: '2026-12-16T12:34:57.000Z',
+    netRxBytesTotal: 3048,
+    netTxBytesTotal: 1524,
+    cpuUsagePercent: 60,
+    processes: [
+      { pid: 1, name: 'a.exe', workingSetBytes: 2 * 1024 * 1024, cpuTimeMs: 600 },
+      { pid: 2, name: 'b.exe', workingSetBytes: 1 * 1024 * 1024, cpuTimeMs: 100 }
+    ]
+  }
+  fixture.overrides.system_hwmon_sample = () => Promise.resolve(ok(second))
+  buttonByText(panel, 'Amostrar agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  assert.match(panel.textContent, /2,00 KB\/s/)
+  assert.match(panel.textContent, /1,00 KB\/s/)
+  assert.match(panel.textContent, /50,0% CPU/)
+
+  // Ordenar por CPU e por memória.
+  buttonByText(panel, 'Por CPU').dispatch('click')
+  panel = panelOf(fixture, 'monitor')
+  assert.equal(buttonByText(panel, 'Por CPU').getAttribute('aria-pressed'), 'true')
+  buttonByText(panel, 'Por memória').dispatch('click')
+
+  // Iniciar monitor, pausar (eventos ignorados) e retomar.
+  fixture.overrides.system_hwmon_start = () => Promise.resolve(ok({ running: true, intervalMs: 500 }))
+  buttonByText(panelOf(fixture, 'monitor'), 'Iniciar monitor').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  assert.ok(buttonByText(panel, 'Pausar monitor'))
+  buttonByText(panel, 'Pausar monitor').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  assert.ok(buttonByText(panel, 'Retomar monitor'))
+  assert.match(panel.textContent, /Pausado/)
+  fixture.bus.emit('system:hwmon', { ...second, cpuUsagePercent: 99 })
+  assert.doesNotMatch(panelOf(fixture, 'monitor').textContent, /99,0%/)
+  buttonByText(panelOf(fixture, 'monitor'), 'Retomar monitor').dispatch('click')
+  await flushPromises()
+  fixture.bus.emit('system:hwmon', { ...second, cpuUsagePercent: 77.7 })
+  assert.match(panelOf(fixture, 'monitor').textContent, /77,7%/)
+  buttonByText(panelOf(fixture, 'monitor'), 'Parar monitor').dispatch('click')
+  await flushPromises()
+
+  // Snapshot sem processos e com erro com retry.
+  fixture.overrides.system_hwmon_sample = () =>
+    Promise.resolve(ok({ ...defaultHwmon(), sensorsInstalled: true }))
+  buttonByText(panelOf(fixture, 'monitor'), 'Amostrar agora').dispatch('click')
+  await flushPromises()
+  assert.match(panelOf(fixture, 'monitor').textContent, /Processos indisponíveis nesta leitura\./)
+  assert.match(panelOf(fixture, 'monitor').textContent, /PawnIO instalado/)
+  fixture.overrides.system_hwmon_sample = () => Promise.reject(new Error('falha retry'))
+  buttonByText(panelOf(fixture, 'monitor'), 'Amostrar agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  assert.match(panel.textContent, /falha retry/)
+  fixture.overrides.system_hwmon_sample = () => Promise.resolve(ok(second))
+  buttonByText(panel, 'Tentar novamente').dispatch('click')
+  await flushPromises()
+  assert.equal(panelOf(fixture, 'monitor').querySelector('[role="alert"]'), null)
+  fixture.screen.destroy()
+  await flushPromises()
+})
+
+test('HUD FPS: ativar captura com UAC (sucesso, cancelado e erro) e config_set ao alternar overlay', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'hud')
+  await flushPromises()
+  let panel = panelOf(fixture, 'hud')
+  fixture.overrides.system_hud_fps_activate = () => Promise.resolve(ok({ ok: true, reading: defaultHudStatus().fps }))
+  buttonByText(panel, 'Ativar captura de FPS').dispatch('click')
+  await flushPromises()
+  assert.match(toastMessages(fixture).join(' | '), /Captura de FPS ativada\./)
+  panel = panelOf(fixture, 'hud')
+  fixture.overrides.system_hud_fps_activate = () =>
+    Promise.resolve(ok({ ok: false, cancelled: true, error: 'Permissão negada.' }))
+  buttonByText(panel, 'Ativar captura de FPS').dispatch('click')
+  await flushPromises()
+  assert.match(toastMessages(fixture).join(' | '), /Permissão negada\./)
+  panel = panelOf(fixture, 'hud')
+  fixture.overrides.system_hud_fps_activate = () => Promise.resolve(ok({ ok: false, error: '' }))
+  buttonByText(panel, 'Ativar captura de FPS').dispatch('click')
+  await flushPromises()
+  assert.match(toastMessages(fixture).join(' | '), /Não foi possível ativar a captura de FPS\./)
+  panel = panelOf(fixture, 'hud')
+  fixture.overrides.system_hud_fps_activate = () => Promise.reject(new Error('uac falhou'))
+  buttonByText(panel, 'Ativar captura de FPS').dispatch('click')
+  await flushPromises()
+  assert.match(toastMessages(fixture).join(' | '), /uac falhou/)
+  delete fixture.overrides.system_hud_fps_activate
+
+  // Alternar overlay persiste visible via config_set (best-effort).
+  const before = fixture.calls.filter((call) => call.command === 'system_hud_config_set').length
+  buttonByText(panelOf(fixture, 'hud'), 'Mostrar sobreposição').dispatch('click')
+  await flushPromises()
+  const after = fixture.calls.filter((call) => call.command === 'system_hud_config_set')
+  assert.equal(after.length, before + 1)
+  assert.deepEqual(after[after.length - 1].args, { payload: { visible: true } })
+  fixture.screen.destroy()
+  await flushPromises()
+})

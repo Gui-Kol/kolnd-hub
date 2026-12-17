@@ -33,6 +33,12 @@
           "description": "Permite à janela principal ouvir e remover ouvintes de eventos Tauri (event.listen).",
           "windows": ["main"],
           "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+        },
+        {
+          "identifier": "hud-window-events",
+          "description": "Permite à janela de sobreposição do HUD ouvir e remover ouvintes do evento hud:update.",
+          "windows": ["hud"],
+          "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
         }
       ]
     }
@@ -48,7 +54,9 @@
     "category": "Utility",
     "icon": ["src-tauri/icons/icon.ico"],
     "resources": {
-      "../resources/programs/Absolem": "programs/Absolem"
+      "../resources/programs/Absolem": "programs/Absolem",
+      "../resources/fps": "fps",
+      "../resources/pawnio": "pawnio"
     },
     "windows": {
       "webviewInstallMode": {

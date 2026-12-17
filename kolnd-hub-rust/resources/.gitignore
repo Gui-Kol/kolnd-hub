@@ -2,3 +2,5 @@
 # Populado por scripts/build-installer.ps1 a partir de Absolem/dist/win-unpacked
 # (ou do bundle legado em kolnd-hub/resources/programs/Absolem, somente leitura).
 programs/Absolem/
+# fps/ e pawnio/ são versionados (como em kolnd-hub/resources): não ignorar.
+# Obs.: o .gitignore da raiz ignora *.exe; os binários precisam de `git add -f`.

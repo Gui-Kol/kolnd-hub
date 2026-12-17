@@ -23,6 +23,26 @@ continuam em `%APPDATA%\absolem` e não são apagados pelo instalador/desinstala
 - Regerar/atualizar: `powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1`
   (o script espelha o Absolem e roda `tauri build` NSIS sem assinatura).
 
+## Captura de FPS (PresentMon)
+
+`resources/fps/` contém o motor PresentMon 2.6.0 embarcado (`PresentMon-2.6.0-x64.exe`,
+980.320 bytes, SHA-256 `B2A706BC…188F1AF`, licença MIT em `COPYING`), `pins.json` e
+`.gitkeep`, copiados de `kolnd-hub/resources/fps/`. O app nunca baixa o motor em
+runtime; em produção ele fica em `<resource_dir>/fps`, mapeado por
+`../resources/fps` -> `fps` em `tauri.conf.json > bundle.resources`. Em
+desenvolvimento o backend também procura `resources/fps` ao lado do executável e
+na raiz do projeto. O binário `.exe` casa com `*.exe` do `.gitignore` da raiz —
+para versionar, o Orquestrador precisa usar `git add -f`.
+
+## Sensores avançados (PawnIO)
+
+`resources/pawnio/` contém o instalador `PawnIO_setup.exe` (3.410.960 bytes,
+SHA-256 `1F519A22…BA3032`), os módulos `IntelMSR.bin`/`AMDFamily17.bin`,
+`pins.json` e `COPYING`, copiados de `kolnd-hub/resources/pawnio/`, mapeados em
+`bundle.resources` como `../resources/pawnio` -> `pawnio`. A instalação é ação
+explícita do usuário (UAC); a aba Monitor apenas relata se o PawnIO está
+disponível.
+
 ## Ícone
 
 `src-tauri/icons/icon.ico` é usado no executável (`bundle.icon`) e no

@@ -116,6 +116,27 @@ fn gpu_benchmark_salva_com_modelo_e_le_de_volta() {
 }
 
 #[test]
+fn limpar_historico_esvazia_arquivo_e_mantem_leitura_valida() {
+    let path = temp_path("clear");
+    let entry = BenchmarkEntry {
+        kind: "cpu".to_owned(),
+        score: 10.0,
+        threads: Some(1),
+        captured_at: crate::system::now_iso(),
+        cpu_model: None,
+        gpu_model: None,
+    };
+    append_result(&path, entry).unwrap();
+    assert_eq!(load_results(&path).len(), 1);
+    let cleared = clear_results(&path).unwrap();
+    assert!(cleared.is_empty());
+    assert!(load_results(&path).is_empty());
+    // Idempotente quando o arquivo não existe.
+    let _ = fs::remove_file(&path);
+    assert!(clear_results(&path).unwrap().is_empty());
+}
+
+#[test]
 fn caminho_do_arquivo_fica_em_appdata_do_app() {
     let path = benchmark_path_in(Path::new("C:\\Users\\X\\AppData\\Roaming"));
     assert!(path.ends_with(Path::new("kolnd-hub").join("system").join("benchmark.json")));

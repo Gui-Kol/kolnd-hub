@@ -129,6 +129,15 @@ fn main() {
             }
             app.manage(shortcut_manager);
 
+            // Captura de FPS (PresentMon embarcado): heartbeat contínuo e,
+            // quando a sobreposição está visível, tentativa direta/elevada.
+            let hud_capture = hud::capture::HudCaptureService::start(app.handle().clone());
+            app.manage(hud_capture);
+            // Runtime da sobreposição: cria/exibe/oculta a janela `hud`
+            // conforme `hud.visible` e faz push da leitura (~2 Hz).
+            let hud_runtime = hud::overlay::HudRuntime::start(app.handle().clone());
+            app.manage(hud_runtime);
+
             // Sessão do registro de uso: `session-start` agora; `session-end`
             // no RunEvent::Exit (ver abaixo).
             let usage = app.state::<usage_log::UsageLogService>();
@@ -206,12 +215,14 @@ fn main() {
             ipc::system::system_benchmark_cpu,
             ipc::system::system_benchmark_save_gpu,
             ipc::system::system_benchmark_results,
+            ipc::system::system_benchmark_clear,
             ipc::system::system_hwmon_sample,
             ipc::system::system_hwmon_start,
             ipc::system::system_hwmon_stop,
             ipc::system::system_hud_status,
             ipc::system::system_hud_config_set,
             ipc::system::system_hud_fps,
+            ipc::system::system_hud_fps_activate,
             ipc::system::system_hud_hotkey_enable,
             ipc::system::system_hud_hotkey_disable,
             ipc::config::config_general_get,
@@ -287,6 +298,9 @@ fn main() {
                 // antes de sair; nenhum processo filho fica órfão.
                 app_handle.state::<kolnd_ia::KolndIaManager>().shutdown();
                 app_handle.state::<absolem::AbsolemManager>().shutdown();
+                // Encerra o HUD (janela da sobreposição, PresentMon direto e
+                // heartbeat para o supervisor elevado sair sozinho).
+                hud::overlay::shutdown(app_handle);
                 // Para o timer da limpeza automática de RAM e faz join da thread.
                 app_handle
                     .state::<Arc<system::ram_auto::RamAutoService>>()

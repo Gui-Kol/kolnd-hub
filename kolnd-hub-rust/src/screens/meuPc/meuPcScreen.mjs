@@ -740,6 +740,265 @@ export function describeRamAutoLastRun(status) {
   return `Última execução automática: ${when}.`
 }
 
+// ── Benchmark e Monitor: lógica pura (testada) ────────────────────────────
+
+export const BENCHMARK_PROFILES = Object.freeze(['games', 'ia', 'geral'])
+export const BENCHMARK_PROFILE_LABELS = Object.freeze({
+  games: 'Games',
+  ia: 'IA local',
+  geral: 'Geral'
+})
+export const MONITOR_HISTORY_LIMIT = 40
+export const MONITOR_PROCESS_LIMIT = 8
+
+/** `true` para uma entrada de benchmark plausível (cpu/gpu + score finito). */
+export function isValidBenchmarkEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+  if (entry.kind !== 'cpu' && entry.kind !== 'gpu') return false
+  return typeof entry.score === 'number' && Number.isFinite(entry.score) && entry.score >= 0
+}
+
+/** Variação percentual em relação à execução anterior (null sem base válida). */
+export function computeBenchmarkDelta(current, previous) {
+  if (
+    typeof current !== 'number' ||
+    typeof previous !== 'number' ||
+    !Number.isFinite(current) ||
+    !Number.isFinite(previous) ||
+    previous <= 0
+  ) {
+    return null
+  }
+  return ((current - previous) / previous) * 100
+}
+
+/** Texto pt-BR do delta (`↑ 12,3%` / `↓ 4,0%` / `—`). */
+export function formatBenchmarkDelta(delta) {
+  if (typeof delta !== 'number' || !Number.isFinite(delta)) return '—'
+  const arrow = delta >= 0 ? '↑' : '↓'
+  return `${arrow} ${formatDecimal(Math.abs(delta), 1)}%`
+}
+
+/** Data/hora curta do histórico; ISO inválido vira `—`. */
+export function formatBenchmarkDate(iso) {
+  if (typeof iso !== 'string' || !iso.trim()) return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** Largura (0–100%) da barra/gauge em relação ao melhor resultado. */
+export function benchmarkGaugePercent(value, best) {
+  if (
+    typeof value !== 'number' ||
+    typeof best !== 'number' ||
+    !Number.isFinite(value) ||
+    !Number.isFinite(best) ||
+    best <= 0
+  ) {
+    return 0
+  }
+  return Math.min(100, Math.max(0, (value / best) * 100))
+}
+
+/**
+ * Métrica em destaque no gauge conforme o perfil escolhido:
+ * Games prioriza GPU (se houver resultado); IA local e Geral mostram CPU
+ * (Geral usa a execução mais recente entre CPU e GPU).
+ */
+export function selectBenchmarkMetric(entries, profile = 'games') {
+  const valid = (Array.isArray(entries) ? entries : []).filter(isValidBenchmarkEntry)
+  const cpu = valid.filter((entry) => entry.kind === 'cpu')
+  const gpu = valid.filter((entry) => entry.kind === 'gpu')
+  let kind = 'cpu'
+  if (profile === 'games') kind = gpu.length > 0 ? 'gpu' : 'cpu'
+  else if (profile === 'geral') kind = valid[0]?.kind === 'gpu' ? 'gpu' : 'cpu'
+  const series = kind === 'gpu' ? gpu : cpu
+  const entry = series[0] ?? null
+  const previous = series[1] ?? null
+  const best = series.reduce((max, item) => Math.max(max, item.score), 0)
+  return {
+    kind,
+    label: kind === 'gpu' ? 'GPU' : 'CPU',
+    entry,
+    previous,
+    best,
+    delta: entry && previous ? computeBenchmarkDelta(entry.score, previous.score) : null
+  }
+}
+
+function finiteNumberOrNull(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function textOrNull(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed : null
+}
+
+function normalizeMonitorProcesses(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+    .map((item) => ({
+      pid: Number(item.pid) || 0,
+      name: textOrNull(item.name) ?? '',
+      workingSetBytes: Math.max(0, Number(item.workingSetBytes) || 0),
+      cpuTimeMs: Math.max(0, Number(item.cpuTimeMs) || 0)
+    }))
+    .filter((item) => item.pid > 0 && item.name)
+}
+
+/** Valida/normaliza uma amostra do Monitor (nunca confia no IPC). */
+export function normalizeHwmonSnapshot(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const capturedAt = textOrNull(input.capturedAt)
+  if (!capturedAt) return null
+  return {
+    capturedAt,
+    cpuUsagePercent: finiteNumberOrNull(input.cpuUsagePercent),
+    cpuModel: textOrNull(input.cpuModel),
+    gpuModel: textOrNull(input.gpuModel),
+    ramUsedPercent: finiteNumberOrNull(input.ramUsedPercent),
+    ramUsedBytes: finiteNumberOrNull(input.ramUsedBytes),
+    ramTotalBytes: finiteNumberOrNull(input.ramTotalBytes),
+    systemDiskFreePercent: finiteNumberOrNull(input.systemDiskFreePercent),
+    systemDiskFreeBytes: finiteNumberOrNull(input.systemDiskFreeBytes),
+    systemDiskTotalBytes: finiteNumberOrNull(input.systemDiskTotalBytes),
+    netRxBytesTotal: finiteNumberOrNull(input.netRxBytesTotal),
+    netTxBytesTotal: finiteNumberOrNull(input.netTxBytesTotal),
+    processes: normalizeMonitorProcesses(input.processes),
+    sensorsInstalled: input.sensorsInstalled === true
+  }
+}
+
+/** Adiciona a amostra ao histórico dos gráficos (limite `limit` pontos). */
+export function pushMonitorHistory(history, snapshot, limit = MONITOR_HISTORY_LIMIT) {
+  const target =
+    history && typeof history === 'object' ? history : { cpu: [], ram: [] }
+  if (!Array.isArray(target.cpu)) target.cpu = []
+  if (!Array.isArray(target.ram)) target.ram = []
+  if (snapshot && typeof snapshot.cpuUsagePercent === 'number') {
+    target.cpu.push(Math.min(100, Math.max(0, snapshot.cpuUsagePercent)))
+  }
+  if (snapshot && typeof snapshot.ramUsedPercent === 'number') {
+    target.ram.push(Math.min(100, Math.max(0, snapshot.ramUsedPercent)))
+  }
+  const safeLimit = Math.max(1, Number(limit) || MONITOR_HISTORY_LIMIT)
+  while (target.cpu.length > safeLimit) target.cpu.shift()
+  while (target.ram.length > safeLimit) target.ram.shift()
+  return target
+}
+
+/** Taxas de rede (bytes/s) a partir dos contadores acumulados entre amostras. */
+export function computeNetworkRates(previous, current) {
+  if (!previous || !current) return null
+  const previousAt = Date.parse(previous.capturedAt)
+  const currentAt = Date.parse(current.capturedAt)
+  if (!Number.isFinite(previousAt) || !Number.isFinite(currentAt)) return null
+  const elapsedMs = currentAt - previousAt
+  if (elapsedMs <= 0) return null
+  const rxPrev = finiteNumberOrNull(previous.netRxBytesTotal)
+  const txPrev = finiteNumberOrNull(previous.netTxBytesTotal)
+  const rxNow = finiteNumberOrNull(current.netRxBytesTotal)
+  const txNow = finiteNumberOrNull(current.netTxBytesTotal)
+  if (rxPrev === null || txPrev === null || rxNow === null || txNow === null) return null
+  if (rxNow < rxPrev || txNow < txPrev) return null
+  return {
+    rxBytesPerSec: ((rxNow - rxPrev) / elapsedMs) * 1000,
+    txBytesPerSec: ((txNow - txPrev) / elapsedMs) * 1000
+  }
+}
+
+/** Taxa em bytes/s legível (`—` quando ausente). */
+export function formatDataRate(bytesPerSecond) {
+  if (
+    typeof bytesPerSecond !== 'number' ||
+    !Number.isFinite(bytesPerSecond) ||
+    bytesPerSecond < 0
+  ) {
+    return '—'
+  }
+  if (bytesPerSecond < 1024) return `${Math.round(bytesPerSecond)} B/s`
+  return `${formatBytes(bytesPerSecond)}/s`
+}
+
+/** Caminho SVG (sparkline) de valores 0–100 numa caixa `width` × `height`. */
+export function buildSparklinePath(values, width = 200, height = 48) {
+  const list = (Array.isArray(values) ? values : []).filter(
+    (value) => typeof value === 'number' && Number.isFinite(value)
+  )
+  if (list.length === 0) return ''
+  const w = Math.max(1, Number(width) || 200)
+  const h = Math.max(1, Number(height) || 48)
+  const toY = (value) => h - (Math.min(100, Math.max(0, value)) / 100) * h
+  if (list.length === 1) {
+    const y = toY(list[0]).toFixed(2)
+    return `M 0 ${y} L ${w} ${y}`
+  }
+  return list
+    .map((value, index) => {
+      const x = ((index / (list.length - 1)) * w).toFixed(2)
+      const y = toY(value).toFixed(2)
+      return `${index === 0 ? 'M' : 'L'} ${x} ${y}`
+    })
+    .join(' ')
+}
+
+/**
+ * Uso aproximado de CPU por processo (0–100%) a partir da variação de
+ * `cpuTimeMs` entre amostras. Sem base anterior devolve 0.
+ */
+export function computeProcessCpuMap(previousCpuMap, processes, elapsedMs) {
+  const next = new Map()
+  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return next
+  for (const process of Array.isArray(processes) ? processes : []) {
+    if (!process || !process.pid) continue
+    const previous = previousCpuMap?.get?.(process.pid)
+    if (typeof previous !== 'number' || !Number.isFinite(previous)) {
+      next.set(process.pid, 0)
+      continue
+    }
+    const delta = process.cpuTimeMs - previous
+    if (!Number.isFinite(delta) || delta <= 0) {
+      next.set(process.pid, 0)
+      continue
+    }
+    const percent = Math.min(100, Math.max(0, (delta / elapsedMs) * 100))
+    next.set(process.pid, Math.round(percent * 10) / 10)
+  }
+  return next
+}
+
+/** Ordena e limita os processos do Monitor (`memory` ou `cpu`). */
+export function sortMonitorProcesses(processes, cpuMap, sortBy = 'memory') {
+  const list = (Array.isArray(processes) ? processes : []).slice()
+  const cpuOf = (item) => {
+    const value = cpuMap?.get?.(item.pid)
+    return typeof value === 'number' && Number.isFinite(value) ? value : 0
+  }
+  list.sort((left, right) => {
+    if (sortBy === 'cpu') {
+      const diff = cpuOf(right) - cpuOf(left)
+      if (diff !== 0) return diff
+    }
+    return (
+      right.workingSetBytes - left.workingSetBytes ||
+      left.name.localeCompare(right.name, 'pt-BR')
+    )
+  })
+  return list.slice(0, MONITOR_PROCESS_LIMIT)
+}
+
+/** Texto de status dos sensores avançados (PawnIO). */
+export function describeSensors(installed) {
+  return installed
+    ? 'PawnIO instalado — sensores avançados disponíveis quando a leitura elevada estiver ativa.'
+    : 'PawnIO não instalado — temperatura e potência exigem o PawnIO com leitura elevada.'
+}
+
 // ── Helpers de DOM (sem innerHTML) ────────────────────────────────────────
 
 function createEl(doc, tag, className, text) {
@@ -887,11 +1146,28 @@ export function createMeuPcScreen(options = {}) {
       refs: null
     },
     benchmark: null,
-    monitor: { running: false, intervalMs: 500, snapshot: null, error: null },
+    benchmarkProfile: 'games',
+    benchmarkError: null,
+    benchmarkRunning: false,
+    benchmarkProgress: null,
+    monitor: {
+      running: false,
+      paused: false,
+      intervalMs: 500,
+      snapshot: null,
+      error: null,
+      history: { cpu: [], ram: [] },
+      previousSnapshot: null,
+      netRate: null,
+      processCpu: new Map(),
+      processCpuTimes: new Map(),
+      processSort: 'memory'
+    },
     hud: null,
     hudOverlayVisible: false,
     hudReading: null,
-    hudFpsTimer: null
+    hudFpsTimer: null,
+    hudActivateBusy: false
   }
 
   const ownedModals = new Set()
@@ -3314,20 +3590,186 @@ export function createMeuPcScreen(options = {}) {
 
   // ── Benchmark CPU/GPU ──────────────────────────────────────────────────
 
+  // ── Benchmark CPU/GPU ──────────────────────────────────────────────────
+
   async function loadBenchmark() {
     const panel = panelOf('benchmark')
+    state.benchmarkError = null
     state.benchmark = await call('system_benchmark_results')
     renderBenchmark(panel)
+  }
+
+  function benchmarkCpuModel(entries) {
+    const cpu = entries.find((entry) => isValidBenchmarkEntry(entry) && entry.kind === 'cpu')
+    return cpu?.cpuModel || state.monitor?.snapshot?.cpuModel || null
+  }
+
+  function benchmarkGpuModel(entries) {
+    const gpu = entries.find((entry) => isValidBenchmarkEntry(entry) && entry.kind === 'gpu')
+    return gpu?.gpuModel || state.monitor?.snapshot?.gpuModel || null
+  }
+
+  function createBenchmarkIcon(className) {
+    const wrap = createEl(doc, 'div', className)
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('aria-hidden', 'true')
+    svg.setAttribute('focusable', 'false')
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute(
+      'd',
+      'M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7V3Zm1 4.5v5.08l3.36 2.43-1.18 1.63L11 13.5V7.5h2Z'
+    )
+    path.setAttribute('fill', 'currentColor')
+    svg.append(path)
+    wrap.append(svg)
+    return wrap
+  }
+
+  function createBenchmarkGauge(doc, label, value, percent, tone = 'accent') {
+    const wrap = createEl(doc, 'div', 'kolnd-bench-gauge')
+    const head = createEl(doc, 'div', 'kolnd-bench-gauge__head')
+    head.append(
+      createEl(doc, 'span', 'kolnd-bench-gauge__label', label),
+      createEl(doc, 'span', 'kolnd-bench-gauge__value tnum', value)
+    )
+    const track = createEl(doc, 'div', 'kolnd-bench-gauge__track')
+    track.setAttribute('aria-hidden', 'true')
+    const fill = createEl(doc, 'div', `kolnd-bench-gauge__fill kolnd-bench-gauge__fill--${tone}`)
+    fill.style.width = `${Math.min(100, Math.max(0, Number(percent) || 0))}%`
+    track.append(fill)
+    wrap.append(head, track)
+    return wrap
   }
 
   function renderBenchmark(panel) {
     clearNode(panel)
     const entries = Array.isArray(state.benchmark) ? state.benchmark : []
-    const bar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    const validCpu = entries.filter(
+      (entry) => isValidBenchmarkEntry(entry) && entry.kind === 'cpu'
+    )
+    const validGpu = entries.filter(
+      (entry) => isValidBenchmarkEntry(entry) && entry.kind === 'gpu'
+    )
+    const latestCpu = validCpu[0] ?? null
+    const latestGpu = validGpu[0] ?? null
+    const cpuModel = benchmarkCpuModel(entries)
+    const gpuModel = benchmarkGpuModel(entries)
+    const cores = latestCpu?.threads ?? null
+
+    // ── Hero card ───────────────────────────────────────────────────────
+    const hero = createEl(doc, 'section', 'kolnd-bench-hero surface-card')
+    hero.setAttribute('aria-labelledby', 'kolnd-bench-title')
+    const heroHead = createEl(doc, 'div', 'kolnd-bench-hero__head')
+    heroHead.append(createBenchmarkIcon('kolnd-bench-hero__icon'))
+    const headingWrap = createEl(doc, 'div', 'kolnd-bench-hero__heading')
+    const title = createEl(doc, 'h3', 'kolnd-bench-hero__title', 'Benchmark de CPU e GPU')
+    title.id = 'kolnd-bench-title'
+    headingWrap.append(
+      title,
+      createEl(
+        doc,
+        'p',
+        'kolnd-bench-hero__desc',
+        'Mede a GPU via WebGL (preenchimento e shaders) e a CPU com carga inteira em todas as threads. Tudo roda localmente, em processos separados — nada sai daqui.'
+      )
+    )
+    heroHead.append(headingWrap)
+    hero.append(heroHead)
+
+    const chips = createEl(doc, 'div', 'kolnd-bench-chips')
+    const cpuChip = createEl(
+      doc,
+      'code',
+      'kolnd-bench-chip',
+      cpuModel || 'Detectando CPU…'
+    )
+    cpuChip.title = cpuModel || 'Modelo da CPU'
+    const coreChip = createEl(
+      doc,
+      'code',
+      'kolnd-bench-chip kolnd-bench-chip--muted',
+      cores ? `${cores} thread(s)` : 'Núcleos —'
+    )
+    if (gpuModel) {
+      const gpuChip = createEl(doc, 'code', 'kolnd-bench-chip kolnd-bench-chip--muted', gpuModel)
+      gpuChip.title = gpuModel
+      chips.append(cpuChip, coreChip, gpuChip)
+    } else {
+      chips.append(cpuChip, coreChip)
+    }
+    hero.append(chips)
+
+    const profileWrap = createEl(doc, 'div', 'kolnd-bench-profile-wrap')
+    profileWrap.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-bench-profile__label',
+        'Perfil da pontuação final'
+      )
+    )
+    const profileGroup = createEl(doc, 'div', 'kolnd-bench-profiles')
+    profileGroup.setAttribute('role', 'group')
+    profileGroup.setAttribute('aria-label', 'Perfil da pontuação final')
+    for (const profile of BENCHMARK_PROFILES) {
+      const button = createEl(
+        doc,
+        'button',
+        'kolnd-bench-profile',
+        BENCHMARK_PROFILE_LABELS[profile] ?? profile
+      )
+      button.type = 'button'
+      button.setAttribute('aria-pressed', profile === state.benchmarkProfile ? 'true' : 'false')
+      button.addEventListener('click', () => {
+        state.benchmarkProfile = profile
+        if (state.activeTab === 'benchmark') renderBenchmark(panelOf('benchmark'))
+      })
+      profileGroup.append(button)
+    }
+    profileWrap.append(
+      profileGroup,
+      createEl(
+        doc,
+        'p',
+        'kolnd-bench-profile__hint',
+        'O perfil só muda o destaque: uma execução gera os resultados de CPU e GPU sem medições extras.'
+      )
+    )
+    hero.append(profileWrap)
+
+    const primaryActions = createEl(doc, 'div', 'kolnd-bench-actions')
+    const runAllGroup = createButton({
+      doc,
+      label: state.benchmarkRunning ? 'Executando benchmark…' : 'Executar benchmark',
+      variant: 'primary',
+      onClick: () => runAllBenchmark(panel)
+    })
+    runAllGroup.button.disabled = Boolean(state.benchmarkRunning)
+    runAllGroup.button.setAttribute('aria-busy', state.benchmarkRunning ? 'true' : 'false')
+    primaryActions.append(runAllGroup)
+    if (state.benchmarkRunning) {
+      const status = createEl(
+        doc,
+        'p',
+        'kolnd-bench-progress',
+        state.benchmarkProgress === 'gpu'
+          ? 'Medindo GPU (WebGL)…'
+          : state.benchmarkProgress === 'cpu'
+            ? 'Medindo CPU…'
+            : 'Preparando o benchmark…'
+      )
+      status.setAttribute('role', 'status')
+      status.setAttribute('aria-live', 'polite')
+      primaryActions.append(status)
+    }
+    hero.append(primaryActions)
+
+    const secondary = createEl(doc, 'div', 'kolnd-bench-secondary')
     const cpuGroup = createButton({
       doc,
       label: 'Executar benchmark de CPU',
-      variant: 'primary',
+      variant: 'secondary',
       onClick: async () => {
         const original = cpuGroup.button.textContent
         cpuGroup.button.disabled = true
@@ -3335,19 +3777,22 @@ export function createMeuPcScreen(options = {}) {
         try {
           const outcome = await call('system_benchmark_cpu', { payload: {} })
           state.benchmark = Array.isArray(outcome?.entries) ? outcome.entries : state.benchmark
+          state.benchmarkError = null
           showToast('success', `CPU: ${formatBenchmarkScore(outcome?.entry?.score)} pontos.`)
           renderBenchmark(panel)
         } catch (err) {
+          state.benchmarkError = errorMessage(err)
           showToast('error', errorMessage(err))
           cpuGroup.button.disabled = false
           cpuGroup.button.textContent = original
         }
       }
     })
+    cpuGroup.button.disabled = Boolean(state.benchmarkRunning)
     const gpuGroup = createButton({
       doc,
       label: 'Executar benchmark de GPU (WebGL)',
-      variant: 'secondary',
+      variant: 'ghost',
       onClick: async () => {
         gpuGroup.button.disabled = true
         gpuGroup.button.textContent = 'Medindo GPU…'
@@ -3363,61 +3808,315 @@ export function createMeuPcScreen(options = {}) {
             payload: { score: workload.score }
           })
           state.benchmark = Array.isArray(outcome?.entries) ? outcome.entries : state.benchmark
+          state.benchmarkError = null
           showToast('success', `GPU: ${formatBenchmarkScore(outcome?.entry?.score)} pontos.`)
           renderBenchmark(panel)
         } catch (err) {
+          state.benchmarkError = errorMessage(err)
           showToast('error', errorMessage(err))
           gpuGroup.button.disabled = false
           gpuGroup.button.textContent = 'Executar benchmark de GPU (WebGL)'
         }
       }
     })
-    bar.append(
+    gpuGroup.button.disabled = Boolean(state.benchmarkRunning)
+    secondary.append(cpuGroup, gpuGroup)
+    hero.append(secondary)
+    hero.append(
       createEl(
         doc,
         'p',
-        'kolnd-meu-pc__note',
-        'Testes locais e determinísticos; resultados salvos apenas neste PC (últimos 20).'
-      ),
-      cpuGroup,
-      gpuGroup
-    )
-    panel.append(bar)
-    if (entries.length === 0) {
-      panel.append(
-        createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum resultado de benchmark salvo ainda.')
+        'kolnd-bench-hero__note',
+        'Resultados salvos apenas neste PC (últimos 20). GPU via WebGL é indicativa — não é FPS de jogo.'
       )
+    )
+    panel.append(hero)
+
+    if (state.benchmarkError) {
+      const errorBox = createEl(doc, 'div', 'kolnd-meu-pc__notice kolnd-meu-pc__notice--danger')
+      errorBox.setAttribute('role', 'alert')
+      errorBox.textContent = state.benchmarkError
+      panel.append(errorBox)
+    }
+
+    // ── Resultado (gauge + cards CPU/GPU) ────────────────────────────────
+    if (latestCpu || latestGpu) {
+      const metric = selectBenchmarkMetric(entries, state.benchmarkProfile)
+      const resultWrap = createEl(doc, 'section', 'kolnd-bench-result')
+      const resultHead = createEl(doc, 'div', 'kolnd-bench-result__head')
+      const resultTitle = createEl(doc, 'h3', 'kolnd-bench-result__title', 'Resultado')
+      resultHead.append(resultTitle)
+      if (metric.delta !== null) {
+        const delta = createEl(
+          doc,
+          'span',
+          `kolnd-bench-delta ${metric.delta >= 0 ? 'kolnd-bench-delta--up' : 'kolnd-bench-delta--down'}`,
+          `${metric.label} ${formatBenchmarkDelta(metric.delta)} vs. execução anterior`
+        )
+        delta.setAttribute('aria-label', `Variação de ${metric.label} em relação à execução anterior`)
+        resultHead.append(delta)
+      }
+      resultWrap.append(resultHead)
+
+      const gaugeCard = createEl(doc, 'div', 'kolnd-bench-gauge-card surface-card')
+      const gaugeTop = createEl(doc, 'div', 'kolnd-bench-gauge-card__top')
+      const gaugeInfo = createEl(doc, 'div', 'kolnd-bench-gauge-card__info')
+      gaugeInfo.append(
+        createEl(doc, 'p', 'kolnd-bench-kicker', 'Pontuação final'),
+        createEl(
+          doc,
+          'p',
+          'kolnd-bench-gauge-card__score',
+          metric.entry ? formatBenchmarkScore(metric.entry.score) : '—'
+        ),
+        createEl(
+          doc,
+          'p',
+          'kolnd-bench-gauge-card__subtitle',
+          metric.entry
+            ? `pts · perfil ${BENCHMARK_PROFILE_LABELS[state.benchmarkProfile]} · destaque ${metric.label}`
+            : `Sem resultado de ${metric.label} nesta execução`
+        )
+      )
+      const profileSummary = createEl(doc, 'div', 'kolnd-bench-profile-summary')
+      for (const profile of BENCHMARK_PROFILES) {
+        const selected = selectBenchmarkMetric(entries, profile)
+        const pill = createEl(
+          doc,
+          'span',
+          `kolnd-bench-pill ${profile === state.benchmarkProfile ? 'kolnd-bench-pill--active' : ''}`,
+          `${BENCHMARK_PROFILE_LABELS[profile]} ${selected.entry ? formatBenchmarkScore(selected.entry.score) : '—'}`
+        )
+        profileSummary.append(pill)
+      }
+      gaugeTop.append(gaugeInfo, profileSummary)
+      gaugeCard.append(gaugeTop)
+      gaugeCard.append(
+        createBenchmarkGauge(
+          doc,
+          `Aproveitamento (${metric.best > 0 ? `${formatBenchmarkScore(metric.best)} pts de recorde` : 'sem recorde'})`,
+          metric.entry ? `${Math.round(benchmarkGaugePercent(metric.entry.score, metric.best))}%` : '—',
+          metric.entry ? benchmarkGaugePercent(metric.entry.score, metric.best) : 0,
+          'accent'
+        )
+      )
+      gaugeCard.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-bench-gauge-card__note',
+          'Pontuação indicativa calculada localmente a partir da carga fixa; a escolha do perfil só altera o destaque.'
+        )
+      )
+      resultWrap.append(gaugeCard)
+
+      const cards = createEl(doc, 'div', 'kolnd-bench-cards')
+      const cardDefs = [
+        { kind: 'cpu', title: 'CPU', entry: latestCpu, previous: validCpu[1] ?? null, model: cpuModel, tone: 'success' },
+        { kind: 'gpu', title: 'GPU', entry: latestGpu, previous: validGpu[1] ?? null, model: gpuModel, tone: 'accent' }
+      ]
+      for (const cardDef of cardDefs) {
+        if (!cardDef.entry) continue
+        const card = createEl(doc, 'article', 'kolnd-bench-card surface-card')
+        const cardHead = createEl(doc, 'div', 'kolnd-bench-card__head')
+        cardHead.append(
+          createEl(doc, 'h4', 'kolnd-bench-card__title', cardDef.title),
+          createBadge(doc, cardDef.title, cardDef.tone)
+        )
+        card.append(cardHead)
+        const scoreRow = createEl(doc, 'p', 'kolnd-bench-card__score')
+        scoreRow.append(
+          createEl(doc, 'span', 'kolnd-bench-card__score-value tnum', formatBenchmarkScore(cardDef.entry.score)),
+          createEl(doc, 'span', 'kolnd-bench-card__score-unit', 'pts')
+        )
+        card.append(scoreRow)
+        if (cardDef.model) {
+          card.append(createEl(doc, 'p', 'kolnd-bench-card__model', cardDef.model))
+        }
+        const metaParts = []
+        if (cardDef.kind === 'cpu' && cardDef.entry.threads) {
+          metaParts.push(`${cardDef.entry.threads} thread(s)`)
+        }
+        if (cardDef.entry.capturedAt) metaParts.push(formatBenchmarkDate(cardDef.entry.capturedAt))
+        if (metaParts.length) {
+          card.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', metaParts.join(' • ')))
+        }
+        const best = (cardDef.kind === 'cpu' ? validCpu : validGpu).reduce(
+          (max, item) => Math.max(max, item.score),
+          0
+        )
+        card.append(
+          createBenchmarkGauge(
+            doc,
+            `Recorde pessoal: ${formatBenchmarkScore(best)} pts`,
+            `${Math.round(benchmarkGaugePercent(cardDef.entry.score, best))}%`,
+            benchmarkGaugePercent(cardDef.entry.score, best),
+            cardDef.kind === 'gpu' ? 'accent' : 'success'
+          )
+        )
+        if (cardDef.previous) {
+          const delta = computeBenchmarkDelta(cardDef.entry.score, cardDef.previous.score)
+          if (delta !== null) {
+            card.append(
+              createEl(
+                doc,
+                'p',
+                `kolnd-bench-delta ${delta >= 0 ? 'kolnd-bench-delta--up' : 'kolnd-bench-delta--down'}`,
+                `${formatBenchmarkDelta(delta)} vs. execução anterior`
+              )
+            )
+          }
+        }
+        cards.append(card)
+      }
+      resultWrap.append(cards)
+      panel.append(resultWrap)
+    }
+
+    // ── Histórico ────────────────────────────────────────────────────────
+    const historyCard = createEl(doc, 'section', 'kolnd-bench-history surface-card')
+    const historyHead = createEl(doc, 'div', 'kolnd-bench-history__head')
+    historyHead.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Histórico'))
+    if (entries.length > 0) {
+      const clearGroup = createButton({
+        doc,
+        label: 'Limpar histórico',
+        variant: 'subtle-danger',
+        size: 'sm',
+        onClick: () => openBenchmarkClearModal(panel)
+      })
+      historyHead.append(clearGroup)
+    }
+    historyCard.append(historyHead)
+    if (entries.length === 0) {
+      historyCard.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          'Nenhum resultado de benchmark salvo ainda.'
+        )
+      )
+      panel.append(historyCard)
       return
     }
     const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+    const seenByKind = { cpu: 0, gpu: 0 }
     for (const entry of entries) {
       const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+      const kindLabel = entry.kind === 'gpu' ? 'GPU' : 'CPU'
       const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
       head.append(
         createEl(
           doc,
           'strong',
           'kolnd-meu-pc__item-title',
-          `${entry.kind === 'gpu' ? 'GPU' : 'CPU'} — ${formatBenchmarkScore(entry.score)} pontos`
+          `${kindLabel} — ${formatBenchmarkScore(entry.score)} pontos`
         )
       )
       head.append(
         createBadge(
           doc,
-          entry.kind === 'gpu' ? 'GPU' : 'CPU',
+          kindLabel,
           entry.kind === 'gpu' ? 'accent' : 'success'
         )
       )
+      const valid = isValidBenchmarkEntry(entry) && (entry.kind === 'cpu' || entry.kind === 'gpu')
+      if (valid) {
+        const index = seenByKind[entry.kind]
+        seenByKind[entry.kind] += 1
+        const series = entry.kind === 'gpu' ? validGpu : validCpu
+        const previous = series[index + 1] ?? null
+        const delta = previous ? computeBenchmarkDelta(entry.score, previous.score) : null
+        if (delta !== null) {
+          head.append(
+            createBadge(
+              doc,
+              formatBenchmarkDelta(delta),
+              delta >= 0 ? 'success' : 'danger'
+            )
+          )
+        }
+      }
       li.append(head)
       const parts = []
       if (entry.threads) parts.push(`${entry.threads} thread(s)`)
       if (entry.cpuModel) parts.push(entry.cpuModel)
       if (entry.gpuModel) parts.push(entry.gpuModel)
-      if (entry.capturedAt) parts.push(formatTimestamp(entry.capturedAt))
-      li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', parts.join(' • ')))
+      if (entry.capturedAt) parts.push(formatBenchmarkDate(entry.capturedAt))
+      if (parts.length) li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', parts.join(' • ')))
       list.append(li)
     }
-    panel.append(list)
+    historyCard.append(list)
+    panel.append(historyCard)
+  }
+
+  function openBenchmarkClearModal(panel) {
+    openModal({
+      title: 'Limpar histórico do benchmark?',
+      description:
+        'As execuções salvas serão apagadas e a comparação com o melhor resultado nesta máquina volta a ficar vazia. Os resultados futuros continuam sendo salvos normalmente.',
+      actions: [
+        { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
+        {
+          key: 'clear',
+          label: 'Limpar histórico',
+          variant: 'danger',
+          primary: true,
+          closeOnClick: false,
+          onClick: async () => {
+            try {
+              const result = await call('system_benchmark_clear')
+              state.benchmark = Array.isArray(result) ? result : []
+              state.benchmarkError = null
+              showToast('success', 'Histórico do benchmark limpo.')
+              if (!state.destroyed) renderBenchmark(panel)
+              return true
+            } catch (err) {
+              showToast('error', errorMessage(err))
+              return false
+            }
+          }
+        }
+      ]
+    })
+  }
+
+  async function runAllBenchmark(panel) {
+    if (state.benchmarkRunning) return
+    state.benchmarkRunning = true
+    state.benchmarkError = null
+    state.benchmarkProgress = 'gpu'
+    if (state.activeTab === 'benchmark') renderBenchmark(panel)
+    try {
+      const workload = await runGpuBenchmark(win, doc)
+      if (state.destroyed) return
+      if (workload.available) {
+        try {
+          const outcome = await call('system_benchmark_save_gpu', {
+            payload: { score: workload.score }
+          })
+          state.benchmark = Array.isArray(outcome?.entries) ? outcome.entries : state.benchmark
+          showToast('success', `GPU: ${formatBenchmarkScore(outcome?.entry?.score)} pontos.`)
+        } catch (err) {
+          showToast('error', errorMessage(err))
+        }
+      } else {
+        showToast('error', workload.reason || 'WebGL indisponível para medir a GPU.')
+      }
+      state.benchmarkProgress = 'cpu'
+      if (!state.destroyed && state.activeTab === 'benchmark') renderBenchmark(panelOf('benchmark'))
+      const outcome = await call('system_benchmark_cpu', { payload: {} })
+      state.benchmark = Array.isArray(outcome?.entries) ? outcome.entries : state.benchmark
+      showToast('success', `CPU: ${formatBenchmarkScore(outcome?.entry?.score)} pontos.`)
+    } catch (err) {
+      state.benchmarkError = errorMessage(err)
+      showToast('error', errorMessage(err))
+    } finally {
+      state.benchmarkRunning = false
+      state.benchmarkProgress = null
+      if (!state.destroyed && state.activeTab === 'benchmark') renderBenchmark(panelOf('benchmark'))
+    }
   }
 
   function formatBenchmarkScore(score) {
@@ -3538,12 +4237,84 @@ export function createMeuPcScreen(options = {}) {
     const panel = panelOf('monitor')
     if (!state.monitor.snapshot) {
       try {
-        state.monitor.snapshot = await call('system_hwmon_sample')
+        const snapshot = await call('system_hwmon_sample')
+        applyMonitorSnapshot(snapshot)
       } catch (err) {
         state.monitor.error = errorMessage(err)
       }
     }
     renderMonitor(panel)
+  }
+
+  function applyMonitorSnapshot(raw) {
+    const snapshot = normalizeHwmonSnapshot(raw)
+    if (!snapshot) return null
+    const monitor = state.monitor
+    const previous = monitor.snapshot
+    const previousAt = previous ? Date.parse(previous.capturedAt) : NaN
+    const currentAt = Date.parse(snapshot.capturedAt)
+    const elapsedMs = Number.isFinite(previousAt) && Number.isFinite(currentAt)
+      ? currentAt - previousAt
+      : NaN
+    monitor.netRate = computeNetworkRates(previous, snapshot)
+    monitor.processCpu = computeProcessCpuMap(
+      monitor.processCpuTimes,
+      snapshot.processes,
+      elapsedMs
+    )
+    monitor.processCpuTimes = new Map(
+      snapshot.processes.map((process) => [process.pid, process.cpuTimeMs])
+    )
+    pushMonitorHistory(monitor.history, snapshot, MONITOR_HISTORY_LIMIT)
+    monitor.previousSnapshot = previous
+    monitor.snapshot = snapshot
+    monitor.error = null
+    return snapshot
+  }
+
+  function createMonitorBar(label, percent, tone = 'accent') {
+    const wrap = createEl(doc, 'div', 'kolnd-monitor-bar')
+    const head = createEl(doc, 'div', 'kolnd-monitor-bar__head')
+    head.append(
+      createEl(doc, 'span', 'kolnd-monitor-bar__label', label),
+      createEl(doc, 'span', 'kolnd-monitor-bar__value tnum', formatPercent(percent, 1))
+    )
+    const track = createEl(doc, 'div', 'kolnd-monitor-bar__track')
+    const safe = typeof percent === 'number' && Number.isFinite(percent)
+      ? Math.min(100, Math.max(0, percent))
+      : 0
+    track.setAttribute('role', 'progressbar')
+    track.setAttribute('aria-label', `${label}: uso`)
+    track.setAttribute('aria-valuemin', '0')
+    track.setAttribute('aria-valuemax', '100')
+    track.setAttribute('aria-valuenow', String(Math.round(safe)))
+    const fill = createEl(doc, 'div', `kolnd-monitor-bar__fill kolnd-monitor-bar__fill--${tone}`)
+    fill.style.width = `${safe}%`
+    track.append(fill)
+    wrap.append(head, track)
+    return wrap
+  }
+
+  function createSparkline(label, values, className) {
+    const box = createEl(doc, 'div', `kolnd-monitor-spark ${className ?? ''}`.trim())
+    box.append(createEl(doc, 'span', 'kolnd-monitor-spark__label', label))
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', '0 0 200 48')
+    svg.setAttribute('preserveAspectRatio', 'none')
+    svg.setAttribute('role', 'img')
+    svg.setAttribute('aria-label', `Histórico de ${label}`)
+    svg.setAttribute('class', 'kolnd-monitor-spark__svg')
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path')
+    const d = buildSparklinePath(values, 200, 48)
+    path.setAttribute('d', d || 'M 0 48 L 200 48')
+    path.setAttribute('fill', 'none')
+    path.setAttribute('stroke-width', '2')
+    path.setAttribute('stroke-linecap', 'round')
+    path.setAttribute('stroke-linejoin', 'round')
+    path.setAttribute('class', 'kolnd-monitor-spark__path')
+    svg.append(path)
+    box.append(svg)
+    return box
   }
 
   function renderMonitor(panel) {
@@ -3563,6 +4334,9 @@ export function createMeuPcScreen(options = {}) {
     }
     intervalSelect.addEventListener('change', () => {
       monitor.intervalMs = Number(intervalSelect.value) || 500
+      if (monitor.running) {
+        call('system_hwmon_start', { payload: { intervalMs: monitor.intervalMs } }).catch(() => {})
+      }
     })
     const startGroup = createButton({
       doc,
@@ -3576,10 +4350,20 @@ export function createMeuPcScreen(options = {}) {
       variant: 'ghost',
       onClick: async () => {
         await sampleOnce()
-        renderMonitor(panel)
+        if (!state.destroyed && state.activeTab === 'monitor') renderMonitor(panelOf('monitor'))
       }
     })
-    controls.append(intervalLabel, intervalSelect, startGroup, sampleGroup)
+    controls.append(intervalLabel, intervalSelect, startGroup)
+    if (monitor.running) {
+      const pauseGroup = createButton({
+        doc,
+        label: monitor.paused ? 'Retomar monitor' : 'Pausar monitor',
+        variant: 'secondary',
+        onClick: () => toggleMonitorPause()
+      })
+      controls.append(pauseGroup)
+    }
+    controls.append(sampleGroup)
     panel.append(controls)
     panel.append(
       createEl(
@@ -3593,11 +4377,49 @@ export function createMeuPcScreen(options = {}) {
       const errorNode = createEl(doc, 'p', 'kolnd-meu-pc__empty', monitor.error)
       errorNode.setAttribute('role', 'alert')
       panel.append(errorNode)
+      const retryGroup = createButton({
+        doc,
+        label: 'Tentar novamente',
+        variant: 'secondary',
+        size: 'sm',
+        onClick: async () => {
+          await sampleOnce()
+          if (!state.destroyed) renderMonitor(panelOf('monitor'))
+        }
+      })
+      panel.append(retryGroup)
     }
     if (!snapshot) {
       panel.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Sem amostra do monitor ainda.'))
       return
     }
+
+    const header = createEl(doc, 'section', 'kolnd-monitor-header surface-card')
+    const headerText = createEl(doc, 'div', 'kolnd-monitor-header__text')
+    headerText.append(
+      createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Monitor de hardware'),
+      createEl(
+        doc,
+        'p',
+        'kolnd-monitor-header__meta',
+        `Última amostra: ${formatTimestamp(snapshot.capturedAt)}`
+      ),
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta',
+        `Intervalo ${monitor.intervalMs} ms • ${monitor.running ? (monitor.paused ? 'pausado' : 'ao vivo') : 'parado'} • dados locais`
+      )
+    )
+    const statusBadge = createEl(
+      doc,
+      'span',
+      `kolnd-meu-pc__badge kolnd-meu-pc__badge--${monitor.running ? (monitor.paused ? 'warning' : 'success') : 'neutral'}`,
+      monitor.running ? (monitor.paused ? 'Pausado' : 'Ao vivo') : 'Parado'
+    )
+    header.append(headerText, statusBadge)
+    panel.append(header)
+
     const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
     stats.append(
       createInfoCard(
@@ -3615,17 +4437,132 @@ export function createMeuPcScreen(options = {}) {
       createInfoCard(
         doc,
         'Disco do sistema livre',
-        formatPercent(snapshot.systemDiskFreePercent, 1)
+        formatPercent(snapshot.systemDiskFreePercent, 1),
+        snapshot.systemDiskTotalBytes
+          ? `${formatBytes(snapshot.systemDiskFreeBytes)} livres de ${formatBytes(snapshot.systemDiskTotalBytes)}`
+          : undefined
       ),
-      createInfoCard(doc, 'GPU', snapshot.gpuModel || 'Não detectada')
+      createInfoCard(doc, 'GPU', snapshot.gpuModel || 'Não detectada'),
+      createInfoCard(
+        doc,
+        'Rede',
+        monitor.netRate ? formatDataRate(monitor.netRate.rxBytesPerSec) : '—',
+        monitor.netRate
+          ? `Download • Envio ${formatDataRate(monitor.netRate.txBytesPerSec)}`
+          : 'Aguardando segunda amostra para calcular a taxa'
+      ),
+      createInfoCard(
+        doc,
+        'Sensores (PawnIO)',
+        snapshot.sensorsInstalled ? 'Instalado' : 'Não instalado',
+        describeSensors(snapshot.sensorsInstalled)
+      )
     )
     panel.append(stats)
+
+    const bars = createEl(doc, 'div', 'kolnd-monitor-bars surface-card')
+    bars.append(
+      createMonitorBar('Uso da CPU', snapshot.cpuUsagePercent, 'accent'),
+      createMonitorBar('Uso da RAM', snapshot.ramUsedPercent, 'success'),
+      createMonitorBar(
+        'Disco ocupado',
+        snapshot.systemDiskFreePercent === null
+          ? null
+          : 100 - snapshot.systemDiskFreePercent,
+        'warning'
+      )
+    )
+    panel.append(bars)
+
+    const graphs = createEl(doc, 'div', 'kolnd-monitor-graphs surface-card')
+    const graphsHead = createEl(doc, 'div', 'kolnd-monitor-graphs__head')
+    graphsHead.append(
+      createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Histórico ao vivo'),
+      createEl(
+        doc,
+        'span',
+        'kolnd-meu-pc__meta',
+        `${monitor.history.cpu.length} amostra(s) na janela`
+      )
+    )
+    graphs.append(graphsHead)
+    const graphGrid = createEl(doc, 'div', 'kolnd-monitor-graphs__grid')
+    graphGrid.append(
+      createSparkline('CPU (%)', monitor.history.cpu, 'kolnd-monitor-spark--cpu'),
+      createSparkline('RAM (%)', monitor.history.ram, 'kolnd-monitor-spark--ram')
+    )
+    graphs.append(graphGrid)
+    panel.append(graphs)
+
+    const processesSection = createEl(doc, 'section', 'kolnd-monitor-processes surface-card')
+    const processesHead = createEl(doc, 'div', 'kolnd-monitor-processes__head')
+    processesHead.append(
+      createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Processos principais'),
+      (() => {
+        const sortWrap = createEl(doc, 'div', 'kolnd-bench-profiles kolnd-bench-profiles--compact')
+        sortWrap.setAttribute('role', 'group')
+        sortWrap.setAttribute('aria-label', 'Ordenar processos')
+        for (const [sortBy, label] of [
+          ['memory', 'Por memória'],
+          ['cpu', 'Por CPU']
+        ]) {
+          const button = createEl(doc, 'button', 'kolnd-bench-profile', label)
+          button.type = 'button'
+          button.setAttribute('aria-pressed', monitor.processSort === sortBy ? 'true' : 'false')
+          button.addEventListener('click', () => {
+            monitor.processSort = sortBy
+            if (!state.destroyed && state.activeTab === 'monitor') renderMonitor(panelOf('monitor'))
+          })
+          sortWrap.append(button)
+        }
+        return sortWrap
+      })()
+    )
+    processesSection.append(processesHead)
+    const sorted = sortMonitorProcesses(snapshot.processes, monitor.processCpu, monitor.processSort)
+    if (sorted.length === 0) {
+      processesSection.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          'Processos indisponíveis nesta leitura.'
+        )
+      )
+    } else {
+      const list = createEl(doc, 'ul', 'kolnd-monitor-process-list')
+      for (const process of sorted) {
+        const row = createEl(doc, 'li', 'kolnd-monitor-process')
+        const name = createEl(doc, 'span', 'kolnd-monitor-process__name', process.name)
+        name.title = `${process.name} (PID ${process.pid})`
+        row.append(
+          name,
+          createEl(doc, 'span', 'kolnd-monitor-process__pid tnum', `PID ${process.pid}`),
+          createEl(
+            doc,
+            'span',
+            'kolnd-monitor-process__memory tnum',
+            formatBytes(process.workingSetBytes)
+          ),
+          createEl(
+            doc,
+            'span',
+            'kolnd-monitor-process__cpu tnum',
+            `${formatPercent(monitor.processCpu.get(process.pid) ?? 0, 1)} CPU`
+          )
+        )
+        list.append(row)
+      }
+      processesSection.append(list)
+    }
+    panel.append(processesSection)
+
     panel.append(
       createEl(
         doc,
         'p',
         'kolnd-meu-pc__meta',
-        `Última amostra: ${formatTimestamp(snapshot.capturedAt)}`
+        'Temperatura, tensão e potência dependem dos sensores avançados (PawnIO) com leitura elevada; sem eles, o Monitor mostra apenas o que o Windows expõe sem elevação.'
       )
     )
   }
@@ -3633,17 +4570,25 @@ export function createMeuPcScreen(options = {}) {
   async function sampleOnce() {
     try {
       const snapshot = await call('system_hwmon_sample')
-      state.monitor.snapshot = snapshot
-      state.monitor.error = null
+      applyMonitorSnapshot(snapshot)
     } catch (err) {
       state.monitor.error = errorMessage(err)
     }
+  }
+
+  function toggleMonitorPause() {
+    const monitor = state.monitor
+    if (!monitor.running) return
+    monitor.paused = !monitor.paused
+    if (!state.destroyed && state.activeTab === 'monitor') renderMonitor(panelOf('monitor'))
+    showToast('info', monitor.paused ? 'Monitor pausado.' : 'Monitor retomado.')
   }
 
   async function startMonitor() {
     const monitor = state.monitor
     if (monitor.running) return
     monitor.running = true
+    monitor.paused = false
     monitor.error = null
     try {
       await call('system_hwmon_start', { payload: { intervalMs: monitor.intervalMs } })
@@ -3651,18 +4596,16 @@ export function createMeuPcScreen(options = {}) {
       // fallback: polling local abaixo
     }
     monitorUnlisten = listenTauriEvent(win, 'system:hwmon', (event) => {
-      const snapshot = event?.payload
-      if (snapshot && typeof snapshot === 'object') {
-        monitor.snapshot = snapshot
-        monitor.error = null
-        renderMonitorIfActive()
-      }
+      if (monitor.paused) return
+      const snapshot = applyMonitorSnapshot(event?.payload)
+      if (!snapshot) return
+      renderMonitorIfActive()
     })
     if (!monitorUnlisten) {
       if (monitorTimer) clearInterval(monitorTimer)
       monitorTimer = setInterval(
         async () => {
-          if (state.destroyed || !monitor.running) return
+          if (state.destroyed || !monitor.running || monitor.paused) return
           await sampleOnce()
           renderMonitorIfActive()
         },
@@ -3677,6 +4620,7 @@ export function createMeuPcScreen(options = {}) {
     const monitor = state.monitor
     if (!monitor.running) return
     monitor.running = false
+    monitor.paused = false
     if (monitorTimer) {
       clearInterval(monitorTimer)
       monitorTimer = null
@@ -3695,7 +4639,7 @@ export function createMeuPcScreen(options = {}) {
   }
 
   function renderMonitorIfActive() {
-    if (state.activeTab === 'monitor') renderMonitor(panelOf('monitor'))
+    if (state.activeTab === 'monitor' && !state.destroyed) renderMonitor(panelOf('monitor'))
   }
 
   // ── HUD FPS (PresentMon embarcado) ─────────────────────────────────────
@@ -3889,10 +4833,48 @@ export function createMeuPcScreen(options = {}) {
       variant: 'ghost',
       onClick: () => toggleHudOverlay()
     })
-    actions.append(saveGroup, enableHotkey, disableHotkey, overlayGroup)
+    const activateCaptureGroup = createButton({
+      doc,
+      label: state.hudActivateBusy ? 'Ativando captura…' : 'Ativar captura de FPS',
+      variant: 'secondary',
+      onClick: () => activateHudCapture()
+    })
+    activateCaptureGroup.button.disabled = Boolean(state.hudActivateBusy) || !engineOk
+    actions.append(saveGroup, enableHotkey, disableHotkey, overlayGroup, activateCaptureGroup)
     form.append(actions)
+    form.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'A sobreposição é uma janela própria sempre no topo (canto superior esquerdo), sem foco e com clique atravessando. A captura de FPS usa o PresentMon embarcado e pede permissão de administrador uma única vez ao ativar (sessão ETW).'
+      )
+    )
     panel.append(form)
     updateOverlay()
+  }
+
+  async function activateHudCapture() {
+    if (state.hudActivateBusy) return
+    state.hudActivateBusy = true
+    if (!state.destroyed && state.activeTab === 'hud') renderHud(panelOf('hud'))
+    try {
+      const result = await call('system_hud_fps_activate')
+      if (result?.cancelled) {
+        showToast('info', result?.error || 'Ativação da captura cancelada.')
+      } else if (result?.ok) {
+        if (result.reading) state.hudReading = result.reading
+        showToast('success', 'Captura de FPS ativada.')
+      } else {
+        showToast('error', result?.error || 'Não foi possível ativar a captura de FPS.')
+      }
+      if (!state.destroyed) await loadHud()
+    } catch (err) {
+      showToast('error', errorMessage(err))
+    } finally {
+      state.hudActivateBusy = false
+      if (!state.destroyed && state.activeTab === 'hud') renderHud(panelOf('hud'))
+    }
   }
 
   function captureShortcut(field) {
@@ -3926,6 +4908,19 @@ export function createMeuPcScreen(options = {}) {
     if (state.hudOverlayVisible) startHudOverlay()
     else stopHudOverlay()
     updateOverlay()
+    const visible = state.hudOverlayVisible
+    call('system_hud_config_set', { payload: { visible } })
+      .then((updated) => {
+        if (updated && typeof updated === 'object' && state.hud) {
+          state.hud = {
+            ...state.hud,
+            config: { ...(state.hud.config || {}), ...updated }
+          }
+        }
+      })
+      .catch(() => {
+        // best-effort: o preview local continua funcionando mesmo sem o IPC
+      })
     renderHud(panelOf('hud'))
   }
 

@@ -11,20 +11,22 @@
 
 #![allow(dead_code)]
 
+use crate::hud::capture::{activate_capture, CapturePaths};
 use crate::hud::hotkey::HotkeyManager;
 use crate::hud::{
-    self, build_status, is_presentmon_binary, read_fps, resolve_bundled_presentmon, sink_path,
-    validate_hud_patch, write_heartbeat, HudFpsReading, HudStatus,
+    self, read_fps_with_engine, resolve_presentmon_for_app, validate_hud_patch, write_heartbeat,
+    HudFpsReading, HudStatus,
 };
 use crate::ipc::validation::{
     validate_bool, validate_importance_level, validate_strict_object, ValidationError,
 };
 use crate::ipc::{IpcError, IpcErrorCode, IpcFlowState, IpcResponse};
 use crate::logger;
+use crate::shortcuts::{ShortcutAction, ShortcutManager};
 use crate::store::ConfigStore;
 use crate::store_schema::{HudConfig, ImportanceLevel, SaudeAmostra};
 use crate::system::benchmark::{
-    self, append_result, default_benchmark_path, load_results, run_cpu_benchmark,
+    self, append_result, clear_results, default_benchmark_path, load_results, run_cpu_benchmark,
     save_gpu_benchmark, validate_gpu_benchmark_payload, BenchmarkEntry,
 };
 use crate::system::display::{
@@ -237,6 +239,18 @@ pub struct HotkeyResult {
     pub registered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HudActivatePayload {
+    pub ok: bool,
+    #[serde(default)]
+    pub cancelled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub reading: HudFpsReading,
+    pub engine_bundled: bool,
 }
 
 // ── Inicialização ─────────────────────────────────────────────────────────
@@ -1001,6 +1015,32 @@ pub async fn system_benchmark_results(app: AppHandle) -> IpcResponse<Vec<Benchma
     .await
 }
 
+#[tauri::command]
+pub async fn system_benchmark_clear(
+    app: AppHandle,
+    payload: Option<Value>,
+) -> IpcResponse<Vec<BenchmarkEntry>> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    if let Err(error) = map_validation(
+        "system:benchmark-clear",
+        validate_no_payload(payload.as_ref()),
+    ) {
+        return IpcResponse::fail(error);
+    }
+    blocking("system:benchmark-clear", || {
+        let Some(path) = default_benchmark_path() else {
+            return Err(internal_error());
+        };
+        let entries = clear_results(&path)
+            .map_err(|message| IpcError::new(IpcErrorCode::InvalidArgument, message))?;
+        logger::info("system", "benchmark: histórico local limpo");
+        Ok(entries)
+    })
+    .await
+}
+
 // ── Monitor de hardware ───────────────────────────────────────────────────
 
 #[tauri::command]
@@ -1071,7 +1111,7 @@ fn resource_dir_of(app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn capture_sink_path() -> PathBuf {
-    sink_path(&hud::resolve_capture_dir(&hud::default_program_data_dir()))
+    hud::default_sink_path()
 }
 
 fn heartbeat_path_of(store: &ConfigStore) -> Option<PathBuf> {
@@ -1081,9 +1121,18 @@ fn heartbeat_path_of(store: &ConfigStore) -> Option<PathBuf> {
 }
 
 fn engine_bundled_for(app: &AppHandle) -> bool {
-    resource_dir_of(app)
-        .map(|dir| is_presentmon_binary(&resolve_bundled_presentmon(&dir)))
-        .unwrap_or(false)
+    resolve_presentmon_for_app(app).is_some()
+}
+
+fn hud_shortcut_registered_for(app: &AppHandle) -> bool {
+    if let Some(manager) = app.try_state::<ShortcutManager>() {
+        manager.is_action_registered(ShortcutAction::Hud)
+    } else if let Some(hotkey) = app.try_state::<HotkeyManager>() {
+        hotkey.is_registered()
+    } else {
+        let _ = resource_dir_of(app);
+        false
+    }
 }
 
 #[tauri::command]
@@ -1099,51 +1148,50 @@ pub async fn system_hud_status(app: AppHandle) -> IpcResponse<HudStatus> {
         None
     };
     let engine_bundled = engine_bundled_for(&app);
-    let shortcut_registered = app.state::<HotkeyManager>().is_registered();
+    let shortcut_registered = hud_shortcut_registered_for(&app);
     let config_for_task = config;
     let sink = capture_sink_path();
     blocking("system:hud-status", move || {
         if let Some(path) = heartbeat {
             let _ = write_heartbeat(&path);
         }
-        Ok(build_status(
-            config_for_task,
+        let reading =
+            read_fps_with_engine(&sink, now_ms(), engine_bundled, Some(std::process::id()));
+        Ok(HudStatus {
+            config: config_for_task,
             engine_bundled,
-            &sink,
-            now_ms(),
+            fps: reading,
             shortcut_registered,
-        ))
+        })
     })
     .await
 }
 
 #[tauri::command]
-pub fn system_hud_config_set(
-    flow: tauri::State<'_, IpcFlowState>,
-    store: tauri::State<'_, ConfigStore>,
-    hotkey: tauri::State<'_, HotkeyManager>,
-    payload: Value,
-) -> IpcResponse<HudConfig> {
-    if let Err(error) = ensure_unlocked(&flow) {
+pub async fn system_hud_config_set(app: AppHandle, payload: Value) -> IpcResponse<HudConfig> {
+    if let Err(error) = flow_check(&app) {
         return IpcResponse::fail(error);
     }
     let patch = match map_validation("system:hud-config-set", validate_hud_patch(&payload)) {
         Ok(patch) => patch,
         Err(error) => return IpcResponse::fail(error),
     };
-    match hud::update_hud_config(&store, &patch) {
-        Ok(updated) => {
-            if updated.shortcut.is_none() {
+    let app_for_task = app.clone();
+    blocking("system:hud-config-set", move || {
+        let store = app_for_task.state::<ConfigStore>();
+        let updated = hud::update_hud_config(&store, &patch)
+            .map_err(|message| IpcError::new(IpcErrorCode::InvalidArgument, message))?;
+        if updated.shortcut.is_none() {
+            if let Some(manager) = app_for_task.try_state::<ShortcutManager>() {
+                manager.unregister_action(ShortcutAction::Hud);
+            } else if let Some(hotkey) = app_for_task.try_state::<HotkeyManager>() {
                 hotkey.unregister();
             }
-            IpcResponse::ok(updated)
         }
-        Err(message) => {
-            let error = IpcError::new(IpcErrorCode::InvalidArgument, message);
-            rejected("system:hud-config-set", &error);
-            IpcResponse::fail(error)
-        }
-    }
+        hud::overlay::apply_config(&app_for_task, &updated);
+        Ok(updated)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1155,7 +1203,12 @@ pub async fn system_hud_fps(app: AppHandle) -> IpcResponse<HudFpsPayload> {
     let sink = capture_sink_path();
     blocking("system:hud-fps", move || {
         Ok(HudFpsPayload {
-            reading: read_fps(&sink, now_ms()),
+            reading: read_fps_with_engine(
+                &sink,
+                now_ms(),
+                engine_bundled,
+                Some(std::process::id()),
+            ),
             engine_bundled,
         })
     })
@@ -1163,16 +1216,45 @@ pub async fn system_hud_fps(app: AppHandle) -> IpcResponse<HudFpsPayload> {
 }
 
 #[tauri::command]
-pub fn system_hud_hotkey_enable(
-    flow: tauri::State<'_, IpcFlowState>,
+pub async fn system_hud_fps_activate(
     app: AppHandle,
-    store: tauri::State<'_, ConfigStore>,
-    hotkey: tauri::State<'_, HotkeyManager>,
-) -> IpcResponse<HotkeyResult> {
-    if let Err(error) = ensure_unlocked(&flow) {
+    payload: Option<Value>,
+) -> IpcResponse<HudActivatePayload> {
+    if let Err(error) = flow_check(&app) {
         return IpcResponse::fail(error);
     }
-    let Some(shortcut) = store.snapshot().hud.shortcut else {
+    if let Err(error) = map_validation(
+        "system:hud-fps-activate",
+        validate_no_payload(payload.as_ref()),
+    ) {
+        return IpcResponse::fail(error);
+    }
+    let app_for_task = app.clone();
+    blocking("system:hud-fps-activate", move || {
+        let paths = CapturePaths::resolve(&app_for_task);
+        let activation = activate_capture(&paths);
+        let engine_bundled = paths.presentmon.is_some();
+        let sink = paths.sink;
+        let reading =
+            read_fps_with_engine(&sink, now_ms(), engine_bundled, Some(std::process::id()));
+        Ok(HudActivatePayload {
+            ok: activation.ok,
+            cancelled: activation.cancelled,
+            error: activation.error,
+            reading,
+            engine_bundled,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn system_hud_hotkey_enable(app: AppHandle) -> IpcResponse<HotkeyResult> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let shortcut = app.state::<ConfigStore>().snapshot().hud.shortcut;
+    let Some(shortcut) = shortcut else {
         let error = IpcError::new(
             IpcErrorCode::InvalidArgument,
             "Nenhum atalho do HUD configurado. Defina uma combinação válida primeiro.",
@@ -1180,37 +1262,50 @@ pub fn system_hud_hotkey_enable(
         rejected("system:hud-hotkey-enable", &error);
         return IpcResponse::fail(error);
     };
-    match hotkey.register(&shortcut, move || {
-        let _ = app.emit("system:hud-toggle", ());
-    }) {
-        Ok(()) => {
-            logger::info("system", "hud: atalho global registrado");
-            IpcResponse::ok(HotkeyResult {
-                registered: true,
-                error: None,
+    let app_for_task = app.clone();
+    blocking("system:hud-hotkey-enable", move || {
+        let result = if let Some(manager) = app_for_task.try_state::<ShortcutManager>() {
+            manager.ensure_registered(ShortcutAction::Hud, &shortcut)
+        } else if let Some(hotkey) = app_for_task.try_state::<HotkeyManager>() {
+            let emit_app = app_for_task.clone();
+            hotkey.register(&shortcut, move || {
+                let _ = emit_app.emit("system:hud-toggle", ());
             })
+        } else {
+            Err("Atalho global indisponível.".to_owned())
+        };
+        match result {
+            Ok(()) => {
+                logger::info("system", "hud: atalho global registrado");
+                Ok(HotkeyResult {
+                    registered: true,
+                    error: None,
+                })
+            }
+            Err(message) => Err(IpcError::new(IpcErrorCode::Busy, message)),
         }
-        Err(message) => {
-            let error = IpcError::new(IpcErrorCode::Busy, message);
-            rejected("system:hud-hotkey-enable", &error);
-            IpcResponse::fail(error)
-        }
-    }
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn system_hud_hotkey_disable(
-    flow: tauri::State<'_, IpcFlowState>,
-    hotkey: tauri::State<'_, HotkeyManager>,
-) -> IpcResponse<HotkeyResult> {
-    if let Err(error) = ensure_unlocked(&flow) {
+pub async fn system_hud_hotkey_disable(app: AppHandle) -> IpcResponse<HotkeyResult> {
+    if let Err(error) = flow_check(&app) {
         return IpcResponse::fail(error);
     }
-    hotkey.unregister();
-    IpcResponse::ok(HotkeyResult {
-        registered: false,
-        error: None,
+    let app_for_task = app.clone();
+    blocking("system:hud-hotkey-disable", move || {
+        if let Some(manager) = app_for_task.try_state::<ShortcutManager>() {
+            manager.unregister_action(ShortcutAction::Hud);
+        } else if let Some(hotkey) = app_for_task.try_state::<HotkeyManager>() {
+            hotkey.unregister();
+        }
+        Ok(HotkeyResult {
+            registered: false,
+            error: None,
+        })
     })
+    .await
 }
 
 // Testes co-localizados (validadores de payload opcional e resultados IPC).

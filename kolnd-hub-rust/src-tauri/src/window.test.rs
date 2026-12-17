@@ -108,12 +108,11 @@ fn config_habilita_global_tauri_e_capability_minima_de_eventos_na_janela_main() 
     let capabilities = config["app"]["security"]["capabilities"]
         .as_array()
         .expect("capabilities deve ser uma lista");
-    assert_eq!(capabilities.len(), 1, "uma única capability inline");
-    let capability = &capabilities[0];
-    assert_eq!(
-        capability["identifier"].as_str(),
-        Some("main-window-events")
-    );
+    assert_eq!(capabilities.len(), 2, "capabilities inline: main e hud");
+    let capability = capabilities
+        .iter()
+        .find(|item| item["identifier"].as_str() == Some("main-window-events"))
+        .expect("capability main-window-events");
     let windows: Vec<&str> = capability["windows"]
         .as_array()
         .expect("windows da capability")
@@ -133,6 +132,28 @@ fn config_habilita_global_tauri_e_capability_minima_de_eventos_na_janela_main() 
     // Não abrir permissões amplas (janela/app/etc.) sem necessidade.
     assert!(!permissions.contains(&"core:default"));
     assert!(!permissions.iter().any(|p| p.starts_with("core:window")));
+
+    let hud_capability = capabilities
+        .iter()
+        .find(|item| item["identifier"].as_str() == Some("hud-window-events"))
+        .expect("capability hud-window-events");
+    let hud_windows: Vec<&str> = hud_capability["windows"]
+        .as_array()
+        .expect("windows da capability do HUD")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(hud_windows, vec!["hud"]);
+    let hud_permissions: Vec<&str> = hud_capability["permissions"]
+        .as_array()
+        .expect("permissions da capability do HUD")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        hud_permissions,
+        vec!["core:event:allow-listen", "core:event:allow-unlisten"]
+    );
 }
 
 #[test]

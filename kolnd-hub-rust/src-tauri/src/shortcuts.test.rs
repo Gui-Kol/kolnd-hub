@@ -475,3 +475,42 @@ fn from_config_extrai_os_dois_accelerators() {
     assert_eq!(ShortcutAction::BigPicture.pref_key(), Some("bigPicture"));
     assert_eq!(ShortcutAction::Hud.pref_key(), None);
 }
+
+#[test]
+fn ensure_registered_e_unregister_action_mantem_estado_do_registrador() {
+    let mock = MockRegistrar::default();
+    let manager = manager_with_mock(&mock);
+    assert!(!manager.is_action_registered(ShortcutAction::Hud));
+    assert!(manager
+        .ensure_registered(ShortcutAction::Hud, "lixo")
+        .is_err());
+    manager
+        .ensure_registered(ShortcutAction::Hud, "ctrl+alt+k")
+        .unwrap();
+    assert!(manager.is_action_registered(ShortcutAction::Hud));
+    assert_eq!(
+        mock.registered(ShortcutAction::Hud).as_deref(),
+        Some("Control+Alt+K")
+    );
+    // Idempotente quando já está registrado com o mesmo atalho.
+    manager
+        .ensure_registered(ShortcutAction::Hud, "Control+Alt+K")
+        .unwrap();
+    manager.unregister_action(ShortcutAction::Hud);
+    assert!(!manager.is_action_registered(ShortcutAction::Hud));
+    assert!(mock.registered(ShortcutAction::Hud).is_none());
+
+    // Falha em atalho em uso mantém o anterior (rollback).
+    manager
+        .ensure_registered(ShortcutAction::Hud, "Control+Alt+K")
+        .unwrap();
+    mock.fail_for("Control+Alt+J");
+    assert!(manager
+        .ensure_registered(ShortcutAction::Hud, "Control+Alt+J")
+        .is_err());
+    assert!(manager.is_action_registered(ShortcutAction::Hud));
+    assert_eq!(
+        mock.registered(ShortcutAction::Hud).as_deref(),
+        Some("Control+Alt+K")
+    );
+}

@@ -202,7 +202,14 @@ fn write_results(path: &Path, entries: &[BenchmarkEntry]) -> Result<(), String> 
     let payload = serde_json::json!({ "version": 1, "entries": entries });
     let text = serde_json::to_string(&payload)
         .map_err(|_| "Não foi possível serializar os resultados.".to_owned())?;
-    let temp = parent.join(format!("benchmark-{}-{}.tmp", std::process::id(), now_ms()));
+    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = parent.join(format!(
+        "benchmark-{}-{}-{}.tmp",
+        std::process::id(),
+        now_ms(),
+        seq
+    ));
     let write_result = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&temp)?;
         file.write_all(text.as_bytes())?;
@@ -224,6 +231,15 @@ pub fn append_result(path: &Path, entry: BenchmarkEntry) -> Result<Vec<Benchmark
     entries.truncate(BENCHMARK_MAX_ENTRIES);
     write_results(path, &entries)?;
     Ok(entries)
+}
+
+/// Limpa o histórico local de resultados (mantém o arquivo válido e vazio).
+pub fn clear_results(path: &Path) -> Result<Vec<BenchmarkEntry>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    write_results(path, &[])?;
+    Ok(Vec::new())
 }
 
 /// Valida o payload do benchmark de GPU vindo do WebView.

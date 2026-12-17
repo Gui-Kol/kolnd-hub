@@ -3,8 +3,22 @@ import assert from 'node:assert/strict'
 
 import {
   acceleratorFromKeyEvent,
+  benchmarkGaugePercent,
+  buildSparklinePath,
+  computeBenchmarkDelta,
+  computeNetworkRates,
+  computeProcessCpuMap,
   createTauriInvoke,
   describeRamAutoLastRun,
+  describeSensors,
+  formatBenchmarkDate,
+  formatBenchmarkDelta,
+  formatDataRate,
+  isValidBenchmarkEntry,
+  normalizeHwmonSnapshot,
+  pushMonitorHistory,
+  selectBenchmarkMetric,
+  sortMonitorProcesses,
   describeRamAutoNextRun,
   describeRamAutoState,
   describeRamOptimize,
@@ -38,6 +52,140 @@ import {
   validateHudForm,
   validateRamAutoForm
 } from './meuPcScreen.mjs'
+
+test('benchmark: entradas, delta, data e gauge', () => {
+  assert.equal(isValidBenchmarkEntry({ kind: 'cpu', score: 10 }), true)
+  assert.equal(isValidBenchmarkEntry({ kind: 'gpu', score: 0 }), true)
+  assert.equal(isValidBenchmarkEntry({ kind: 'x', score: 1 }), false)
+  assert.equal(isValidBenchmarkEntry({ kind: 'cpu', score: -1 }), false)
+  assert.equal(isValidBenchmarkEntry({ kind: 'cpu', score: Number.NaN }), false)
+  assert.equal(isValidBenchmarkEntry(null), false)
+  assert.equal(computeBenchmarkDelta(120, 100), 20)
+  assert.equal(computeBenchmarkDelta(80, 100), -20)
+  assert.equal(computeBenchmarkDelta(10, 0), null)
+  assert.equal(computeBenchmarkDelta('10', 5), null)
+  assert.equal(formatBenchmarkDelta(20), '↑ 20,0%')
+  assert.equal(formatBenchmarkDelta(-12.34), '↓ 12,3%')
+  assert.equal(formatBenchmarkDelta(null), '—')
+  assert.equal(formatBenchmarkDate(null), '—')
+  assert.equal(formatBenchmarkDate('lixo'), '—')
+  assert.match(formatBenchmarkDate('2026-12-16T12:34:56.000Z'), /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/)
+  assert.equal(benchmarkGaugePercent(50, 100), 50)
+  assert.equal(benchmarkGaugePercent(200, 100), 100)
+  assert.equal(benchmarkGaugePercent(50, 0), 0)
+  assert.equal(benchmarkGaugePercent(null, 10), 0)
+})
+
+test('benchmark: seleção por perfil e melhor resultado', () => {
+  const entries = [
+    { kind: 'cpu', score: 200, threads: 8, capturedAt: '2026-12-16T12:00:00.000Z' },
+    { kind: 'gpu', score: 90, capturedAt: '2026-12-16T12:01:00.000Z' },
+    { kind: 'cpu', score: 150, threads: 8, capturedAt: '2026-12-15T12:00:00.000Z' },
+    { kind: 'x', score: null }
+  ]
+  const games = selectBenchmarkMetric(entries, 'games')
+  assert.equal(games.kind, 'gpu')
+  assert.equal(games.entry.score, 90)
+  assert.equal(games.best, 90)
+  assert.equal(games.delta, null)
+  const ia = selectBenchmarkMetric(entries, 'ia')
+  assert.equal(ia.kind, 'cpu')
+  assert.equal(ia.entry.score, 200)
+  assert.equal(ia.best, 200)
+  assert.ok(Math.abs(ia.delta - 33.3333) < 0.01)
+  const geral = selectBenchmarkMetric(entries, 'geral')
+  assert.equal(geral.kind, 'cpu')
+  const noGpu = selectBenchmarkMetric([entries[0]], 'games')
+  assert.equal(noGpu.kind, 'cpu')
+  assert.equal(noGpu.entry.score, 200)
+  const empty = selectBenchmarkMetric(null, 'games')
+  assert.equal(empty.entry, null)
+  assert.equal(empty.best, 0)
+})
+
+test('monitor: normalização, histórico, rede, gráfico e processos', () => {
+  assert.equal(normalizeHwmonSnapshot(null), null)
+  assert.equal(normalizeHwmonSnapshot({ capturedAt: '' }), null)
+  const snapshot = normalizeHwmonSnapshot({
+    capturedAt: '2026-12-16T12:00:10.000Z',
+    cpuUsagePercent: 25.5,
+    cpuModel: ' CPU X ',
+    gpuModel: ' GPU X ',
+    ramUsedPercent: 50,
+    ramUsedBytes: 1024,
+    ramTotalBytes: 2048,
+    systemDiskFreePercent: 70,
+    systemDiskFreeBytes: 700,
+    systemDiskTotalBytes: 1000,
+    netRxBytesTotal: 2000,
+    netTxBytesTotal: 1000,
+    sensorsInstalled: true,
+    processes: [
+      { pid: 1, name: 'a.exe', workingSetBytes: 500, cpuTimeMs: 100 },
+      { pid: 0, name: 'invalido', workingSetBytes: 1 },
+      { pid: 2, name: '', workingSetBytes: 1 },
+      'lixo'
+    ]
+  })
+  assert.equal(snapshot.cpuUsagePercent, 25.5)
+  assert.equal(snapshot.cpuModel, 'CPU X')
+  assert.equal(snapshot.processes.length, 1)
+  assert.equal(snapshot.sensorsInstalled, true)
+  const history = pushMonitorHistory(undefined, snapshot, 2)
+  pushMonitorHistory(history, { cpuUsagePercent: 40, ramUsedPercent: 60 }, 2)
+  pushMonitorHistory(history, { cpuUsagePercent: 50, ramUsedPercent: 70 }, 2)
+  pushMonitorHistory(history, { cpuUsagePercent: 150, ramUsedPercent: -5 }, 2)
+  assert.deepEqual(history.cpu, [50, 100])
+  assert.deepEqual(history.ram, [70, 0])
+  assert.ok(pushMonitorHistory(null, null, 0).cpu.length === 0)
+
+  const previous = {
+    capturedAt: '2026-12-16T12:00:00.000Z',
+    netRxBytesTotal: 1000,
+    netTxBytesTotal: 500
+  }
+  const current = {
+    capturedAt: '2026-12-16T12:00:02.000Z',
+    netRxBytesTotal: 3000,
+    netTxBytesTotal: 1500
+  }
+  const rates = computeNetworkRates(previous, current)
+  assert.equal(rates.rxBytesPerSec, 1000)
+  assert.equal(rates.txBytesPerSec, 500)
+  assert.equal(computeNetworkRates(null, current), null)
+  assert.equal(computeNetworkRates(previous, { ...current, capturedAt: 'lixo' }), null)
+  assert.equal(computeNetworkRates(previous, { ...current, netRxBytesTotal: 1 }), null)
+  assert.equal(formatDataRate(512), '512 B/s')
+  assert.equal(formatDataRate(2048), '2,00 KB/s')
+  assert.equal(formatDataRate(null), '—')
+  assert.equal(formatDataRate(-5), '—')
+
+  assert.equal(buildSparklinePath([], 200, 48), '')
+  assert.equal(buildSparklinePath([50], 200, 48), 'M 0 24.00 L 200 24.00')
+  const path = buildSparklinePath([0, 50, 100], 200, 48)
+  assert.match(path, /^M 0\.00 48\.00 L 100\.00 24\.00 L 200\.00 0\.00$/)
+  assert.equal(buildSparklinePath([150, -10], 0, 0), 'M 0.00 0.00 L 200.00 48.00')
+
+  const previousCpu = new Map([
+    [1, 100],
+    [3, 50]
+  ])
+  const processes = [
+    { pid: 1, name: 'a.exe', workingSetBytes: 500, cpuTimeMs: 150 },
+    { pid: 2, name: 'b.exe', workingSetBytes: 900, cpuTimeMs: 300 },
+    { pid: 3, name: 'c.exe', workingSetBytes: 200, cpuTimeMs: 40 }
+  ]
+  const cpuMap = computeProcessCpuMap(previousCpu, processes, 1000)
+  assert.equal(cpuMap.get(1), 5)
+  assert.equal(cpuMap.get(2), 0)
+  assert.equal(cpuMap.get(3), 0)
+  assert.equal(computeProcessCpuMap(previousCpu, processes, 0).size, 0)
+  assert.equal(sortMonitorProcesses(processes, cpuMap, 'memory')[0].pid, 2)
+  assert.equal(sortMonitorProcesses(processes, cpuMap, 'cpu')[0].pid, 1)
+  assert.deepEqual(sortMonitorProcesses(null, null, 'memory'), [])
+  assert.match(describeSensors(true), /PawnIO instalado/)
+  assert.match(describeSensors(false), /PawnIO não instalado/)
+})
 
 test('normalizeSearchText remove acentos e caixa', () => {
   assert.equal(normalizeSearchText('  Ação Rápida  '), 'acao rapida')
