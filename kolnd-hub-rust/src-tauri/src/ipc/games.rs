@@ -18,7 +18,11 @@
 
 #![allow(dead_code)]
 
-use crate::games::can_run::{self, CanRunResult, GameRequirements, HardwareInfo, RequirementSet};
+use crate::games::can_run::{
+    self, build_catalog_can_run, build_generic_can_run, build_no_data_can_run, CanRunResult,
+    GameRequirements, HardwareInfo, RequirementSet,
+};
+use crate::games::compatibilidade;
 use crate::games::icons::{
     default_game_icons_dir, game_covers_dir_in, parse_raster_data_url, read_cover_data_url,
     read_icon_data_url, resolve_cover_inside_game_covers, resolve_icon_inside_game_icons,
@@ -759,12 +763,46 @@ pub fn handle_games_import_all(
     )
 }
 
-/// Núcleo testável de `games:can-run`: recebe o hardware já detectado.
-pub fn handle_games_can_run_with_hardware(
+fn parse_custom_requirements(
+    requirements: Option<&Value>,
+) -> Result<Option<GameRequirements>, IpcError> {
+    match requirements {
+        None => Ok(None),
+        Some(value) if value.is_null() => Ok(None),
+        Some(value) => parse_requirements(value).map(Some).map_err(|err| {
+            let error = IpcError::from(err);
+            log_rejected("games:can-run", &error);
+            error
+        }),
+    }
+}
+
+fn evaluate_stored_game(
+    game: &StoredGame,
+    custom: Option<GameRequirements>,
+    hardware: &HardwareInfo,
+    storage_free_gb: Option<f64>,
+) -> CanRunResult {
+    if let Some(custom) = custom {
+        return can_run::build_can_run_result(
+            custom,
+            can_run::RequirementSource::Custom,
+            hardware.clone(),
+        );
+    }
+    match compatibilidade::find_catalog_game_for_title(&game.name) {
+        Some(catalog) => build_catalog_can_run(catalog, hardware, storage_free_gb),
+        None => build_generic_can_run(hardware, storage_free_gb),
+    }
+}
+
+/// Núcleo testável de `games:can-run` por id, com armazenamento opcional.
+pub fn handle_games_can_run_with_hardware_and_storage(
     store: &ConfigStore,
     id: &Value,
     requirements: Option<&Value>,
     hardware: &HardwareInfo,
+    storage_free_gb: Option<f64>,
 ) -> IpcResponse<CanRunResult> {
     let id = match validate_id(id) {
         Ok(id) => id,
@@ -775,21 +813,57 @@ pub fn handle_games_can_run_with_hardware(
         log_rejected("games:can-run", &error);
         return IpcResponse::fail(error);
     };
-    let custom = match requirements {
-        None => None,
-        Some(value) if value.is_null() => None,
-        Some(value) => match parse_requirements(value) {
-            Ok(parsed) => Some(parsed),
-            Err(err) => {
-                let error = IpcError::from(err);
-                log_rejected("games:can-run", &error);
-                return IpcResponse::fail(error);
-            }
-        },
+    let custom = match parse_custom_requirements(requirements) {
+        Ok(custom) => custom,
+        Err(error) => return IpcResponse::fail(error),
     };
-    let (resolved, source) = can_run::resolve_requirements(&game, custom);
-    let result = can_run::build_can_run_result(resolved, source, hardware.clone());
+    let result = evaluate_stored_game(&game, custom, hardware, storage_free_gb);
     IpcResponse::ok(result)
+}
+
+/// Núcleo testável de `games:can-run` por id (compat: sem espaço em disco).
+pub fn handle_games_can_run_with_hardware(
+    store: &ConfigStore,
+    id: &Value,
+    requirements: Option<&Value>,
+    hardware: &HardwareInfo,
+) -> IpcResponse<CanRunResult> {
+    handle_games_can_run_with_hardware_and_storage(store, id, requirements, hardware, None)
+}
+
+/// Núcleo testável de `games:can-run` por nome (base local do Electron).
+/// Nome sem correspondência devolve `source: none` e veredito `unknown`, sem
+/// inventar requisitos.
+pub fn handle_games_can_run_by_name_with_hardware(
+    name: &Value,
+    requirements: Option<&Value>,
+    hardware: &HardwareInfo,
+    storage_free_gb: Option<f64>,
+) -> IpcResponse<CanRunResult> {
+    let raw = match BoundedString::new("name", GAME_NAME_MAX_LENGTH).validate(name) {
+        Ok(value) => value,
+        Err(err) => {
+            let error = IpcError::from(err);
+            log_rejected("games:can-run", &error);
+            return IpcResponse::fail(error);
+        }
+    };
+    let trimmed = raw.trim();
+    let custom = match parse_custom_requirements(requirements) {
+        Ok(custom) => custom,
+        Err(error) => return IpcResponse::fail(error),
+    };
+    if let Some(custom) = custom {
+        return IpcResponse::ok(can_run::build_can_run_result(
+            custom,
+            can_run::RequirementSource::Custom,
+            hardware.clone(),
+        ));
+    }
+    match compatibilidade::match_games(trimmed).first() {
+        Some(game) => IpcResponse::ok(build_catalog_can_run(game, hardware, storage_free_gb)),
+        None => IpcResponse::ok(build_no_data_can_run(hardware)),
+    }
 }
 
 /// `games:can-run`: detecta o hardware local (cache em memória, sem rede).
@@ -799,7 +873,18 @@ pub fn handle_games_can_run(
     requirements: Option<&Value>,
 ) -> IpcResponse<CanRunResult> {
     let hardware = can_run::detect_hardware();
-    handle_games_can_run_with_hardware(store, id, requirements, &hardware)
+    let storage = can_run::detect_storage_free_gb();
+    handle_games_can_run_with_hardware_and_storage(store, id, requirements, &hardware, storage)
+}
+
+/// Lista de nomes da base local de compatibilidade (para sugestões do modal).
+pub fn handle_games_can_run_catalog() -> IpcResponse<Vec<String>> {
+    IpcResponse::ok(
+        compatibilidade::catalog_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 // ── Comandos Tauri registrados em main.rs ────────────────────────────────
@@ -965,12 +1050,40 @@ pub fn games_import_source(
 pub fn games_can_run(
     flow: tauri::State<'_, IpcFlowState>,
     store: tauri::State<'_, ConfigStore>,
-    id: Value,
+    id: Option<Value>,
+    name: Option<Value>,
     requirements: Option<Value>,
 ) -> IpcResponse<CanRunResult> {
     run_normal_command(&flow, || {
-        handle_games_can_run(&store, &id, requirements.as_ref())
+        let hardware = can_run::detect_hardware();
+        let storage = can_run::detect_storage_free_gb();
+        match id.as_ref() {
+            Some(value) if !value.is_null() => handle_games_can_run_with_hardware_and_storage(
+                &store,
+                value,
+                requirements.as_ref(),
+                &hardware,
+                storage,
+            ),
+            _ => match name.as_ref() {
+                Some(value) if !value.is_null() => handle_games_can_run_by_name_with_hardware(
+                    value,
+                    requirements.as_ref(),
+                    &hardware,
+                    storage,
+                ),
+                _ => IpcResponse::fail(IpcError::new(
+                    IpcErrorCode::InvalidArgument,
+                    "Informe o jogo para analisar.",
+                )),
+            },
+        }
     })
+}
+
+#[tauri::command]
+pub fn games_can_run_catalog(flow: tauri::State<'_, IpcFlowState>) -> IpcResponse<Vec<String>> {
+    run_normal_command(&flow, handle_games_can_run_catalog)
 }
 
 // Testes co-localizados (validação, CRUD via IPC, can-run, importação).

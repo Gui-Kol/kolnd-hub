@@ -12,6 +12,7 @@
 //! Nenhuma telemetria/envio remoto: tudo lê e grava apenas no PC do usuário.
 
 pub mod can_run;
+pub mod compatibilidade;
 pub mod exe_finder;
 pub mod icons;
 pub mod import;

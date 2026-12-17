@@ -12,6 +12,7 @@ consumindo os componentes base (`Button`, `Modal`, `Toast`, `ErrorState`,
 | `libraryScreen.mjs`          | Helpers puros + `createLibraryScreen` (controlador da tela)  |
 | `libraryScreen.css`          | Estilos com tokens da Task 08 + classes dos componentes base |
 | `libraryScreen.test.mjs`     | Testes de lógica pura (`node --test`, sem DOM)               |
+| `libraryScreenFlow.test.mjs` | Testes de fluxo com fake DOM (cards, mídia, I CAN RUN?)      |
 | `libraryScreen-preview.html` | Smoke manual com `invoke` mockado (sem Tauri)                |
 | `README.md`                  | Este documento                                               |
 
@@ -42,30 +43,36 @@ screen.destroy() // remove DOM, modais, busca e região de toast própria
 
 A tela chama os comandos Tauri (equivalentes aos canais `games:*` do Electron):
 
-| Comando Tauri                        | Uso na tela                                               |
-| ------------------------------------ | --------------------------------------------------------- |
-| `games_get`                          | lista da biblioteca (`StoredGame[]`)                      |
-| `games_add`                          | cadastro manual (`{ input }`)                             |
-| `games_update`                       | favorito, nome, exe, coleções (`{ id, patch }`)           |
-| `games_remove`                       | remoção com confirmação (`{ id }`)                        |
-| `games_get_icon` / `games_get_cover` | data URL do ícone/capa persistidos (`{ id }`)             |
-| `games_set_icon` / `games_set_cover` | envia data URL PNG/JPG/WebP escolhido (`{ id, dataUrl }`) |
-| `games_launch` / `games_stop`        | iniciar/encerrar jogo (`{ id }`)                          |
-| `games_running`                      | marca jogos em execução                                   |
-| `games_import_source`                | `{ source: 'all' }` (ou `steam`/`epic`/`minecraft`)       |
-| `games_can_run`                      | `{ id, requirements: null }` — verificação local          |
+| Comando Tauri                        | Uso na tela                                                                        |
+| ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `games_get`                          | lista da biblioteca (`StoredGame[]`)                                               |
+| `games_add`                          | cadastro manual (`{ input }`)                                                      |
+| `games_update`                       | favorito, nome, exe, coleções (`{ id, patch }`)                                    |
+| `games_remove`                       | remoção com confirmação (`{ id }`)                                                 |
+| `games_get_icon` / `games_get_cover` | data URL do ícone/capa persistidos (`{ id }`)                                      |
+| `games_set_icon` / `games_set_cover` | envia data URL PNG/JPG/WebP escolhido (`{ id, dataUrl }`)                          |
+| `games_launch` / `games_stop`        | iniciar/encerrar jogo (`{ id }`)                                                   |
+| `games_running`                      | marca jogos em execução                                                            |
+| `games_import_source`                | `{ source: 'all' }` (ou `steam`/`epic`/`minecraft`)                                |
+| `games_can_run`                      | `{ id, requirements: null }` ou `{ name, requirements: null }` — verificação local |
+| `games_can_run_catalog`              | nomes da base local de compatibilidade (sugestões do modal)                        |
 
 O `invoke` devolve `{ success, data?, error? }`; `unwrapIpcResponse` valida o
 formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 
 ## Recursos
 
-- **Lista/cards**: capa (se houver) com ícone em badge, ou só ícone, ou iniciais
-  como fallback; nome, selo de origem (Steam/Epic Games/Minecraft/Personalizado),
-  tempo de jogo formatado (`formatPlaytime`), coleções.
+- **Lista/cards**: layout equivalente ao `GameCard` do Electron — bloco de
+  mídia quadrado de 96 px com o ícone (`object-fit: contain`) ou capa 2:3 de até
+  124 px (capa com erro cai para o ícone; ícone com erro cai para as iniciais);
+  favorito/editar/remover em botões de ícone acessíveis no topo do card
+  (`aria-label`/`title`), nome com até 2 linhas, estatísticas (total · semana ·
+  última vez), selo de origem, selo "Em execução" e ações principais
+  `Iniciar`/`Encerrar` + `I CAN RUN?` sempre visíveis.
 - **Busca e filtros**: busca sem acento/caixa por nome ou coleção, filtro
   "Favoritos" e chips de coleção; ordenação favoritos primeiro e depois nome
-  (`pt-BR`).
+  (`pt-BR`). O grid é responsivo (`auto-fill`, 5 colunas em 1280 px, 3 em
+  900 px e 2 em telas estreitas).
 - **Importação**: botão "Buscar jogos instalados" chama `games_import_source`
   com `source: 'all'` e mostra um toast com o resumo (`summarizeImportReport`).
 - **Cadastro/edição**: modal com nome, caminho do executável, coleções
@@ -76,11 +83,18 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   execução e recarrega tempo de jogo ao encerrar.
 - **Remover**: modal destrutivo (foco inicial em Cancelar) confirma antes de
   chamar `games_remove`; avisa que os arquivos do jogo não são apagados.
-- **"I CAN RUN?"**: abre modal com veredito (`recommended`/`minimum`/
-  `unsupported`/`unknown`), resumo, hardware detectado, tabela de checks
-  mínimos/recomendados e notas/origem dos requisitos. Tudo local.
+- **"I CAN RUN?"**: disponível no cabeçalho (escolher/digitar jogo da biblioteca
+  ou nome da base local) e em cada card (análise direta daquele jogo). O modal
+  mostra veredito (`nao-roda`/`minimo`/`recomendado`/`ultra`, com aviso de
+  "parcial" quando faltam dados ou "(estimativa)" no fallback genérico), preset,
+  confiança, hardware detectado (CPU/GPU/RAM), tabela requisitos × PC
+  (componente/mínimo/recomendado/seu PC/situação), gargalo provável, origem dos
+  requisitos, notas e o aviso de dados indicativos. Erros de IPC aparecem
+  inline com `role="alert"` e botão "Tentar novamente"; nome fora da base local
+  devolve "Sem dados para este jogo" sem inventar requisitos. Requisitos
+  personalizados continuam usando as tabelas de checks legadas.
 - **Ajuda contextual**: botões usam `helpId` do catálogo da Task 10
-  (`library.add`, `library.favorite`, `library.launch`, `library.remove`).
+  (`library.add`, `library.can-run`, `library.launch`, etc.).
 
 Sem `innerHTML`, sem telemetria e sem requisições externas: as imagens vêm do
 backend como `data:` URLs da pasta `%APPDATA%\kolnd-hub\game-icons`.
@@ -88,14 +102,18 @@ backend como `data:` URLs da pasta `%APPDATA%\kolnd-hub\game-icons`.
 ## Testes
 
 ```powershell
-node --test kolnd-hub-rust/src/screens/library/libraryScreen.test.mjs
+node --test kolnd-hub-rust/src/screens/library/libraryScreen.test.mjs kolnd-hub-rust/src/screens/library/libraryScreenFlow.test.mjs
 ```
 
-Cobrem: normalização de busca, `formatPlaytime`, rótulos de origem e iniciais,
-coleções distintas, filtro/ordenação, parsing de coleções, `validateGameForm`
-(incluindo limites em bytes UTF-8), vereditos de "I CAN RUN?", resumo da
-importação, `unwrapIpcResponse`, resolução do `invoke` do Tauri 2 e resumo de
-hardware.
+Cobrem: normalização de busca, `formatPlaytime`, estatísticas (semana/última
+vez), rótulos de origem e iniciais, coleções distintas, filtro/ordenação,
+parsing de coleções, `validateGameForm` (incluindo limites em bytes UTF-8),
+vereditos/níveis/gargalo de "I CAN RUN?", resumo da importação,
+`unwrapIpcResponse`, resolução do `invoke` do Tauri 2, resumo de hardware e,
+com fake DOM, renderização do card/ícone/capa/fallback, acessibilidade dos
+botões, favoritar/iniciar/encerrar/remover/importar/editar e todo o fluxo do
+modal de "I CAN RUN?" (sucesso, dados parciais, estimativa genérica, sem dados,
+erro com retry, fechamento por Esc e retorno de foco).
 
 ## Smoke manual
 
@@ -112,6 +130,8 @@ abrir `screens/library/libraryScreen-preview.html` (ex.:
    altera nome/coleções e aceita ícone/capa PNG/JPG/WebP.
 6. "Iniciar" muda para "Encerrar"; "Encerrar" mostra toast com tempo e atualiza o
    tempo de jogo.
-7. "I CAN RUN?" abre o modal com veredito, hardware e tabelas de checks.
+7. "I CAN RUN?" do cabeçalho abre o modal sem jogo; sugere jogos da biblioteca
+   e aceita nome livre da base local (`Cyberpunk 2077`, `GTA 5`, etc.). O botão
+   do card abre o modal já com o jogo preenchido e analisado.
 8. "Remover" abre confirmação destrutiva; confirmar remove da lista e dos chips.
 9. `?` dos botões abre o popover ActionHelp (no preview, instância global criada).

@@ -158,6 +158,18 @@ const RAW_ENTRIES = [
     ],
     shortcut: null
   },
+  {
+    id: 'library.can-run',
+    title: 'I CAN RUN? — compatibilidade do jogo',
+    category: 'button',
+    summary:
+      'Compara os requisitos aproximados do jogo com o hardware deste PC usando só dados locais.',
+    details: [
+      'Digite o nome de um jogo ou escolha um da sua biblioteca para ver o veredito, o preset e o gargalo provável.',
+      'A base de requisitos é indicativa e não substitui os requisitos oficiais do jogo; nada é enviado pela internet.'
+    ],
+    shortcut: null
+  },
 
   // ── Configurações e desinstalação ────────────────────────────────────────
   {

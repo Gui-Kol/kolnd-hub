@@ -203,49 +203,133 @@
               ]
             })
           }
+          case 'games_can_run_catalog':
+            return ok([
+              'Counter-Strike 2',
+              'Fortnite',
+              'League of Legends',
+              'Minecraft',
+              'Grand Theft Auto V',
+              'Cyberpunk 2077'
+            ])
           case 'games_can_run': {
             const game = find(args.id)
-            if (!game) return fail('invalid_argument', 'Jogo não encontrado na biblioteca.')
+            const requestedName = typeof args.name === 'string' ? args.name.trim() : game?.name
+            if (!requestedName) {
+              return fail('invalid_argument', 'Informe o jogo para analisar.')
+            }
+            if (
+              !game &&
+              typeof args.name === 'string' &&
+              args.name.toLowerCase().includes('inexistente')
+            ) {
+              return ok({
+                verdict: 'unknown',
+                source: 'none',
+                summary: 'Sem dados para este jogo na base local do Hub.',
+                requirements: { minimum: {} },
+                hardware: {
+                  cpuName: 'AMD Ryzen 7 5700X 8-Core Processor',
+                  cpuCores: 16,
+                  cpuGhz: 3.4,
+                  gpuName: 'NVIDIA GeForce RTX 5060 Ti',
+                  gpuVramMb: 8151,
+                  ramMb: 24498
+                },
+                minimumChecks: [],
+                recommendedChecks: []
+              })
+            }
             return ok({
               verdict: 'minimum',
               source: 'catalog',
               summary: 'Seu PC atende aos requisitos mínimos, mas não confirma os recomendados.',
+              compatibility: {
+                level: 'minimo',
+                preset: '720p baixo',
+                bottleneck: 'gpu',
+                indeterminate: false,
+                confidence: 'alta',
+                components: [
+                  {
+                    id: 'cpu',
+                    label: 'CPU',
+                    min: 'Tier 5 · 4 núcleos',
+                    recommended: 'Tier 7 · 8 núcleos',
+                    actual: 'AMD Ryzen 7 5700X 8-Core Processor · tier 9 · 16 núcleos',
+                    meetsMin: true,
+                    meetsRecommended: true,
+                    unknown: false
+                  },
+                  {
+                    id: 'gpu',
+                    label: 'GPU',
+                    min: 'Tier 5',
+                    recommended: 'Tier 8',
+                    actual: 'NVIDIA GeForce RTX 5060 Ti · tier 7',
+                    meetsMin: true,
+                    meetsRecommended: false,
+                    unknown: false
+                  },
+                  {
+                    id: 'vram',
+                    label: 'VRAM',
+                    min: '6 GB',
+                    recommended: '8 GB',
+                    actual: '8.0 GB',
+                    meetsMin: true,
+                    meetsRecommended: true,
+                    unknown: false
+                  },
+                  {
+                    id: 'ram',
+                    label: 'RAM',
+                    min: '8 GB',
+                    recommended: '16 GB',
+                    actual: '23.9 GB',
+                    meetsMin: true,
+                    meetsRecommended: true,
+                    unknown: false
+                  },
+                  {
+                    id: 'storage',
+                    label: 'Armazenamento',
+                    min: '70 GB',
+                    recommended: '70 GB',
+                    actual: '240.5 GB',
+                    meetsMin: true,
+                    meetsRecommended: true,
+                    unknown: false
+                  }
+                ]
+              },
               requirements: {
                 minimum: {
                   cpuCores: 4,
-                  cpuGhz: 2.4,
-                  ramMb: 4096,
+                  ramMb: 8192,
                   gpuVramMb: 2048
                 },
                 recommended: {
-                  cpuCores: 4,
-                  cpuGhz: 3.2,
-                  ramMb: 8192,
-                  gpuVramMb: 3072
+                  cpuCores: 8,
+                  ramMb: 16384,
+                  gpuVramMb: 4096
                 },
-                notes: 'Requisitos aproximados do catálogo local.'
+                notes: 'Requisitos aproximados da base local do Hub.'
               },
               hardware: {
-                cpuName: 'CPU de demonstração',
-                cpuCores: 8,
-                cpuGhz: 4.2,
-                gpuName: 'GPU de demonstração',
-                gpuVramMb: 8192,
-                ramMb: 32768
+                cpuName: 'AMD Ryzen 7 5700X 8-Core Processor',
+                cpuCores: 16,
+                cpuGhz: 3.4,
+                gpuName: 'NVIDIA GeForce RTX 5060 Ti',
+                gpuVramMb: 8151,
+                ramMb: 24498
               },
               minimumChecks: [
                 {
                   field: 'cpuCores',
                   label: 'Processador (núcleos)',
                   required: '4 núcleos',
-                  detected: '8 núcleos',
-                  status: 'pass'
-                },
-                {
-                  field: 'ramMb',
-                  label: 'Memória RAM',
-                  required: '4096 MB',
-                  detected: '32768 MB',
+                  detected: '16 núcleos',
                   status: 'pass'
                 }
               ],
@@ -253,16 +337,9 @@
                 {
                   field: 'gpuVramMb',
                   label: 'Placa de vídeo (VRAM)',
-                  required: '3072 MB',
-                  detected: '8192 MB',
+                  required: '4096 MB',
+                  detected: '8151 MB',
                   status: 'pass'
-                },
-                {
-                  field: 'gpuNameContains',
-                  label: 'Placa de vídeo (modelo)',
-                  required: 'contém: RTX',
-                  detected: 'GPU de demonstração',
-                  status: 'fail'
                 }
               ]
             })

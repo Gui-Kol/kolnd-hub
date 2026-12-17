@@ -150,6 +150,7 @@ fn main() {
             ipc::games::games_import_all,
             ipc::games::games_import_source,
             ipc::games::games_can_run,
+            ipc::games::games_can_run_catalog,
             ipc::system::system_startup_get,
             ipc::system::system_startup_toggle,
             ipc::system::system_startup_set_importance,

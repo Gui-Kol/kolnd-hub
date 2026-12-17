@@ -78,10 +78,10 @@ fn png_data_url() -> String {
 
 fn hardware() -> HardwareInfo {
     HardwareInfo {
-        cpu_name: Some("CPU Teste".to_owned()),
+        cpu_name: Some("AMD Ryzen 7 5700X 8-Core Processor".to_owned()),
         cpu_cores: Some(8),
         cpu_ghz: Some(4.0),
-        gpu_name: Some("GPU Teste".to_owned()),
+        gpu_name: Some("NVIDIA GeForce RTX 4060".to_owned()),
         gpu_vram_mb: Some(8192),
         ram_mb: Some(32768),
     }
@@ -555,6 +555,125 @@ fn can_run_usa_catalogo_generico_e_customizado() {
     let missing =
         handle_games_can_run_with_hardware(&fixture.store, &json!("x"), None, &hardware());
     assert!(!missing.success);
+}
+
+#[test]
+fn can_run_por_id_inclui_compatibilidade_e_armazenamento() {
+    let fixture = Fixture::new("can-run-compat");
+    fixture.add_game("g1", "Cyberpunk 2077");
+    let response = handle_games_can_run_with_hardware_and_storage(
+        &fixture.store,
+        &json!("g1"),
+        None,
+        &hardware(),
+        Some(200.0),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let result = response.data.expect("resultado");
+    let compatibility = result.compatibility.as_ref().expect("compatibilidade");
+    assert_eq!(
+        compatibility.level,
+        crate::games::compatibilidade::CompatibilityLevel::Minimo
+    );
+    assert_eq!(
+        compatibility.bottleneck,
+        Some(crate::games::compatibilidade::CompatibilityComponentId::Gpu)
+    );
+    assert_eq!(compatibility.components.len(), 5);
+    assert_eq!(compatibility.components[4].actual, "200 GB");
+
+    // Sem armazenamento informado, a linha fica "Não verificado" e não bloqueia.
+    let no_storage =
+        handle_games_can_run_with_hardware(&fixture.store, &json!("g1"), None, &hardware());
+    let result = no_storage.data.expect("resultado");
+    let compatibility = result.compatibility.as_ref().expect("compatibilidade");
+    assert_eq!(compatibility.components[4].actual, "Não verificado");
+}
+
+#[test]
+fn can_run_por_nome_usa_base_local_e_devolve_sem_dados() {
+    let response = handle_games_can_run_by_name_with_hardware(
+        &json!("Cyberpunk 2077"),
+        None,
+        &hardware(),
+        Some(200.0),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let result = response.data.expect("resultado");
+    assert_eq!(
+        result.source,
+        crate::games::can_run::RequirementSource::Catalog
+    );
+    assert_eq!(
+        result.verdict,
+        crate::games::can_run::CanRunVerdict::Minimum
+    );
+    let compatibility = result.compatibility.expect("compatibilidade");
+    assert_eq!(compatibility.components.len(), 5);
+
+    // Alias também encontra o jogo no catálogo.
+    let alias =
+        handle_games_can_run_by_name_with_hardware(&json!("RDR2"), None, &hardware(), Some(200.0));
+    assert_eq!(
+        alias.data.expect("alias").source,
+        crate::games::can_run::RequirementSource::Catalog
+    );
+
+    // Nome fora da base: nunca inventa requisitos.
+    let unknown = handle_games_can_run_by_name_with_hardware(
+        &json!("Jogo Que Nao Existe"),
+        None,
+        &hardware(),
+        Some(200.0),
+    );
+    assert!(unknown.success);
+    let unknown = unknown.data.expect("sem dados");
+    assert_eq!(
+        unknown.source,
+        crate::games::can_run::RequirementSource::None
+    );
+    assert_eq!(
+        unknown.verdict,
+        crate::games::can_run::CanRunVerdict::Unknown
+    );
+    assert!(unknown.compatibility.is_none());
+    assert!(unknown.minimum_checks.is_empty());
+
+    // Requisitos personalizados seguem o caminho Custom.
+    let custom = handle_games_can_run_by_name_with_hardware(
+        &json!("Cyberpunk 2077"),
+        Some(&json!({ "minimum": { "ramMb": 65536 } })),
+        &hardware(),
+        Some(200.0),
+    );
+    let custom = custom.data.expect("custom");
+    assert_eq!(
+        custom.source,
+        crate::games::can_run::RequirementSource::Custom
+    );
+    assert!(custom.compatibility.is_none());
+
+    // Nome inválido é recusado.
+    for bad in [
+        json!(""),
+        json!("   "),
+        json!(123),
+        json!("x".repeat(GAME_NAME_MAX_LENGTH + 1)),
+    ] {
+        let response =
+            handle_games_can_run_by_name_with_hardware(&bad, None, &hardware(), Some(200.0));
+        assert!(!response.success, "deveria recusar: {bad}");
+    }
+}
+
+#[test]
+fn can_run_catalogo_lista_nomes_da_base_local() {
+    let response = handle_games_can_run_catalog();
+    assert!(response.success);
+    let names = response.data.expect("nomes");
+    assert_eq!(names.len(), 22);
+    assert!(names.iter().any(|name| name == "Cyberpunk 2077"));
+    assert!(names.iter().any(|name| name == "Minecraft"));
 }
 
 fn fake_source_scan(_existing: &[StoredGame]) -> SourceScan {

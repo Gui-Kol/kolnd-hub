@@ -10,6 +10,9 @@
 
 #![allow(dead_code)]
 
+use crate::games::compatibilidade::{
+    self, CompatibilidadeHardware, CompatibilityResult, JogoRequisitos,
+};
 use crate::games::scanners::query_registry_value;
 use crate::store_schema::StoredGame;
 use serde::{Deserialize, Serialize};
@@ -101,6 +104,8 @@ pub enum RequirementSource {
     Custom,
     Catalog,
     Generic,
+    /// Busca por nome sem correspondência na base local (sem estimativa).
+    None,
 }
 
 /// Resultado de um check de requisito.
@@ -125,6 +130,11 @@ pub struct CanRunResult {
     pub hardware: HardwareInfo,
     pub minimum_checks: Vec<RequirementCheck>,
     pub recommended_checks: Vec<RequirementCheck>,
+    /// Avaliação no formato do Electron (tiers, nível, gargalo, tabela de
+    /// componentes). Presente para jogos do catálogo/genérico; ausente para
+    /// requisitos personalizados e buscas sem dados.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<CompatibilityResult>,
 }
 
 fn format_ghz(value: f64) -> String {
@@ -325,68 +335,45 @@ pub fn evaluate_can_run(
     (verdict, summary, minimum_checks, recommended_checks)
 }
 
-/// Catálogo local pequeno de requisitos conhecidos (sem rede). Usa o nome do
-/// jogo em minúsculas; títulos não listados caem nos requisitos genéricos.
+fn requirement_set_from_entry(set: &compatibilidade::RequisitosJogo) -> RequirementSet {
+    RequirementSet {
+        cpu_cores: Some(set.cpu.cores),
+        cpu_ghz: None,
+        ram_mb: Some((set.ram_gb * 1024.0).round() as u64),
+        gpu_vram_mb: Some((set.gpu.vram_gb * 1024.0).round() as u64),
+        gpu_name_contains: None,
+    }
+}
+
+/// Converte uma entrada da base local de compatibilidade no formato legado de
+/// requisitos (usado pelas tabelas de checks e pelo avaliador concreto).
+pub fn requirements_from_catalog_entry(game: &JogoRequisitos) -> GameRequirements {
+    GameRequirements {
+        minimum: requirement_set_from_entry(&game.minimo),
+        recommended: Some(requirement_set_from_entry(&game.recomendado)),
+        notes: Some("Requisitos aproximados da base local do Hub.".to_owned()),
+    }
+}
+
+/// Catálogo local de requisitos conhecidos (sem rede), portado da base do
+/// Electron (`jogosRequisitos.ts`). Títulos não listados caem nos genéricos.
 pub fn catalog_requirements(game_name: &str) -> Option<GameRequirements> {
-    let name = game_name.to_ascii_lowercase();
-    if name.contains("minecraft") {
-        return Some(GameRequirements {
-            minimum: RequirementSet {
-                cpu_cores: Some(2),
-                cpu_ghz: Some(2.0),
-                ram_mb: Some(4096),
-                gpu_vram_mb: Some(512),
-                gpu_name_contains: None,
-            },
-            recommended: Some(RequirementSet {
-                cpu_cores: Some(4),
-                cpu_ghz: Some(3.0),
-                ram_mb: Some(8192),
-                gpu_vram_mb: Some(2048),
-                gpu_name_contains: None,
-            }),
-            notes: Some("Requisitos aproximados do Minecraft Java Edition.".to_owned()),
-        });
+    compatibilidade::find_catalog_game_for_title(game_name).map(requirements_from_catalog_entry)
+}
+
+/// Converte o hardware detectado no formato de compatibilidade (tiers).
+pub fn compatibility_hardware(
+    hardware: &HardwareInfo,
+    storage_free_gb: Option<f64>,
+) -> CompatibilidadeHardware {
+    CompatibilidadeHardware {
+        cpu_model: hardware.cpu_name.clone(),
+        cpu_cores: hardware.cpu_cores,
+        gpu_model: hardware.gpu_name.clone(),
+        vram_gb: hardware.gpu_vram_mb.map(|mb| mb as f64 / 1024.0),
+        ram_gb: hardware.ram_mb.map(|mb| mb as f64 / 1024.0),
+        storage_gb: storage_free_gb,
     }
-    if name.contains("grand theft auto v") || name.contains("gta v") {
-        return Some(GameRequirements {
-            minimum: RequirementSet {
-                cpu_cores: Some(4),
-                cpu_ghz: Some(2.4),
-                ram_mb: Some(4096),
-                gpu_vram_mb: Some(2048),
-                gpu_name_contains: None,
-            },
-            recommended: Some(RequirementSet {
-                cpu_cores: Some(4),
-                cpu_ghz: Some(3.2),
-                ram_mb: Some(8192),
-                gpu_vram_mb: Some(3072),
-                gpu_name_contains: None,
-            }),
-            notes: Some("Requisitos aproximados do GTA V para PC.".to_owned()),
-        });
-    }
-    if name.contains("counter-strike") || name.contains("cs2") || name.contains("cs:go") {
-        return Some(GameRequirements {
-            minimum: RequirementSet {
-                cpu_cores: Some(4),
-                cpu_ghz: Some(2.4),
-                ram_mb: Some(4096),
-                gpu_vram_mb: Some(1024),
-                gpu_name_contains: None,
-            },
-            recommended: Some(RequirementSet {
-                cpu_cores: Some(4),
-                cpu_ghz: Some(3.4),
-                ram_mb: Some(8192),
-                gpu_vram_mb: Some(2048),
-                gpu_name_contains: None,
-            }),
-            notes: Some("Requisitos aproximados de Counter-Strike 2.".to_owned()),
-        });
-    }
-    None
 }
 
 /// Requisitos genéricos usados quando o jogo não está no catálogo e o usuário
@@ -432,8 +419,57 @@ pub fn build_can_run_result(
     source: RequirementSource,
     hardware: HardwareInfo,
 ) -> CanRunResult {
-    let (verdict, summary, minimum_checks, recommended_checks) =
+    build_can_run_result_with_compatibility(requirements, source, hardware, None)
+}
+
+fn verdict_from_compatibility(compatibility: &CompatibilityResult) -> CanRunVerdict {
+    match compatibility.level {
+        compatibilidade::CompatibilityLevel::NaoRoda => CanRunVerdict::Unsupported,
+        compatibilidade::CompatibilityLevel::Minimo => CanRunVerdict::Minimum,
+        compatibilidade::CompatibilityLevel::Recomendado
+        | compatibilidade::CompatibilityLevel::Ultra => CanRunVerdict::Recommended,
+    }
+}
+
+fn summary_from_compatibility(
+    compatibility: &CompatibilityResult,
+    has_recommended: bool,
+) -> String {
+    match compatibility.level {
+        compatibilidade::CompatibilityLevel::NaoRoda => {
+            "Seu PC não atende aos requisitos mínimos deste jogo.".to_owned()
+        }
+        compatibilidade::CompatibilityLevel::Minimo => {
+            if compatibility.indeterminate {
+                "Seu PC atende aos requisitos mínimos, mas faltam dados de hardware para confirmar os recomendados.".to_owned()
+            } else if has_recommended {
+                "Seu PC atende aos requisitos mínimos, mas não confirma os recomendados.".to_owned()
+            } else {
+                "Seu PC atende aos requisitos mínimos.".to_owned()
+            }
+        }
+        compatibilidade::CompatibilityLevel::Recomendado
+        | compatibilidade::CompatibilityLevel::Ultra => {
+            "Seu PC atende aos requisitos recomendados.".to_owned()
+        }
+    }
+}
+
+/// Igual a `build_can_run_result`, incluindo a avaliação por tiers (Electron).
+/// Quando a compatibilidade está presente, o veredito e o resumo seguem o
+/// nível por tiers (o mesmo exibido no modal), mantendo os checks concretos.
+pub fn build_can_run_result_with_compatibility(
+    requirements: GameRequirements,
+    source: RequirementSource,
+    hardware: HardwareInfo,
+    compatibility: Option<CompatibilityResult>,
+) -> CanRunResult {
+    let (mut verdict, mut summary, minimum_checks, recommended_checks) =
         evaluate_can_run(&requirements, &hardware);
+    if let Some(compatibility) = &compatibility {
+        verdict = verdict_from_compatibility(compatibility);
+        summary = summary_from_compatibility(compatibility, !recommended_checks.is_empty());
+    }
     CanRunResult {
         verdict,
         source,
@@ -442,6 +478,60 @@ pub fn build_can_run_result(
         hardware,
         minimum_checks,
         recommended_checks,
+        compatibility,
+    }
+}
+
+/// Resultado de um jogo encontrado na base local (catálogo do Electron).
+pub fn build_catalog_can_run(
+    game: &JogoRequisitos,
+    hardware: &HardwareInfo,
+    storage_free_gb: Option<f64>,
+) -> CanRunResult {
+    let requirements = requirements_from_catalog_entry(game);
+    let compatibility = compatibilidade::evaluate_compatibility(
+        game,
+        &compatibility_hardware(hardware, storage_free_gb),
+    );
+    build_can_run_result_with_compatibility(
+        requirements,
+        RequirementSource::Catalog,
+        hardware.clone(),
+        Some(compatibility),
+    )
+}
+
+/// Resultado do fallback genérico (jogo fora do catálogo, requisitos estimados).
+pub fn build_generic_can_run(
+    hardware: &HardwareInfo,
+    storage_free_gb: Option<f64>,
+) -> CanRunResult {
+    let game = compatibilidade::generic_game();
+    let compatibility = compatibilidade::evaluate_compatibility(
+        &game,
+        &compatibility_hardware(hardware, storage_free_gb),
+    );
+    build_can_run_result_with_compatibility(
+        generic_requirements(),
+        RequirementSource::Generic,
+        hardware.clone(),
+        Some(compatibility),
+    )
+}
+
+/// Resultado de busca por nome sem correspondência na base local: nunca
+/// inventa requisitos (mesmo comportamento de "Sem dados para este jogo" do
+/// Electron).
+pub fn build_no_data_can_run(hardware: &HardwareInfo) -> CanRunResult {
+    CanRunResult {
+        verdict: CanRunVerdict::Unknown,
+        source: RequirementSource::None,
+        summary: "Sem dados para este jogo na base local do Hub.".to_owned(),
+        requirements: GameRequirements::default(),
+        hardware: hardware.clone(),
+        minimum_checks: Vec::new(),
+        recommended_checks: Vec::new(),
+        compatibility: None,
     }
 }
 
@@ -487,6 +577,65 @@ mod win_memory {
         }
         Some(status.total_phys / (1024 * 1024))
     }
+}
+
+#[cfg(windows)]
+mod win_disk {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory_name: *const u16,
+            free_bytes_available: *mut u64,
+            total_number_of_bytes: *mut u64,
+            total_number_of_free_bytes: *mut u64,
+        ) -> i32;
+    }
+
+    pub fn available_bytes(path: &Path) -> Option<u64> {
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut available: u64 = 0;
+        let mut total: u64 = 0;
+        let mut free: u64 = 0;
+        // SAFETY: `wide` termina em NUL e os ponteiros de saída estão vivos
+        // durante a chamada; a API só escreve neles.
+        let ok =
+            unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) };
+        if ok == 0 || total == 0 {
+            return None;
+        }
+        Some(available)
+    }
+}
+
+/// Converte bytes em GB (mesma unidade de `storageGb` do Electron).
+pub fn bytes_to_gb(bytes: u64) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+}
+
+/// Espaço livre (GB) do volume do sistema (`%SystemDrive%\`), best-effort.
+/// Usado pela linha de armazenamento do "I CAN RUN?".
+pub fn detect_storage_free_gb() -> Option<f64> {
+    let drive = std::env::var("SystemDrive")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "C:".to_owned());
+    let path = format!("{drive}\\");
+    #[cfg(windows)]
+    let bytes = win_disk::available_bytes(std::path::Path::new(&path));
+    #[cfg(not(windows))]
+    let bytes: Option<u64> = {
+        let _ = path;
+        None
+    };
+    bytes.map(bytes_to_gb)
 }
 
 /// Converte um valor hexadecimal (`0x...`) ou decimal vindo do registro.
