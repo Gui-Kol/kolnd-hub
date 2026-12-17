@@ -1,0 +1,4 @@
+# Binários de programas embutidos no instalador (gerados pelo build; nunca versionar).
+# Populado por scripts/build-installer.ps1 a partir de Absolem/dist/win-unpacked
+# (ou do bundle legado em kolnd-hub/resources/programs/Absolem, somente leitura).
+programs/Absolem/

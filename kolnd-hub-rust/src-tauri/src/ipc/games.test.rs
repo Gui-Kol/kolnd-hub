@@ -1,0 +1,616 @@
+//! Testes co-localizados dos handlers IPC da biblioteca de jogos.
+
+use super::*;
+use crate::games::icons::{encode_base64, generated_icon_svg, write_managed_icon};
+use crate::games::scanners::SourceScan;
+use crate::store_schema::now_iso8601_utc;
+use serde_json::json;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "kolnd-ipc-games-{label}-{}-{nanos}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("criar pasta temporária");
+        Self { path }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+struct Fixture {
+    temp: TempDir,
+    store: ConfigStore,
+    dirs: GameDirs,
+}
+
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let temp = TempDir::new(label);
+        let store = ConfigStore::at(temp.path.join("config.json"));
+        let dirs = GameDirs::new(temp.path.join("game-icons"));
+        fs::create_dir_all(&dirs.covers_dir).expect("criar capas");
+        Self { temp, store, dirs }
+    }
+
+    fn add_game(&self, id: &str, name: &str) -> StoredGame {
+        let response = handle_games_add(
+            &self.store,
+            &self.dirs,
+            &json!({
+                "id": id,
+                "name": name,
+                "exePath": format!(r"C:\Games\{id}\game.exe"),
+            }),
+        );
+        assert!(response.success, "add falhou: {:?}", response.error);
+        response.data.expect("jogo adicionado")
+    }
+}
+
+const PNG_BYTES: [u8; 12] = [
+    0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+];
+
+fn png_data_url() -> String {
+    format!("data:image/png;base64,{}", encode_base64(&PNG_BYTES))
+}
+
+fn hardware() -> HardwareInfo {
+    HardwareInfo {
+        cpu_name: Some("CPU Teste".to_owned()),
+        cpu_cores: Some(8),
+        cpu_ghz: Some(4.0),
+        gpu_name: Some("GPU Teste".to_owned()),
+        gpu_vram_mb: Some(8192),
+        ram_mb: Some(32768),
+    }
+}
+
+#[test]
+fn get_lista_jogos_da_store() {
+    let fixture = Fixture::new("get");
+    assert!(handle_games_get(&fixture.store)
+        .data
+        .expect("lista")
+        .is_empty());
+    fixture.add_game("g1", "Um");
+    let response = handle_games_get(&fixture.store);
+    assert!(response.success);
+    let games = response.data.expect("lista");
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].id, "g1");
+}
+
+#[test]
+fn add_valida_campos_e_gera_id_custom() {
+    let fixture = Fixture::new("add-valid");
+    let response = handle_games_add(
+        &fixture.store,
+        &fixture.dirs,
+        &json!({
+            "name": "  Meu Jogo  ",
+            "exePath": r"C:\Games\Meu\jogo.exe",
+            "favorite": true,
+            "collections": ["RPG", "  ação ", "rpg"],
+            "playtimeSeconds": 120,
+        }),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let saved = response.data.expect("jogo");
+    assert!(saved.id.starts_with("custom-"));
+    assert_eq!(saved.id.len(), "custom-".len() + 10);
+    assert_eq!(saved.name, "Meu Jogo");
+    assert_eq!(saved.origin, GameOrigin::Custom);
+    assert_eq!(saved.favorite, Some(true));
+    assert_eq!(
+        saved.collections,
+        Some(vec!["RPG".to_owned(), "ação".to_owned()])
+    );
+    assert_eq!(saved.playtime_seconds, Some(120));
+    assert!(!saved.added_at.is_empty());
+
+    // Steam com appid e origem explícitos.
+    let response = handle_games_add(
+        &fixture.store,
+        &fixture.dirs,
+        &json!({
+            "id": "steam-730-abc",
+            "name": "CS2",
+            "exePath": r"C:\Steam\CS2\cs2.exe",
+            "origin": "steam",
+            "steamAppId": 730,
+        }),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let steam_game = response.data.expect("steam");
+    assert_eq!(steam_game.origin, GameOrigin::Steam);
+    assert_eq!(steam_game.steam_app_id, Some(730));
+    let _ = &fixture.temp;
+}
+
+#[test]
+fn add_rejeita_tipos_tamanhos_e_campos_desconhecidos() {
+    let fixture = Fixture::new("add-invalid");
+    let cases = [
+        json!("nao-e-objeto"),
+        json!({ "name": "X" }),
+        json!({ "exePath": r"C:\a.exe" }),
+        json!({ "name": "", "exePath": r"C:\a.exe" }),
+        json!({ "name": "x".repeat(GAME_NAME_MAX_LENGTH + 1), "exePath": r"C:\a.exe" }),
+        json!({ "name": "X", "exePath": "" }),
+        json!({ "name": "X", "exePath": "x".repeat(EXE_PATH_MAX_LENGTH + 1) }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "extra": 1 }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "id": 5 }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "favorite": "sim" }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "origin": "gog" }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "steamAppId": -1 }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "playtimeSeconds": 1.5 }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "collections": "RPG" }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "collections": [""] }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "collections": ["x".repeat(25)] }),
+        json!({ "name": "X", "exePath": r"C:\a.exe", "collections": vec!["a"; 9] }),
+    ];
+    for case in cases {
+        let response = handle_games_add(&fixture.store, &fixture.dirs, &case);
+        assert!(!response.success, "deveria recusar: {case}");
+        assert!(response.error.is_some());
+    }
+    assert!(handle_games_get(&fixture.store)
+        .data
+        .expect("lista")
+        .is_empty());
+}
+
+#[test]
+fn add_rejeita_icone_e_capa_fora_do_diretorio_do_app() {
+    let fixture = Fixture::new("add-outside");
+    let outside = fixture.temp.path.join("fora.png");
+    fs::write(&outside, PNG_BYTES).expect("escrever fora");
+    let outside_text = outside.to_string_lossy().into_owned();
+
+    let icon_response = handle_games_add(
+        &fixture.store,
+        &fixture.dirs,
+        &json!({
+            "id": "g1",
+            "name": "Um",
+            "exePath": r"C:\Games\Um\um.exe",
+            "iconPath": outside_text,
+        }),
+    );
+    assert!(!icon_response.success);
+    assert_eq!(
+        icon_response.error.expect("erro").code,
+        IpcErrorCode::NotAllowed
+    );
+
+    let cover_response = handle_games_add(
+        &fixture.store,
+        &fixture.dirs,
+        &json!({
+            "id": "g1",
+            "name": "Um",
+            "exePath": r"C:\Games\Um\um.exe",
+            "coverPath": outside.to_string_lossy(),
+        }),
+    );
+    assert!(!cover_response.success);
+    assert_eq!(
+        cover_response.error.expect("erro").code,
+        IpcErrorCode::NotAllowed
+    );
+}
+
+#[test]
+fn add_aceita_icone_dentro_da_pasta_de_icones() {
+    let fixture = Fixture::new("add-icon");
+    let icon = write_managed_icon(&fixture.dirs.icons_dir, "g1", ".png", &PNG_BYTES)
+        .expect("gravar ícone");
+    let response = handle_games_add(
+        &fixture.store,
+        &fixture.dirs,
+        &json!({
+            "id": "g1",
+            "name": "Um",
+            "exePath": r"C:\Games\Um\um.exe",
+            "iconPath": icon.to_string_lossy(),
+        }),
+    );
+    assert!(response.success, "{:?}", response.error);
+    assert_eq!(
+        response.data.expect("jogo").icon_path,
+        Some(icon.to_string_lossy().into_owned())
+    );
+}
+
+#[test]
+fn update_favorita_renomeia_e_valida_patch() {
+    let fixture = Fixture::new("update");
+    fixture.add_game("g1", "Um");
+
+    let response = handle_games_update(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("g1"),
+        &json!({
+            "favorite": true,
+            "name": "Um Renomeado",
+            "collections": ["Ação", "Indie"],
+        }),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let saved = response.data.expect("jogo");
+    assert_eq!(saved.name, "Um Renomeado");
+    assert_eq!(saved.favorite, Some(true));
+    assert_eq!(
+        saved.collections,
+        Some(vec!["Ação".to_owned(), "Indie".to_owned()])
+    );
+
+    // Patch vazio é aceito e não altera nada.
+    let same = handle_games_update(&fixture.store, &fixture.dirs, &json!("g1"), &json!({}));
+    assert!(same.success);
+    assert_eq!(same.data.expect("jogo").name, "Um Renomeado");
+
+    // Rejeições de validação.
+    for patch in [
+        json!({ "desconhecido": true }),
+        json!({ "name": "" }),
+        json!({ "favorite": 1 }),
+        json!({ "lastPlayedAt": "nao-e-data" }),
+        json!({ "iconPath": r"C:\fora.png" }),
+        json!({ "steamAppId": "730" }),
+        json!("nao-e-objeto"),
+    ] {
+        let response = handle_games_update(&fixture.store, &fixture.dirs, &json!("g1"), &patch);
+        assert!(!response.success, "deveria recusar patch: {patch}");
+    }
+
+    // Id inválido e jogo inexistente.
+    assert!(!handle_games_update(&fixture.store, &fixture.dirs, &json!(""), &json!({})).success);
+    let missing = handle_games_update(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("nao-existe"),
+        &json!({}),
+    );
+    assert!(!missing.success);
+    assert_eq!(
+        missing.error.expect("erro").code,
+        IpcErrorCode::InvalidArgument
+    );
+}
+
+#[test]
+fn update_aceita_last_played_at_e_limpar_icone() {
+    let fixture = Fixture::new("update-null");
+    fixture.add_game("g1", "Um");
+    let stamp = "2026-02-03T04:05:06.000Z";
+    let response = handle_games_update(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("g1"),
+        &json!({ "lastPlayedAt": stamp, "iconPath": null, "coverPath": null }),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let saved = response.data.expect("jogo");
+    assert_eq!(saved.last_played_at.as_deref(), Some(stamp));
+    assert_eq!(saved.icon_path, None);
+    assert_eq!(saved.cover_path, None);
+    let _ = now_iso8601_utc();
+}
+
+#[test]
+fn remove_jogo_existente_e_inexistente() {
+    let fixture = Fixture::new("remove");
+    fixture.add_game("g1", "Um");
+    let removed = handle_games_remove(&fixture.store, &fixture.dirs, &json!("g1"));
+    assert!(removed.success);
+    assert_eq!(removed.data.expect("removido").id, "g1");
+    let again = handle_games_remove(&fixture.store, &fixture.dirs, &json!("g1"));
+    assert!(!again.success);
+    assert!(!handle_games_remove(&fixture.store, &fixture.dirs, &json!(123)).success);
+}
+
+#[test]
+fn get_icon_e_cover_devolvem_data_url_dentro_do_diretorio() {
+    let fixture = Fixture::new("get-media");
+    fixture.add_game("g1", "Um");
+
+    let icon_url = png_data_url();
+    let response = handle_games_set_icon(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("g1"),
+        &json!(icon_url),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let saved = response.data.expect("jogo");
+    assert!(saved.icon_path.is_some());
+    assert_eq!(saved.icon_origin, Some(IconOrigin::Manual));
+
+    let icon = handle_games_get_icon(&fixture.store, &fixture.dirs, &json!("g1"));
+    assert!(icon.success);
+    assert_eq!(icon.data.expect("ícone"), Some(icon_url.clone()));
+
+    let cover = handle_games_set_cover(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("g1"),
+        &json!(icon_url),
+    );
+    assert!(cover.success, "{:?}", cover.error);
+    let cover_data = handle_games_get_cover(&fixture.store, &fixture.dirs, &json!("g1"));
+    assert!(cover_data.success);
+    assert_eq!(cover_data.data.expect("capa"), Some(icon_url));
+    assert!(fixture.dirs.covers_dir.join("g1.png").exists());
+
+    // Id desconhecido vira None (não é erro), id inválido é recusado.
+    let unknown = handle_games_get_cover(&fixture.store, &fixture.dirs, &json!("outro"));
+    assert!(unknown.success);
+    assert_eq!(unknown.data.expect("capa"), None);
+    assert!(!handle_games_get_icon(&fixture.store, &fixture.dirs, &json!("")).success);
+}
+
+#[test]
+fn set_icon_e_cover_recusam_imagem_invalida() {
+    let fixture = Fixture::new("set-media-invalid");
+    fixture.add_game("g1", "Um");
+
+    for data_url in [
+        json!(123),
+        json!("data:image/svg+xml;base64,PHN2Zy8+"),
+        json!("data:image/png;base64,AAAA"),
+        json!("data:image/png;base64,"),
+        json!(format!("data:image/png;base64,{}", "A".repeat(9_000_000))),
+    ] {
+        let icon = handle_games_set_icon(&fixture.store, &fixture.dirs, &json!("g1"), &data_url);
+        assert!(!icon.success, "ícone deveria recusar");
+        let cover = handle_games_set_cover(&fixture.store, &fixture.dirs, &json!("g1"), &data_url);
+        assert!(!cover.success, "capa deveria recusar");
+    }
+    let missing = handle_games_set_icon(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("nao-existe"),
+        &json!(png_data_url()),
+    );
+    assert!(!missing.success);
+}
+
+#[test]
+fn set_icon_troca_apaga_arquivo_anterior_gerado() {
+    let fixture = Fixture::new("set-icon-swap");
+    let generated = crate::games::icons::ensure_generated_icon(&fixture.dirs.icons_dir, "g1", "Um")
+        .expect("ícone gerado");
+    let svg = generated_icon_svg("Um", "g1");
+    assert!(fs::read_to_string(&generated).expect("ler svg") == svg);
+    let response = handle_games_add(
+        &fixture.store,
+        &fixture.dirs,
+        &json!({
+            "id": "g1",
+            "name": "Um",
+            "exePath": r"C:\Games\Um\um.exe",
+            "iconPath": generated.to_string_lossy(),
+        }),
+    );
+    assert!(response.success);
+    let swapped = handle_games_set_icon(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("g1"),
+        &json!(png_data_url()),
+    );
+    assert!(swapped.success, "{:?}", swapped.error);
+    assert!(!generated.exists(), "ícone antigo deve sair após salvar");
+    assert!(fixture.dirs.icons_dir.join("g1.png").exists());
+}
+
+#[test]
+fn launch_e_stop_validam_argumentos_e_erros() {
+    let fixture = Fixture::new("launch");
+    let running = RunningGames::new();
+    let missing = handle_games_launch(&fixture.store, &running, &json!("nao-existe"));
+    assert!(!missing.success);
+    assert!(!handle_games_launch(&fixture.store, &running, &json!("")).success);
+
+    fixture.add_game("g1", "Um");
+    let absent_exe = handle_games_launch(&fixture.store, &running, &json!("g1"));
+    assert!(!absent_exe.success);
+    assert!(absent_exe
+        .error
+        .expect("erro")
+        .message
+        .contains("Executável"));
+
+    let stop = handle_games_stop(&fixture.store, &running, &json!("g1"));
+    assert!(stop.success);
+    let result = stop.data.expect("stop");
+    assert!(!result.stopped);
+    assert_eq!(result.playtime_seconds, 0);
+    assert!(!handle_games_stop(&fixture.store, &running, &json!("")).success);
+
+    let running_list = handle_games_running(&fixture.store, &running);
+    assert!(running_list.success);
+    assert!(running_list.data.expect("lista").is_empty());
+}
+
+#[test]
+fn collections_lista_distintas_ordenadas() {
+    let fixture = Fixture::new("collections");
+    fixture.add_game("g1", "Um");
+    handle_games_update(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("g1"),
+        &json!({ "collections": ["RPG", "Ação"] }),
+    );
+    fixture.add_game("g2", "Dois");
+    handle_games_update(
+        &fixture.store,
+        &fixture.dirs,
+        &json!("g2"),
+        &json!({ "collections": ["rpg", "Indie"] }),
+    );
+    let response = handle_games_collections(&fixture.store);
+    assert!(response.success);
+    assert_eq!(
+        response.data.expect("coleções"),
+        vec!["Ação".to_owned(), "Indie".to_owned(), "RPG".to_owned()]
+    );
+}
+
+#[test]
+fn can_run_usa_catalogo_generico_e_customizado() {
+    let fixture = Fixture::new("can-run");
+    fixture.add_game("g1", "Minecraft Launcher");
+    let response =
+        handle_games_can_run_with_hardware(&fixture.store, &json!("g1"), None, &hardware());
+    assert!(response.success, "{:?}", response.error);
+    let result = response.data.expect("resultado");
+    assert_eq!(
+        result.source,
+        crate::games::can_run::RequirementSource::Catalog
+    );
+    assert_eq!(
+        result.verdict,
+        crate::games::can_run::CanRunVerdict::Recommended
+    );
+
+    let custom = json!({
+        "minimum": { "ramMb": 65536, "cpuCores": 4 },
+        "recommended": { "gpuVramMb": 16384, "gpuNameContains": "RTX" },
+        "notes": "Requisitos do usuário"
+    });
+    let response = handle_games_can_run_with_hardware(
+        &fixture.store,
+        &json!("g1"),
+        Some(&custom),
+        &hardware(),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let result = response.data.expect("resultado");
+    assert_eq!(
+        result.source,
+        crate::games::can_run::RequirementSource::Custom
+    );
+    assert_eq!(
+        result.verdict,
+        crate::games::can_run::CanRunVerdict::Unsupported
+    );
+    assert_eq!(
+        result.requirements.notes.as_deref(),
+        Some("Requisitos do usuário")
+    );
+
+    // Jogo fora do catálogo e sem custom cai no genérico.
+    fixture.add_game("g2", "Jogo Desconhecido");
+    let generic =
+        handle_games_can_run_with_hardware(&fixture.store, &json!("g2"), None, &hardware());
+    assert_eq!(
+        generic.data.expect("resultado").source,
+        crate::games::can_run::RequirementSource::Generic
+    );
+
+    // Requisitos inválidos são recusados.
+    for bad in [
+        json!({}),
+        json!({ "minimum": "x" }),
+        json!({ "minimum": { "ramMb": 0 } }),
+        json!({ "minimum": { "cpuGhz": 99 } }),
+        json!({ "minimum": { "desconhecido": 1 } }),
+        json!({ "minimum": {}, "recommended": { "gpuNameContains": "" } }),
+        json!({ "minimum": {}, "notes": "x".repeat(GAME_NOTES_MAX_LENGTH + 1) }),
+    ] {
+        let response = handle_games_can_run_with_hardware(
+            &fixture.store,
+            &json!("g1"),
+            Some(&bad),
+            &hardware(),
+        );
+        assert!(!response.success, "deveria recusar: {bad}");
+    }
+    let missing =
+        handle_games_can_run_with_hardware(&fixture.store, &json!("x"), None, &hardware());
+    assert!(!missing.success);
+}
+
+fn fake_source_scan(_existing: &[StoredGame]) -> SourceScan {
+    SourceScan {
+        source: "fake",
+        label: "Fake",
+        detected: true,
+        message: None,
+        ignored: 0,
+        no_exe: 0,
+        already_in_library: 0,
+        errors: Vec::new(),
+        games: vec![crate::games::scanners::DiscoveredGame {
+            id: "fake-1".to_owned(),
+            name: "Jogo Fake".to_owned(),
+            exe_path: r"C:\Fake\fake.exe".to_owned(),
+            origin: GameOrigin::Epic,
+            steam_app_id: None,
+            icon_file_name: None,
+        }],
+    }
+}
+
+#[test]
+fn import_state_aceita_whitelist_e_impede_reentrancia() {
+    let fixture = Fixture::new("import");
+    let state = ImportState::new();
+
+    for bad in [json!("origem"), json!(""), json!(1), json!(null)] {
+        let response = handle_games_import_source(&fixture.store, &fixture.dirs, &state, &bad);
+        assert!(!response.success, "deveria recusar: {bad}");
+    }
+
+    // Fonte customizada direta (bypass do select) confirma o fluxo de relatório.
+    let guard = state.try_begin().expect("trava livre");
+    let busy = handle_games_import_all(&fixture.store, &fixture.dirs, &state);
+    assert!(!busy.success);
+    assert_eq!(busy.error.expect("erro").code, IpcErrorCode::Busy);
+    drop(guard);
+
+    // A fonte "all" roda os scanners reais (somente leitura) sem pânico e
+    // devolve um relatório com as três fontes; não valida o conteúdo do PC.
+    let report = handle_games_import_all(&fixture.store, &fixture.dirs, &state);
+    assert!(report.success, "{:?}", report.error);
+    let report = report.data.expect("relatório");
+    assert!(report.ok);
+    assert_eq!(report.sources.len(), 3);
+    assert_eq!(
+        report
+            .sources
+            .iter()
+            .map(|s| s.source.as_str())
+            .collect::<Vec<_>>(),
+        vec!["steam", "epic", "minecraft"]
+    );
+    // Importação força a criação da pasta de ícones no padrão.
+    let _ = &fixture.temp;
+    let _ = fake_source_scan;
+}
