@@ -134,3 +134,26 @@ fn config_habilita_global_tauri_e_capability_minima_de_eventos_na_janela_main() 
     assert!(!permissions.contains(&"core:default"));
     assert!(!permissions.iter().any(|p| p.starts_with("core:window")));
 }
+
+#[test]
+fn janela_principal_e_resolvida_por_get_window_mesmo_com_webviews_filhos() {
+    // No Tauri 2, `get_webview_window("main")` devolve None quando a janela
+    // tem WebViews filhos com outro label (os guests do Chat). A janela
+    // principal precisa ser resolvida por `get_window`; guarda estática
+    // contra a regressão em todos os pontos que operam a janela principal.
+    let sources = [
+        ("window.rs", include_str!("window.rs")),
+        ("big_picture.rs", include_str!("big_picture.rs")),
+        ("ipc/uninstall.rs", include_str!("ipc/uninstall.rs")),
+    ];
+    for (name, source) in sources {
+        assert!(
+            !source.contains("get_webview_window(MAIN_WINDOW_LABEL)")
+                && !source.contains("get_webview_window(crate::window::MAIN_WINDOW_LABEL)"),
+            "{name} não deve usar get_webview_window para a janela principal"
+        );
+    }
+    assert!(include_str!("window.rs").contains("app.get_window(MAIN_WINDOW_LABEL)"));
+    assert!(include_str!("big_picture.rs").contains("main_window(app)"));
+    assert!(include_str!("ipc/uninstall.rs").contains("crate::window::main_window("));
+}

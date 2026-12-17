@@ -29,14 +29,12 @@ use crate::store::ConfigStore;
 use crate::store_schema::{
     is_monitor_id, BigPicturePrefs, BIG_PICTURE_DEFAULT_HUD_BUTTON, BIG_PICTURE_MAX_HUD_BUTTON,
 };
-use crate::window::MAIN_WINDOW_LABEL;
+use crate::window::main_window;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent};
 
 pub const EVENT_ENTERED: &str = "big-picture:entered";
 pub const EVENT_EXITED: &str = "big-picture:exited";
@@ -790,7 +788,7 @@ pub fn plan_restore(snapshot: &WindowSnapshot) -> RestorePlan {
 // ── Implementação real sobre a janela Tauri ───────────────────────────────
 
 struct TauriWindowOps<'a> {
-    window: &'a WebviewWindow,
+    window: &'a Window,
 }
 
 impl BigPictureWindowOps for TauriWindowOps<'_> {
@@ -904,7 +902,7 @@ pub fn enter_big_picture(
     from_shortcut: bool,
 ) -> Result<BigPictureEnterResult, IpcError> {
     let prefs = app.state::<ConfigStore>().snapshot().big_picture;
-    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+    let Some(window) = main_window(app) else {
         return Err(BigPictureError::WindowUnavailable.into_ipc_error());
     };
     let monitors = list_monitors();
@@ -946,7 +944,7 @@ pub fn enter_big_picture(
 
 /// Sai do Big Picture e restaura a janela ao estado anterior. Idempotente.
 pub fn exit_big_picture(app: &AppHandle) -> Result<BigPictureStatus, IpcError> {
-    let window = app.get_webview_window(MAIN_WINDOW_LABEL);
+    let window = main_window(app);
     let state = app.state::<BigPictureState>();
     let outcome = {
         let mut runtime = state.lock();
@@ -979,7 +977,7 @@ pub fn exit_big_picture(app: &AppHandle) -> Result<BigPictureStatus, IpcError> {
 
 /// Instala (uma única vez) o listener que detecta saída da tela cheia pelo
 /// sistema. A verificação roda fora da thread de eventos da janela.
-fn ensure_fullscreen_listener(app: &AppHandle, window: &WebviewWindow) {
+fn ensure_fullscreen_listener(app: &AppHandle, window: &Window) {
     let state = app.state::<BigPictureState>();
     if state.listener_installed.swap(true, Ordering::AcqRel) {
         return;
@@ -1006,7 +1004,7 @@ fn verify_fullscreen_still_active(app: &AppHandle) {
     if !state.is_active() {
         return;
     }
-    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+    let Some(window) = main_window(app) else {
         return;
     };
     let fullscreen = window.is_fullscreen().unwrap_or(true);

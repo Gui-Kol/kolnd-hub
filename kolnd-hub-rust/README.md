@@ -2,15 +2,17 @@
 
 Novo aplicativo do Kolnd Hub para Windows, com backend em Rust e janela WebView2
 (Tauri 2). O frontend atual é **vanilla ESM sem dependências** (`.mjs` + CSS puro
-com tokens), em `src/`, e o entrypoint de desenvolvimento fica em `dist/`.
+com tokens), em `src/`; o entrypoint empacotado (`frontendDist`) fica em `dist/`,
+com `dist/src/` mantido como cópia sincronizada de `src/`.
 
 ## Estrutura do frontend
 
 | Caminho                        | Conteúdo                                                                          |
 | ------------------------------ | --------------------------------------------------------------------------------- |
-| `dist/index.html`              | Entrypoint do frontend (carrega CSS de `src/`, shell e `./app.mjs`)               |
+| `dist/index.html`              | Entrypoint do frontend (carrega CSS de `./src/...`, shell e `./app.mjs`)          |
 | `dist/app.mjs`                 | Shell: titlebar, topbar, mega menu, busca global, ajuda, banner e telas           |
 | `dist/app.css`                 | Layout do shell (altura total, área principal rolável, mega menu)                 |
+| `dist/src/`                    | Cópia sincronizada de `src/` embutida no build de produção (`frontendDist`)       |
 | `src/styles/`                  | Tema base (Inter offline, tokens, reset, foco, reduced motion)                    |
 | `src/components/`              | Componentes base (Button, Modal, Toast, SearchInput, ErrorState, ActionHelp)      |
 | `src/navigation/`              | Topbar, mega menu, busca global e helpers de navegação                            |
@@ -111,9 +113,10 @@ retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
   `window_close`). Fechar passa pelo `CloseRequested` e oculta para a bandeja.
 - `withGlobalTauri: true` e a capability inline `main-window-events` (janela
   `main`, permissões `core:event:allow-listen` e `core:event:allow-unlisten`)
-  habilitam `window.__TAURI__.event.listen`/`unlisten` usados pelos eventos do
-  backend; comandos IPC via `__TAURI__.core.invoke`/`__TAURI_INTERNALS__.invoke`
-  seguem funcionando normalmente.
+  habilitam `window.__TAURI__.event.listen` e o `unlisten` devolvido por ele,
+  usados pelos eventos do backend; comandos IPC via
+  `__TAURI__.core.invoke`/`__TAURI_INTERNALS__.invoke` seguem funcionando
+  normalmente.
 - **Big Picture** está disponível na topbar (botão "Big Picture"), no mega menu
   (Ações) e pelo atalho global (seção Atalhos das Configurações) ou por
   `?bigpicture=1`/`--bigpicture`. O backend Rust (`src-tauri/src/big_picture.rs`
@@ -130,5 +133,35 @@ retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
   WebGL/partículas/captura), SFX sintetizados via WebAudio, menu de opções sem
   ações de energia/banner e sem toggle do HUD. Detalhes em
   `src/screens/bigPicture/README.md`.
-- O build de produção (`frontendDist: "dist"`) ainda não empacota `src/` dentro
-  de `dist/`; a execução completa da UI nesta etapa é via devUrl/servidor dev.
+- **Build de produção**: o binário release (`target/release/Kolnd Hub.exe`) e o
+  instalador NSIS (`target/release/bundle/nsis/Kolnd Hub_1.5.0_x64-setup.exe`)
+  embutem todo o conteúdo de `dist/` (incluindo `dist/src/`), então o app roda
+  sem `serve-dev.ps1`/`devUrl`. Ao alterar `src/`, sincronize `dist/src/` antes
+  de gerar o build. `scripts/build-installer.ps1 -SkipAbsolemSync` compila com
+  `@tauri-apps/cli@2.13.1 build --no-sign` e injeta o hook NSIS do usuário;
+  depois do rebuild, regenere `SHA-256SUMS` com `scripts/gen-sha256sums.ps1`.
+
+## Paridade com o Electron / limitações conhecidas
+
+O Hub Rust cobre o fluxo principal do Electron: navegação, titlebar custom,
+busca/ajuda, Biblioteca (cards, importação Steam/Epic/Minecraft, edição,
+`I CAN RUN?` com base local), Chat (Go Live/WhatsApp em WebViews isolados,
+não lidas/badge/som, erros/offline/recarga/limpar sessão, zoom/mudo), Meu PC
+(11 abas), Configurações (5 abas), IA (Absolem via `app_launch` com UAC e
+terminal OpenCode em PTY real), atualizações, Big Picture e desinstalação. As
+pendências de paridade, em ordem de prioridade, são:
+
+| Área | O que ainda falta/difere do Electron |
+| ---- | ------------------------------------ |
+| Absolem / Organizador | Aba Kanban/Tarefas (`organizador_*`, frentes, milestones, revisões) não existe; `organizador`/`absolem` abrem a página IA. |
+| Controle local / Absolem externo | Sem servidor local/pipe com token, comandos de UI remotamente (`hubUiCommand`/`page.open`) nem detecção do Absolem aberto fora do Hub (só o processo lançado pelo Hub é monitorado). |
+| Chat | `chatMedia.mjs` (mic/câmera permissões/seletor de fontes) tem backend e testes mas não está montado na tela; faltam Voltar/Avançar, copiar link da sala, confirmação ao recarregar/sair de sala, toggle/contador do bloqueador de anúncios e prefs do WhatsApp (habilitar/som/mudo específicos). O wry não liga automaticamente o `getDisplayMedia` do guest ao seletor. |
+| Primeira execução | Backend `first_run_check/start` existe, mas não há tela `?first-run=1`; Kloud Games/Programas ainda são `Skipped` (o instalador Rust só embute o Absolem, não o `KLOUD_GAMES.msi`) e não há cancelar/retry/marcar concluído pela UI. |
+| HUD / Monitor | A sobreposição do HUD é local na tela Meu PC (não é janela transparente always-on-top/click-through); faltam `hud.items` por grupo, toggle pelo Big Picture e métricas de temperatura/voltagem/clocks/VRAM/potência (monitor leve só de CPU/RAM/disco, sem driver opcional). PresentMon e PawnIO (disponíveis em `kolnd-hub/resources/{fps,pawnio}`) ainda não são staged/embutidos em `resources/`/`bundle.resources` do Rust → FPS e sensores avançados indisponíveis na build atual. |
+| Configurações | Faltam seções Desempenho (suspender durante jogo), Notificações nativas de crash, Gerenciador de títulos, Diagnóstico/relatório de hardware, Acesso remoto e Backup/restauração de configuração. Telemetria remota é ausência intencional (sem coleta remota). |
+| Modo foco / games | `sairNoFimDoJogo` é persistido, mas não há auto-saída no fim do jogo; `gameSuspension` só existe no schema/migração (sem backend/UI). |
+| Novidades | Sem modal/botão "Novidades" nem registro da última versão vista (o banner de atualização existe). |
+| Big Picture | Transição CSS fade/zoom sem WebGL/partículas/captura, SFX WebAudio sintetizados, sem banners do jogo; menu sem toggle do HUD, desligar PC, fechar Hub ou definir/remover banner. |
+| Biblioteca | Faltam Saúde da biblioteca, seleção/remoção em lote, selo/filtro de `.exe` ausente, filtros por origem/ordenação, cancelar importação com progresso, benchmark como desempate no `I CAN RUN?` e extração/busca automática de ícone/capa (hoje há ícone SVG gerado e mídia manual). |
+| Meu PC | Vídeo/escala/DNS somente leitura; Programas só lista (sem desinstalar/resíduos); limpeza só de temp >24h; sem caches de jogos, análise de espaço, speed test, prontidão para streaming, stress/cancelar no benchmark ou agendamento de desligamento. |
+| Ferramentas / extras | Página Ferramentas é placeholder (sem dashboard de apps do ecossistema, iniciar/parar/logs ou seções); sem checklist pré-jogo, exportar diagnóstico/hardware, backup de config ou limpeza de cache de jogos. |

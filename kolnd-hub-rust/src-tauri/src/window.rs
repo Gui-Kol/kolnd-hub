@@ -20,7 +20,7 @@ use crate::ipc::{run_normal_command, IpcError, IpcErrorCode, IpcFlowState, IpcRe
 use crate::logger;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewWindowBuilder, Window, WindowEvent};
 
 /// Rótulo da janela principal (precisa casar com `tauri.conf.json`).
 pub const MAIN_WINDOW_LABEL: &str = "main";
@@ -97,14 +97,28 @@ impl WindowLifecycle {
     }
 }
 
+/// Devolve a janela principal pelo registro de janelas do Tauri.
+///
+/// Usamos `get_window` (e nunca `get_webview_window`) porque no Tauri 2
+/// `get_webview_window("main")` retorna `None` assim que a janela ganha
+/// WebViews filhos com label diferente — exatamente os guests do Chat
+/// (`chat-golive`/`chat-whatsapp` criados com `Window::add_child`). Depois de
+/// abrir o Chat, `get_webview_window("main")` passaria a falhar e quebraria os
+/// controles da titlebar, o Big Picture, a bandeja e o encerramento da
+/// desinstalação. `get_window` consulta o mapa de janelas diretamente e
+/// continua funcionando com WebViews filhos.
+pub fn main_window(app: &AppHandle) -> Option<Window> {
+    app.get_window(MAIN_WINDOW_LABEL)
+}
+
 /// Inicializa a janela principal no `.setup()`.
 ///
 /// Com `create: true` no `tauri.conf.json`, o Tauri já criou a janela antes do
 /// setup; nesse caso apenas anexamos o handler de fechamento e garantimos que
 /// ela esteja visível e focada (não podemos criar outra com o mesmo label).
 /// Se a janela não existir, cria como fallback e também exibe.
-pub fn init(app: &tauri::App) -> tauri::Result<WebviewWindow> {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+pub fn init(app: &tauri::App) -> tauri::Result<Window> {
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
         attach_close_handler(&window, app.handle());
         app.state::<WindowLifecycle>().cancel_initial_show();
         show_and_focus(&window);
@@ -122,7 +136,7 @@ pub fn init(app: &tauri::App) -> tauri::Result<WebviewWindow> {
 /// Cria a janela principal a partir do `tauri.conf.json` e anexa o handler de
 /// fechamento. A janela criada aqui nasce oculta (`visible(false)`) e é exibida
 /// por quem chamou (bandeja ou `init`); usada para recriar a janela destruída.
-pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+pub fn create_main_window(app: &AppHandle) -> tauri::Result<Window> {
     let config = app
         .config()
         .app
@@ -136,11 +150,12 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let window = WebviewWindowBuilder::from_config(app, &config)?
         .visible(false)
         .build()?;
+    let window = window.as_ref().window();
     attach_close_handler(&window, app);
     Ok(window)
 }
 
-fn attach_close_handler(window: &WebviewWindow, app: &AppHandle) {
+fn attach_close_handler(window: &Window, app: &AppHandle) {
     let app_handle = app.clone();
     window.on_window_event(move |event| {
         let WindowEvent::CloseRequested { api, .. } = event else {
@@ -154,7 +169,7 @@ fn attach_close_handler(window: &WebviewWindow, app: &AppHandle) {
             CloseAction::HideToTray => {
                 api.prevent_close();
                 logger::info("window", "janela ocultada para a bandeja");
-                if let Some(current) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+                if let Some(current) = main_window(&app_handle) {
                     if let Err(err) = current.hide() {
                         logger::warn(
                             "window",
@@ -177,7 +192,7 @@ fn attach_close_handler(window: &WebviewWindow, app: &AppHandle) {
 /// Mostra/focaliza a janela principal; recria se tiver sido destruída.
 pub fn show_main_window(app: &AppHandle) {
     app.state::<WindowLifecycle>().cancel_initial_show();
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+    if let Some(window) = main_window(app) {
         show_and_focus(&window);
         return;
     }
@@ -193,7 +208,7 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn show_and_focus(window: &WebviewWindow) {
+fn show_and_focus(window: &Window) {
     if let Ok(true) = window.is_minimized() {
         let _ = window.unminimize();
     }
@@ -220,7 +235,7 @@ pub fn handle_page_load(app: &AppHandle, label: &str, event: PageLoadEvent) {
     if !app.state::<WindowLifecycle>().take_initial_show() {
         return;
     }
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+    if let Some(window) = main_window(app) {
         logger::info("window", "janela principal exibida em ready-to-show");
         show_and_focus(&window);
     }
@@ -295,9 +310,8 @@ fn window_unavailable() -> IpcError {
     )
 }
 
-fn main_window_for_control(app: &AppHandle) -> Result<WebviewWindow, IpcError> {
-    app.get_webview_window(MAIN_WINDOW_LABEL)
-        .ok_or_else(window_unavailable)
+fn main_window_for_control(app: &AppHandle) -> Result<Window, IpcError> {
+    main_window(app).ok_or_else(window_unavailable)
 }
 
 fn window_action_error(message: &'static str) -> IpcError {

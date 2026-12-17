@@ -177,7 +177,7 @@ fn schedule_uninstall_quit(app: AppHandle) {
             std::thread::sleep(Duration::from_millis(UNINSTALL_QUIT_DELAY_MS));
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
-                if let Some(window) = handle.get_webview_window(crate::window::MAIN_WINDOW_LABEL) {
+                if let Some(window) = crate::window::main_window(&handle) {
                     let _ = window.destroy();
                 }
                 if let Err(err) = crate::window::request_explicit_quit(&handle) {
