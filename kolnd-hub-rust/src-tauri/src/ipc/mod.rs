@@ -24,6 +24,7 @@ pub mod chat_media;
 pub mod chat_prefs;
 pub mod config;
 pub mod games;
+pub mod kolnd_ia;
 pub mod system;
 pub mod uninstall;
 pub mod updates;

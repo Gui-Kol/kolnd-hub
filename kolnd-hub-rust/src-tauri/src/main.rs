@@ -6,6 +6,7 @@ mod focus_mode;
 mod games;
 mod hud;
 mod ipc;
+mod kolnd_ia;
 mod logger;
 mod migration;
 mod shortcuts;
@@ -88,6 +89,8 @@ fn main() {
         .manage(chat::unread::ChatUnreadState::new())
         // Carga/erro/recarga controlada do Chat (timeout de 45 s, até 2 retries).
         .manage(chat::load::ChatLoadState::new())
+        // Terminal integrado da OpenCode/Kolnd-IA (PowerShell via ConPTY).
+        .manage(kolnd_ia::KolndIaManager::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -216,12 +219,21 @@ fn main() {
             ipc::chat_errors::chat_load_retry,
             ipc::chat_errors::chat_restart,
             ipc::chat_errors::chat_open_in_browser,
+            ipc::kolnd_ia::kolnd_ia_start,
+            ipc::kolnd_ia::kolnd_ia_write,
+            ipc::kolnd_ia::kolnd_ia_input,
+            ipc::kolnd_ia::kolnd_ia_resize,
+            ipc::kolnd_ia::kolnd_ia_stop,
+            ipc::kolnd_ia::kolnd_ia_state_get,
             window::app_shutdown
         ])
         .build(tauri::generate_context!("../tauri.conf.json"))
         .expect("erro ao executar a aplicação Tauri")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                // Encerra o terminal OpenCode (ConPTY/Job Object) antes de sair;
+                // nenhum processo filho fica órfão.
+                app_handle.state::<kolnd_ia::KolndIaManager>().shutdown();
                 let usage = app_handle.state::<usage_log::UsageLogService>();
                 app_handle.state::<usage_log::UsageSession>().end(&usage);
             }

@@ -4,48 +4,58 @@ Página principal **IA** do novo Hub em vanilla ESM sem dependências (mesma dec
 das Tasks 08–21), consumindo os componentes base (`Button`) e os tokens do tema
 (Task 08). A entrada substitui o antigo item "Absolem" da topbar: o Absolem agora
 vive na sub-aba `absolem` da aba IA, sem mudança funcional no aplicativo separado;
-a sub-aba `opencode` mostra o placeholder "Disponível em breve" até a Task 23
-(terminal PowerShell com PTY/ConPTY).
+a sub-aba `opencode` hospeda o terminal integrado **OpenCode (Kolnd-IA)** da
+Task 23 — PowerShell com PTY real (ConPTY no backend Rust), OpenCode carregada
+automaticamente e logs internos em tempo real.
 
 ## Arquivos
 
-| Arquivo               | Conteúdo                                                          |
-| --------------------- | ----------------------------------------------------------------- |
-| `iaPage.mjs`          | Helpers puros + `createIaPage` (controlador da página e sub-abas) |
-| `iaPage.css`          | Estilos com tokens da Task 08 + classes do Button                 |
-| `iaPage.test.mjs`     | Testes de lógica pura (`node --test`, sem DOM)                    |
-| `iaPage-preview.html` | Smoke manual com topbar, mega menu, busca e IPC mockado           |
-| `README.md`           | Este documento                                                    |
+| Arquivo                     | Conteúdo                                                            |
+| --------------------------- | ------------------------------------------------------------------- |
+| `iaPage.mjs`                | Helpers puros + `createIaPage` (controlador da página e sub-abas)   |
+| `iaPage.css`                | Estilos com tokens da Task 08 + classes do Button                   |
+| `iaPage.test.mjs`           | Testes de lógica pura (`node --test`, sem DOM)                      |
+| `opencodeTerminal.mjs`      | Controlador do terminal (IPC, estados, teclado/cola, logs e resize) |
+| `opencodeTerminal.css`      | Estilos do terminal e do painel de logs                             |
+| `opencodeTerminal.test.mjs` | Testes de lógica pura (validação IPC, teclado, dims, logs)          |
+| `terminalEmulator.mjs`      | Emulador VT/ANSI mínimo sem dependências (tela, cores, cursor, alt) |
+| `terminalEmulator.test.mjs` | Testes de lógica pura do emulador                                   |
+| `iaPage-preview.html`       | Smoke manual com topbar, mega menu, busca e IPC/eventos mockados    |
+| `README.md`                 | Este documento                                                      |
 
-Estilos dependem de `../../styles/index.css` e `../../components/button.css`
-(carregados antes de `iaPage.css`). A navegação principal fica em
-`../../navigation/` (`navigation.css`).
+Estilos dependem de `../../styles/index.css`, `../../components/button.css`,
+`iaPage.css` e `opencodeTerminal.css` (carregados antes do preview). A navegação
+principal fica em `../../navigation/` (`navigation.css`).
 
 ## Uso
 
 ```js
-import { createIaPage } from './screens/ia/iaPage.mjs'
+import { createIaPage } from "./screens/ia/iaPage.mjs";
 
 const iaPage = createIaPage({
   doc: document,
   win: window,
-  container: document.getElementById('app'),
+  container: document.getElementById("app"),
   // invoke é opcional: sem ele, tenta `window.__TAURI__.core.invoke` ou
   // `window.__TAURI_INTERNALS__.invoke` (Tauri 2)
-  absolemState: { status: 'stopped' },
-  absolemApp: { appId: 'absolem', command: 'Absolem.exe', cwd: 'resources/programs/Absolem' },
+  absolemState: { status: "stopped" },
+  absolemApp: {
+    appId: "absolem",
+    command: "Absolem.exe",
+    cwd: "resources/programs/Absolem",
+  },
   onLaunchAbsolem: async (args) => {
     // args já validados pelo backend (app_validate_launch)
   },
   onStopAbsolem: async (appId) => {},
-  onTabChange: (tab) => {}
-})
+  onTabChange: (tab) => {},
+});
 
-iaPage.getElement() // <section class="kolnd-ia">
-iaPage.selectTab('absolem') // ou 'opencode'
-iaPage.openAbsolemTab()
-iaPage.setAbsolemState({ status: 'running', startedAt, source: 'hub' })
-iaPage.destroy()
+iaPage.getElement(); // <section class="kolnd-ia">
+iaPage.selectTab("absolem"); // ou 'opencode'
+iaPage.openAbsolemTab();
+iaPage.setAbsolemState({ status: "running", startedAt, source: "hub" });
+iaPage.destroy();
 ```
 
 ### Sub-abas
@@ -57,8 +67,14 @@ iaPage.destroy()
   (`Parado`/`Em execução`/`Parando…`/`Erro`), descrição, botões Iniciar/Parar,
   horário/origem quando em execução, aviso de erro e observação de que o app
   mantém o mesmo comportamento. Nenhum Kanban/backend novo é simulado.
-- **OpenCode**: estado vazio com selo "Em breve" e texto "Disponível em breve"
-  (constante `IA_OPENCODE_TEXTS`), preenchido na Task 23.
+- **OpenCode**: terminal interativo PowerShell (Kolnd-IA) da Task 23. Ao abrir a
+  sub-aba, o frontend chama `kolnd_ia_start({ args: { cols, rows } })`; o backend
+  Rust sobe o PowerShell em ConPTY real, emite a saída em `kolnd-ia:data` e os
+  logs internos em `kolnd-ia:log`. A digitação/colagem vai para `kolnd_ia_write`
+  (`data`) e o redimensionamento para `kolnd_ia_resize` (`args: { cols, rows }`).
+  Estados: `starting` (Iniciando terminal…), `ready` (OpenCode pronta), `error`
+  (mensagem amigável + Tentar novamente) e `stopped` (Iniciar). Sair da sub-aba
+  não encerra a sessão; `Parar` ou fechar a página/Hub encerra o processo.
 
 ### Lançamento do Absolem via IPC validado
 
@@ -81,14 +97,20 @@ usa o mesmo gancho opcional `onStopAbsolem` e nunca executa nada sozinho.
 
 ```powershell
 node --test kolnd-hub-rust/src/screens/ia/iaPage.test.mjs
+node --test kolnd-hub-rust/src/screens/ia/terminalEmulator.test.mjs
+node --test kolnd-hub-rust/src/screens/ia/opencodeTerminal.test.mjs
 node --test kolnd-hub-rust/src/navigation/navigation.test.mjs
 ```
 
 Cobrem: sub-abas, navegação por teclado, estado do Absolem, formatação de
 horário/origem, validação de argumentos, parsing da resposta IPC, fluxo
-validate-before-launch e bloqueio em falha; na navegação: ausência de "Absolem"
-na topbar/mega menu, IA presente, busca por IA/Absolem/OpenCode e continuidade do
-controle (`page.open` com `absolem`/`organizador` → IA + sub-aba Absolem).
+validate-before-launch e bloqueio em falha; no terminal: validação de payloads
+(status/data/log/snapshot), estados visuais, teclado (setas, Ctrl, Alt, F1–F12),
+colagem, cálculo de colunas/linhas, formatação/cópia de logs e o emulador
+VT/ANSI (cursor, limpeza, SGR 16/256/truecolor, tela alternativa, resize,
+UTF-16); na navegação: ausência de "Absolem" na topbar/mega menu, IA presente,
+busca por IA/Absolem/OpenCode e continuidade do controle (`page.open` com
+`absolem`/`organizador` → IA + sub-aba Absolem).
 
 ## Smoke manual
 
@@ -98,6 +120,12 @@ abrir `screens/ia/iaPage-preview.html`. Conferir:
 1. Topbar mostra **IA** (sem item Absolem); "Mais" abre o mega menu com IA.
 2. Sub-aba Absolem mostra status Parado; Iniciar chama `app_validate_launch` e o
    mock muda para Em execução; Parar volta para Parado.
-3. Sub-aba OpenCode mostra "Disponível em breve".
+3. Sub-aba OpenCode abre o terminal mockado (PowerShell/OpenCode), mostra status
+   "OpenCode pronta", aceita digitação (eco no terminal), alterna o painel de
+   logs e permite Parar/Iniciar.
 4. "Buscar…" acha "IA", "Absolem" e "OpenCode"; escolher OpenCode abre a sub-aba.
 5. "Simular pedido do Absolem (controle)" navega para IA e abre a sub-aba Absolem.
+
+No aplicativo Tauri real (quando houver shell/index.html), o smoke valida o PTY
+de verdade: `powershell.exe` em ConPTY, `opencode` carregada, redimensionamento,
+logs em tempo real e encerramento sem processos órfãos.

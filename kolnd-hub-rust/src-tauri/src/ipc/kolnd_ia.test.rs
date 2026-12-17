@@ -1,0 +1,150 @@
+//! Testes co-localizados da validação IPC do terminal Kolnd-IA (Task 23).
+
+use super::*;
+use crate::ipc::IpcResponse;
+use crate::kolnd_ia::bridge::{KolndIaLogEntry, KolndIaLogLevel, KolndIaSnapshot, KolndIaStatus};
+use serde_json::json;
+
+#[test]
+fn start_aceita_ausente_nulo_e_objeto_estrito_com_limites() {
+    assert_eq!(
+        handle_start_args(None).unwrap(),
+        (DEFAULT_COLS, DEFAULT_ROWS)
+    );
+    assert_eq!(
+        handle_start_args(Some(&json!(null))).unwrap(),
+        (DEFAULT_COLS, DEFAULT_ROWS)
+    );
+    assert_eq!(
+        handle_start_args(Some(&json!({}))).unwrap(),
+        (DEFAULT_COLS, DEFAULT_ROWS)
+    );
+    assert_eq!(
+        handle_start_args(Some(&json!({ "cols": 80, "rows": 24 }))).unwrap(),
+        (80, 24)
+    );
+    assert_eq!(
+        handle_start_args(Some(&json!({ "cols": MIN_COLS, "rows": MAX_ROWS }))).unwrap(),
+        (MIN_COLS, MAX_ROWS)
+    );
+    assert_eq!(
+        handle_start_args(Some(&json!({ "cols": MAX_COLS, "rows": MIN_ROWS }))).unwrap(),
+        (MAX_COLS, MIN_ROWS)
+    );
+    assert_eq!(
+        handle_start_args(Some(&json!({ "cols": null, "rows": null }))).unwrap(),
+        (DEFAULT_COLS, DEFAULT_ROWS)
+    );
+}
+
+#[test]
+fn start_rejeita_tipos_faixas_campos_extras_e_nao_ecoa_valores() {
+    let invalid = [
+        json!("texto"),
+        json!([]),
+        json!({ "cols": 1 }),
+        json!({ "cols": MAX_COLS + 1 }),
+        json!({ "rows": 0 }),
+        json!({ "rows": MAX_ROWS + 1 }),
+        json!({ "cols": 30.5 }),
+        json!({ "cols": "30" }),
+        json!({ "outro": 1 }),
+        json!({ "cols": 80, "extra": true }),
+    ];
+    for value in invalid {
+        let error = handle_start_args(Some(&value)).unwrap_err();
+        let text = error.to_string();
+        assert!(!text.is_empty());
+        assert!(!text.contains("texto"));
+        assert!(!text.contains("extra"));
+    }
+
+    let secret = json!({ "cols": "SEGREDO-123" });
+    let error = handle_start_args(Some(&secret)).unwrap_err();
+    assert!(!error.to_string().contains("SEGREDO-123"));
+}
+
+#[test]
+fn resize_exige_cols_e_rows_e_respeita_faixa() {
+    assert_eq!(
+        handle_resize_args(&json!({ "cols": 100, "rows": 40 })).unwrap(),
+        (100, 40)
+    );
+    assert_eq!(
+        handle_resize_args(&json!({ "cols": MIN_COLS, "rows": MIN_ROWS })).unwrap(),
+        (MIN_COLS, MIN_ROWS)
+    );
+    assert!(handle_resize_args(&json!({ "cols": 100 })).is_err());
+    assert!(handle_resize_args(&json!({ "rows": 40 })).is_err());
+    assert!(handle_resize_args(&json!({ "cols": null, "rows": 10 })).is_err());
+    assert!(handle_resize_args(&json!({ "cols": 1, "rows": 10 })).is_err());
+    assert!(handle_resize_args(&json!({ "cols": 100, "rows": MAX_ROWS + 1 })).is_err());
+    assert!(handle_resize_args(&json!({ "cols": 100, "rows": 10, "extra": 1 })).is_err());
+    assert!(handle_resize_args(&json!(null)).is_err());
+}
+
+#[test]
+fn entrada_do_terminal_limita_tamanho_e_preserva_conteudo_cru() {
+    assert_eq!(
+        validate_write_input(&json!("ls -la\r")).unwrap(),
+        "ls -la\r"
+    );
+    assert_eq!(validate_write_input(&json!("  ")).unwrap(), "  ");
+    assert!(validate_write_input(&json!("")).is_err());
+    assert!(validate_write_input(&json!(123)).is_err());
+    assert!(validate_write_input(&json!(null)).is_err());
+    let exact = "a".repeat(INPUT_MAX_BYTES);
+    assert_eq!(validate_write_input(&json!(exact.clone())).unwrap(), exact);
+    let too_long = "a".repeat(INPUT_MAX_BYTES + 1);
+    assert!(validate_write_input(&json!(too_long)).is_err());
+}
+
+#[test]
+fn snapshot_respeita_contrato_camel_case_da_ui() {
+    let snapshot = KolndIaSnapshot {
+        status: KolndIaStatus::Ready,
+        cols: 120,
+        rows: 30,
+        pid: Some(7),
+        opencode_available: Some(true),
+        message: None,
+        logs: vec![KolndIaLogEntry {
+            timestamp: "2026-12-16T00:00:00.000Z".to_owned(),
+            level: KolndIaLogLevel::Info,
+            message: "ok".to_owned(),
+        }],
+        output: "> ".to_owned(),
+    };
+    let envelope = IpcResponse::ok(snapshot);
+    assert_eq!(
+        serde_json::to_value(&envelope).unwrap(),
+        json!({
+            "success": true,
+            "data": {
+                "status": "ready",
+                "cols": 120,
+                "rows": 30,
+                "pid": 7,
+                "opencodeAvailable": true,
+                "logs": [
+                    {
+                        "timestamp": "2026-12-16T00:00:00.000Z",
+                        "level": "info",
+                        "message": "ok"
+                    }
+                ],
+                "output": "> "
+            }
+        })
+    );
+}
+
+#[test]
+fn erro_de_validacao_vira_ipc_error_sem_detalhes_crus() {
+    let error = validate_write_input(&json!(12)).unwrap_err();
+    let text = error.to_string();
+    let mapped: IpcError = map_validation_error("kolnd-ia:write", error);
+    assert_eq!(mapped.code, IpcErrorCode::InvalidArgument);
+    assert_eq!(mapped.message, text);
+    assert!(!mapped.message.contains('1'));
+}
