@@ -19,6 +19,10 @@ export const OPENCODE_COMMANDS = Object.freeze({
   resize: "kolnd_ia_resize",
   stop: "kolnd_ia_stop",
   stateGet: "kolnd_ia_state_get",
+  cwdGet: "kolnd_ia_cwd_get",
+  pickCwd: "kolnd_ia_pick_cwd",
+  resetCwd: "kolnd_ia_cwd_reset",
+  fullscreen: "kolnd_ia_fullscreen_set",
 });
 
 export const OPENCODE_EVENTS = Object.freeze({
@@ -74,6 +78,30 @@ export const OPENCODE_TEXTS = Object.freeze({
   retrying: "Reiniciando terminal…",
   logsHidden: "Painel de logs oculto.",
   logsShown: "Painel de logs exibido.",
+  fullscreenEnter: "Tela cheia",
+  fullscreenExit: "Sair da tela cheia",
+  fullscreenEnterLabel: "Entrar em tela cheia",
+  fullscreenExitLabel: "Sair da tela cheia",
+  fullscreenEntered: "Tela cheia ativada.",
+  fullscreenExited: "Tela cheia encerrada.",
+  cwdLabel: "Pasta de trabalho",
+  cwdChoose: "Escolher local",
+  cwdChooseLabel: "Escolher pasta de trabalho do OpenCode",
+  cwdReset: "Restaurar padrão",
+  cwdResetLabel: "Restaurar pasta de trabalho padrão",
+  cwdChoosing: "Aguardando seleção de pasta…",
+  cwdCanceled: "Seleção de pasta cancelada.",
+  cwdChanged: "Pasta de trabalho alterada.",
+  cwdChangedPending:
+    "Pasta de trabalho alterada. Reinicie o terminal para usar a nova pasta.",
+  cwdResetDone: "Pasta de trabalho padrão restaurada.",
+  cwdResetDonePending:
+    "Pasta de trabalho padrão restaurada. Reinicie o terminal para usar a nova pasta.",
+  cwdRestart: "Reiniciar agora",
+  cwdRestartLabel:
+    "Reiniciar o terminal para aplicar a nova pasta de trabalho",
+  cwdError: "Não foi possível alterar a pasta de trabalho.",
+  cwdUnknown: "Pasta padrão do usuário",
 });
 
 const TONE_BY_STATUS = Object.freeze({
@@ -95,6 +123,11 @@ const DEFAULT_BG = "#05080c";
 // (12px × 2 e 10px × 2): medimos a área útil para calcular colunas/linhas.
 const TERMINAL_PADDING_X = 24;
 const TERMINAL_PADDING_Y = 20;
+const TERMINAL_PAD_LEFT = 12;
+const TERMINAL_PAD_TOP = 10;
+// Fallback quando a medição real ainda não rodou (Consolas 13px no Windows).
+const FALLBACK_CHAR_WIDTH = 7.15;
+const FALLBACK_CELL_HEIGHT = 15;
 
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -178,6 +211,51 @@ export function normalizeTerminalSnapshot(raw) {
 export function extractEventPayload(event) {
   if (isRecord(event) && "payload" in event) return event.payload;
   return event;
+}
+
+/** Valida o estado de pasta de trabalho vindo do backend (camelCase). */
+export function normalizeCwdPayload(raw) {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.cwd !== "string") return null;
+  if (typeof raw.isDefault !== "boolean") return null;
+  const defaultCwd =
+    typeof raw.defaultCwd === "string" ? raw.defaultCwd.trim() : "";
+  return {
+    cwd: raw.cwd.trim(),
+    defaultCwd,
+    isDefault: raw.isDefault,
+    warning: cleanText(raw.warning, null),
+  };
+}
+
+/** Valida o resultado de `kolnd_ia_pick_cwd` (campo `canceled` + estado). */
+export function normalizePickCwdResult(raw) {
+  if (!isRecord(raw) || typeof raw.canceled !== "boolean") return null;
+  const state = normalizeCwdPayload(raw);
+  if (!state) return null;
+  return { canceled: raw.canceled, state };
+}
+
+/** Texto visível da pasta atual (nunca vazio). */
+export function formatCwdDisplay(cwd) {
+  if (typeof cwd !== "string") return OPENCODE_TEXTS.cwdUnknown;
+  const trimmed = cwd.trim();
+  return trimmed || OPENCODE_TEXTS.cwdUnknown;
+}
+
+/** Rótulo/nome acessível/título do botão de tela cheia conforme o estado. */
+export function resolveFullscreenControl(active) {
+  return active === true
+    ? {
+        label: OPENCODE_TEXTS.fullscreenExit,
+        ariaLabel: OPENCODE_TEXTS.fullscreenExitLabel,
+        title: `${OPENCODE_TEXTS.fullscreenExit} (Esc)`,
+      }
+    : {
+        label: OPENCODE_TEXTS.fullscreenEnter,
+        ariaLabel: OPENCODE_TEXTS.fullscreenEnterLabel,
+        title: `${OPENCODE_TEXTS.fullscreenEnter} (F11)`,
+      };
 }
 
 /** Valida o envelope `IpcResponse` e devolve `data` ou lança `Error`. */
@@ -524,6 +602,14 @@ export function createOpenCodeTerminal(options = {}) {
     resizeTimer: null,
     resizeObserver: null,
     rowCache: [],
+    cellWidth: FALLBACK_CHAR_WIDTH,
+    cellHeight: FALLBACK_CELL_HEIGHT,
+    cwd: { cwd: "", defaultCwd: "", isDefault: true, warning: null },
+    cwdLoaded: false,
+    cwdBusy: false,
+    cwdFeedback: null,
+    cwdPendingRestart: false,
+    fullscreen: false,
   };
 
   let root = null;
@@ -537,6 +623,13 @@ export function createOpenCodeTerminal(options = {}) {
   let stopGroup = null;
   let retryGroup = null;
   let logsToggleGroup = null;
+  let fullscreenGroup = null;
+  let cwdPathEl = null;
+  let cwdFeedbackEl = null;
+  let cwdFeedbackText = null;
+  let chooseCwdGroup = null;
+  let resetCwdGroup = null;
+  let restartCwdGroup = null;
   let logPanel = null;
   let logList = null;
   let copyLogsGroup = null;
@@ -544,9 +637,14 @@ export function createOpenCodeTerminal(options = {}) {
   let surface = null;
   let measureEl = null;
   let rowsHost = null;
+  let cursorEl = null;
   let rowEls = [];
   let renderScheduled = false;
   let unsubscribers = [];
+  let fullscreenHome = null;
+  let fullscreenShell = null;
+  let shellWasInert = false;
+  let shellAriaHiddenPrev = null;
 
   function createEl(tag, className, text) {
     const element = doc.createElement(tag);
@@ -657,7 +755,10 @@ export function createOpenCodeTerminal(options = {}) {
       state.opencodeAvailable = normalized.opencodeAvailable;
     }
     state.busy = normalized.status === "starting";
-    if (normalized.status === "stopped") state.startedOnce = false;
+    if (normalized.status === "stopped") {
+      state.startedOnce = false;
+      clearCwdPendingAfterStart();
+    }
     clearOperationError();
     syncView();
     announceStatus(normalized.status, normalized.message);
@@ -775,6 +876,7 @@ export function createOpenCodeTerminal(options = {}) {
           button.setAttribute("aria-controls", logPanel.id);
       }
     }
+    syncCwdView();
   }
 
   function measureMetrics() {
@@ -785,8 +887,15 @@ export function createOpenCodeTerminal(options = {}) {
       const width = rect.width - TERMINAL_PADDING_X;
       const height = rect.height - TERMINAL_PADDING_Y;
       if (!width || width <= 0 || !height || height <= 0) return null;
-      const charWidth = charRect.width > 0 ? charRect.width / 10 : 8.4;
-      const lineHeight = charRect.height > 0 ? charRect.height : 18.5;
+      const charWidth =
+        charRect.width > 0 ? charRect.width / 10 : FALLBACK_CHAR_WIDTH;
+      // `charRect.height` de um span inline é a caixa de conteúdo da fonte
+      // (ascent + descent): é exatamente a altura da grade que os glifos de
+      // bloco (█▀▄) e as cores de fundo precisam para não deixar faixas.
+      const lineHeight =
+        charRect.height > 0 ? charRect.height : FALLBACK_CELL_HEIGHT;
+      state.cellWidth = charWidth;
+      state.cellHeight = lineHeight;
       return { width, height, charWidth, lineHeight };
     } catch {
       return null;
@@ -887,14 +996,19 @@ export function createOpenCodeTerminal(options = {}) {
       const rowEl = rowEls.pop();
       if (rowEl && rowEl.parentNode) rowEl.parentNode.removeChild(rowEl);
     }
+    const cellHeight = state.cellHeight;
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
+      const rowEl = rowEls[index];
+      if (rowEl) {
+        rowEl.style.height = `${cellHeight}px`;
+        rowEl.style.lineHeight = `${cellHeight}px`;
+      }
       const signature = line.runs
         .map((run) => `${run.key}\u0001${run.text}`)
         .join("\u0002");
       if (state.rowCache[index] === signature) continue;
       state.rowCache[index] = signature;
-      const rowEl = rowEls[index];
       clearChildren(rowEl);
       for (const run of line.runs) {
         const span = createEl("span", "kolnd-terminal__run", run.text);
@@ -902,10 +1016,25 @@ export function createOpenCodeTerminal(options = {}) {
         rowEl.append(span);
       }
     }
+    const cursor = emulator.getCursor();
     if (surface)
-      surface.dataset.cursorVisible = emulator.getCursor().visible
-        ? "true"
-        : "false";
+      surface.dataset.cursorVisible = cursor.visible ? "true" : "false";
+    updateCursor(cursor);
+  }
+
+  function updateCursor(cursor) {
+    if (!cursorEl) return;
+    const show = Boolean(cursor?.visible) && state.status !== "stopped";
+    cursorEl.hidden = !show;
+    if (!show) return;
+    const maxX = Math.max(0, (cursor.cols ?? 1) - 1);
+    const maxY = Math.max(0, (cursor.rows ?? 1) - 1);
+    const x = Math.min(Math.max(0, cursor.x ?? 0), maxX);
+    const y = Math.min(Math.max(0, cursor.y ?? 0), maxY);
+    cursorEl.style.left = `${TERMINAL_PAD_LEFT + x * state.cellWidth}px`;
+    cursorEl.style.top = `${TERMINAL_PAD_TOP + y * state.cellHeight}px`;
+    cursorEl.style.width = `${state.cellWidth}px`;
+    cursorEl.style.height = `${state.cellHeight}px`;
   }
 
   async function startSession() {
@@ -927,6 +1056,7 @@ export function createOpenCodeTerminal(options = {}) {
       state.startedOnce = snapshot?.status !== "stopped";
       state.lastSentCols = state.cols;
       state.lastSentRows = state.rows;
+      clearCwdPendingAfterStart();
       return true;
     } catch (error) {
       if (!state.destroyed) {
@@ -951,6 +1081,7 @@ export function createOpenCodeTerminal(options = {}) {
       if (state.destroyed) return false;
       applySnapshot(snapshot, { replayOutput: false });
       state.startedOnce = false;
+      clearCwdPendingAfterStart();
       state.lastSentCols = 0;
       state.lastSentRows = 0;
       announce(OPENCODE_TEXTS.stoppedAnnounce);
@@ -994,6 +1125,7 @@ export function createOpenCodeTerminal(options = {}) {
       state.startedOnce = snapshot?.status !== "stopped";
       state.lastSentCols = state.cols;
       state.lastSentRows = state.rows;
+      clearCwdPendingAfterStart();
       return true;
     } catch (error) {
       if (!state.destroyed) {
@@ -1026,11 +1158,62 @@ export function createOpenCodeTerminal(options = {}) {
 
   function onKeyDown(event) {
     if (state.destroyed) return;
+    // F11 alterna a tela cheia do terminal; em tela cheia, Esc sai dela (em
+    // vez de mandar o ESC para a TUI). stopPropagation evita o handler do
+    // contêiner tratar a mesma tecla duas vezes.
+    if (event && event.key === "F11") {
+      event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      toggleFullscreen();
+      return;
+    }
+    if (state.fullscreen && event && event.key === "Escape") {
+      event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      exitFullscreen();
+      return;
+    }
     const input = keyEventToInput(event);
     if (input === null) return;
     event.preventDefault();
     if (state.status === "stopped") return;
     writeInputRaw(input);
+  }
+
+  function onRootKeyDown(event) {
+    if (state.destroyed || !event || typeof event.key !== "string") return;
+    if (event.key === "F11") {
+      event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      toggleFullscreen();
+      return;
+    }
+    if (state.fullscreen && event.key === "Escape") {
+      event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      exitFullscreen();
+    }
+  }
+
+  function onFullscreenDocumentKey(event) {
+    if (
+      state.destroyed ||
+      !state.fullscreen ||
+      !event ||
+      typeof event.key !== "string"
+    )
+      return;
+    if (event.key === "F11") {
+      event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      toggleFullscreen();
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      exitFullscreen();
+    }
   }
 
   function onPaste(event) {
@@ -1086,6 +1269,326 @@ export function createOpenCodeTerminal(options = {}) {
     } catch {
       return false;
     }
+  }
+
+  // ── Pasta de trabalho configurável ──────────────────────────────────────
+
+  function syncCwdView() {
+    if (!cwdPathEl && !cwdFeedbackEl && !chooseCwdGroup) return;
+    if (root && !state.destroyed) {
+      root.dataset.cwdState = state.cwd.isDefault ? "default" : "custom";
+    }
+    const display = formatCwdDisplay(state.cwd.cwd);
+    if (cwdPathEl) {
+      cwdPathEl.textContent = display;
+      cwdPathEl.title = display;
+      cwdPathEl.setAttribute("aria-label", `Pasta de trabalho: ${display}`);
+    }
+    if (resetCwdGroup) resetCwdGroup.hidden = state.cwd.isDefault;
+    setButtonDisabled(chooseCwdGroup, state.cwdBusy);
+    setButtonDisabled(resetCwdGroup, state.cwdBusy);
+    if (restartCwdGroup) {
+      restartCwdGroup.hidden = !state.cwdPendingRestart;
+      setButtonDisabled(restartCwdGroup, state.cwdBusy || state.busy);
+    }
+    let tone = state.cwdFeedback?.tone ?? null;
+    let text = state.cwdFeedback?.text ?? "";
+    if (!text && state.cwd.warning) {
+      tone = "warning";
+      text = state.cwd.warning;
+    }
+    if (cwdFeedbackEl && cwdFeedbackText) {
+      cwdFeedbackText.textContent = text;
+      if (tone) cwdFeedbackEl.dataset.tone = tone;
+      else delete cwdFeedbackEl.dataset.tone;
+      cwdFeedbackEl.setAttribute("role", tone === "error" ? "alert" : "status");
+      cwdFeedbackEl.hidden = !text;
+    }
+  }
+
+  function setCwdFeedback(tone, text) {
+    state.cwdFeedback = text ? { tone, text } : null;
+    syncCwdView();
+  }
+
+  function adoptCwdState(raw) {
+    const normalized = normalizeCwdPayload(raw);
+    if (!normalized) return null;
+    const previous = state.cwd.cwd;
+    const running = state.startedOnce && state.status !== "stopped";
+    state.cwd = normalized;
+    state.cwdLoaded = true;
+    const changed = normalized.cwd !== previous;
+    if (running && changed) state.cwdPendingRestart = true;
+    if (!running) state.cwdPendingRestart = false;
+    syncCwdView();
+    return {
+      changed,
+      running,
+      pending: state.cwdPendingRestart,
+      state: normalized,
+    };
+  }
+
+  function clearCwdPendingAfterStart() {
+    const wasPending = state.cwdPendingRestart;
+    state.cwdPendingRestart = false;
+    if (wasPending && state.cwdFeedback) {
+      const text = state.cwdFeedback.text;
+      if (
+        text === OPENCODE_TEXTS.cwdChangedPending ||
+        text === OPENCODE_TEXTS.cwdResetDonePending
+      ) {
+        state.cwdFeedback = null;
+      }
+    }
+    syncCwdView();
+  }
+
+  async function refreshCwd() {
+    if (state.destroyed || typeof invoke !== "function") return null;
+    try {
+      const response = await invoke(OPENCODE_COMMANDS.cwdGet);
+      if (state.destroyed) return null;
+      const payload = unwrapIpcData(response, OPENCODE_TEXTS.cwdError);
+      const adopted = adoptCwdState(payload);
+      return adopted ? adopted.state : null;
+    } catch {
+      // Falha ao consultar a pasta não impede o terminal de iniciar.
+      return null;
+    }
+  }
+
+  async function chooseCwd() {
+    if (state.destroyed || state.cwdBusy) return false;
+    if (typeof invoke !== "function") {
+      setCwdFeedback("error", OPENCODE_TEXTS.integrationMissing);
+      return false;
+    }
+    state.cwdBusy = true;
+    setCwdFeedback("info", OPENCODE_TEXTS.cwdChoosing);
+    try {
+      const response = await invoke(OPENCODE_COMMANDS.pickCwd);
+      if (state.destroyed) return false;
+      const result = normalizePickCwdResult(
+        unwrapIpcData(response, OPENCODE_TEXTS.cwdError),
+      );
+      state.cwdBusy = false;
+      if (!result) {
+        setCwdFeedback("error", OPENCODE_TEXTS.invalidResponse);
+        return false;
+      }
+      const adopted = adoptCwdState(result.state);
+      if (!adopted) {
+        setCwdFeedback("error", OPENCODE_TEXTS.invalidResponse);
+        return false;
+      }
+      if (result.canceled) {
+        setCwdFeedback("info", OPENCODE_TEXTS.cwdCanceled);
+        announce(OPENCODE_TEXTS.cwdCanceled);
+        return false;
+      }
+      if (adopted.pending) {
+        setCwdFeedback("warning", OPENCODE_TEXTS.cwdChangedPending);
+      } else {
+        setCwdFeedback("success", OPENCODE_TEXTS.cwdChanged);
+      }
+      announce(OPENCODE_TEXTS.cwdChanged);
+      return true;
+    } catch (error) {
+      if (!state.destroyed) {
+        state.cwdBusy = false;
+        setCwdFeedback("error", errorMessageFrom(error, OPENCODE_TEXTS.cwdError));
+      }
+      return false;
+    }
+  }
+
+  async function resetCwd() {
+    if (state.destroyed || state.cwdBusy) return false;
+    if (typeof invoke !== "function") {
+      setCwdFeedback("error", OPENCODE_TEXTS.integrationMissing);
+      return false;
+    }
+    state.cwdBusy = true;
+    syncCwdView();
+    try {
+      const response = await invoke(OPENCODE_COMMANDS.resetCwd);
+      if (state.destroyed) return false;
+      const payload = unwrapIpcData(response, OPENCODE_TEXTS.cwdError);
+      state.cwdBusy = false;
+      const adopted = adoptCwdState(payload);
+      if (!adopted) {
+        setCwdFeedback("error", OPENCODE_TEXTS.invalidResponse);
+        return false;
+      }
+      if (adopted.pending) {
+        setCwdFeedback("warning", OPENCODE_TEXTS.cwdResetDonePending);
+      } else {
+        setCwdFeedback("success", OPENCODE_TEXTS.cwdResetDone);
+      }
+      announce(OPENCODE_TEXTS.cwdResetDone);
+      return true;
+    } catch (error) {
+      if (!state.destroyed) {
+        state.cwdBusy = false;
+        setCwdFeedback("error", errorMessageFrom(error, OPENCODE_TEXTS.cwdError));
+      }
+      return false;
+    }
+  }
+
+  function restartForCwd() {
+    return restartSession();
+  }
+
+  // ── Tela cheia do terminal (overlay + janela via backend) ────────────────
+
+  function findShellElement() {
+    try {
+      return typeof doc.querySelector === "function"
+        ? doc.querySelector("#app")
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function applyShellInertForFullscreen(active) {
+    if (active) {
+      const shell = findShellElement();
+      fullscreenShell = shell;
+      if (shell) {
+        shellWasInert =
+          typeof shell.hasAttribute === "function"
+            ? shell.hasAttribute("inert")
+            : false;
+        shellAriaHiddenPrev =
+          typeof shell.getAttribute === "function"
+            ? shell.getAttribute("aria-hidden")
+            : null;
+        shell.setAttribute("inert", "");
+        shell.setAttribute("aria-hidden", "true");
+      }
+      return;
+    }
+    if (fullscreenShell) {
+      if (!shellWasInert) fullscreenShell.removeAttribute("inert");
+      if (shellAriaHiddenPrev === null)
+        fullscreenShell.removeAttribute("aria-hidden");
+      else
+        fullscreenShell.setAttribute("aria-hidden", shellAriaHiddenPrev);
+    }
+    fullscreenShell = null;
+    shellWasInert = false;
+    shellAriaHiddenPrev = null;
+  }
+
+  function updateFullscreenControl() {
+    if (!root) return;
+    root.dataset.fullscreen = state.fullscreen ? "true" : "false";
+    const button = fullscreenGroup?.button;
+    if (!button) return;
+    const control = resolveFullscreenControl(state.fullscreen);
+    const labelEl =
+      typeof button.querySelector === "function"
+        ? button.querySelector(".kolnd-btn-label")
+        : null;
+    if (labelEl) labelEl.textContent = control.label;
+    else button.textContent = control.label;
+    button.setAttribute("aria-label", control.ariaLabel);
+    button.title = control.title;
+  }
+
+  function notifyWindowFullscreen(active) {
+    if (typeof invoke !== "function") return;
+    try {
+      void Promise.resolve(
+        invoke(OPENCODE_COMMANDS.fullscreen, {
+          args: { active: active === true },
+        }),
+      ).catch(() => {});
+    } catch {
+      // o overlay de tela cheia continua funcional mesmo sem a janela real
+    }
+  }
+
+  function resizeAfterFullscreenChange() {
+    syncDimensions();
+    scheduleResize();
+  }
+
+  function leaveFullscreenDom() {
+    doc.removeEventListener("keydown", onFullscreenDocumentKey, true);
+    if (root) {
+      root.classList.remove("kolnd-opencode--fullscreen");
+      const home = fullscreenHome;
+      fullscreenHome = null;
+      if (home && home.parent) {
+        if (
+          typeof home.parent.insertBefore === "function" &&
+          home.nextSibling &&
+          home.nextSibling.parentNode === home.parent
+        ) {
+          home.parent.insertBefore(root, home.nextSibling);
+        } else if (typeof home.parent.append === "function") {
+          home.parent.append(root);
+        }
+      } else if (
+        home &&
+        !home.parent &&
+        root.parentNode &&
+        typeof root.remove === "function"
+      ) {
+        root.remove();
+      }
+    }
+    fullscreenHome = null;
+    applyShellInertForFullscreen(false);
+    updateFullscreenControl();
+  }
+
+  function enterFullscreen() {
+    if (state.destroyed || !root || state.fullscreen) return false;
+    const parent = root.parentNode;
+    const nextSibling = root.nextSibling ?? null;
+    fullscreenHome = { parent, nextSibling };
+    state.fullscreen = true;
+    root.classList.add("kolnd-opencode--fullscreen");
+    if (doc.body && doc.body !== root.parentNode) doc.body.append(root);
+    applyShellInertForFullscreen(true);
+    updateFullscreenControl();
+    doc.addEventListener("keydown", onFullscreenDocumentKey, true);
+    notifyWindowFullscreen(true);
+    resizeAfterFullscreenChange();
+    focus();
+    announce(OPENCODE_TEXTS.fullscreenEntered);
+    return true;
+  }
+
+  function closeFullscreen(options = {}) {
+    const {
+      focusTerminal = true,
+      shouldAnnounce = true,
+      notify = true,
+    } = options;
+    if (state.destroyed || !state.fullscreen) return false;
+    state.fullscreen = false;
+    leaveFullscreenDom();
+    if (notify) notifyWindowFullscreen(false);
+    resizeAfterFullscreenChange();
+    if (focusTerminal) focus();
+    if (shouldAnnounce) announce(OPENCODE_TEXTS.fullscreenExited);
+    return true;
+  }
+
+  function exitFullscreen() {
+    return closeFullscreen();
+  }
+
+  function toggleFullscreen() {
+    if (state.destroyed) return false;
+    return state.fullscreen ? closeFullscreen() : enterFullscreen();
   }
 
   function buildDom() {
@@ -1164,8 +1667,89 @@ export function createOpenCodeTerminal(options = {}) {
         `kolnd-opencode-logs-${componentId}`,
       );
     }
-    actions.append(startGroup, stopGroup, retryGroup, logsToggleGroup);
+    fullscreenGroup = createButton({
+      doc,
+      label: OPENCODE_TEXTS.fullscreenEnter,
+      variant: "secondary",
+      size: "sm",
+      ariaLabel: OPENCODE_TEXTS.fullscreenEnterLabel,
+      onClick: () => toggleFullscreen(),
+    });
+    if (fullscreenGroup.button) {
+      fullscreenGroup.button.dataset.opencodeAction = "fullscreen";
+    }
+    actions.append(
+      startGroup,
+      stopGroup,
+      retryGroup,
+      logsToggleGroup,
+      fullscreenGroup,
+    );
     header.append(headingWrap, statusBadge, actions);
+
+    const workspace = createEl("div", "kolnd-opencode__workspace");
+    workspace.setAttribute("role", "group");
+    workspace.setAttribute("aria-label", OPENCODE_TEXTS.cwdLabel);
+    const cwdLabel = createEl(
+      "span",
+      "kolnd-opencode__workspace-label",
+      OPENCODE_TEXTS.cwdLabel,
+    );
+    cwdPathEl = createEl(
+      "span",
+      "kolnd-opencode__cwd-path",
+      OPENCODE_TEXTS.cwdUnknown,
+    );
+    const cwdActions = createEl("div", "kolnd-opencode__cwd-actions");
+    chooseCwdGroup = createButton({
+      doc,
+      label: OPENCODE_TEXTS.cwdChoose,
+      variant: "secondary",
+      size: "sm",
+      ariaLabel: OPENCODE_TEXTS.cwdChooseLabel,
+      onClick: () => {
+        void chooseCwd();
+      },
+    });
+    if (chooseCwdGroup.button) {
+      chooseCwdGroup.button.dataset.opencodeAction = "choose-cwd";
+    }
+    resetCwdGroup = createButton({
+      doc,
+      label: OPENCODE_TEXTS.cwdReset,
+      variant: "ghost",
+      size: "sm",
+      ariaLabel: OPENCODE_TEXTS.cwdResetLabel,
+      onClick: () => {
+        void resetCwd();
+      },
+    });
+    if (resetCwdGroup.button) {
+      resetCwdGroup.button.dataset.opencodeAction = "reset-cwd";
+    }
+    cwdActions.append(chooseCwdGroup, resetCwdGroup);
+    cwdFeedbackEl = createEl("div", "kolnd-opencode__cwd-feedback");
+    cwdFeedbackEl.setAttribute("role", "status");
+    cwdFeedbackEl.setAttribute("aria-live", "polite");
+    cwdFeedbackEl.setAttribute("aria-atomic", "true");
+    cwdFeedbackEl.hidden = true;
+    cwdFeedbackText = createEl("span", "kolnd-opencode__cwd-feedback-text");
+    restartCwdGroup = createButton({
+      doc,
+      label: OPENCODE_TEXTS.cwdRestart,
+      variant: "secondary",
+      size: "sm",
+      ariaLabel: OPENCODE_TEXTS.cwdRestartLabel,
+      onClick: () => {
+        void restartForCwd();
+      },
+    });
+    if (restartCwdGroup.button) {
+      restartCwdGroup.button.dataset.opencodeAction = "restart-cwd";
+    }
+    restartCwdGroup.hidden = true;
+    cwdFeedbackEl.append(cwdFeedbackText, restartCwdGroup);
+    workspace.append(cwdLabel, cwdPathEl, cwdActions, cwdFeedbackEl);
 
     liveRegion = createEl("p", "kolnd-opencode__live sr-only");
     liveRegion.setAttribute("role", "status");
@@ -1187,10 +1771,14 @@ export function createOpenCodeTerminal(options = {}) {
     measureEl.setAttribute("aria-hidden", "true");
     rowsHost = createEl("div", "kolnd-terminal__rows");
     rowsHost.setAttribute("aria-hidden", "false");
-    surface.append(measureEl, rowsHost);
+    cursorEl = createEl("div", "kolnd-terminal__cursor");
+    cursorEl.setAttribute("aria-hidden", "true");
+    cursorEl.hidden = true;
+    surface.append(measureEl, rowsHost, cursorEl);
     surface.addEventListener("keydown", onKeyDown);
     surface.addEventListener("paste", onPaste);
     surface.addEventListener("click", () => focus());
+    root.addEventListener("keydown", onRootKeyDown);
     terminalWrap.append(surface);
 
     logPanel = createEl("section", "kolnd-opencode__logs");
@@ -1226,7 +1814,15 @@ export function createOpenCodeTerminal(options = {}) {
     logList.setAttribute("aria-label", OPENCODE_TEXTS.logsTitle);
     logPanel.append(logsHeader, logList);
 
-    root.append(header, liveRegion, errorBanner, terminalWrap, logPanel);
+    root.append(
+      header,
+      workspace,
+      liveRegion,
+      errorBanner,
+      terminalWrap,
+      logPanel,
+    );
+    updateFullscreenControl();
     syncView();
     renderLogs();
     if (options.container && typeof options.container.append === "function") {
@@ -1269,6 +1865,8 @@ export function createOpenCodeTerminal(options = {}) {
     const firstActivation = !state.activated;
     state.activated = true;
     if (firstActivation) {
+      await refreshCwd();
+      if (state.destroyed) return false;
       const started = await startSession();
       if (firstActivation && started && !state.destroyed) focus();
       return started;
@@ -1279,12 +1877,25 @@ export function createOpenCodeTerminal(options = {}) {
 
   function deactivate() {
     state.active = false;
+    if (state.fullscreen) {
+      closeFullscreen({
+        focusTerminal: false,
+        shouldAnnounce: false,
+        notify: true,
+      });
+    }
     return true;
   }
 
   function destroy({ stopSession: shouldStop = true } = {}) {
     if (state.destroyed) return;
+    const wasFullscreen = state.fullscreen;
     state.destroyed = true;
+    if (wasFullscreen) {
+      state.fullscreen = false;
+      leaveFullscreenDom();
+      notifyWindowFullscreen(false);
+    }
     if (state.resizeTimer !== null) {
       const clear =
         win && typeof win.clearTimeout === "function"
@@ -1308,6 +1919,7 @@ export function createOpenCodeTerminal(options = {}) {
       surface.removeEventListener("keydown", onKeyDown);
       surface.removeEventListener("paste", onPaste);
     }
+    if (root) root.removeEventListener("keydown", onRootKeyDown);
     unsubscribeAll();
     if (shouldStop && state.startedOnce && typeof invoke === "function") {
       try {
@@ -1328,6 +1940,13 @@ export function createOpenCodeTerminal(options = {}) {
     stopGroup = null;
     retryGroup = null;
     logsToggleGroup = null;
+    fullscreenGroup = null;
+    cwdPathEl = null;
+    cwdFeedbackEl = null;
+    cwdFeedbackText = null;
+    chooseCwdGroup = null;
+    resetCwdGroup = null;
+    restartCwdGroup = null;
     logPanel = null;
     logList = null;
     copyLogsGroup = null;
@@ -1335,6 +1954,7 @@ export function createOpenCodeTerminal(options = {}) {
     surface = null;
     measureEl = null;
     rowsHost = null;
+    cursorEl = null;
     rowEls = [];
     emulator.dispose();
   }
@@ -1351,6 +1971,14 @@ export function createOpenCodeTerminal(options = {}) {
     clearLogsLocal,
     copyLogs,
     focus,
+    refreshCwd,
+    chooseCwd,
+    resetCwd,
+    restartForCwd,
+    enterFullscreen,
+    exitFullscreen,
+    toggleFullscreen,
+    isFullscreen: () => state.fullscreen,
     getEmulator: () => emulator,
     getState: () => ({
       status: state.status,
@@ -1366,6 +1994,14 @@ export function createOpenCodeTerminal(options = {}) {
       activated: state.activated,
       active: state.active,
       startedOnce: state.startedOnce,
+      cwd: { ...state.cwd },
+      cwdLoaded: state.cwdLoaded,
+      cwdBusy: state.cwdBusy,
+      cwdPendingRestart: state.cwdPendingRestart,
+      cwdFeedback: state.cwdFeedback ? { ...state.cwdFeedback } : null,
+      fullscreen: state.fullscreen,
+      cellWidth: state.cellWidth,
+      cellHeight: state.cellHeight,
     }),
     destroy,
   };

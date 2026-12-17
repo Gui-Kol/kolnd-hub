@@ -14,16 +14,20 @@ import {
   createTauriInvoke,
   extractEventPayload,
   fitTerminalDimensions,
+  formatCwdDisplay,
   formatLogLevel,
   formatLogTime,
   formatLogsForCopy,
   keyEventToInput,
   listenTauriEvent,
+  normalizeCwdPayload,
   normalizePasteText,
+  normalizePickCwdResult,
   normalizeTerminalDataPayload,
   normalizeTerminalLogEntry,
   normalizeTerminalSnapshot,
   normalizeTerminalStatusPayload,
+  resolveFullscreenControl,
   resolveTerminalView,
   unwrapIpcData,
 } from "./opencodeTerminal.mjs";
@@ -35,6 +39,10 @@ test("contrato fixo de comandos, eventos e textos", () => {
     resize: "kolnd_ia_resize",
     stop: "kolnd_ia_stop",
     stateGet: "kolnd_ia_state_get",
+    cwdGet: "kolnd_ia_cwd_get",
+    pickCwd: "kolnd_ia_pick_cwd",
+    resetCwd: "kolnd_ia_cwd_reset",
+    fullscreen: "kolnd_ia_fullscreen_set",
   });
   assert.deepEqual(OPENCODE_EVENTS, {
     data: "kolnd-ia:data",
@@ -317,4 +325,79 @@ test("helpers do Tauri 2 aceitam invoke/listen injetados e ausentes", () => {
     listenTauriEvent({}, "x", () => {}),
     null,
   );
+});
+
+test("normalizeCwdPayload/normalizePickCwdResult validam pasta e cancelamento", () => {
+  assert.equal(normalizeCwdPayload(null), null);
+  assert.equal(normalizeCwdPayload("C:\\\\Pasta"), null);
+  assert.equal(normalizeCwdPayload({ cwd: 1, isDefault: true }), null);
+  assert.equal(normalizeCwdPayload({ cwd: "C:\\\\Pasta" }), null);
+  assert.deepEqual(
+    normalizeCwdPayload({
+      cwd: "  C:\\\\Pasta ção  ",
+      defaultCwd: "  C:\\\\Users\\\\x  ",
+      isDefault: false,
+      warning: "  Aviso  ",
+    }),
+    {
+      cwd: "C:\\\\Pasta ção",
+      defaultCwd: "C:\\\\Users\\\\x",
+      isDefault: false,
+      warning: "Aviso",
+    },
+  );
+  assert.deepEqual(
+    normalizeCwdPayload({
+      cwd: "C:\\\\Users\\\\x",
+      isDefault: true,
+      warning: "   ",
+    }),
+    {
+      cwd: "C:\\\\Users\\\\x",
+      defaultCwd: "",
+      isDefault: true,
+      warning: null,
+    },
+  );
+  assert.equal(normalizePickCwdResult(null), null);
+  assert.equal(normalizePickCwdResult({ cwd: "C:\\\\x", isDefault: true }), null);
+  assert.equal(
+    normalizePickCwdResult({ canceled: "nao", cwd: "C:\\\\x", isDefault: true }),
+    null,
+  );
+  assert.equal(normalizePickCwdResult({ canceled: false, cwd: 1, isDefault: true }), null);
+  assert.deepEqual(
+    normalizePickCwdResult({
+      canceled: true,
+      cwd: "C:\\\\Users\\\\x",
+      defaultCwd: "C:\\\\Users\\\\x",
+      isDefault: true,
+    }),
+    {
+      canceled: true,
+      state: {
+        cwd: "C:\\\\Users\\\\x",
+        defaultCwd: "C:\\\\Users\\\\x",
+        isDefault: true,
+        warning: null,
+      },
+    },
+  );
+});
+
+test("formatCwdDisplay e resolveFullscreenControl tem fallbacks acessiveis", () => {
+  assert.equal(formatCwdDisplay("  C:\\\\Pasta  "), "C:\\\\Pasta");
+  assert.equal(formatCwdDisplay(""), OPENCODE_TEXTS.cwdUnknown);
+  assert.equal(formatCwdDisplay("   "), OPENCODE_TEXTS.cwdUnknown);
+  assert.equal(formatCwdDisplay(null), OPENCODE_TEXTS.cwdUnknown);
+  assert.equal(formatCwdDisplay(42), OPENCODE_TEXTS.cwdUnknown);
+
+  const enter = resolveFullscreenControl(false);
+  assert.equal(enter.label, OPENCODE_TEXTS.fullscreenEnter);
+  assert.equal(enter.ariaLabel, OPENCODE_TEXTS.fullscreenEnterLabel);
+  assert.match(enter.title, /F11/);
+  const exit = resolveFullscreenControl(true);
+  assert.equal(exit.label, OPENCODE_TEXTS.fullscreenExit);
+  assert.equal(exit.ariaLabel, OPENCODE_TEXTS.fullscreenExitLabel);
+  assert.match(exit.title, /Esc/);
 });

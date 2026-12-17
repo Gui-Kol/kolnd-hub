@@ -167,6 +167,15 @@ function boot() {
     invoke: invokeBackend,
     onOpen: () => {
       closeMega()
+      // O Big Picture manda na tela cheia/janela: sai antes do overlay de
+      // tela cheia do terminal OpenCode (se ativo) para não empilhar inerts.
+      if (state.ia) {
+        try {
+          state.ia.getOpencodeTerminal?.()?.exitFullscreen?.()
+        } catch {
+          // best-effort
+        }
+      }
       if (state.search) {
         try {
           state.search.destroy?.()

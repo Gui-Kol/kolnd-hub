@@ -101,6 +101,10 @@ fn main() {
         .manage(chat::load::ChatLoadState::new())
         // Terminal integrado da OpenCode/Kolnd-IA (PowerShell via ConPTY).
         .manage(kolnd_ia::KolndIaManager::new())
+        // Pasta de trabalho configurável do terminal (prefs.json do módulo).
+        .manage(kolnd_ia::prefs::KolndIaPrefsState::open_default())
+        // Tela cheia real da janela para o terminal (snapshot/restauração).
+        .manage(kolnd_ia::fullscreen::TerminalFullscreenState::new())
         // Processo do Absolem gerenciado pelo Hub (lançar/parar/estado).
         .manage(absolem::AbsolemManager::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
@@ -246,6 +250,10 @@ fn main() {
             ipc::kolnd_ia::kolnd_ia_resize,
             ipc::kolnd_ia::kolnd_ia_stop,
             ipc::kolnd_ia::kolnd_ia_state_get,
+            ipc::kolnd_ia::kolnd_ia_cwd_get,
+            ipc::kolnd_ia::kolnd_ia_pick_cwd,
+            ipc::kolnd_ia::kolnd_ia_cwd_reset,
+            ipc::kolnd_ia::kolnd_ia_fullscreen_set,
             ipc::app::app_launch,
             ipc::app::app_stop,
             ipc::app::app_status,

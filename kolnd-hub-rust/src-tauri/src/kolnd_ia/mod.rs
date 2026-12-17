@@ -16,8 +16,11 @@
 #![allow(dead_code)]
 
 pub mod bridge;
+pub mod fullscreen;
 pub mod history;
 pub mod manager;
+pub mod picker;
+pub mod prefs;
 pub mod pty;
 
 pub use bridge::KolndIaSnapshot;

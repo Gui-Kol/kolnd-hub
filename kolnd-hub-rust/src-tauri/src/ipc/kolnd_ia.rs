@@ -28,15 +28,28 @@ use crate::ipc::{IpcError, IpcErrorCode, IpcFlowState, IpcResponse};
 use crate::kolnd_ia::bridge::{
     DEFAULT_COLS, DEFAULT_ROWS, INPUT_MAX_BYTES, MAX_COLS, MAX_ROWS, MIN_COLS, MIN_ROWS,
 };
+use crate::kolnd_ia::fullscreen::TerminalFullscreenStatus;
 use crate::kolnd_ia::manager::error_message;
+use crate::kolnd_ia::picker::{pick_folder, PickFolderError};
+use crate::kolnd_ia::prefs::{
+    CwdUpdateError, KolndIaCwdPayload, KolndIaPickCwdResult, KolndIaPrefsState,
+};
 use crate::kolnd_ia::{KolndIaError, KolndIaManager, KolndIaSnapshot};
 use crate::logger;
 use serde_json::{Map, Value};
+use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 const START_ALLOWED_KEYS: [&str; 2] = ["cols", "rows"];
 const RESIZE_ALLOWED_KEYS: [&str; 2] = ["cols", "rows"];
 const RESIZE_REQUIRED_KEYS: [&str; 2] = ["cols", "rows"];
+const FULLSCREEN_ALLOWED_KEYS: [&str; 1] = ["active"];
+const FULLSCREEN_REQUIRED_KEYS: [&str; 1] = ["active"];
+
+/// Título do diálogo nativo de escolha de pasta.
+pub const CWD_PICK_TITLE: &str = "Escolher pasta de trabalho do OpenCode";
+/// Mensagem fixa quando o seletor nativo falha (nunca inclui caminho).
+pub const MSG_CWD_PICK_FAILED: &str = "Não foi possível abrir o seletor de pastas.";
 
 fn rejected(command: &str, error: &IpcError) {
     logger::warn("ipc", &format!("{command} rejeitado: {}", error.message));
@@ -127,6 +140,71 @@ pub fn validate_write_input(value: &Value) -> Result<String, ValidationError> {
 /// Mensagem fixa da tarefa interrompida antes de terminar.
 pub const TASK_ABORTED_MESSAGE: &str =
     "A operação do terminal foi interrompida antes de terminar. Tente novamente.";
+
+/// Valida `kolnd_ia_fullscreen_set`: objeto estrito `{ active: bool }`.
+pub fn handle_fullscreen_args(value: &Value) -> Result<bool, ValidationError> {
+    let map = validate_strict_object(
+        value,
+        "args",
+        &FULLSCREEN_ALLOWED_KEYS,
+        &FULLSCREEN_REQUIRED_KEYS,
+    )?;
+    match map.get("active") {
+        Some(Value::Bool(active)) => Ok(*active),
+        _ => Err(ValidationError::invalid_type("active")),
+    }
+}
+
+fn map_cwd_update_error(command: &str, error: CwdUpdateError) -> IpcError {
+    let mapped = IpcError::new(IpcErrorCode::InvalidArgument, error.user_message());
+    // Nunca ecoa o caminho recebido; fica só a mensagem fixa do erro.
+    rejected(command, &mapped);
+    mapped
+}
+
+/// Estado atual da pasta de trabalho (pasta efetiva, padrão e aviso de fallback).
+pub fn handle_cwd_get(prefs: &KolndIaPrefsState) -> KolndIaCwdPayload {
+    prefs.payload()
+}
+
+/// Fluxo puro de `kolnd_ia_pick_cwd`: abre o seletor (injetável nos testes),
+/// valida o caminho retornado e persiste via `prefs`. Cancelar não altera nada.
+pub fn handle_pick_cwd_with<P>(
+    prefs: &KolndIaPrefsState,
+    pick: P,
+) -> Result<KolndIaPickCwdResult, IpcError>
+where
+    P: FnOnce() -> Result<Option<PathBuf>, PickFolderError>,
+{
+    let command = "kolnd-ia:pick-cwd";
+    match pick() {
+        Ok(None) => Ok(KolndIaPickCwdResult {
+            canceled: true,
+            state: prefs.payload(),
+        }),
+        Ok(Some(path)) => {
+            let state = prefs
+                .set_cwd(Some(path.as_path()))
+                .map_err(|error| map_cwd_update_error(command, error))?;
+            Ok(KolndIaPickCwdResult {
+                canceled: false,
+                state,
+            })
+        }
+        Err(_) => {
+            let mapped = IpcError::new(IpcErrorCode::InvalidArgument, MSG_CWD_PICK_FAILED);
+            rejected(command, &mapped);
+            Err(mapped)
+        }
+    }
+}
+
+/// Fluxo puro de `kolnd_ia_cwd_reset`: volta para a pasta padrão do usuário.
+pub fn handle_reset_cwd(prefs: &KolndIaPrefsState) -> Result<KolndIaCwdPayload, IpcError> {
+    prefs
+        .reset_cwd()
+        .map_err(|error| map_cwd_update_error("kolnd-ia:cwd-reset", error))
+}
 
 /// Executa trabalho do terminal fora da thread do handler IPC.
 ///
@@ -285,6 +363,91 @@ pub async fn kolnd_ia_state_get(app: AppHandle) -> IpcResponse<KolndIaSnapshot> 
     .await
     {
         Ok(snapshot) => IpcResponse::ok(snapshot),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+/// Pasta de trabalho atual do terminal (configurada ou padrão) para a UI.
+#[tauri::command]
+pub async fn kolnd_ia_cwd_get(app: AppHandle) -> IpcResponse<KolndIaCwdPayload> {
+    let command = "kolnd-ia:cwd-get";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let prefs = app_task.state::<KolndIaPrefsState>();
+        Ok(handle_cwd_get(&prefs))
+    })
+    .await
+    {
+        Ok(payload) => IpcResponse::ok(payload),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+/// Abre o seletor nativo de pasta; se escolhida, valida e persiste para os
+/// próximos inícios do PTY. `canceled: true` quando o usuário fecha o diálogo.
+#[tauri::command]
+pub async fn kolnd_ia_pick_cwd(app: AppHandle) -> IpcResponse<KolndIaPickCwdResult> {
+    let command = "kolnd-ia:pick-cwd";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let prefs = app_task.state::<KolndIaPrefsState>();
+        let owner = crate::window::main_window(&app_task)
+            .and_then(|window| window.hwnd().ok().map(|hwnd| hwnd.0 as isize));
+        handle_pick_cwd_with(&prefs, || pick_folder(CWD_PICK_TITLE, owner))
+    })
+    .await
+    {
+        Ok(result) => IpcResponse::ok(result),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+/// Restaura a pasta de trabalho padrão do usuário (`%USERPROFILE%`).
+#[tauri::command]
+pub async fn kolnd_ia_cwd_reset(app: AppHandle) -> IpcResponse<KolndIaCwdPayload> {
+    let command = "kolnd-ia:cwd-reset";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let prefs = app_task.state::<KolndIaPrefsState>();
+        handle_reset_cwd(&prefs)
+    })
+    .await
+    {
+        Ok(payload) => IpcResponse::ok(payload),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+/// Entra/sai da tela cheia real da janela principal junto com o overlay do
+/// terminal; restaura posição/tamanho/maximizado ao sair (idempotente).
+#[tauri::command]
+pub async fn kolnd_ia_fullscreen_set(
+    app: AppHandle,
+    args: Option<Value>,
+) -> IpcResponse<TerminalFullscreenStatus> {
+    let command = "kolnd-ia:fullscreen-set";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let args = args.unwrap_or(Value::Null);
+    let active = match handle_fullscreen_args(&args) {
+        Ok(active) => active,
+        Err(error) => return IpcResponse::fail(map_validation_error(command, error)),
+    };
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || crate::kolnd_ia::fullscreen::set_active(&app_task, active))
+        .await
+    {
+        Ok(status) => IpcResponse::ok(status),
         Err(error) => IpcResponse::fail(error),
     }
 }

@@ -105,7 +105,22 @@ retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
   Object) com comandos `kolnd_ia_*` assíncronos (`spawn_blocking`), eventos
   `kolnd-ia:data/status/exit/log`, digitação, colagem, redimensionamento e
   logs em tempo real; o processo não é encerrado por timeout e é finalizado no
-  `Parar`/shutdown do Hub.
+  `Parar`/shutdown do Hub. A grade de caracteres usa a caixa de conteúdo real
+  da fonte monoespaçada (15 px em Consolas 13 px) com BCE e cursor desenhado,
+  sem faixas/artefatos na TUI. **Tela cheia** do terminal: botão "Tela cheia"/
+  "Sair da tela cheia", F11 alterna e Esc sai; overlay cobre o shell (que fica
+  `inert`/`aria-hidden`), o PTY recebe `resize` ao entrar/sair e o comando
+  `kolnd_ia_fullscreen_set` coloca a janela em tela cheia real guardando e
+  restaurando snapshot (posição/tamanho/maximizado) — sem sobrepor o Big
+  Picture. **Pasta de trabalho** configurável: botão "Escolher local" abre o
+  seletor nativo (`IFileOpenDialog`/`FOS_PICKFOLDERS` via FFI COM em
+  `spawn_blocking`), o backend valida (absoluto, existente, diretório),
+  persiste em `%APPDATA%\kolnd-hub\kolnd-ia\prefs.json` e inicia o PTY com
+  `lpCurrentDirectory` igual à pasta (fallback para `%USERPROFILE%` com aviso
+  amigável se sumir); "Restaurar padrão" limpa a preferência e trocar com o
+  terminal rodando oferece "Reiniciar agora" sem matar o processo em silêncio.
+  Comandos: `kolnd_ia_cwd_get`, `kolnd_ia_pick_cwd`, `kolnd_ia_cwd_reset`,
+  `kolnd_ia_fullscreen_set`.
 - A janela usa titlebar custom de 40 px (`src/components/titlebar.mjs`), pois
   abre sem decorações nativas (`decorations: false`): marca, região arrastável e
   controles Minimizar, Maximizar/Restaurar e Fechar via comandos Tauri

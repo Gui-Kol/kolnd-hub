@@ -195,6 +195,15 @@ function blankCell() {
 
 const EMPTY_CELL = Object.freeze(blankCell());
 
+// `BCE` (background color erase, padrão do xterm): apagar células com uma
+// cor de fundo ativa pinta os espaços apagados com esse fundo — a TUI da
+// OpenCode depende disso para não deixar "buracos" no fundo dos painéis.
+function styledBlankCell(style) {
+  if (!style || style.bg === null || style.bg === undefined) return EMPTY_CELL;
+  const eraseStyle = { ...DEFAULT_STYLE, bg: style.bg };
+  return { ch: " ", style: eraseStyle, key: styleKeyOf(eraseStyle) };
+}
+
 function createBuffer(cols, rows) {
   return {
     cols,
@@ -253,8 +262,8 @@ export function createTerminalEmulator(options = {}) {
     return state.buffer ?? state.main;
   }
 
-  function clearLine(line) {
-    for (let x = 0; x < line.length; x += 1) line[x] = EMPTY_CELL;
+  function clearLine(line, cell = EMPTY_CELL) {
+    for (let x = 0; x < line.length; x += 1) line[x] = cell;
   }
 
   function resetBuffer(buffer) {
@@ -332,23 +341,25 @@ export function createTerminalEmulator(options = {}) {
 
   function eraseInDisplay(mode) {
     const buffer = activeBuffer();
+    const eraseCell = styledBlankCell(state.style);
     if (mode === 0) {
       for (
         let x = Math.min(buffer.cursorX, buffer.cols - 1);
         x < buffer.cols;
         x += 1
       ) {
-        if (x >= 0) buffer.lines[buffer.cursorY][x] = EMPTY_CELL;
+        if (x >= 0) buffer.lines[buffer.cursorY][x] = eraseCell;
       }
       for (let y = buffer.cursorY + 1; y < buffer.rows; y += 1)
-        clearLine(buffer.lines[y]);
+        clearLine(buffer.lines[y], eraseCell);
     } else if (mode === 1) {
-      for (let y = 0; y < buffer.cursorY; y += 1) clearLine(buffer.lines[y]);
+      for (let y = 0; y < buffer.cursorY; y += 1)
+        clearLine(buffer.lines[y], eraseCell);
       for (let x = 0; x <= Math.min(buffer.cursorX, buffer.cols - 1); x += 1) {
-        buffer.lines[buffer.cursorY][x] = EMPTY_CELL;
+        buffer.lines[buffer.cursorY][x] = eraseCell;
       }
     } else if (mode === 2 || mode === 3) {
-      for (const line of buffer.lines) clearLine(line);
+      for (const line of buffer.lines) clearLine(line, eraseCell);
       if (mode === 3) state.scrollback.length = 0;
     }
   }
@@ -357,14 +368,15 @@ export function createTerminalEmulator(options = {}) {
     const buffer = activeBuffer();
     const line = buffer.lines[buffer.cursorY];
     if (!line) return;
+    const eraseCell = styledBlankCell(state.style);
     if (mode === 0) {
       for (let x = Math.max(0, buffer.cursorX); x < buffer.cols; x += 1)
-        line[x] = EMPTY_CELL;
+        line[x] = eraseCell;
     } else if (mode === 1) {
       for (let x = 0; x <= Math.min(buffer.cursorX, buffer.cols - 1); x += 1)
-        line[x] = EMPTY_CELL;
+        line[x] = eraseCell;
     } else if (mode === 2) {
-      clearLine(line);
+      clearLine(line, eraseCell);
     }
   }
 
@@ -509,20 +521,22 @@ export function createTerminalEmulator(options = {}) {
       case "P": {
         const line = buffer.lines[buffer.cursorY];
         const count = Math.min(first || 1, buffer.cols - buffer.cursorX);
+        const eraseCell = styledBlankCell(state.style);
         line.splice(
           buffer.cursorX,
           count,
-          ...Array.from({ length: count }, () => EMPTY_CELL),
+          ...Array.from({ length: count }, () => eraseCell),
         );
         break;
       }
       case "@": {
         const line = buffer.lines[buffer.cursorY];
         const count = Math.min(first || 1, buffer.cols - buffer.cursorX);
+        const eraseCell = styledBlankCell(state.style);
         line.splice(
           buffer.cursorX,
           0,
-          ...Array.from({ length: count }, () => EMPTY_CELL),
+          ...Array.from({ length: count }, () => eraseCell),
         );
         line.length = buffer.cols;
         break;
@@ -530,8 +544,9 @@ export function createTerminalEmulator(options = {}) {
       case "X": {
         const line = buffer.lines[buffer.cursorY];
         const count = Math.min(first || 1, buffer.cols - buffer.cursorX);
+        const eraseCell = styledBlankCell(state.style);
         for (let index = 0; index < count; index += 1) {
-          line[buffer.cursorX + index] = EMPTY_CELL;
+          line[buffer.cursorX + index] = eraseCell;
         }
         break;
       }

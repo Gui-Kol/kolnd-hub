@@ -18,9 +18,9 @@ automaticamente e logs internos em tempo real.
 | `iaPageFlow.test.mjs`       | Testes de fluxo com fake DOM (Absolem, eventos, erros, abas)        |
 | `absolemClient.mjs`         | Cliente IPC do shell (`app_launch`/`app_stop`/`app_status`)          |
 | `absolemClient.test.mjs`    | Testes do cliente e validação dos snapshots do backend             |
-| `opencodeTerminal.mjs`      | Controlador do terminal (IPC, estados, teclado/cola, logs e resize) |
-| `opencodeTerminal.css`      | Estilos do terminal e do painel de logs                             |
-| `opencodeTerminal.test.mjs` | Testes de lógica pura (validação IPC, teclado, dims, logs)          |
+| `opencodeTerminal.mjs`      | Controlador do terminal (IPC, estados, teclado/cola, logs, resize, pasta de trabalho e tela cheia) |
+| `opencodeTerminal.css`      | Estilos do terminal (grade fixa + cursor), pasta de trabalho, tela cheia e logs |
+| `opencodeTerminal.test.mjs` | Testes de lógica pura (validação IPC, teclado, dims, logs, cwd/tela cheia) |
 | `terminalEmulator.mjs`      | Emulador VT/ANSI mínimo sem dependências (tela, cores, cursor, alt) |
 | `terminalEmulator.test.mjs` | Testes de lógica pura do emulador                                   |
 | `iaPage-preview.html`       | Smoke manual com topbar, mega menu, busca e IPC/eventos mockados    |
@@ -84,6 +84,72 @@ iaPage.destroy();
   (mensagem amigável + Tentar novamente) e `stopped` (Iniciar). Sair da sub-aba
   não encerra a sessão; `Parar` ou fechar a página/Hub encerra o processo.
 
+#### Renderização da TUI (grade de caracteres)
+
+A TUI é desenhada em linhas `.kolnd-terminal__row` com `display:flex` e altura
+fixa igual à caixa de conteúdo real da fonte monoespaçada (`charRect.height` do
+span de medição, 15 px em Consolas 13 px no Windows), aplicada inline em cada
+linha e em `line-height`. Antes a linha usava `line-height: 1.45` (18,85 px),
+maior que o glifo de 15 px: os fundos ANSI viravam faixas horizontais separadas
+por riscos escuros e os blocos `█▀▄` do logo da OpenCode ficavam "fatiados".
+Os runs são itens flex sem quebra (`white-space: pre`) preenchendo a altura
+inteira da célula; `measureMetrics()` atualiza `cellWidth`/`cellHeight` a cada
+medição. O emulador aplica BCE (apagar linha/tela/células com fundo ativo pinta
+os espaços com esse fundo) e o controlador desenha o cursor em
+`.kolnd-terminal__cursor` (bloco na célula, oculto quando `?25l` ou parado).
+`fitTerminalDimensions` usa a mesma altura de célula, então linhas/colunas do
+PTY cabem exatamente na área visível (sem cortar a barra inferior).
+
+#### Tela cheia do terminal
+
+- Botão **Tela cheia** no cabeçalho (rótulo/`aria-label`/`title` mudam para
+  **Sair da tela cheia**), atalho **F11** (alterna; não envia sequência à TUI) e
+  **Esc** (sai; em tela cheia não envia ESC ao PTY).
+- O overlay move o `.kolnd-opencode` para `document.body` com
+  `.kolnd-opencode--fullscreen` (fixo, `inset: 0`, `100vw × 100vh`, acima do
+  shell), marca `#app` como `inert`/`aria-hidden="true"` (preservando valores
+  anteriores) e mantém o cabeçalho próprio com o botão de sair. Ao sair, o
+  elemento volta para o pai/posição original, o shell é restaurado, o foco volta
+  ao terminal e o `ResizeObserver`/medição reenviam `kolnd_ia_resize`.
+- Em paralelo, o frontend chama `kolnd_ia_fullscreen_set({ args: { active } })`
+  (`async` + `spawn_blocking`): o backend guarda snapshot da janela (posição
+  externa, tamanho interno, maximizada/tela cheia), chama `set_fullscreen(true)`
+  e, ao sair, restaura exatamente o estado anterior (`plan_restore`); falha ao
+  entrar faz rollback; se o Big Picture estiver ativo, a janela não é tocada; o
+  shell sai da tela cheia do terminal antes de abrir o Big Picture.
+- `deactivate()` (troca de sub-aba) e `destroy()` saem da tela cheia, restauram
+  o shell e avisam o backend; idempotente quando já inativo.
+
+#### Pasta de trabalho configurável
+
+- A linha **Pasta de trabalho** mostra o caminho atual (truncado por CSS com
+  `title` e `aria-label` completos), botão **Escolher local** e **Restaurar
+  padrão** (visível só com pasta personalizada); feedback acessível
+  (`role="status"`, `role="alert"` em erro) com tons info/success/warning/error.
+- `kolnd_ia_cwd_get` devolve `{ cwd, isDefault, defaultCwd, warning? }`.
+  `kolnd_ia_pick_cwd` abre o seletor nativo de pasta do Windows
+  (`IFileOpenDialog`/`FOS_PICKFOLDERS` via FFI COM em thread `spawn_blocking`
+  com `CoInitializeEx` STA, dono da janela principal) e devolve
+  `{ canceled, cwd, isDefault, defaultCwd, warning? }`; cancelar não altera
+  nada. `kolnd_ia_cwd_reset` volta ao padrão (`%USERPROFILE%`).
+- O backend nunca confia em caminho do renderer: valida forma (não vazio, ≤1024
+  caracteres, sem controles, absoluto) e disco (existente e diretório) em
+  `kolnd_ia/prefs.rs`, persiste de forma atômica em
+  `%APPDATA%\kolnd-hub\kolnd-ia\prefs.json` (`{"cwd": "..."}` ou `null`) e o
+  gerenciador resolve a pasta no `start`: configurada válida → usa; ausente/
+  inválida → `%USERPROFILE%` com aviso amigável (log interno e `warning` na UI).
+  O `pty.rs` passa `lpCurrentDirectory` em UTF-16 (`wide_null_path`),
+  preservando acentos/espaços/Unicode.
+- Trocar a pasta com o terminal em execução **não mata o processo**: a UI mostra
+  o aviso "Pasta de trabalho alterada. Reinicie o terminal para usar a nova
+  pasta." e o botão **Reiniciar agora** (stop + start com a nova pasta); parar o
+  terminal limpa a pendência. O próximo `Iniciar` já usa a nova pasta.
+
+Comandos IPC do terminal (todos `async` + `spawn_blocking`, validação Task 04 e
+`IpcFlowState`): `kolnd_ia_start`, `kolnd_ia_write`/`kolnd_ia_input`,
+`kolnd_ia_resize`, `kolnd_ia_stop`, `kolnd_ia_state_get`, `kolnd_ia_cwd_get`,
+`kolnd_ia_pick_cwd`, `kolnd_ia_cwd_reset`, `kolnd_ia_fullscreen_set`.
+
 ### Lançamento do Absolem via IPC validado
 
 `launchAbsolem()`/`validateAndLaunchAbsolem()`:
@@ -133,10 +199,13 @@ Cobrem: sub-abas, navegação por teclado, estado do Absolem, formatação de
 horário/origem, validação de argumentos, parsing da resposta IPC, fluxo
 validate-before-launch, bloqueio em falha, ganchos/cliente do shell, eventos
 `app:status`, erros acessíveis e bloqueio de cliques duplicados (fake DOM); no
-terminal: validação de payloads (status/data/log/snapshot), estados visuais,
-teclado (setas, Ctrl, Alt, F1–F12), colagem, cálculo de colunas/linhas,
-formatação/cópia de logs e o emulador VT/ANSI (cursor, limpeza, SGR
-16/256/truecolor, tela alternativa, resize, UTF-16); na navegação: ausência de
+terminal: validação de payloads (status/data/log/snapshot/cwd/pick-cwd),
+estados visuais, teclado (setas, Ctrl, Alt, F1–F12), colagem, cálculo de
+colunas/linhas, formatação/cópia de logs, pasta de trabalho (carga, escolher,
+cancelar, erro, reset, pendência de reinício), tela cheia (overlay, shell
+inerte, foco, resize, Esc/F11, restauração, destroy) e o emulador VT/ANSI
+(cursor, limpeza, BCE, SGR 16/256/truecolor, tela alternativa, resize,
+UTF-16); na navegação: ausência de
 "Absolem" na topbar/mega menu, IA presente, busca por IA/Absolem/OpenCode e
 continuidade do controle (`page.open` com `absolem`/`organizador` → IA +
 sub-aba Absolem).
@@ -151,7 +220,9 @@ abrir `screens/ia/iaPage-preview.html`. Conferir:
    mock muda para Em execução; Parar volta para Parado.
 3. Sub-aba OpenCode abre o terminal mockado (PowerShell/OpenCode), mostra status
    "OpenCode pronta", aceita digitação (eco no terminal), alterna o painel de
-   logs e permite Parar/Iniciar.
+   logs e permite Parar/Iniciar; o preview também mocka `kolnd_ia_cwd_get/
+   pick_cwd/cwd_reset/fullscreen_set` (os controles de pasta e tela cheia
+   funcionam no preview quando o mock responde).
 4. "Buscar…" acha "IA", "Absolem" e "OpenCode"; escolher OpenCode abre a sub-aba.
 5. "Simular pedido do Absolem (controle)" navega para IA e abre a sub-aba Absolem.
 

@@ -9,11 +9,12 @@ use crate::kolnd_ia::bridge::{
     MSG_START_FAILED, MSG_WRITE_FAILED, OUTPUT_RING_MAX_BYTES, TERMINAL_SCOPE,
 };
 use crate::kolnd_ia::history::KolndIaHistory;
+use crate::kolnd_ia::prefs::{resolve_working_dir, KolndIaPrefsState};
 use crate::kolnd_ia::pty::{self, ExitCallback, OutputCallback, PtySpawnOptions};
 use crate::kolnd_ia::{EVENT_DATA, EVENT_EXIT, EVENT_LOG, EVENT_STATUS};
 use serde::Serialize;
 use std::sync::{Arc, Mutex, MutexGuard};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Erros da sessão do terminal (virão de erros de IPC com mensagem fixa).
 #[derive(Debug, thiserror::Error)]
@@ -161,11 +162,27 @@ impl KolndIaManager {
             "Iniciando terminal PowerShell (ConPTY).",
         );
 
+        // Pasta de trabalho: a configurada (seletor nativo) quando ainda for um
+        // diretório válido; senão volta para `%USERPROFILE%` com aviso amigável.
+        let configured_cwd = app
+            .try_state::<KolndIaPrefsState>()
+            .and_then(|state| state.configured_cwd());
+        let resolved_cwd = resolve_working_dir(configured_cwd.as_deref(), default_working_dir());
+        if let Some(warning) = resolved_cwd.warning {
+            record_log(
+                &self.shared,
+                app,
+                generation,
+                KolndIaLogLevel::Warn,
+                warning,
+            );
+        }
+
         let opencode_available = find_opencode_in_path().is_some();
         let options = PtySpawnOptions {
             cols,
             rows,
-            cwd: default_working_dir(),
+            cwd: resolved_cwd.path,
         };
         let decoder = Arc::new(Mutex::new(Utf8StreamDecoder::new()));
         let history = self.history();

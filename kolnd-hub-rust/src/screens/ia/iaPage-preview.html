@@ -193,6 +193,33 @@
             data: terminalSnapshot(terminalMock.running ? "ready" : "stopped"),
           };
         },
+        async cwdGet() {
+          return { success: true, data: { ...previewCwd } };
+        },
+        async pickCwd() {
+          previewCwd.cwd = "C:\\Projetos\\Exemplo";
+          previewCwd.isDefault = false;
+          previewCwd.warning = null;
+          return { success: true, data: { canceled: false, ...previewCwd } };
+        },
+        async cwdReset() {
+          previewCwd.cwd = previewCwd.defaultCwd;
+          previewCwd.isDefault = true;
+          previewCwd.warning = null;
+          return { success: true, data: { ...previewCwd } };
+        },
+        async fullscreenSet(args) {
+          return {
+            success: true,
+            data: { active: args?.args?.active === true },
+          };
+        },
+      };
+      const previewCwd = {
+        cwd: "C:\\Users\\voce",
+        defaultCwd: "C:\\Users\\voce",
+        isDefault: true,
+        warning: null,
       };
 
       const invoke = async (command, args) => {
@@ -228,6 +255,11 @@
         if (command === "kolnd_ia_stop") return mockTerminal.stop(args);
         if (command === "kolnd_ia_state_get")
           return mockTerminal.stateGet(args);
+        if (command === "kolnd_ia_cwd_get") return mockTerminal.cwdGet(args);
+        if (command === "kolnd_ia_pick_cwd") return mockTerminal.pickCwd(args);
+        if (command === "kolnd_ia_cwd_reset") return mockTerminal.cwdReset(args);
+        if (command === "kolnd_ia_fullscreen_set")
+          return mockTerminal.fullscreenSet(args);
         return {
           success: false,
           error: { code: "invalid_argument", message: "Comando desconhecido." },

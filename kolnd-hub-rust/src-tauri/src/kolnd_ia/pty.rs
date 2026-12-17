@@ -21,7 +21,7 @@
 )]
 
 use crate::kolnd_ia::bridge::TERMINAL_SCOPE;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
@@ -257,6 +257,18 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
 }
 
+/// Resolve a pasta de trabalho do processo: usa a informada quando ainda é um
+/// diretório e cai na padrão quando ela sumiu/é inválida. Pura em relação ao
+/// processo (não cria nada), permitindo testes sem executar o PowerShell.
+pub fn resolve_process_cwd(
+    configured: Option<PathBuf>,
+    default: Option<PathBuf>,
+) -> Option<PathBuf> {
+    configured
+        .filter(|path| path.is_dir())
+        .or_else(|| default.filter(|path| path.is_dir()))
+}
+
 /// Cria uma nova sessão de terminal com ConPTY + PowerShell.
 pub fn spawn(
     options: PtySpawnOptions,
@@ -355,6 +367,17 @@ fn clamp_coord(value: u16) -> i16 {
 #[cfg(windows)]
 fn wide_null(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Converte um caminho em UTF-16 terminado em NUL para `CreateProcessW`
+/// (`lpCurrentDirectory`), preservando acentos/espaços/Unicode e caminhos UNC.
+#[cfg(windows)]
+fn wide_null_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 #[cfg(windows)]
@@ -547,11 +570,8 @@ fn spawn_windows(
         None => "powershell.exe -NoLogo -NoProfile".encode_utf16().collect(),
     };
     command_line.push(0);
-    let cwd = options
-        .cwd
-        .filter(|path| path.is_dir())
-        .or_else(default_working_dir);
-    let cwd_wide = cwd.as_ref().map(|path| wide_null(&path.to_string_lossy()));
+    let cwd = resolve_process_cwd(options.cwd, default_working_dir());
+    let cwd_wide = cwd.as_ref().map(|path| wide_null_path(path));
     let mut env_block = build_default_environment_block();
 
     let mut si_ex: StartupInfoExW = unsafe { zeroed() };
@@ -727,6 +747,57 @@ mod tests {
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[test]
+    fn resolve_process_cwd_usa_pasta_configurada_existente_e_cai_na_padrao() {
+        let base = std::env::temp_dir().join(format!(
+            "kolnd-ia-pty-cwd-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let configured = base.join("pasta configurada ção");
+        let fallback = base.join("pasta padrão");
+        std::fs::create_dir_all(&configured).expect("criar pasta configurada");
+        std::fs::create_dir_all(&fallback).expect("criar pasta padrão");
+
+        assert_eq!(
+            resolve_process_cwd(Some(configured.clone()), Some(fallback.clone())),
+            Some(configured.clone())
+        );
+        let missing = base.join("sumiu");
+        assert_eq!(
+            resolve_process_cwd(Some(missing), Some(fallback.clone())),
+            Some(fallback.clone())
+        );
+        assert_eq!(
+            resolve_process_cwd(None, Some(fallback.clone())),
+            Some(fallback.clone())
+        );
+        assert_eq!(resolve_process_cwd(None, None), None);
+        // Arquivo comum nunca é aceito como pasta de trabalho.
+        let file = base.join("arquivo.txt");
+        std::fs::write(&file, b"x").expect("criar arquivo");
+        assert_eq!(
+            resolve_process_cwd(Some(file), Some(fallback)),
+            Some(base.join("pasta padrão"))
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn wide_null_path_preserva_acentos_espacos_e_nul_final() {
+        let path = PathBuf::from("C:\\Pasta de Trabalho\\Ação e coração\\日本語");
+        let wide = wide_null_path(&path);
+        assert_eq!(*wide.last().expect("terminador"), 0u16);
+        let decoded = String::from_utf16(&wide[..wide.len() - 1]).expect("utf-16 válido");
+        assert_eq!(decoded, path.to_string_lossy());
+        assert!(decoded.contains("Ação"));
+        assert!(decoded.contains("Pasta de Trabalho"));
+        assert!(wide.iter().filter(|unit| **unit == 0).count() == 1);
+    }
 
     #[test]
     #[ignore = "smoke real de ConPTY/PowerShell; executar manualmente com --ignored"]

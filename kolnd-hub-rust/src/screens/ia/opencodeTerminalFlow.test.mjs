@@ -47,7 +47,16 @@ function createFixture(options = {}) {
   const win = createFakeWindow(doc, options.winOptions)
   options.winSetup?.(win, doc)
   const container = doc.createElement('div')
-  doc.body.append(container)
+  let shell = null
+  if (options.withShell) {
+    shell = doc.createElement('div')
+    shell.id = 'app'
+    shell.setAttribute('id', 'app')
+    doc.body.append(shell)
+    shell.append(container)
+  } else {
+    doc.body.append(container)
+  }
   const calls = []
   const listeners = new Map()
   const unsubscribed = []
@@ -92,6 +101,30 @@ function createFixture(options = {}) {
           logs: [],
           output: ''
         })
+      case OPENCODE_COMMANDS.cwdGet:
+        return ok({
+          cwd: 'C:\\Pasta Padrão',
+          defaultCwd: 'C:\\Pasta Padrão',
+          isDefault: true,
+          warning: null
+        })
+      case OPENCODE_COMMANDS.pickCwd:
+        return ok({
+          canceled: true,
+          cwd: 'C:\\Pasta Padrão',
+          defaultCwd: 'C:\\Pasta Padrão',
+          isDefault: true,
+          warning: null
+        })
+      case OPENCODE_COMMANDS.resetCwd:
+        return ok({
+          cwd: 'C:\\Pasta Padrão',
+          defaultCwd: 'C:\\Pasta Padrão',
+          isDefault: true,
+          warning: null
+        })
+      case OPENCODE_COMMANDS.fullscreen:
+        return ok({ active: args?.args?.active === true })
       default:
         return ok(null)
     }
@@ -119,10 +152,12 @@ function createFixture(options = {}) {
     doc,
     win,
     container,
+    shell,
     calls,
     listeners,
     unsubscribed,
     controller,
+    root: controller.getElement(),
     emit,
     data,
     overrides,
@@ -934,4 +969,520 @@ test('helpers puros: teclado, colagem/chunks, logs e listenTauriEvent', async ()
   cancelSync()
   assert.equal(listenTauriEvent({}, 'x', () => {}), null)
   assert.equal(listenTauriEvent(null, 'x', () => {}), null)
+})
+
+// ── Pasta de trabalho configurável ─────────────────────────────────────────
+
+const CWD_DEFAULT = {
+  cwd: 'C:\\Pasta Padrão',
+  defaultCwd: 'C:\\Pasta Padrão',
+  isDefault: true,
+  warning: null
+}
+
+test('cwd: estado inicial, carga no activate, aviso de fallback e falha silenciosa', async () => {
+  const ctx = createFixture({
+    overrides: {
+      [OPENCODE_COMMANDS.cwdGet]: () =>
+        ok({
+          cwd: 'C:\\Projetos\\Ação 日本語',
+          defaultCwd: 'C:\\Users\\Tiffo',
+          isDefault: false,
+          warning: 'A pasta configurada não existe mais.'
+        })
+    }
+  })
+  const root = ctx.controller.getElement()
+  const cwdPath = root.querySelector('.kolnd-opencode__cwd-path')
+  const feedback = root.querySelector('.kolnd-opencode__cwd-feedback')
+  const feedbackText = root.querySelector('.kolnd-opencode__cwd-feedback-text')
+  const reset = button(root, OPENCODE_TEXTS.cwdReset)
+  const choose = button(root, OPENCODE_TEXTS.cwdChoose)
+  assert.equal(cwdPath.textContent, OPENCODE_TEXTS.cwdUnknown)
+  assert.equal(cwdPath.title, OPENCODE_TEXTS.cwdUnknown)
+  assert.equal(choose !== null, true)
+  assert.equal(reset.parentNode.hidden, true)
+  assert.equal(feedback.hidden, true)
+  assert.equal(root.querySelector('.kolnd-opencode__workspace').getAttribute('role'), 'group')
+
+  assert.equal(await ctx.controller.activate(), true)
+  const state = ctx.controller.getState()
+  assert.equal(state.cwdLoaded, true)
+  assert.equal(state.cwd.cwd, 'C:\\Projetos\\Ação 日本語')
+  assert.equal(state.cwd.isDefault, false)
+  assert.equal(cwdPath.textContent, 'C:\\Projetos\\Ação 日本語')
+  assert.equal(cwdPath.title, 'C:\\Projetos\\Ação 日本語')
+  assert.equal(cwdPath.getAttribute('aria-label'), 'Pasta de trabalho: C:\\Projetos\\Ação 日本語')
+  assert.equal(reset.parentNode.hidden, false)
+  assert.equal(feedback.hidden, false)
+  assert.equal(feedbackText.textContent, 'A pasta configurada não existe mais.')
+  assert.equal(feedback.dataset.tone, 'warning')
+  assert.equal(feedback.getAttribute('role'), 'status')
+  assert.equal(root.dataset.cwdState, 'custom')
+  ctx.controller.destroy()
+
+  // Falha ou resposta inválida em cwd_get não impede o start nem mostra erro.
+  for (const cwdGet of [
+    () => fail('cwd falhou'),
+    () => ok(null),
+    () => {
+      throw new Error('sem ipc')
+    }
+  ]) {
+    const silent = createFixture({
+      overrides: { [OPENCODE_COMMANDS.cwdGet]: cwdGet }
+    })
+    assert.equal(await silent.controller.activate(), true)
+    const silentRoot = silent.controller.getElement()
+    assert.equal(silent.controller.getState().status, 'ready')
+    assert.equal(silent.controller.getState().cwdLoaded, false)
+    assert.equal(silent.controller.getState().operationError, null)
+    assert.equal(silentRoot.querySelector('.kolnd-opencode__cwd-feedback').hidden, true)
+    silent.controller.destroy()
+  }
+})
+
+test('cwd: escolher local com sucesso, cancelamento, erro, busy e sem invoke', async () => {
+  const chosen = {
+    canceled: false,
+    cwd: 'C:\\Nova Pasta',
+    defaultCwd: 'C:\\Users\\x',
+    isDefault: false,
+    warning: null
+  }
+  const ctx = createFixture({
+    overrides: {
+      [OPENCODE_COMMANDS.pickCwd]: () => ok(chosen)
+    }
+  })
+  const root = ctx.controller.getElement()
+  const feedback = root.querySelector('.kolnd-opencode__cwd-feedback')
+  const feedbackText = root.querySelector('.kolnd-opencode__cwd-feedback-text')
+  const reset = button(root, OPENCODE_TEXTS.cwdReset)
+
+  button(root, OPENCODE_TEXTS.cwdChoose).click()
+  await flushPromises()
+  assert.equal(ctx.controller.getState().cwd.cwd, 'C:\\Nova Pasta')
+  assert.equal(ctx.controller.getState().cwdPendingRestart, false)
+  assert.equal(root.querySelector('.kolnd-opencode__cwd-path').textContent, 'C:\\Nova Pasta')
+  assert.equal(feedback.hidden, false)
+  assert.equal(feedback.dataset.tone, 'success')
+  assert.equal(feedbackText.textContent, OPENCODE_TEXTS.cwdChanged)
+  assert.equal(reset.parentNode.hidden, false)
+  assert.equal(
+    ctx.calls.filter((call) => call.command === OPENCODE_COMMANDS.pickCwd).length,
+    1
+  )
+
+  // Cancelamento: não altera a pasta e informa.
+  ctx.overrides[OPENCODE_COMMANDS.pickCwd] = () =>
+    ok({ ...CWD_DEFAULT, canceled: true, cwd: 'C:\\Nova Pasta', isDefault: false })
+  assert.equal(await ctx.controller.chooseCwd(), false)
+  assert.equal(ctx.controller.getState().cwd.cwd, 'C:\\Nova Pasta')
+  assert.equal(feedback.dataset.tone, 'info')
+  assert.equal(feedbackText.textContent, OPENCODE_TEXTS.cwdCanceled)
+
+  // Erro estruturado, exceção e respostas inválidas.
+  for (const [impl, expected] of [
+    [() => fail('Pasta recusada'), 'Pasta recusada'],
+    [
+      () => {
+        throw new Error('Falha inesperada')
+      },
+      'Falha inesperada'
+    ],
+    [() => ok(null), OPENCODE_TEXTS.invalidResponse],
+    [() => ok({ canceled: false }), OPENCODE_TEXTS.invalidResponse],
+    [() => ok({ canceled: 'sim', cwd: 'C:\\x', isDefault: true }), OPENCODE_TEXTS.invalidResponse],
+    [() => ok({ canceled: true, cwd: 42, isDefault: true }), OPENCODE_TEXTS.invalidResponse]
+  ]) {
+    ctx.overrides[OPENCODE_COMMANDS.pickCwd] = impl
+    assert.equal(await ctx.controller.chooseCwd(), false)
+    assert.equal(feedback.dataset.tone, 'error')
+    assert.equal(feedback.getAttribute('role'), 'alert')
+    assert.equal(feedbackText.textContent, expected)
+    assert.equal(ctx.controller.getState().cwdBusy, false)
+  }
+
+  // Busy: segunda chamada durante o seletor é ignorada e botões desabilitados.
+  const pending = deferred()
+  ctx.overrides[OPENCODE_COMMANDS.pickCwd] = () => pending.promise
+  const first = ctx.controller.chooseCwd()
+  assert.equal(ctx.controller.getState().cwdBusy, true)
+  assert.equal(button(root, OPENCODE_TEXTS.cwdChoose).disabled, true)
+  assert.equal(await ctx.controller.chooseCwd(), false)
+  pending.resolve(ok({ ...CWD_DEFAULT, canceled: true }))
+  assert.equal(await first, false)
+  assert.equal(ctx.controller.getState().cwdBusy, false)
+  assert.equal(button(root, OPENCODE_TEXTS.cwdChoose).disabled, false)
+  ctx.controller.destroy()
+
+  // Sem invoke: escolher e restaurar falham com mensagem amigável.
+  const missing = createFixture({ noInvoke: true })
+  const missingRoot = missing.controller.getElement()
+  assert.equal(await missing.controller.chooseCwd(), false)
+  assert.equal(
+    missingRoot.querySelector('.kolnd-opencode__cwd-feedback-text').textContent,
+    OPENCODE_TEXTS.integrationMissing
+  )
+  assert.equal(await missing.controller.resetCwd(), false)
+  assert.equal(
+    missingRoot.querySelector('.kolnd-opencode__cwd-feedback-text').textContent,
+    OPENCODE_TEXTS.integrationMissing
+  )
+  missing.controller.destroy()
+})
+
+test('cwd: reset e troca com terminal rodando exigem reinício explícito', async () => {
+  const ctx = createFixture()
+  const root = ctx.controller.getElement()
+  const feedback = root.querySelector('.kolnd-opencode__cwd-feedback')
+  const feedbackText = root.querySelector('.kolnd-opencode__cwd-feedback-text')
+  await ctx.controller.activate()
+  assert.equal(ctx.controller.getState().cwd.cwd, 'C:\\Pasta Padrão')
+  assert.equal(ctx.controller.getState().cwd.isDefault, true)
+
+  ctx.overrides[OPENCODE_COMMANDS.pickCwd] = () =>
+    ok({
+      canceled: false,
+      cwd: 'C:\\Nova Pasta',
+      defaultCwd: 'C:\\Pasta Padrão',
+      isDefault: false,
+      warning: null
+    })
+  assert.equal(await ctx.controller.chooseCwd(), true)
+  assert.equal(ctx.controller.getState().cwdPendingRestart, true)
+  assert.equal(feedback.dataset.tone, 'warning')
+  assert.equal(feedbackText.textContent, OPENCODE_TEXTS.cwdChangedPending)
+  const restart = button(root, OPENCODE_TEXTS.cwdRestart)
+  assert.equal(restart.parentNode.hidden, false)
+  assert.equal(root.querySelector('.kolnd-opencode__cwd-feedback').hidden, false)
+
+  // Reiniciar agora: stop + start e limpa o aviso pendente.
+  const stopBefore = ctx.calls.filter((c) => c.command === OPENCODE_COMMANDS.stop).length
+  const startBefore = ctx.calls.filter((c) => c.command === OPENCODE_COMMANDS.start).length
+  restart.click()
+  await flushPromises()
+  assert.equal(
+    ctx.calls.filter((c) => c.command === OPENCODE_COMMANDS.stop).length,
+    stopBefore + 1
+  )
+  assert.equal(
+    ctx.calls.filter((c) => c.command === OPENCODE_COMMANDS.start).length,
+    startBefore + 1
+  )
+  assert.equal(ctx.controller.getState().status, 'ready')
+  assert.equal(ctx.controller.getState().cwdPendingRestart, false)
+  assert.equal(ctx.controller.getState().cwdFeedback, null)
+  assert.equal(restart.parentNode.hidden, true)
+  assert.equal(feedback.hidden, true)
+  assert.equal(ctx.controller.getState().cwd.cwd, 'C:\\Nova Pasta')
+
+  // Reset com terminal rodando também marca reinício pendente.
+  ctx.overrides[OPENCODE_COMMANDS.resetCwd] = () => ok(CWD_DEFAULT)
+  assert.equal(await ctx.controller.resetCwd(), true)
+  assert.equal(ctx.controller.getState().cwd.cwd, 'C:\\Pasta Padrão')
+  assert.equal(ctx.controller.getState().cwdPendingRestart, true)
+  assert.equal(feedbackText.textContent, OPENCODE_TEXTS.cwdResetDonePending)
+  assert.equal(feedback.dataset.tone, 'warning')
+  assert.equal(restart.parentNode.hidden, false)
+
+  // Parar o terminal limpa a pendência e o aviso de reinício.
+  assert.equal(await ctx.controller.stopSession(), true)
+  assert.equal(ctx.controller.getState().cwdPendingRestart, false)
+  assert.equal(ctx.controller.getState().cwdFeedback, null)
+  assert.equal(restart.parentNode.hidden, true)
+  assert.equal(feedback.hidden, true)
+
+  // Reset em repouso (sem terminal rodando) conclui sem pendência.
+  ctx.overrides[OPENCODE_COMMANDS.resetCwd] = () => ok(CWD_DEFAULT)
+  assert.equal(await ctx.controller.resetCwd(), true)
+  assert.equal(ctx.controller.getState().cwdPendingRestart, false)
+  assert.equal(feedbackText.textContent, OPENCODE_TEXTS.cwdResetDone)
+  assert.equal(feedback.dataset.tone, 'success')
+
+  // Erros de reset: resposta inválida, falha estruturada, exceção e busy.
+  for (const [impl, expected] of [
+    [() => ok(null), OPENCODE_TEXTS.invalidResponse],
+    [() => fail('Reset recusado'), 'Reset recusado'],
+    [
+      () => {
+        throw new Error('Reset explodiu')
+      },
+      'Reset explodiu'
+    ]
+  ]) {
+    ctx.overrides[OPENCODE_COMMANDS.resetCwd] = impl
+    assert.equal(await ctx.controller.resetCwd(), false)
+    assert.equal(feedback.dataset.tone, 'error')
+    assert.equal(feedbackText.textContent, expected)
+    assert.equal(ctx.controller.getState().cwdBusy, false)
+  }
+  const pendingReset = deferred()
+  ctx.overrides[OPENCODE_COMMANDS.resetCwd] = () => pendingReset.promise
+  const inFlight = ctx.controller.resetCwd()
+  assert.equal(ctx.controller.getState().cwdBusy, true)
+  assert.equal(await ctx.controller.resetCwd(), false)
+  pendingReset.resolve(ok(CWD_DEFAULT))
+  assert.equal(await inFlight, true)
+  assert.equal(ctx.controller.getState().cwdBusy, false)
+
+  // Status stopped vindo do backend limpa pendência/feedback de reinício.
+  ctx.overrides[OPENCODE_COMMANDS.pickCwd] = () =>
+    ok({ canceled: false, cwd: 'C:\\Outra', defaultCwd: 'C:\\Pasta Padrão', isDefault: false })
+  assert.equal(await ctx.controller.startSession(), true)
+  await ctx.controller.chooseCwd()
+  assert.equal(ctx.controller.getState().cwdPendingRestart, true)
+  ctx.emit(OPENCODE_EVENTS.status, { payload: { status: 'stopped' } })
+  assert.equal(ctx.controller.getState().cwdPendingRestart, false)
+  assert.equal(ctx.controller.getState().cwdFeedback, null)
+  ctx.controller.destroy()
+})
+
+// ── Tela cheia do terminal ────────────────────────────────────────────────
+
+test('tela cheia: overlay, shell inerte, foco, resize do PTY e restauração', async () => {
+  const ctx = createFixture({
+    withShell: true,
+    initialCols: 20,
+    initialRows: 6
+  })
+  const { controller, root, shell, doc, calls } = ctx
+  const surface = root.querySelector('.kolnd-terminal')
+  const measure = root.querySelector('.kolnd-terminal__measure')
+  surface.getBoundingClientRect = () =>
+    root.classList.contains('kolnd-opencode--fullscreen')
+      ? { width: 8.4 * 80 + 24, height: 18.5 * 20 + 20 }
+      : { width: 8.4 * 20 + 24, height: 18.5 * 6 + 20 }
+  measure.getBoundingClientRect = () => ({ width: 84, height: 18.5 })
+  shell.setAttribute('aria-hidden', 'false')
+
+  await controller.activate()
+  const startCall = calls.find((call) => call.command === OPENCODE_COMMANDS.start)
+  assert.deepEqual(startCall.args, { args: { cols: 20, rows: 6 } })
+  const fullscreenButton = root.querySelector('[data-opencode-action="fullscreen"]')
+  assert.equal(fullscreenButton.getAttribute('aria-label'), OPENCODE_TEXTS.fullscreenEnterLabel)
+
+  fullscreenButton.click()
+  assert.equal(controller.getState().fullscreen, true)
+  assert.equal(controller.isFullscreen(), true)
+  assert.equal(root.parentNode, doc.body)
+  assert.equal(root.classList.contains('kolnd-opencode--fullscreen'), true)
+  assert.equal(root.dataset.fullscreen, 'true')
+  assert.equal(shell.hasAttribute('inert'), true)
+  assert.equal(shell.getAttribute('aria-hidden'), 'true')
+  assert.equal(fullscreenButton.getAttribute('aria-label'), OPENCODE_TEXTS.fullscreenExitLabel)
+  assert.equal(fullscreenButton.querySelector('.kolnd-btn-label').textContent, OPENCODE_TEXTS.fullscreenExit)
+  assert.equal(doc.activeElement, surface)
+  assert.equal(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.fullscreen).slice(-1)[0].args.args
+      .active,
+    true
+  )
+  assert.deepEqual(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.resize).slice(-1)[0].args,
+    { args: { cols: 80, rows: 20 } }
+  )
+  assert.equal(controller.getState().cols, 80)
+  assert.equal(controller.getState().rows, 20)
+  assert.equal(controller.getState().live, undefined)
+  assert.equal(root.querySelector('.kolnd-opencode__live').textContent, OPENCODE_TEXTS.fullscreenEntered)
+  assert.equal(controller.enterFullscreen(), false)
+
+  // Esc no documento (fora do terminal) sai da tela cheia.
+  doc.dispatchEvent('keydown', { key: 'Escape' })
+  assert.equal(controller.getState().fullscreen, false)
+  assert.equal(root.parentNode, ctx.container)
+  assert.equal(root.classList.contains('kolnd-opencode--fullscreen'), false)
+  assert.equal(shell.hasAttribute('inert'), false)
+  assert.equal(shell.getAttribute('aria-hidden'), 'false')
+  assert.equal(fullscreenButton.getAttribute('aria-label'), OPENCODE_TEXTS.fullscreenEnterLabel)
+  assert.equal(doc.activeElement, surface)
+  assert.equal(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.fullscreen).slice(-1)[0].args.args
+      .active,
+    false
+  )
+  assert.deepEqual(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.resize).slice(-1)[0].args,
+    { args: { cols: 20, rows: 6 } }
+  )
+  assert.equal(doc.listenerCount('keydown'), 0)
+  assert.equal(root.querySelector('.kolnd-opencode__live').textContent, OPENCODE_TEXTS.fullscreenExited)
+
+  // F11 na superfície entra sem enviar sequência para o PTY.
+  const writesBefore = calls.filter((call) => call.command === OPENCODE_COMMANDS.write).length
+  const f11 = surface.dispatch('keydown', { key: 'F11' })
+  assert.equal(f11.defaultPrevented, true)
+  assert.equal(controller.getState().fullscreen, true)
+  assert.equal(calls.filter((call) => call.command === OPENCODE_COMMANDS.write).length, writesBefore)
+
+  // Esc na superfície sai sem enviar ESC para o PTY.
+  const esc = surface.dispatch('keydown', { key: 'Escape' })
+  assert.equal(esc.defaultPrevented, true)
+  assert.equal(controller.getState().fullscreen, false)
+  assert.equal(calls.filter((call) => call.command === OPENCODE_COMMANDS.write).length, writesBefore)
+
+  // F11 em um botão do cabeçalho borbulha para a raiz e alterna.
+  const chooseButton = root.querySelector('[data-opencode-action="choose-cwd"]')
+  chooseButton.dispatch('keydown', { key: 'F11' })
+  assert.equal(controller.getState().fullscreen, true)
+  // Esc no cabeçalho (fora do terminal) também sai.
+  chooseButton.dispatch('keydown', { key: 'Escape' })
+  assert.equal(controller.getState().fullscreen, false)
+
+  // F11 na superfície alterna; tecla comum no documento não altera;
+  // exitFullscreen é idempotente.
+  surface.dispatch('keydown', { key: 'F11' })
+  assert.equal(controller.getState().fullscreen, true)
+  doc.dispatchEvent('keydown', { key: 'a' })
+  assert.equal(controller.getState().fullscreen, true)
+  doc.dispatchEvent('keydown', { key: 'F11' })
+  assert.equal(controller.getState().fullscreen, false)
+  assert.equal(controller.enterFullscreen(), true)
+  assert.equal(controller.exitFullscreen(), true)
+  assert.equal(controller.exitFullscreen(), false)
+  assert.equal(controller.getState().fullscreen, false)
+
+  // Esc fora da tela cheia volta a ir para o PTY.
+  surface.dispatch('keydown', { key: 'Escape' })
+  await flushPromises()
+  assert.equal(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.write).slice(-1)[0].args.data,
+    '\x1b'
+  )
+  controller.destroy()
+})
+
+test('tela cheia: fallbacks, erros do backend, deactivate, destroy e raiz sem pai', async () => {
+  // Sem invoke: overlay funciona e não há chamada de backend.
+  const noInvoke = createFixture({ noInvoke: true, withShell: true })
+  assert.equal(noInvoke.controller.enterFullscreen(), true)
+  assert.equal(noInvoke.controller.toggleFullscreen(), true)
+  assert.equal(noInvoke.controller.getState().fullscreen, false)
+  assert.equal(noInvoke.controller.exitFullscreen(), false)
+
+  // Backend que lança/rejeita na tela cheia não derruba o overlay.
+  const failing = createFixture({
+    withShell: true,
+    overrides: {
+      [OPENCODE_COMMANDS.fullscreen]: () => {
+        throw new Error('sem backend')
+      }
+    }
+  })
+  assert.equal(failing.controller.enterFullscreen(), true)
+  failing.overrides[OPENCODE_COMMANDS.fullscreen] = () =>
+    Promise.reject(new Error('rejeitou'))
+  assert.equal(failing.controller.exitFullscreen(), true)
+  await flushPromises()
+  // Shell que já estava inerte/oculto antes é preservado ao sair.
+  failing.shell.setAttribute('inert', '')
+  failing.shell.setAttribute('aria-hidden', 'true')
+  failing.controller.enterFullscreen()
+  failing.controller.exitFullscreen()
+  assert.equal(failing.shell.hasAttribute('inert'), true)
+  assert.equal(failing.shell.getAttribute('aria-hidden'), 'true')
+  failing.controller.destroy()
+
+  // Raiz sem pai: entra no body e volta a ficar solta ao sair.
+  const doc = createFakeDocument()
+  const win = createFakeWindow(doc)
+  const loose = createOpenCodeTerminal({
+    doc,
+    win,
+    invoke: () => Promise.resolve(ok(null))
+  })
+  assert.equal(loose.getElement().parentNode, null)
+  assert.equal(loose.enterFullscreen(), true)
+  assert.equal(loose.getElement().parentNode, doc.body)
+  assert.equal(loose.exitFullscreen(), true)
+  assert.equal(loose.getElement().parentNode, null)
+  loose.destroy({ stopSession: false })
+
+  // Sem shell no documento (#app ausente) também funciona.
+  const noShell = createFixture()
+  assert.equal(noShell.controller.enterFullscreen(), true)
+  assert.equal(noShell.controller.exitFullscreen(), true)
+  noShell.controller.destroy()
+
+  // deactivate sai da tela cheia sem roubar foco; destroy também restaura shell.
+  const deactivating = createFixture({ withShell: true })
+  await deactivating.controller.activate()
+  deactivating.controller.enterFullscreen()
+  assert.equal(deactivating.controller.getState().fullscreen, true)
+  assert.equal(deactivating.controller.deactivate(), true)
+  assert.equal(deactivating.controller.getState().fullscreen, false)
+  assert.equal(deactivating.controller.getElement().parentNode, deactivating.container)
+  assert.equal(deactivating.shell.hasAttribute('inert'), false)
+  deactivating.controller.destroy()
+
+  const destroying = createFixture({ withShell: true })
+  await destroying.controller.activate()
+  destroying.controller.enterFullscreen()
+  assert.equal(destroying.controller.getState().fullscreen, true)
+  destroying.controller.destroy()
+  assert.equal(destroying.shell.hasAttribute('inert'), false)
+  assert.equal(destroying.doc.listenerCount('keydown'), 0)
+  assert.equal(destroying.controller.getElement(), null)
+  assert.equal(
+    destroying.calls
+      .filter((c) => c.command === OPENCODE_COMMANDS.fullscreen)
+      .slice(-1)[0].args.args.active,
+    false
+  )
+})
+
+test('grade/cursor: altura de linha medida, cursor visível e ocultação por ?25l', async () => {
+  const ctx = createFixture({
+    initialCols: 20,
+    initialRows: 6,
+    winSetup: (win) => {
+      win.requestAnimationFrame = (cb) => {
+        cb(0)
+        return 1
+      }
+    }
+  })
+  const { controller, root } = ctx
+  const surface = root.querySelector('.kolnd-terminal')
+  const measure = root.querySelector('.kolnd-terminal__measure')
+  surface.getBoundingClientRect = () => ({ width: 8.4 * 20 + 24, height: 18.5 * 6 + 20 })
+  measure.getBoundingClientRect = () => ({ width: 84, height: 18.5 })
+  await controller.activate()
+  const state = controller.getState()
+  assert.equal(state.cellWidth, 8.4)
+  assert.equal(state.cellHeight, 18.5)
+  const rows = root.querySelectorAll('.kolnd-terminal__row')
+  assert.equal(rows.length, 6)
+  assert.equal(rows[0].style.height, '18.5px')
+  assert.equal(rows[0].style.lineHeight, '18.5px')
+  const cursor = root.querySelector('.kolnd-terminal__cursor')
+  assert.equal(cursor.hidden, false)
+  assert.equal(surface.dataset.cursorVisible, 'true')
+  // Saída inicial "Pronto" tem 6 caracteres: cursor em x=6, y=0.
+  assert.equal(cursor.style.left, `${12 + 6 * 8.4}px`)
+  assert.equal(cursor.style.top, '10px')
+  assert.equal(cursor.style.width, '8.4px')
+  assert.equal(cursor.style.height, '18.5px')
+
+  // ?25l oculta o cursor; ?25h volta a exibir.
+  ctx.emit(OPENCODE_EVENTS.data, { payload: { data: '\x1b[?25l' } })
+  assert.equal(cursor.hidden, true)
+  assert.equal(surface.dataset.cursorVisible, 'false')
+  ctx.emit(OPENCODE_EVENTS.data, { payload: { data: '\x1b[?25h\x1b[1;1H' } })
+  assert.equal(cursor.hidden, false)
+  assert.equal(cursor.style.left, '12px')
+  assert.equal(cursor.style.top, '10px')
+
+  // Cursor na coluna limite (wrap pendente) é preso à última célula.
+  ctx.emit(OPENCODE_EVENTS.data, { payload: { data: '\x1b[2J\x1b[H' + 'a'.repeat(20) } })
+  assert.equal(cursor.style.left, `${12 + 19 * 8.4}px`)
+  assert.equal(cursor.style.top, '10px')
+
+  // Parar a sessão oculta o cursor.
+  await controller.stopSession()
+  assert.equal(cursor.hidden, true)
+  assert.equal(surface.dataset.cursorVisible, 'true')
+  controller.destroy()
 })

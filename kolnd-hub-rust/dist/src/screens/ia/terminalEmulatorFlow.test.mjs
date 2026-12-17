@@ -309,3 +309,39 @@ test('linhas vazias de run com texto e scrollback preservado', () => {
   assert.equal(emulator.getPlainText().split('\n').length, 2)
   assert.deepEqual(emulator.getCursor(), { x: 3, y: 1, visible: true, cols: 3, rows: 2 })
 })
+
+test('BCE: apagar com fundo ativo pinta espacos com o fundo e reset limpa', () => {
+  const emulator = createTerminalEmulator({ cols: 4, rows: 2 })
+  emulator.write('\x1b[44mAB\x1b[K')
+  let line = emulator.getScreenLines()[0]
+  assert.equal(line.text, 'AB  ')
+  assert.equal(line.runs[0].style.bg, 4)
+  assert.equal(line.runs.every((run) => run.style.bg === 4), true)
+
+  emulator.write('\x1b[0m\r\n\x1b[2;4H\x1b[41mX\x1b[2D\x1b[1K')
+  line = emulator.getScreenLines()[1]
+  assert.equal(line.text, '   X')
+  assert.equal(line.runs[0].style.bg, 1)
+  assert.equal(line.runs[0].text, '   X')
+
+  // ED 2 e operacoes de caractere (X/P/@) tambem usam o fundo atual.
+  emulator.write('\x1b[2J')
+  const screen = emulator.getScreenLines()
+  assert.equal(screen.every((row) => row.runs.every((run) => run.style.bg === 1)), true)
+
+  const chars = createTerminalEmulator({ cols: 5, rows: 1 })
+  chars.write('\x1b[42mabcde\x1b[2;1H\x1b[X')
+  assert.equal(chars.getScreenLines()[0].text, ' bcde')
+  assert.equal(chars.getScreenLines()[0].runs[0].style.bg, 2)
+  // P/@ preenchem as células afetadas com espaço de fundo 2.
+  chars.write('\x1b[3G\x1b[P')
+  assert.equal(chars.getScreenLines()[0].text, ' b de')
+  assert.equal(chars.getScreenLines()[0].runs.every((run) => run.style.bg === 2), true)
+  chars.write('\x1b[2G\x1b[@')
+  assert.equal(chars.getScreenLines()[0].text, '  b d')
+  assert.equal(chars.getScreenLines()[0].runs.every((run) => run.style.bg === 2), true)
+
+  // Sem fundo ativo, apagar volta a celula padrao (sem estilo).
+  chars.write('\x1b[0m\x1b[2J')
+  assert.equal(chars.getScreenLines()[0].runs.every((run) => run.style.bg === null), true)
+})
