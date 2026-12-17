@@ -1,0 +1,167 @@
+# Kolnd Hub — Rust/Tauri 2
+
+Novo aplicativo do Kolnd Hub para Windows, com backend em Rust e janela WebView2
+(Tauri 2). O frontend atual é **vanilla ESM sem dependências** (`.mjs` + CSS puro
+com tokens), em `src/`; o entrypoint empacotado (`frontendDist`) fica em `dist/`,
+com `dist/src/` mantido como cópia sincronizada de `src/`.
+
+## Estrutura do frontend
+
+| Caminho                        | Conteúdo                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------- |
+| `dist/index.html`              | Entrypoint do frontend (carrega CSS de `./src/...`, shell e `./app.mjs`)          |
+| `dist/app.mjs`                 | Shell: titlebar, topbar, mega menu, busca global, ajuda, banner e telas           |
+| `dist/app.css`                 | Layout do shell (altura total, área principal rolável, mega menu)                 |
+| `dist/src/`                    | Cópia sincronizada de `src/` embutida no build de produção (`frontendDist`)       |
+| `src/styles/`                  | Tema base (Inter offline, tokens, reset, foco, reduced motion)                    |
+| `src/components/`              | Componentes base (Button, Modal, Toast, SearchInput, ErrorState, ActionHelp)      |
+| `src/navigation/`              | Topbar, mega menu, busca global e helpers de navegação                            |
+| `src/screens/`                 | Telas Biblioteca, Chat, Meu PC (`inicializacao`), IA, Configurações e Big Picture |
+| `src/screens/*/*-preview.html` | Smokes manuais isolados de cada tela/componente                                   |
+
+O shell carrega os módulos de `src/` via ES modules nativos, sem bundler e sem
+npm/Node.js no fluxo de desenvolvimento.
+
+## Rodar o app completo em desenvolvimento (Tauri + servidor dev)
+
+O `tauri.conf.json` usa `devUrl: "http://localhost:1420"` e `frontendDist: "dist"`.
+Em desenvolvimento, o Tauri carrega a janela a partir dessa URL; portanto suba
+primeiro o servidor estático que expõe `dist/` e `src/`:
+
+### 1. Terminal 1 — servidor de desenvolvimento do frontend
+
+Na pasta `kolnd-hub-rust/`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\serve-dev.ps1
+```
+
+O script (PowerShell 5.1/7, sem dependências) escuta apenas em `localhost` na
+porta `1420` (ajustável com `-Port`), serve `dist/` na raiz e `src/` em `/src/`,
+e responde ES modules com `Content-Type: text/javascript; charset=utf-8`.
+Mantenha esse terminal aberto enquanto testa o app.
+
+### 2. Terminal 2 — aplicativo Tauri em modo de desenvolvimento
+
+Em outro terminal, também em `kolnd-hub-rust/`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-dev.ps1
+```
+
+O script sobe o servidor dev em segundo plano (reutilizando um já ativo), prepara
+a toolchain Rust GNU/MSYS2 e o staging do Absolem e executa
+`cargo run --package kolnd-hub --locked`; a janela do Tauri abre carregando
+`http://localhost:1420/` (UI real do frontend) e o servidor é encerrado ao sair.
+Se preferir rodar separadamente com o ambiente já configurado:
+
+```powershell
+cargo run --package kolnd-hub --locked
+```
+
+### 3. Testar apenas a UI no navegador (opcional)
+
+Com o servidor do passo 1 rodando, abra `http://localhost:1420/`. Sem o runtime
+do Tauri, os comandos IPC não existem e as telas mostram seus estados de erro/
+indisponível, mas a navegação, o tema, o mega menu, a busca (`/`) e a ajuda
+contextual funcionam para inspeção visual.
+
+## Mapeamento de URLs do `serve-dev.ps1`
+
+| URL requisitada   | Arquivo servido                                  |
+| ----------------- | ------------------------------------------------ |
+| `/`               | `dist/index.html`                                |
+| `/<arquivo>`      | `dist/<arquivo>` (ex.: `/app.mjs`)               |
+| `/dist/<arquivo>` | `dist/<arquivo>`                                 |
+| `/src/<arquivo>`  | `src/<arquivo>` (módulos ESM, CSS, fontes, sons) |
+
+Arquivos inexistentes retornam `404`; métodos diferentes de `GET`/`HEAD`
+retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
+
+## Comportamento atual e limitações conhecidas
+
+- Telas **Biblioteca**, **Chat**, **Meu PC**, **IA** e **Configurações** são
+  criadas sob demanda na primeira navegação e mantidas montadas (o Chat desativa
+  `setPageActive(false)` e oculta o WebView nativo ao sair). Falhas síncronas de
+  criação ou rejeições de `start()` não são silenciadas: o host da página recebe
+  um `ErrorState` (`role="alert"`) com "Tentar novamente"
+  (`src/navigation/shellErrors.mjs`). Meu PC e Configurações exibem placeholder
+  acessível (`role="status"`/`aria-busy`) enquanto o IPC carrega cada aba e
+  `ErrorState` com retry quando a carga falha.
+- O frontend usa `src/test/fakeDom.mjs` (fake DOM próprio, sem jsdom) nos testes
+  de fluxo das telas; a suíte roda com `node --test kolnd-hub-rust/src` e a
+  cobertura com `node --test --experimental-test-coverage kolnd-hub-rust/src`.
+- A entrada **Ferramentas** do mega menu (`dashboard`) ainda não tem tela
+  própria no frontend web; exibe um aviso dentro do shell.
+- A sub-aba **Absolem** usa o backend Rust (`app_launch`, `app_stop`,
+  `app_status`, evento `app:status`): o executável é resolvido em
+  `programs/Absolem/Absolem.exe` a partir dos recursos/instalação do Hub (ou
+  staging de desenvolvimento), sem aceitar caminho arbitrário do renderer. O
+  Absolem empacotado pede elevação (`requireAdministrator`): o backend aciona o
+  UAC via `ShellExecuteEx runas` e cancelamento vira erro amigável. Pendências
+  de paridade: aba Kanban/Organizador, servidor local de controle
+  (pipe/token) e detecção de instância aberta fora do Hub.
+- A sub-aba **OpenCode** usa o terminal integrado (PowerShell em ConPTY/Job
+  Object) com comandos `kolnd_ia_*` assíncronos (`spawn_blocking`), eventos
+  `kolnd-ia:data/status/exit/log`, digitação, colagem, redimensionamento e
+  logs em tempo real; o processo não é encerrado por timeout e é finalizado no
+  `Parar`/shutdown do Hub.
+- A janela usa titlebar custom de 40 px (`src/components/titlebar.mjs`), pois
+  abre sem decorações nativas (`decorations: false`): marca, região arrastável e
+  controles Minimizar, Maximizar/Restaurar e Fechar via comandos Tauri
+  (`window_minimize`, `window_toggle_maximize`, `window_start_dragging`,
+  `window_close`). Fechar passa pelo `CloseRequested` e oculta para a bandeja.
+- `withGlobalTauri: true` e a capability inline `main-window-events` (janela
+  `main`, permissões `core:event:allow-listen` e `core:event:allow-unlisten`)
+  habilitam `window.__TAURI__.event.listen` e o `unlisten` devolvido por ele,
+  usados pelos eventos do backend; comandos IPC via
+  `__TAURI__.core.invoke`/`__TAURI_INTERNALS__.invoke` seguem funcionando
+  normalmente.
+- **Big Picture** está disponível na topbar (botão "Big Picture"), no mega menu
+  (Ações) e pelo atalho global (seção Atalhos das Configurações) ou por
+  `?bigpicture=1`/`--bigpicture`. O backend Rust (`src-tauri/src/big_picture.rs`
+  e `ipc/big_picture.rs`) lista os monitores reais do Windows, guarda o
+  snapshot da janela e entra/sai em tela cheia no monitor resolvido
+  (preferido → primário → primeiro), restaurando a janela ao sair; o atalho
+  alterna o modo (entra/sai) e o frontend reage aos eventos
+  `big-picture:entered/exited/fullscreen-changed`. O overlay tem carrossel dos
+  jogos da biblioteca com capas/ícones do backend, navegação por teclado e
+  gamepad (Gamepad API, degradação sem controle), iniciar/encerrar jogo focado,
+  indicador de execução, tela de opções (monitor, botão do HUD 0..15, sons) com
+  preferências persistidas via `big_picture_set_prefs`, trap de foco e regiões
+  vivas. Em relação ao Electron ficaram simplificados: transição CSS leve (sem
+  WebGL/partículas/captura), SFX sintetizados via WebAudio, menu de opções sem
+  ações de energia/banner e sem toggle do HUD. Detalhes em
+  `src/screens/bigPicture/README.md`.
+- **Build de produção**: o binário release (`target/release/Kolnd Hub.exe`) e o
+  instalador NSIS (`target/release/bundle/nsis/Kolnd Hub_1.5.0_x64-setup.exe`)
+  embutem todo o conteúdo de `dist/` (incluindo `dist/src/`), então o app roda
+  sem `serve-dev.ps1`/`devUrl`. Ao alterar `src/`, sincronize `dist/src/` antes
+  de gerar o build. `scripts/build-installer.ps1 -SkipAbsolemSync` compila com
+  `@tauri-apps/cli@2.13.1 build --no-sign` e injeta o hook NSIS do usuário;
+  depois do rebuild, regenere `SHA-256SUMS` com `scripts/gen-sha256sums.ps1`.
+
+## Paridade com o Electron / limitações conhecidas
+
+O Hub Rust cobre o fluxo principal do Electron: navegação, titlebar custom,
+busca/ajuda, Biblioteca (cards, importação Steam/Epic/Minecraft, edição,
+`I CAN RUN?` com base local), Chat (Go Live/WhatsApp em WebViews isolados,
+não lidas/badge/som, erros/offline/recarga/limpar sessão, zoom/mudo), Meu PC
+(11 abas), Configurações (5 abas), IA (Absolem via `app_launch` com UAC e
+terminal OpenCode em PTY real), atualizações, Big Picture e desinstalação. As
+pendências de paridade, em ordem de prioridade, são:
+
+| Área | O que ainda falta/difere do Electron |
+| ---- | ------------------------------------ |
+| Absolem / Organizador | Aba Kanban/Tarefas (`organizador_*`, frentes, milestones, revisões) não existe; `organizador`/`absolem` abrem a página IA. |
+| Controle local / Absolem externo | Sem servidor local/pipe com token, comandos de UI remotamente (`hubUiCommand`/`page.open`) nem detecção do Absolem aberto fora do Hub (só o processo lançado pelo Hub é monitorado). |
+| Chat | `chatMedia.mjs` (mic/câmera permissões/seletor de fontes) tem backend e testes mas não está montado na tela; faltam Voltar/Avançar, copiar link da sala, confirmação ao recarregar/sair de sala, toggle/contador do bloqueador de anúncios e prefs do WhatsApp (habilitar/som/mudo específicos). O wry não liga automaticamente o `getDisplayMedia` do guest ao seletor. |
+| Primeira execução | Backend `first_run_check/start` existe, mas não há tela `?first-run=1`; Kloud Games/Programas ainda são `Skipped` (o instalador Rust só embute o Absolem, não o `KLOUD_GAMES.msi`) e não há cancelar/retry/marcar concluído pela UI. |
+| HUD / Monitor | A sobreposição do HUD é local na tela Meu PC (não é janela transparente always-on-top/click-through); faltam `hud.items` por grupo, toggle pelo Big Picture e métricas de temperatura/voltagem/clocks/VRAM/potência (monitor leve só de CPU/RAM/disco, sem driver opcional). PresentMon e PawnIO (disponíveis em `kolnd-hub/resources/{fps,pawnio}`) ainda não são staged/embutidos em `resources/`/`bundle.resources` do Rust → FPS e sensores avançados indisponíveis na build atual. |
+| Configurações | Faltam seções Desempenho (suspender durante jogo), Notificações nativas de crash, Gerenciador de títulos, Diagnóstico/relatório de hardware, Acesso remoto e Backup/restauração de configuração. Telemetria remota é ausência intencional (sem coleta remota). |
+| Modo foco / games | `sairNoFimDoJogo` é persistido, mas não há auto-saída no fim do jogo; `gameSuspension` só existe no schema/migração (sem backend/UI). |
+| Novidades | Sem modal/botão "Novidades" nem registro da última versão vista (o banner de atualização existe). |
+| Big Picture | Transição CSS fade/zoom sem WebGL/partículas/captura, SFX WebAudio sintetizados, sem banners do jogo; menu sem toggle do HUD, desligar PC, fechar Hub ou definir/remover banner. |
+| Biblioteca | Faltam Saúde da biblioteca, seleção/remoção em lote, selo/filtro de `.exe` ausente, filtros por origem/ordenação, cancelar importação com progresso, benchmark como desempate no `I CAN RUN?` e extração/busca automática de ícone/capa (hoje há ícone SVG gerado e mídia manual). |
+| Meu PC | Vídeo/escala/DNS somente leitura; Programas só lista (sem desinstalar/resíduos); limpeza só de temp >24h; sem caches de jogos, análise de espaço, speed test, prontidão para streaming, stress/cancelar no benchmark ou agendamento de desligamento. |
+| Ferramentas / extras | Página Ferramentas é placeholder (sem dashboard de apps do ecossistema, iniciar/parar/logs ou seções); sem checklist pré-jogo, exportar diagnóstico/hardware, backup de config ou limpeza de cache de jogos. |

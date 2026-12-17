@@ -1,0 +1,186 @@
+/*
+ * Shell do frontend do Kolnd Hub (dist/index.html): barra superior fixa no
+ * fluxo, mega menu sobreposto, banner de atualização e área principal rolável.
+ * Consome apenas tokens de `src/styles/tokens.css`; nenhuma cor literal.
+ */
+
+html,
+body {
+  height: 100%;
+}
+
+.kolnd-app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.kolnd-app__skip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: var(--z-modal);
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+  transform: translateY(-200%);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.kolnd-app__skip:focus {
+  transform: none;
+}
+
+.kolnd-app__titlebar {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.kolnd-app__titlebar:empty {
+  display: none;
+}
+
+.kolnd-app__topbar {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.kolnd-app__megamenu {
+  position: absolute;
+  top: 102px; /* titlebar 40 px + topbar 56 px + 6 px de folga */
+  right: 12px;
+  z-index: var(--z-dropdown);
+}
+
+.kolnd-app__megamenu[hidden] {
+  display: none !important;
+}
+
+.kolnd-app__update {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.kolnd-app__update:empty {
+  display: none;
+}
+
+.kolnd-app__main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.kolnd-app__main--fill {
+  overflow: hidden;
+}
+
+.kolnd-app__page {
+  min-width: 0;
+}
+
+.kolnd-app__page[hidden] {
+  display: none !important;
+}
+
+.kolnd-app__page--fill {
+  height: 100%;
+  min-height: 0;
+}
+
+.kolnd-app__page--center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 24px;
+}
+
+.kolnd-app__placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(560px, 100%);
+  padding: 24px;
+}
+
+.kolnd-app__placeholder h1 {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  color: var(--text-primary);
+}
+
+.kolnd-app__placeholder p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-app__boot {
+  margin: 0;
+  padding: 32px 24px;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+  text-align: center;
+}
+
+.kolnd-app__boot code {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-body-sm);
+  color: var(--text-primary);
+}
+
+.kolnd-app__fatal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+  margin: 24px;
+  padding: 24px;
+}
+
+.kolnd-app__fatal h1 {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  color: var(--text-primary);
+}
+
+.kolnd-app__fatal p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.kolnd-app__noscript {
+  margin: 0;
+  padding: 24px;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+  text-align: center;
+}

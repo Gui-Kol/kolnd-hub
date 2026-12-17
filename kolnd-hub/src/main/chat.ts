@@ -965,6 +965,75 @@ function guestKindBySession(guest: WebContents): 'golive' | 'whatsapp' | null {
   return null
 }
 
+// Rede de segurança: se o `leave-html-full-screen` do guest chegar com a janela
+// ainda em fullscreen, desliga o fullscreen nativo depois deste prazo — tempo
+// para o Electron concluir a saída sozinho antes de qualquer interferência.
+const CHAT_HTML_FULLSCREEN_FALLBACK_MS = 1000
+
+/**
+ * Dono único do ciclo de tela cheia HTML do guest (Go Live e WhatsApp).
+ *
+ * O Electron já entra e sai do fullscreen nativo sozinho, e na saída devolve a
+ * janela ao estado anterior (maximizado/bounds). Medido no Electron 28/Windows
+ * com um `<webview>` real: o `enter-html-full-screen` do guest chega DEPOIS de
+ * a janela estar em fullscreen (`isMaximized()` falso, bounds = tela) e o
+ * `leave-html-full-screen` chega DEPOIS de a janela já ter voltado ao estado
+ * anterior. Por isso aqui não existe snapshot nem restore manual — ele só
+ * inverteria o que o Electron já fez. O que sobra é: repintar o frame na saída
+ * (recalcula a origem da área cliente) e, se a janela ficou presa, sair do
+ * fullscreen. Chamadas manuais de `setFullScreen` no renderer nesse fluxo
+ * duplicavam o restore nativo e deixavam o caption não cliente inconsistente —
+ * sintoma visto: cliques mapeados ~40 px acima do elemento após sair da tela
+ * cheia. Por isso o renderer não manda mais `setFullScreen` aqui.
+ */
+function watchGuestHtmlFullscreen(window: BrowserWindow, guest: WebContents): void {
+  let inHtmlFullscreen = false
+  let exitFallback: ReturnType<typeof setTimeout> | null = null
+
+  const clearExitFallback = (): void => {
+    if (exitFallback) {
+      clearTimeout(exitFallback)
+      exitFallback = null
+    }
+  }
+
+  guest.on('enter-html-full-screen', () => {
+    inHtmlFullscreen = true
+    clearExitFallback()
+  })
+
+  guest.on('leave-html-full-screen', () => {
+    inHtmlFullscreen = false
+    clearExitFallback()
+    if (window.isDestroyed()) return
+    // Repinta e recalcula a geometria da view do renderer: sem isso o Chromium
+    // pode manter a origem do cliente deslocada depois do ciclo de fullscreen
+    // (clique interpretado ~40 px acima do elemento sob o cursor).
+    window.webContents.invalidate()
+    // Caminho normal: a janela já saiu do fullscreen com o guest. Só agenda a
+    // rede de segurança se ela continuar em fullscreen.
+    if (!window.isFullScreen()) return
+    exitFallback = setTimeout(() => {
+      exitFallback = null
+      // Revalida: pode ter saído sozinha entre o leave e o timer.
+      if (window.isDestroyed() || !window.isFullScreen()) return
+      // O próprio Electron restaura maximizado/bounds ao sair do fullscreen.
+      window.setFullScreen(false)
+    }, CHAT_HTML_FULLSCREEN_FALLBACK_MS)
+  })
+
+  guest.on('before-input-event', (event, input) => {
+    // Fora do fullscreen o atalho não é interceptado: Esc segue normal.
+    if (!inHtmlFullscreen || input.type !== 'keyDown' || input.key !== 'Escape') return
+    event.preventDefault()
+    void guest
+      .executeJavaScript('document.exitFullscreen().catch(() => undefined)')
+      .catch(() => undefined)
+    // Sem `setFullScreen(false)` solto: o Electron sai do fullscreen nativo
+    // sozinho e o `leave-html-full-screen` acima cobre a rede de segurança.
+  })
+}
+
 /** Anexa os handlers do Go Live (comportamento original, sem mudanças). */
 function attachGoLiveGuest(window: BrowserWindow, guest: WebContents): void {
   guest.setWindowOpenHandler(({ url }) => {
@@ -1027,26 +1096,12 @@ function attachGoLiveGuest(window: BrowserWindow, guest: WebContents): void {
   // copiar link, abrir link externo e ortografia) e nunca executa JS do site.
   guest.on('context-menu', (_event, params) => showChatContextMenu(guest, params, 'golive'))
 
-  // Tela cheia HTML (vídeo/chamada): o renderer ajusta o layout; o main
-  // acompanha o estado para tratar Esc com o foco DENTRO do guest. Como a
-  // superfície do webview fullscreen cobre o HTML do Hub, o botão de saída
-  // visível é o controle nativo do próprio site; Esc continua funcionando.
-  let guestHtmlFullscreen = false
-  guest.on('enter-html-full-screen', () => {
-    guestHtmlFullscreen = true
-  })
-  guest.on('leave-html-full-screen', () => {
-    guestHtmlFullscreen = false
-  })
-  guest.on('before-input-event', (event, input) => {
-    // Fora do fullscreen o atalho não é interceptado: Esc segue normal.
-    if (!guestHtmlFullscreen || input.type !== 'keyDown' || input.key !== 'Escape') return
-    event.preventDefault()
-    void guest
-      .executeJavaScript('document.exitFullscreen().catch(() => undefined)')
-      .catch(() => undefined)
-    window.setFullScreen(false)
-  })
+  // Tela cheia HTML (vídeo/chamada): o renderer ajusta o layout; o main é o
+  // dono único do fullscreen da janela (guarda o estado na entrada, normaliza
+  // na saída) e trata Esc com o foco DENTRO do guest. Como a superfície do
+  // webview fullscreen cobre o HTML do Hub, o botão de saída visível é o
+  // controle nativo do próprio site; Esc continua funcionando.
+  watchGuestHtmlFullscreen(window, guest)
 
   // Diagnóstico de crash/travamento do guest: só motivo/código — nunca
   // conteúdo da página, URL ou título (a URL pode carregar convite/token).
@@ -1117,21 +1172,9 @@ function attachWhatsAppGuest(window: BrowserWindow, guest: WebContents): void {
 
   guest.on('context-menu', (_event, params) => showChatContextMenu(guest, params, 'whatsapp'))
 
-  let guestHtmlFullscreen = false
-  guest.on('enter-html-full-screen', () => {
-    guestHtmlFullscreen = true
-  })
-  guest.on('leave-html-full-screen', () => {
-    guestHtmlFullscreen = false
-  })
-  guest.on('before-input-event', (event, input) => {
-    if (!guestHtmlFullscreen || input.type !== 'keyDown' || input.key !== 'Escape') return
-    event.preventDefault()
-    void guest
-      .executeJavaScript('document.exitFullscreen().catch(() => undefined)')
-      .catch(() => undefined)
-    window.setFullScreen(false)
-  })
+  // Tela cheia HTML do WhatsApp: mesmo dono único do fullscreen da janela que
+  // o Go Live (snapshot na entrada, normalização na saída, Esc pelo helper).
+  watchGuestHtmlFullscreen(window, guest)
 
   // Crash/travamento: só motivo/código; nenhum título, contato ou URL.
   guest.on('render-process-gone', (_event, details) => {

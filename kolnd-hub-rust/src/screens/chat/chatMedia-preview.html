@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kolnd Hub — Preview Mídia do Chat (Task 18)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="../../components/button.css" />
+    <link rel="stylesheet" href="../../components/modal.css" />
+    <link rel="stylesheet" href="./shareSourceModal.css" />
+    <link rel="stylesheet" href="./chatMedia.css" />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      #app {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+      #media-root {
+        padding: 16px;
+      }
+      #preview-log {
+        flex: 1;
+        min-height: 0;
+        margin: 0;
+        padding: 8px 12px;
+        overflow: auto;
+        border-top: 1px solid var(--border-subtle);
+        background: var(--surface-base);
+        color: var(--text-secondary);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="media-root"></div>
+      <pre id="preview-log" aria-label="Chamadas IPC simuladas"></pre>
+    </div>
+    <script type="module">
+      import { CHAT_MEDIA_COMMANDS, createChatMediaController } from './chatMedia.mjs'
+
+      const logEl = document.getElementById('preview-log')
+      const log = (entry) => {
+        logEl.textContent = `${logEl.textContent}${entry}\n`
+        logEl.scrollTop = logEl.scrollHeight
+      }
+
+      const svgThumb = (color, label) => {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="${color}"/><text x="16" y="96" fill="#ffffff" font-family="sans-serif" font-size="20">${label}</text></svg>`
+        return `data:image/svg+xml;base64,${btoa(svg)}`
+      }
+
+      // Mock do backend Tauri: sem captura real; só valida forma e registra log.
+      const mockState = {
+        microphone: 'prompt',
+        camera: 'prompt',
+        loopbackAvailable: true
+      }
+      const mockSources = [
+        {
+          id: 'screen:0',
+          name: 'Tela 1',
+          thumbnailDataUrl: svgThumb('#1b2430', 'Tela 1'),
+          iconDataUrl: null,
+          displayId: '0',
+          isScreen: true,
+          thumbnailWidth: 320,
+          thumbnailHeight: 180
+        },
+        {
+          id: 'screen:1',
+          name: 'Tela 2',
+          thumbnailDataUrl: svgThumb('#222d3a', 'Tela 2'),
+          iconDataUrl: null,
+          displayId: '1',
+          isScreen: true,
+          thumbnailWidth: 320,
+          thumbnailHeight: 180
+        },
+        {
+          id: 'window:100',
+          name: 'Bloco de Notas',
+          thumbnailDataUrl: svgThumb('#2a3646', 'Janela'),
+          iconDataUrl: svgThumb('#e2a33f', 'N'),
+          displayId: null,
+          isScreen: false,
+          thumbnailWidth: 320,
+          thumbnailHeight: 180
+        }
+      ]
+
+      let requestSeq = 0
+      async function invoke(command, args) {
+        log(`invoke ${command} ${args ? JSON.stringify(args) : ''}`)
+        if (command === CHAT_MEDIA_COMMANDS.status) {
+          return {
+            success: true,
+            data: {
+              ...mockState,
+              maxSources: 50,
+              thumbnailWidth: 320,
+              thumbnailHeight: 180,
+              requestTimeoutMs: 30000
+            }
+          }
+        }
+        if (command === CHAT_MEDIA_COMMANDS.permissionGet) {
+          return { success: true, data: { ...mockState } }
+        }
+        if (command === CHAT_MEDIA_COMMANDS.permissionSet) {
+          const { kind, state } = args?.args ?? {}
+          if (kind !== 'microphone' && kind !== 'camera') {
+            return {
+              success: false,
+              error: { code: 'not_allowed', message: 'Permissão inválida.' }
+            }
+          }
+          mockState[kind] = state
+          return { success: true, data: { ...mockState } }
+        }
+        if (command === CHAT_MEDIA_COMMANDS.listSources) {
+          requestSeq += 1
+          return {
+            success: true,
+            data: {
+              requestId: `display-preview-${requestSeq}`,
+              sources: mockSources,
+              audioAvailable: mockState.loopbackAvailable
+            }
+          }
+        }
+        if (command === CHAT_MEDIA_COMMANDS.respondDisplay) {
+          const { requestId, sourceId, audio } = args?.args ?? {}
+          const cancelled = sourceId === null
+          return {
+            success: true,
+            data: {
+              requestId,
+              sourceId: cancelled ? null : sourceId,
+              audio: cancelled ? false : Boolean(audio),
+              cancelled
+            }
+          }
+        }
+        return {
+          success: false,
+          error: { code: 'invalid_argument', message: 'Comando desconhecido.' }
+        }
+      }
+
+      const controller = createChatMediaController({
+        doc: document,
+        win: window,
+        container: document.getElementById('media-root'),
+        invoke,
+        onShare: (resolution) => log(`onShare ${JSON.stringify(resolution)}`),
+        onError: (message) => log(`onError ${message}`)
+      })
+      void controller.start()
+      window.__media = controller
+    </script>
+  </body>
+</html>

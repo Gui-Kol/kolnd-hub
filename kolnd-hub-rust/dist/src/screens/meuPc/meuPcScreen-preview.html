@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Meu PC — preview (smoke manual)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="../../components/button.css" />
+    <link rel="stylesheet" href="../../components/actionHelp.css" />
+    <link rel="stylesheet" href="../../components/modal.css" />
+    <link rel="stylesheet" href="../../components/toast.css" />
+    <link rel="stylesheet" href="../../components/errorState.css" />
+    <link rel="stylesheet" href="../../components/searchInput.css" />
+    <link rel="stylesheet" href="meuPcScreen.css" />
+    <style>
+      body {
+        margin: 0;
+      }
+      #app {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createMeuPcScreen } from './meuPcScreen.mjs'
+
+      // Mock local do IPC para smoke manual sem Tauri. Nenhum dado real do PC.
+      const clone = (value) => JSON.parse(JSON.stringify(value))
+      const ok = (data) => ({ success: true, data: clone(data) })
+
+      const state = {
+        startup: [
+          {
+            id: 'run:usuario:OneDrive',
+            name: 'OneDrive',
+            command:
+              'C:\\Users\\Exemplo\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe /background',
+            location: 'registro',
+            scope: 'usuario',
+            status: 'enabled',
+            origin: 'run',
+            arch: '64',
+            editable: true,
+            importance: 'opcional',
+            importanceSource: 'auto'
+          },
+          {
+            id: 'run:usuario:Steam',
+            name: 'Steam',
+            command: '"C:\\Program Files (x86)\\Steam\\steam.exe" -silent',
+            location: 'registro',
+            scope: 'usuario',
+            status: 'enabled',
+            origin: 'run',
+            arch: '64',
+            editable: true,
+            importance: 'critico',
+            importanceSource: 'manual'
+          },
+          {
+            id: 'run:sistema:Driver32',
+            name: 'Driver de áudio (exemplo)',
+            command: 'C:\\Windows\\System32\\drivers\\audio.exe',
+            location: 'registro',
+            scope: 'sistema',
+            status: 'enabled',
+            origin: 'run',
+            arch: '32',
+            editable: false,
+            importance: 'recomendado',
+            importanceSource: 'auto',
+            detail: 'Itens do sistema exigem permissão de administrador.'
+          }
+        ],
+        winget: [
+          { name: '7-Zip', id: '7zip.7zip', currentVersion: '23.01', availableVersion: '24.09' },
+          {
+            name: 'Mozilla Firefox',
+            id: 'Mozilla.Firefox',
+            currentVersion: '120.0',
+            availableVersion: '121.0'
+          }
+        ],
+        health: [
+          {
+            at: '2026-12-16T12:00:00.000Z',
+            cpuTempC: null,
+            gpuTempC: null,
+            ramUsedPercent: 61.4,
+            discos: [
+              {
+                id: 'system',
+                saude: 'desconhecido',
+                desgaste: null,
+                temperaturaC: null,
+                volumes: [{ letra: 'C:', livrePercent: 38.2 }]
+              }
+            ]
+          },
+          {
+            at: '2026-12-15T12:00:00.000Z',
+            cpuTempC: null,
+            gpuTempC: null,
+            ramUsedPercent: 55.1,
+            discos: [
+              {
+                id: 'system',
+                saude: 'desconhecido',
+                desgaste: null,
+                temperaturaC: null,
+                volumes: [{ letra: 'C:', livrePercent: 40.5 }]
+              }
+            ]
+          }
+        ],
+        benchmarks: [
+          {
+            kind: 'cpu',
+            score: 84210.55,
+            threads: 4,
+            capturedAt: '2026-12-16T11:30:00.000Z',
+            cpuModel: 'CPU de Exemplo 4 núcleos'
+          }
+        ],
+        ram: {
+          ok: true,
+          totalBytes: 16 * 1024 ** 3,
+          usedBytes: 10 * 1024 ** 3,
+          usedPercent: 62.5,
+          freeBytes: 6 * 1024 ** 3,
+          availableBytes: 7 * 1024 ** 3,
+          cacheBytes: 2 * 1024 ** 3,
+          standbyBytes: 1.5 * 1024 ** 3,
+          committedBytes: 11 * 1024 ** 3,
+          topProcesses: [
+            { pid: 1234, name: 'navegador.exe', workingSetBytes: 900 * 1024 ** 2 },
+            { pid: 5678, name: 'jogo.exe', workingSetBytes: 700 * 1024 ** 2 }
+          ],
+          source: 'cim'
+        },
+        hudConfig: {
+          shortcut: 'Shift+Insert',
+          visible: true,
+          width: 300,
+          scale: 'normal',
+          backgroundOpacity: 60,
+          items: {}
+        },
+        hudShortcutRegistered: false,
+        hudFpsReading: {
+          state: 'live',
+          fps: 143.6,
+          frametimeMs: 6.96,
+          processName: 'Jogo de Exemplo'
+        }
+      }
+
+      const mockInvoke = async (command, args = {}) => {
+        switch (command) {
+          case 'system_startup_get':
+            return ok(state.startup)
+          case 'system_startup_toggle': {
+            const item = state.startup.find((entry) => entry.id === args?.payload?.id)
+            if (!item) return ok(null)
+            item.status = args.payload.enabled ? 'enabled' : 'disabled'
+            return ok({ id: item.id, enabled: args.payload.enabled })
+          }
+          case 'system_startup_set_importance': {
+            const item = state.startup.find((entry) => entry.id === args?.payload?.id)
+            if (!item) return ok(null)
+            item.importance = args.payload.importance
+            item.importanceSource = 'manual'
+            return ok(item.importance)
+          }
+          case 'system_video_get':
+            return ok({
+              displays: [
+                {
+                  id: 'display-1',
+                  name: 'Adaptador de vídeo de exemplo',
+                  primary: true,
+                  width: 1920,
+                  height: 1080,
+                  refreshHz: 165
+                }
+              ],
+              scalePercent: 125,
+              powerPlan: { id: '381b4222-f694-41f0-9685-ff5bb260df2e', name: 'Equilibrado' },
+              powerPlans: [
+                { id: '381b4222-f694-41f0-9685-ff5bb260df2e', name: 'Equilibrado' },
+                { id: '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c', name: 'Alto desempenho' }
+              ]
+            })
+          case 'system_winget_list':
+            return ok({
+              ok: true,
+              items: state.winget,
+              checkedAt: '2026-12-16T12:00:00.000Z',
+              fromCache: false
+            })
+          case 'system_winget_upgrade': {
+            const id = args?.payload?.id
+            state.winget = state.winget.filter((item) => item.id !== id)
+            return ok({ ok: true, exitCode: 0, log: 'Atualizado com sucesso (mock).' })
+          }
+          case 'system_winget_cancel':
+            return ok({ ok: true })
+          case 'system_network_get':
+            return ok({
+              adapters: [
+                {
+                  id: 'adapter-1',
+                  name: 'Wi-Fi (exemplo)',
+                  dhcpEnabled: true,
+                  dnsServers: ['1.1.1.1', '8.8.8.8']
+                },
+                {
+                  id: 'adapter-2',
+                  name: 'Ethernet (exemplo)',
+                  dhcpEnabled: false,
+                  dnsServers: ['9.9.9.9']
+                }
+              ]
+            })
+          case 'system_temp_preview':
+            return ok({
+              roots: ['C:\\Users\\Exemplo\\AppData\\Local\\Temp'],
+              files: [
+                { name: 'instalador-antigo.tmp', sizeBytes: 5 * 1024 * 1024 },
+                { name: 'cache\\log-antigo.txt', sizeBytes: 128 * 1024 }
+              ],
+              totalFiles: 12,
+              totalBytes: 48 * 1024 * 1024,
+              truncated: false
+            })
+          case 'system_temp_clean':
+            return ok({
+              ok: true,
+              filesRemoved: 12,
+              bytesFreed: 48 * 1024 * 1024,
+              skippedLocked: 2,
+              errors: 0,
+              paths: ['C:\\Users\\Exemplo\\AppData\\Local\\Temp']
+            })
+          case 'system_programs_get':
+            return ok([
+              {
+                id: 'a1b2c3d4e5f60718',
+                name: '7-Zip',
+                version: '23.01',
+                publisher: 'Igor Pavlov',
+                estimatedSizeBytes: 4 * 1024 * 1024,
+                scope: 'machine',
+                architecture: '64',
+                uninstaller: 'msi',
+                uninstallerSupported: true
+              },
+              {
+                id: 'b2c3d4e5f6071829',
+                name: 'Ação Jogo',
+                version: '1.2',
+                publisher: 'Estúdio Exemplo',
+                estimatedSizeBytes: 12 * 1024 ** 3,
+                scope: 'machine',
+                architecture: '64',
+                uninstaller: 'exe',
+                uninstallerSupported: true
+              },
+              {
+                id: 'c3d4e5f60718293a',
+                name: 'Ferramenta sem desinstalador',
+                scope: 'user',
+                uninstaller: 'unsupported',
+                uninstallerSupported: false
+              }
+            ])
+          case 'system_health_history':
+            return ok(state.health)
+          case 'system_health_collect': {
+            const sample = {
+              at: new Date().toISOString(),
+              cpuTempC: null,
+              gpuTempC: null,
+              ramUsedPercent: 58.9,
+              discos: [
+                {
+                  id: 'system',
+                  saude: 'desconhecido',
+                  desgaste: null,
+                  temperaturaC: null,
+                  volumes: [{ letra: 'C:', livrePercent: 37.9 }]
+                }
+              ]
+            }
+            state.health.unshift(sample)
+            return ok({
+              at: sample.at,
+              cpuUsagePercent: 22,
+              ramUsedPercent: sample.ramUsedPercent,
+              systemDiskFreePercent: 37.9,
+              sample,
+              historyCount: state.health.length
+            })
+          }
+          case 'system_ram_get':
+            return ok(state.ram)
+          case 'system_ram_optimize':
+            return ok({
+              ok: true,
+              mode: 'trim',
+              freedBytes: 512 * 1024 * 1024,
+              beforeAvailableBytes: 6 * 1024 ** 3,
+              afterAvailableBytes: 6.5 * 1024 ** 3,
+              trimmedProcesses: 7,
+              skipped: 4,
+              errors: 0
+            })
+          case 'system_ram_purge':
+            return ok({
+              ok: true,
+              mode: 'purge',
+              freedBytes: 1024 * 1024 * 1024,
+              beforeAvailableBytes: 6 * 1024 ** 3,
+              afterAvailableBytes: 7 * 1024 ** 3,
+              skipped: 0,
+              errors: 0
+            })
+          case 'system_benchmark_results':
+            return ok(state.benchmarks)
+          case 'system_benchmark_cpu': {
+            const entry = {
+              kind: 'cpu',
+              score: 91000.25,
+              threads: 4,
+              capturedAt: new Date().toISOString(),
+              cpuModel: 'CPU de Exemplo 4 núcleos'
+            }
+            state.benchmarks.unshift(entry)
+            return ok({ entry, entries: state.benchmarks })
+          }
+          case 'system_benchmark_save_gpu': {
+            const entry = {
+              kind: 'gpu',
+              score: Number(args?.payload?.score) || 0,
+              capturedAt: new Date().toISOString(),
+              gpuModel: 'GPU de Exemplo'
+            }
+            state.benchmarks.unshift(entry)
+            return ok({ entry, entries: state.benchmarks })
+          }
+          case 'system_hwmon_sample':
+            return ok({
+              capturedAt: new Date().toISOString(),
+              cpuUsagePercent: 18.5,
+              cpuModel: 'CPU de Exemplo 4 núcleos',
+              gpuModel: 'GPU de Exemplo',
+              ramUsedPercent: 62.5,
+              ramUsedBytes: 10 * 1024 ** 3,
+              ramTotalBytes: 16 * 1024 ** 3,
+              systemDiskFreePercent: 38.2
+            })
+          case 'system_hwmon_start':
+            return ok({ running: true, intervalMs: args?.payload?.intervalMs ?? 500 })
+          case 'system_hwmon_stop':
+            return ok({ running: false, intervalMs: 0 })
+          case 'system_hud_status':
+            return ok({
+              config: state.hudConfig,
+              engineBundled: true,
+              fps: state.hudFpsReading,
+              shortcutRegistered: state.hudShortcutRegistered
+            })
+          case 'system_hud_config_set':
+            state.hudConfig = { ...state.hudConfig, ...(args?.payload ?? {}) }
+            if (!state.hudConfig.visible)
+              state.hudFpsReading = { state: 'not-activated', reason: 'not-activated' }
+            return ok(state.hudConfig)
+          case 'system_hud_fps':
+            return ok({ reading: state.hudFpsReading, engineBundled: true })
+          case 'system_hud_hotkey_enable':
+            state.hudShortcutRegistered = true
+            return ok({ registered: true })
+          case 'system_hud_hotkey_disable':
+            state.hudShortcutRegistered = false
+            return ok({ registered: false })
+          default:
+            return {
+              success: false,
+              error: { code: 'invalid_argument', message: 'Comando não mockado.' }
+            }
+        }
+      }
+
+      const screen = createMeuPcScreen({
+        doc: document,
+        win: window,
+        container: document.getElementById('app'),
+        invoke: mockInvoke
+      })
+      screen.start()
+      window.__meuPcScreen = screen
+    </script>
+  </body>
+</html>

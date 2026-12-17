@@ -211,7 +211,8 @@ export const CONFIG_SCHEMA = {
             'system.power': { type: 'string' },
             'uia.control': { type: 'string' },
             'web.search': { type: 'string' },
-            'memory.delete': { type: 'string' }
+            'memory.delete': { type: 'string' },
+            organizer: { type: 'string' }
           },
           additionalProperties: false
         },

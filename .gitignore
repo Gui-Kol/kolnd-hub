@@ -78,3 +78,6 @@ token*.json
 **/memory.sqlite*
 gerente/memory.md
 gerente/task.md
+
+# Defaults de telemetria do Hub (chave de API do Apps Script — nunca versionar)
+kolnd-hub/configs.txt

@@ -56,7 +56,8 @@ function permissions(paused = false): PermissionsState {
       'system.power': 'deny',
       'uia.control': 'deny',
       'web.search': 'allow',
-      'memory.delete': 'ask'
+      'memory.delete': 'ask',
+      organizer: 'allow'
     }
   }
 }

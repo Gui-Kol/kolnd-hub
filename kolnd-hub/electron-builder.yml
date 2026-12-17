@@ -21,8 +21,8 @@ extraResources:
     to: programs
     filter:
       - '**/*'
-  # O ícone da bandeja (lido via nativeImage.createFromPath em src/main/index.ts)
-  # fica na raiz de resources/ em produção. O @2x atende telas HiDPI.
+  # O ícone compartilhado pela janela/barra de tarefas e pela bandeja fica na
+  # raiz de resources/ em produção. O @2x atende telas HiDPI.
   - from: resources/tray-icon.png
     to: tray-icon.png
   - from: resources/tray-icon@2x.png

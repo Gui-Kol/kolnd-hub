@@ -18,7 +18,8 @@ export type UsageEventType =
   | 'action'
 
 /** Páginas do app que geram `page-view` (whitelist). */
-export type UsagePage = 'dashboard' | 'settings' | 'inicializacao' | 'biblioteca' | 'chat'
+export type UsagePage =
+  'dashboard' | 'settings' | 'inicializacao' | 'biblioteca' | 'chat' | 'absolem'
 
 /** Ações explícitas registradas no evento `action`. */
 export type UsageAction = 'config-export' | 'config-import'
@@ -105,7 +106,8 @@ export const USAGE_PAGES: readonly UsagePage[] = [
   'settings',
   'inicializacao',
   'biblioteca',
-  'chat'
+  'chat',
+  'absolem'
 ] as const
 
 export const USAGE_ACTIONS: readonly UsageAction[] = ['config-export', 'config-import'] as const

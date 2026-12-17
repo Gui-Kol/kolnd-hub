@@ -41,7 +41,8 @@ const PAGE_LABELS: Record<UsagePage, string> = {
   settings: 'Configurações',
   inicializacao: 'Inicialização',
   biblioteca: 'Biblioteca',
-  chat: 'Chat'
+  chat: 'Chat',
+  absolem: 'Absolem'
 }
 
 const ACTION_LABELS = {

@@ -1,6 +1,15 @@
 import { forwardRef } from 'react'
 import { motion } from 'framer-motion'
-import { Gamepad2, LogOut, MessagesSquare, Monitor, Search, Settings, Wrench } from 'lucide-react'
+import {
+  Bot,
+  Gamepad2,
+  LogOut,
+  MessagesSquare,
+  Monitor,
+  Search,
+  Settings,
+  Wrench
+} from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useReducedMotion } from '../lib/motion'
 import { CHAT_UNREAD_NONE, chatUnreadAriaLabel, type ChatUnread } from '../../../shared/chat'
@@ -99,6 +108,14 @@ export const MegaMenu = forwardRef<HTMLDivElement, MegaMenuProps>(function MegaM
       icon: Monitor,
       page: 'inicializacao',
       action: () => onNavigate('inicializacao')
+    },
+    {
+      id: 'absolem',
+      label: 'Absolem',
+      description: 'Assistente de IA',
+      icon: Bot,
+      page: 'absolem',
+      action: () => onNavigate('absolem')
     },
     {
       id: 'settings',

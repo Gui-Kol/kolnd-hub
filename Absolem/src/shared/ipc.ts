@@ -147,7 +147,8 @@ export const IPC = {
   searchStatus: 'search:status',
   searchOpenUrl: 'search:open-url',
   searchClearCache: 'search:clear-cache',
-  searchIndicator: 'search:indicator'
+  searchIndicator: 'search:indicator',
+  hubUiCommand: 'hub:ui-command'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]
@@ -168,7 +169,8 @@ export const IPC_PREFIXES = [
   'actions',
   'memory',
   'search',
-  'history'
+  'history',
+  'hub'
 ] as const
 
 export type IpcPrefix = (typeof IPC_PREFIXES)[number]
@@ -634,9 +636,16 @@ export interface IpcContract {
   [IPC.historyList]: { request: HistoryListRequest | undefined; response: HistoryListResult }
 }
 
-export type IpcRequest<C extends IpcChannel> = IpcContract[C]['request']
-
-export type IpcResponse<C extends IpcChannel> = IpcContract[C]['response']
+export type IpcRequest<C extends IpcChannel> = C extends keyof IpcContract
+  ? IpcContract[C] extends { request: infer R }
+    ? R
+    : never
+  : never
+export type IpcResponse<C extends IpcChannel> = C extends keyof IpcContract
+  ? IpcContract[C] extends { response: infer R }
+    ? R
+    : never
+  : never
 
 /**
  * Superfície exposta em `window.absolem`. Declarada aqui para o preload e o
@@ -764,4 +773,6 @@ export interface AbsolemApi {
     clearCache: () => Promise<SimpleResult>
     onIndicator: (listener: (push: SearchIndicatorPush) => void) => () => void
   }
+  /** Listener para comandos UI do Kolnd Hub. Só ativo quando controle local está ativo. */
+  onHubUiCommand: (listener: (command: import('./hubControl').HubUiCommand) => void) => () => void
 }

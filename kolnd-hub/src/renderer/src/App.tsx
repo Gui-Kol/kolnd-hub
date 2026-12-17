@@ -18,6 +18,8 @@ import type { ReleaseInfo, UpdateCheckResult } from '../../shared/updates'
 import { DEFAULT_FOCUS_MODE, type FocusModeConfig } from '../../shared/shortcuts'
 import { isValidBigPictureCapture } from '../../shared/bigPicture'
 import { CHAT_UNREAD_MAX, CHAT_UNREAD_NONE, type ChatUnread } from '../../shared/chat'
+import { isHubUiCommand, type SettingsSectionId } from '../../shared/hubControl'
+import { USAGE_PAGES } from '../../shared/usage'
 import {
   AppConfig,
   AppState,
@@ -66,6 +68,17 @@ const UpdateBanner = lazy(() =>
 const WhatsNewModal = lazy(() =>
   import('./components/WhatsNewModal').then((m) => ({ default: m.WhatsNewModal }))
 )
+// Board standalone do Organizador (task v1.4.5/05). A página do Absolem (task
+// 04) embute o mesmo componente na aba Tarefas; esta rota permite abrir o
+// quadro sozinho por URL (`#/organizador` ou `?page=organizador`).
+const KanbanBoard = lazy(() =>
+  import('./components/organizer/KanbanBoard').then((m) => ({ default: m.KanbanBoard }))
+)
+
+// Página do Absolem (task v1.4.5/04) — status, visão geral, tarefas (Kanban) e configurações.
+const AbsolemPage = lazy(() =>
+  import('./components/AbsolemPage').then((m) => ({ default: m.AbsolemPage }))
+)
 
 // Uma consulta por processo (StrictMode no dev monta o init duas vezes): o main
 // paga WMI/PowerShell caro para o nome do PC e para a lista de inicialização.
@@ -100,6 +113,22 @@ function isBigPictureFromQuery(): boolean {
   }
 }
 
+/**
+ * Rota standalone do Kanban (task 05). A navegação principal continua por
+ * `Page`; a task 04 é quem adiciona o menu do Absolem e embute o board. Aqui
+ * aceitamos `#/organizador` e `?page=organizador` para abrir o quadro direto.
+ */
+function isOrganizerRoute(): boolean {
+  try {
+    const hash = window.location.hash.replace(/^#\/?/, '').toLocaleLowerCase('pt-BR')
+    if (hash === 'organizador') return true
+    const params = new URLSearchParams(window.location.search)
+    return params.get('page') === 'organizador'
+  } catch {
+    return false
+  }
+}
+
 /** O renderer não confia no IPC: valida o estado de foco antes de aplicar. */
 function isFocusModeConfig(value: unknown): value is FocusModeConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -116,6 +145,18 @@ let pendingWhatsNew: Promise<{ release: ReleaseInfo | null }> | null = null
 
 /** Apps padrão cujo ícone é extraído do próprio .exe (não o emoji do config). */
 const DEFAULT_ICON_APP_IDS = new Set(['absolem', 'kloud-games'])
+
+/** ID do Absolem — usado para filtrar da lista de ferramentas visíveis (Dashboard/busca)
+ * mas mantendo o app lançável e com página própria. */
+const ABSCOLEM_APP_ID = 'absolem'
+
+/**
+ * Verifica se um app deve aparecer na lista de ferramentas (Dashboard, busca global).
+ * Absolem tem página dedicada — não aparece como "ferramenta", mas continua lançável.
+ */
+function isToolVisible(app: AppConfig): boolean {
+  return app.id !== ABSCOLEM_APP_ID
+}
 
 /** Ícone já materializado (emoji do config não casa com este padrão). */
 const DATA_ICON_PATTERN = /^data:image\//
@@ -151,6 +192,20 @@ function App(): JSX.Element {
   // na abertura (1×), nunca para repetir a checagem a cada retomada.
   const { loading: gameSuspensionLoading, suspended: gameSuspended } = useGameSuspension()
   const [currentPage, setCurrentPage] = useState<Page>('dashboard')
+  // Rota standalone do Kanban (task 05): não altera o enum `Page` usado pela
+  // navegação/topbar; qualquer clique de navegação normal fecha a rota.
+  const [organizerRoute, setOrganizerRoute] = useState<boolean>(isOrganizerRoute)
+  // Pedidos do controle local (task v1.4.5/03). `null` = nada pendente; o
+  // componente consumidor avisa para limpar e um remount não reabre sozinho.
+  const [settingsOpenRequest, setSettingsOpenRequest] = useState<{
+    section: SettingsSectionId
+    seq: number
+  } | null>(null)
+  const [libraryCanRunRequest, setLibraryCanRunRequest] = useState<number | null>(null)
+  const [absolemTabRequest, setAbsolemTabRequest] = useState<{
+    tab: 'overview' | 'tasks'
+    seq: number
+  } | null>(null)
   const [appStates, setAppStates] = useState<Record<string, AppState>>({})
   const [apps, setApps] = useState<AppConfig[]>(defaultApps)
   // `true` quando o store já respondeu (evita extrair ícone do default e ser
@@ -249,6 +304,11 @@ function App(): JSX.Element {
   // Navegação: a primeira ida ao Chat monta o <webview>; depois disso ele nunca
   // desmonta — trocar de aba só alterna a visibilidade (preserva sessão/scroll).
   const navigate = useCallback((page: Page): void => {
+    // Navegação normal sai da rota standalone do Kanban e limpa a marca da URL.
+    setOrganizerRoute(false)
+    if (window.location.hash.replace(/^#\/?/, '').toLocaleLowerCase('pt-BR') === 'organizador') {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+    }
     if (page === 'chat') {
       setChatStarted(true)
       // Abrir o Chat marca as não lidas como vistas no Hub; o próximo título do
@@ -258,6 +318,19 @@ function App(): JSX.Element {
     currentPageRef.current = page
     setCurrentPage(page)
   }, [])
+
+  // Rota standalone: acompanha mudanças de hash feitas fora do app (dev/web).
+  useEffect(() => {
+    const onRouteChange = (): void => setOrganizerRoute(isOrganizerRoute())
+    window.addEventListener('hashchange', onRouteChange)
+    return (): void => window.removeEventListener('hashchange', onRouteChange)
+  }, [])
+
+  // Consumo dos pedidos de UI: identidade estável para não repetir o efeito
+  // do componente a cada render do App.
+  const consumeSettingsOpen = useCallback((): void => setSettingsOpenRequest(null), [])
+  const consumeLibraryCanRun = useCallback((): void => setLibraryCanRunRequest(null), [])
+  const consumeAbsolemTab = useCallback((): void => setAbsolemTabRequest(null), [])
 
   // Mantém o espelho da fase para os callbacks IPC (tela cheia) sem depender
   // do render seguinte.
@@ -488,6 +561,51 @@ function App(): JSX.Element {
     loggedPageViewRef.current = currentPage
     window.api.logPageView(currentPage).catch(() => {
       // Registro é best-effort: falha não afeta a navegação.
+    })
+  }, [currentPage])
+
+  // Controle local (task v1.4.5/03): o main manda comandos de UI pelo preload.
+  // O renderer não confia no IPC — `isHubUiCommand` fecha o enum de páginas e
+  // rejeita `chat` antes de qualquer navegação (decisão de produto).
+  // `settings.open` abre Configurações já na seção pedida; `library.canRun`
+  // abre o modal I CAN RUN? pelo estado do componente, sem clique simulado.
+  useEffect(() => {
+    const subscribe = window.api.onHubUiCommand
+    if (typeof subscribe !== 'function') return
+    return subscribe((payload) => {
+      if (!isHubUiCommand(payload)) return
+      if (payload.kind === 'page.open') {
+        if (payload.page === 'organizador') {
+          setAbsolemTabRequest((prev) => ({ tab: 'tasks', seq: (prev?.seq ?? 0) + 1 }))
+          navigate('absolem')
+          return
+        }
+        navigate(payload.page)
+        return
+      }
+      if (payload.kind === 'settings.open') {
+        setSettingsOpenRequest((prev) => ({
+          section: payload.section,
+          seq: (prev?.seq ?? 0) + 1
+        }))
+        navigate('settings')
+        return
+      }
+      setLibraryCanRunRequest((prev) => (prev ?? 0) + 1)
+      navigate('biblioteca')
+    })
+  }, [navigate])
+
+  // Reporte da página atual ao main (controle local, usado pelo `hub.status`):
+  // só páginas da whitelist de uso e nunca `chat` (decisão de produto).
+  // Best-effort como o logPageView: falha não afeta a navegação.
+  useEffect(() => {
+    const report = window.api.reportHubPage
+    if (typeof report !== 'function') return
+    if (currentPage === 'chat') return
+    if (!(USAGE_PAGES as readonly string[]).includes(currentPage)) return
+    report(currentPage).catch(() => {
+      // Best-effort: o controle fica sem atualização, nada quebra.
     })
   }, [currentPage])
 
@@ -1258,10 +1376,20 @@ function App(): JSX.Element {
                           reduced ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
                         }
                       >
-                        {currentPage === 'dashboard' ? (
+                        {organizerRoute ? (
+                          <ErrorBoundary>
+                            <Suspense fallback={null}>
+                              <KanbanBoard />
+                            </Suspense>
+                          </ErrorBoundary>
+                        ) : currentPage === 'dashboard' ? (
                           <Dashboard
-                            apps={apps}
-                            appStates={effectiveStates}
+                            apps={apps.filter(isToolVisible)}
+                            appStates={Object.fromEntries(
+                              Object.entries(effectiveStates).filter(
+                                ([id]) => id !== ABSCOLEM_APP_ID
+                              )
+                            )}
                             sections={sections}
                             onLaunch={handleLaunch}
                             onStop={handleStop}
@@ -1295,7 +1423,24 @@ function App(): JSX.Element {
                         ) : currentPage === 'biblioteca' ? (
                           <ErrorBoundary>
                             <Suspense fallback={null}>
-                              <Biblioteca />
+                              <Biblioteca
+                                openCanRunRequest={libraryCanRunRequest}
+                                onCanRunRequestConsumed={consumeLibraryCanRun}
+                              />
+                            </Suspense>
+                          </ErrorBoundary>
+                        ) : currentPage === 'absolem' ? (
+                          <ErrorBoundary>
+                            <Suspense fallback={null}>
+                              <AbsolemPage
+                                appState={appStates[ABSCOLEM_APP_ID] ?? { status: 'stopped' }}
+                                onLaunch={() =>
+                                  handleLaunch(apps.find((a) => a.id === ABSCOLEM_APP_ID)!)
+                                }
+                                onStop={() => handleStop(ABSCOLEM_APP_ID)}
+                                openTabRequest={absolemTabRequest}
+                                onOpenTabConsumed={consumeAbsolemTab}
+                              />
                             </Suspense>
                           </ErrorBoundary>
                         ) : (
@@ -1306,6 +1451,8 @@ function App(): JSX.Element {
                               onSave={handleSaveApps}
                               onToast={onToast}
                               onEnterBigPicture={handleEnterBigPicture}
+                              openSection={settingsOpenRequest}
+                              onOpenSectionConsumed={consumeSettingsOpen}
                             />
                           </Suspense>
                         )}

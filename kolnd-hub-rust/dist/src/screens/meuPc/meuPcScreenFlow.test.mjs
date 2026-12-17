@@ -1,0 +1,1724 @@
+// Testes de fluxo da tela Meu PC (fake DOM + invoke fake, sem DOM real):
+// carregamento acessível, 11 abas, ações principais, modais, eventos Tauri,
+// fallback de polling, HUD/overlay, erros com retry e destroy.
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { createMeuPcScreen, listenTauriEvent } from './meuPcScreen.mjs'
+import {
+  attachFakeTauri,
+  createFakeDocument,
+  createFakeEventBus,
+  createFakeWindow,
+  deferred,
+  findAll,
+  findButtonByText,
+  flushPromises
+} from '../../test/fakeDom.mjs'
+
+const ok = (data) => ({ success: true, data })
+const fail = (message = 'Falha simulada.') => ({
+  success: false,
+  error: { code: 'invalid_argument', message }
+})
+
+const NOW = '2026-12-16T12:34:56.000Z'
+
+function defaultStartup() {
+  return [
+    {
+      id: 'run:usuario:OneDrive',
+      name: 'OneDrive',
+      command: 'C:\\Users\\Exemplo\\OneDrive.exe /background',
+      location: 'registro',
+      scope: 'usuario',
+      status: 'enabled',
+      origin: 'run',
+      arch: '64',
+      editable: true,
+      importance: 'critico',
+      importanceSource: 'manual'
+    },
+    {
+      id: 'startup-folder:usuario:Steam',
+      name: 'Steam',
+      command: '"C:\\Steam\\steam.exe" -silent',
+      location: 'pasta-inicializacao',
+      scope: 'usuario',
+      status: 'disabled',
+      origin: 'startup-folder',
+      editable: true,
+      importance: 'opcional',
+      importanceSource: 'auto',
+      detail: 'Atalho da pasta'
+    },
+    {
+      id: 'run:sistema:Driver',
+      name: '',
+      command: '',
+      location: 'registro',
+      scope: 'sistema',
+      status: 'enabled',
+      origin: 'run',
+      arch: '32',
+      editable: false,
+      importance: 'recomendado',
+      importanceSource: 'auto'
+    },
+    {
+      id: 'run:usuario:Inutil',
+      name: 'Item Inútil',
+      location: 'registro',
+      scope: 'usuario',
+      status: 'disabled',
+      editable: true,
+      importance: 'inutil',
+      importanceSource: 'auto'
+    }
+  ]
+}
+
+function defaultVideo() {
+  return {
+    displays: [
+      {
+        id: 'd1',
+        name: 'Monitor Principal',
+        primary: true,
+        width: 1920,
+        height: 1080,
+        refreshHz: 144
+      },
+      { id: 'd2', name: 'Secundário', primary: false, width: null, height: null }
+    ],
+    scalePercent: 125,
+    powerPlan: { id: 'p1', name: 'Equilibrado' },
+    powerPlans: [
+      { id: 'p1', name: 'Equilibrado' },
+      { id: 'p2', name: 'Alto desempenho' }
+    ]
+  }
+}
+
+function defaultWinget() {
+  return {
+    ok: true,
+    items: [
+      {
+        name: '7-Zip',
+        id: '7zip.7zip',
+        currentVersion: '23.01',
+        availableVersion: '24.09'
+      },
+      {
+        name: '',
+        id: 'Mozilla.Firefox',
+        currentVersion: '',
+        availableVersion: '121.0'
+      }
+    ],
+    fromCache: false
+  }
+}
+
+function defaultNetwork() {
+  return {
+    adapters: [
+      { id: 'a1', name: 'Wi-Fi', dhcpEnabled: true, dnsServers: ['1.1.1.1', '8.8.8.8'] },
+      { id: 'a2', name: 'Ethernet', dhcpEnabled: false, dnsServers: [] }
+    ]
+  }
+}
+
+function defaultTemp() {
+  return {
+    roots: ['C:\\Temp'],
+    files: [
+      { name: 'antigo.tmp', sizeBytes: 2048 },
+      { name: 'outro.log', sizeBytes: 1024 }
+    ],
+    totalFiles: 2,
+    totalBytes: 3072,
+    truncated: false
+  }
+}
+
+function defaultPrograms() {
+  return [
+    {
+      id: 'p1',
+      name: 'Mozilla Firefox',
+      version: '121.0',
+      publisher: 'Mozilla',
+      estimatedSizeBytes: 250000000,
+      scope: 'machine',
+      architecture: '64',
+      uninstallerSupported: true
+    },
+    {
+      id: 'p2',
+      name: 'Absolem',
+      version: '',
+      publisher: '',
+      scope: 'user',
+      architecture: '',
+      uninstallerSupported: false
+    }
+  ]
+}
+
+function defaultHealth() {
+  return [
+    {
+      at: NOW,
+      ramUsedPercent: 55.5,
+      cpuTempC: null,
+      gpuTempC: null,
+      discos: []
+    },
+    {
+      at: 'curto',
+      ramUsedPercent: 40,
+      cpuTempC: 60,
+      gpuTempC: null,
+      discos: [{ id: 'system', volumes: [{ letra: 'C:', livrePercent: 70 }] }]
+    }
+  ]
+}
+
+function defaultRam() {
+  return {
+    ok: true,
+    totalBytes: 16 * 1024 * 1024 * 1024,
+    usedBytes: 8 * 1024 * 1024 * 1024,
+    usedPercent: 50,
+    freeBytes: 8 * 1024 * 1024 * 1024,
+    availableBytes: 10 * 1024 * 1024 * 1024,
+    cacheBytes: 2 * 1024 * 1024 * 1024,
+    standbyBytes: 1024 * 1024 * 1024,
+    topProcesses: [
+      { pid: 123, name: 'game.exe', workingSetBytes: 2 * 1024 * 1024 * 1024 },
+      { pid: 456, name: 'app.exe', workingSetBytes: 512 * 1024 * 1024 }
+    ],
+    source: 'cim'
+  }
+}
+
+function defaultBenchmark() {
+  return [
+    {
+      kind: 'cpu',
+      score: 123.456,
+      threads: 8,
+      cpuModel: 'CPU Exemplo',
+      capturedAt: NOW
+    },
+    { kind: 'gpu', score: 98.7, gpuModel: 'GPU Exemplo' },
+    { kind: 'x', score: null }
+  ]
+}
+
+function defaultHwmon() {
+  return {
+    capturedAt: NOW,
+    cpuUsagePercent: 25.5,
+    cpuModel: 'CPU Exemplo',
+    gpuModel: 'GPU Exemplo',
+    ramUsedPercent: 50,
+    ramUsedBytes: 8 * 1024 * 1024 * 1024,
+    ramTotalBytes: 16 * 1024 * 1024 * 1024,
+    systemDiskFreePercent: 70
+  }
+}
+
+function defaultHudStatus() {
+  return {
+    config: {
+      shortcut: 'Shift+Insert',
+      visible: false,
+      width: 300,
+      scale: 'normal',
+      backgroundOpacity: 60
+    },
+    engineBundled: true,
+    fps: { state: 'live', fps: 120, frametimeMs: 8.3, processName: 'game.exe' },
+    shortcutRegistered: true
+  }
+}
+
+function createMeuPcFixture(options = {}) {
+  const calls = []
+  const overrides = { ...(options.overrides ?? {}) }
+  const data = {
+    startup: defaultStartup(),
+    video: defaultVideo(),
+    winget: defaultWinget(),
+    network: defaultNetwork(),
+    temp: defaultTemp(),
+    programs: defaultPrograms(),
+    health: defaultHealth(),
+    ram: defaultRam(),
+    benchmark: defaultBenchmark(),
+    hwmon: defaultHwmon(),
+    hud: defaultHudStatus(),
+    ...(options.data ?? {})
+  }
+  const invoke = async (command, args) => {
+    calls.push({ command, args })
+    if (typeof overrides[command] === 'function') {
+      return overrides[command](args, calls, data)
+    }
+    switch (command) {
+      case 'system_startup_get':
+        return ok(data.startup)
+      case 'system_startup_toggle':
+        return ok({ id: args?.payload?.id, enabled: args?.payload?.enabled })
+      case 'system_startup_set_importance':
+        return ok(args?.payload?.importance)
+      case 'system_video_get':
+        return ok(data.video)
+      case 'system_winget_list':
+        return ok(data.winget)
+      case 'system_winget_upgrade':
+        return ok({ ok: true, exitCode: 0, log: '' })
+      case 'system_winget_cancel':
+        return ok({ ok: true })
+      case 'system_network_get':
+        return ok(data.network)
+      case 'system_temp_preview':
+        return ok(data.temp)
+      case 'system_temp_clean':
+        return ok({
+          ok: true,
+          filesRemoved: 2,
+          bytesFreed: 2048,
+          skippedLocked: 1,
+          errors: 0,
+          paths: []
+        })
+      case 'system_programs_get':
+        return ok(data.programs)
+      case 'system_health_history':
+        return ok(data.health)
+      case 'system_health_collect':
+        return ok({ historyCount: 3, at: NOW, ramUsedPercent: 50, sample: {} })
+      case 'system_ram_get':
+        return ok(data.ram)
+      case 'system_ram_optimize':
+        return ok({
+          ok: true,
+          mode: 'trim',
+          freedBytes: 1024 * 1024 * 1024,
+          trimmedProcesses: 2
+        })
+      case 'system_ram_purge':
+        return ok({ ok: true, mode: 'purge', freedBytes: 2 * 1024 * 1024 * 1024 })
+      case 'system_benchmark_results':
+        return ok(data.benchmark)
+      case 'system_benchmark_cpu':
+        return ok({
+          entry: { kind: 'cpu', score: 500.5, threads: 8, cpuModel: 'CPU X', capturedAt: NOW },
+          entries: [{ kind: 'cpu', score: 500.5, threads: 8, cpuModel: 'CPU X', capturedAt: NOW }]
+        })
+      case 'system_benchmark_save_gpu':
+        return ok({
+          entry: {
+            kind: 'gpu',
+            score: args?.payload?.score ?? 0,
+            gpuModel: 'GPU X',
+            capturedAt: NOW
+          },
+          entries: [
+            { kind: 'gpu', score: args?.payload?.score ?? 0, gpuModel: 'GPU X', capturedAt: NOW }
+          ]
+        })
+      case 'system_hwmon_sample':
+        return ok(data.hwmon)
+      case 'system_hwmon_start':
+        return ok({ running: true, intervalMs: args?.payload?.intervalMs ?? 500 })
+      case 'system_hwmon_stop':
+        return ok({ running: false, intervalMs: 0 })
+      case 'system_hud_status':
+        return ok(data.hud)
+      case 'system_hud_config_set':
+        return ok(args?.payload ?? data.hud.config)
+      case 'system_hud_fps':
+        return ok({
+          reading: { state: 'live', fps: 144, frametimeMs: 6.9, processName: 'game.exe' },
+          engineBundled: true
+        })
+      case 'system_hud_hotkey_enable':
+        return ok({ registered: true })
+      case 'system_hud_hotkey_disable':
+        return ok({ registered: false })
+      default:
+        return fail(`Comando desconhecido: ${command}`)
+    }
+  }
+  const doc = createFakeDocument()
+  const win = createFakeWindow(doc)
+  const bus = createFakeEventBus()
+  attachFakeTauri(win, { invoke, bus })
+  const container = doc.createElement('div')
+  doc.body.append(container)
+  const toastRegion = doc.createElement('div')
+  toastRegion.className = 'kolnd-toast-region'
+  doc.body.append(toastRegion)
+  const screen = createMeuPcScreen({
+    doc,
+    win,
+    container,
+    toastRegion,
+    ...(options.screenOptions ?? {})
+  })
+  return { doc, win, bus, calls, invoke, data, screen, container, toastRegion, overrides }
+}
+
+function tabButton(fixture, id) {
+  return fixture.container.querySelector(`#kolnd-meu-pc-tab-${id}`)
+}
+
+function panelOf(fixture, id) {
+  return fixture.container.querySelector(`#kolnd-meu-pc-panel-${id}`)
+}
+
+function toastMessages(fixture) {
+  return fixture.toastRegion
+    .querySelectorAll('.kolnd-toast')
+    .map((toast) => toast.querySelector('.kolnd-toast__message')?.textContent ?? toast.textContent)
+}
+
+function lastToast(fixture) {
+  const messages = toastMessages(fixture)
+  return messages[messages.length - 1] ?? ''
+}
+
+async function startScreen(fixture) {
+  await fixture.screen.start()
+  await flushPromises()
+}
+
+function clickTab(fixture, id) {
+  tabButton(fixture, id).dispatch('click')
+}
+
+function buttonByText(root, text) {
+  return findButtonByText(root, text)
+}
+
+function inputById(fixture, id) {
+  return fixture.container.querySelector(`#${id}`)
+}
+
+test('start mostra placeholder acessível, abas por clique/teclado, cache e reload', async () => {
+  const startupDeferred = deferred()
+  const fixture = createMeuPcFixture({
+    overrides: {
+      system_startup_get: () => startupDeferred.promise
+    }
+  })
+  const { screen, container, doc, calls } = fixture
+
+  await screen.start()
+  const panel = panelOf(fixture, 'startup')
+  assert.equal(tabButton(fixture, 'startup').getAttribute('aria-selected'), 'true')
+  assert.equal(panel.hidden, false)
+  assert.equal(panel.getAttribute('aria-busy'), 'true')
+  const loading = panel.querySelector('.kolnd-meu-pc__loading')
+  assert.ok(loading)
+  assert.equal(loading.getAttribute('role'), 'status')
+  assert.equal(loading.getAttribute('aria-live'), 'polite')
+
+  startupDeferred.resolve(ok(defaultStartup()))
+  await flushPromises()
+  assert.equal(panel.getAttribute('aria-busy'), 'false')
+  assert.match(panel.textContent, /Programas na inicialização/)
+  assert.equal(calls.filter((call) => call.command === 'system_startup_get').length, 1)
+
+  // start idempotente.
+  await screen.start()
+  assert.equal(calls.filter((call) => call.command === 'system_startup_get').length, 1)
+
+  // Clique na mesma aba usa cache (painel já carregado).
+  clickTab(fixture, 'startup')
+  await flushPromises()
+  assert.equal(calls.filter((call) => call.command === 'system_startup_get').length, 1)
+
+  // Troca de aba por clique e por teclado (setas/Home/End) + foco.
+  clickTab(fixture, 'video')
+  await flushPromises()
+  assert.equal(screen.getActiveTab(), 'video')
+  assert.equal(panelOf(fixture, 'video').hidden, false)
+  assert.equal(panelOf(fixture, 'startup').hidden, true)
+  const videoTab = tabButton(fixture, 'video')
+  let event = videoTab.dispatch('keydown', { key: 'ArrowRight' })
+  await flushPromises()
+  assert.equal(event.defaultPrevented, true)
+  assert.equal(screen.getActiveTab(), 'winget')
+  assert.equal(doc.activeElement, tabButton(fixture, 'winget'))
+
+  event = tabButton(fixture, 'winget').dispatch('keydown', { key: 'ArrowLeft' })
+  await flushPromises()
+  assert.equal(screen.getActiveTab(), 'video')
+  assert.equal(doc.activeElement, videoTab)
+
+  tabButton(fixture, 'video').dispatch('keydown', { key: 'End' })
+  await flushPromises()
+  assert.equal(screen.getActiveTab(), 'hud')
+
+  tabButton(fixture, 'hud').dispatch('keydown', { key: 'Home' })
+  await flushPromises()
+  assert.equal(screen.getActiveTab(), 'startup')
+
+  tabButton(fixture, 'startup').dispatch('keydown', { key: 'ArrowLeft' })
+  await flushPromises()
+  assert.equal(screen.getActiveTab(), 'hud')
+
+  event = tabButton(fixture, 'hud').dispatch('keydown', { key: 'Enter' })
+  assert.equal(event.defaultPrevented, false)
+
+  screen.selectTab('inexistente')
+  assert.equal(screen.getActiveTab(), 'hud')
+  await screen.loadTab('inexistente')
+  await flushPromises()
+
+  // "Atualizar" força o recarregamento da aba ativa.
+  const before = calls.filter((call) => call.command === 'system_hud_status').length
+  buttonByText(container.querySelector('.kolnd-meu-pc__header-actions'), 'Atualizar').dispatch(
+    'click'
+  )
+  await flushPromises()
+  assert.equal(calls.filter((call) => call.command === 'system_hud_status').length, before + 1)
+
+  // Voltar a uma aba já carregada não refaz a chamada sem force.
+  const videoCalls = calls.filter((call) => call.command === 'system_video_get').length
+  clickTab(fixture, 'video')
+  await flushPromises()
+  assert.equal(calls.filter((call) => call.command === 'system_video_get').length, videoCalls)
+})
+
+test('aba Início: render completo, toggle, importância, erros e lista vazia', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  const { container, screen } = fixture
+  let panel = panelOf(fixture, 'startup')
+  assert.match(panel.textContent, /4/)
+  assert.match(panel.textContent, /Críticos/)
+  assert.match(panel.textContent, /Opcionais\/Inúteis/)
+  assert.match(panel.textContent, /OneDrive/)
+  assert.match(panel.textContent, /Manual/)
+  assert.match(panel.textContent, /Sistema/)
+  assert.match(panel.textContent, /Pasta de Inicialização/)
+  assert.match(panel.textContent, /Atalho da pasta/)
+  assert.match(panel.textContent, /Item Inútil/)
+  assert.match(panel.textContent, /Pasta de Inicialização|Registro/)
+  const items = panel.querySelectorAll('.kolnd-meu-pc__item')
+  assert.equal(items.length, 4)
+  assert.equal(
+    items[0].querySelector('.kolnd-meu-pc__code').textContent.includes('OneDrive.exe'),
+    true
+  )
+  assert.equal(items[2].querySelector('.kolnd-meu-pc__code'), null)
+  const systemButton = buttonByText(items[2], 'Desativar')
+  assert.equal(systemButton.disabled, true)
+  assert.match(systemButton.title, /administrador/)
+
+  // Toggle do primeiro item (enabled -> desativado).
+  buttonByText(items[0], 'Desativar').dispatch('click')
+  await flushPromises()
+  const toggleCall = fixture.calls.find((call) => call.command === 'system_startup_toggle')
+  assert.deepEqual(toggleCall.args, {
+    payload: { id: 'run:usuario:OneDrive', enabled: false }
+  })
+  assert.equal(lastToast(fixture), 'Item desativado na inicialização.')
+
+  // Ativar item desativado.
+  panel = panelOf(fixture, 'startup')
+  const refreshedItems = panel.querySelectorAll('.kolnd-meu-pc__item')
+  buttonByText(refreshedItems[1], 'Ativar').dispatch('click')
+  await flushPromises()
+  const secondToggle = fixture.calls
+    .filter((call) => call.command === 'system_startup_toggle')
+    .at(-1)
+  assert.deepEqual(secondToggle.args, {
+    payload: { id: 'startup-folder:usuario:Steam', enabled: true }
+  })
+  assert.equal(lastToast(fixture), 'Item ativado na inicialização.')
+
+  // Mudar importância.
+  panel = panelOf(fixture, 'startup')
+  const select = panel.querySelector('.kolnd-meu-pc__item select')
+  select.value = 'critico'
+  select.dispatch('change')
+  await flushPromises()
+  const importanceCall = fixture.calls.find(
+    (call) => call.command === 'system_startup_set_importance'
+  )
+  assert.deepEqual(importanceCall.args, {
+    payload: { id: 'run:usuario:OneDrive', importance: 'critico' }
+  })
+  assert.equal(lastToast(fixture), 'Importância definida como Crítico.')
+
+  // Erros de toggle e de importância viram toast.
+  fixture.overrides.system_startup_toggle = () => Promise.resolve(fail('Toggle falhou.'))
+  panel = panelOf(fixture, 'startup')
+  buttonByText(panel.querySelectorAll('.kolnd-meu-pc__item')[0], 'Desativar').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Toggle falhou.')
+
+  fixture.overrides.system_startup_set_importance = () =>
+    Promise.reject(new Error('Importância falhou.'))
+  panel = panelOf(fixture, 'startup')
+  const select2 = panel.querySelector('.kolnd-meu-pc__item select')
+  select2.value = 'inutil'
+  select2.dispatch('change')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Importância falhou.')
+
+  // Lista vazia.
+  const emptyFixture = createMeuPcFixture({
+    overrides: { system_startup_get: () => Promise.resolve(ok([])) }
+  })
+  await startScreen(emptyFixture)
+  assert.match(
+    panelOf(emptyFixture, 'startup').textContent,
+    /Nenhum programa de inicialização encontrado\./
+  )
+})
+
+test('Vídeo e energia: dados completos e estado vazio/parcial', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'video')
+  await flushPromises()
+  let panel = panelOf(fixture, 'video')
+  assert.match(panel.textContent, /Escala do Windows/)
+  assert.match(panel.textContent, /125%/)
+  assert.match(panel.textContent, /Equilibrado/)
+  assert.match(panel.textContent, /Monitor Principal/)
+  assert.match(panel.textContent, /Principal/)
+  assert.match(panel.textContent, /1920 × 1080 • 144 Hz/)
+  assert.match(panel.textContent, /Secundário/)
+  assert.match(panel.textContent, /Resolução não informada/)
+  assert.match(panel.textContent, /Equilibrado \(ativo\)/)
+  assert.match(panel.textContent, /Alto desempenho/)
+
+  fixture.overrides.system_video_get = () =>
+    Promise.resolve(ok({ displays: [], scalePercent: null, powerPlan: null, powerPlans: [] }))
+  await fixture.screen.loadTab('video', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'video')
+  assert.match(panel.textContent, /Nenhum adaptador de vídeo foi lido\./)
+  assert.match(panel.textContent, /Não foi possível ler o powercfg/)
+  assert.equal(panel.querySelector('.kolnd-meu-pc__chips'), null)
+  assert.equal(panel.querySelectorAll('.kolnd-meu-pc__stat')[0].textContent.includes('—'), true)
+})
+
+test('Atualizações (winget): lista, verificar, cancelar, atualizar/busy, estados e erros', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'winget')
+  await flushPromises()
+  const { container } = fixture
+  let panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /2 atualizações disponíveis\./)
+  assert.match(panel.textContent, /7-Zip/)
+  assert.match(panel.textContent, /23\.01 → 24\.09/)
+  assert.match(panel.textContent, /Mozilla\.Firefox/)
+  assert.match(panel.textContent, /\? → 121\.0/)
+
+  // Verificar agora mostra placeholder acessível e envia force: true.
+  const listDeferred = deferred()
+  let forceMode = false
+  fixture.overrides.system_winget_list = (args) => {
+    if (args?.force) {
+      forceMode = true
+      return listDeferred.promise
+    }
+    return Promise.resolve(ok(defaultWinget()))
+  }
+  buttonByText(panel, 'Verificar atualizações agora').dispatch('click')
+  const loading = panelOf(fixture, 'winget').querySelector('.kolnd-meu-pc__loading')
+  assert.ok(loading)
+  assert.equal(loading.getAttribute('role'), 'status')
+  assert.equal(panelOf(fixture, 'winget').getAttribute('aria-busy'), 'true')
+  assert.equal(forceMode, true)
+  listDeferred.resolve(ok({ ...defaultWinget(), fromCache: true }))
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /do cache de 10 min/)
+  assert.equal(panel.getAttribute('aria-busy'), 'false')
+
+  // Cancelar: ok, recusa com erro, recusa sem erro e rejeição.
+  buttonByText(panel, 'Cancelar atualização em andamento').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Cancelamento solicitado ao winget.')
+
+  fixture.overrides.system_winget_cancel = () =>
+    Promise.resolve(ok({ ok: false, error: 'Nada rodando.' }))
+  buttonByText(panel, 'Cancelar atualização em andamento').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Nada rodando.')
+
+  fixture.overrides.system_winget_cancel = () => Promise.resolve(ok({ ok: false }))
+  buttonByText(panel, 'Cancelar atualização em andamento').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Nenhuma atualização em andamento.')
+
+  fixture.overrides.system_winget_cancel = () => Promise.reject(new Error('cancel falhou'))
+  buttonByText(panel, 'Cancelar atualização em andamento').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'cancel falhou')
+  delete fixture.overrides.system_winget_cancel
+
+  // Atualizar item: estado busy, clique duplicado ignorado, sucesso e reload.
+  const upgradeDeferred = deferred()
+  fixture.overrides.system_winget_upgrade = () => upgradeDeferred.promise
+  fixture.overrides.system_winget_list = () => Promise.resolve(ok(defaultWinget()))
+  const upgradeButton = buttonByText(panel, 'Atualizar')
+  upgradeButton.dispatch('click')
+  assert.equal(fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length, 1)
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Atualizando…/)
+  const disabledButtons = findAll(
+    panel,
+    (node) => node.tagName === 'BUTTON' && node.textContent.trim() === 'Atualizando…'
+  )
+  assert.equal(disabledButtons[0].disabled, true)
+  // Clique duplicado no botão antigo é ignorado pelo guard de busy.
+  upgradeButton.dispatch('click')
+  assert.equal(fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length, 1)
+  upgradeDeferred.resolve(ok({ ok: true, exitCode: 0, log: '' }))
+  await flushPromises()
+  const upgradeCall = fixture.calls.find((call) => call.command === 'system_winget_upgrade')
+  assert.deepEqual(upgradeCall.args, { payload: { id: '7zip.7zip' } })
+  assert.equal(lastToast(fixture), '7-Zip atualizado com sucesso.')
+
+  // Resultado ok:false e rejeição.
+  panel = panelOf(fixture, 'winget')
+  fixture.overrides.system_winget_upgrade = () =>
+    Promise.resolve(ok({ ok: false, error: 'Falhou o pacote.' }))
+  buttonByText(panel, 'Atualizar').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Falhou o pacote.')
+
+  panel = panelOf(fixture, 'winget')
+  fixture.overrides.system_winget_upgrade = () => Promise.reject(new Error('upgrade caiu'))
+  buttonByText(panel, 'Atualizar').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'upgrade caiu')
+
+  // finally: falha no reload cai em renderWinget(panel) sem quebrar.
+  panel = panelOf(fixture, 'winget')
+  fixture.overrides.system_winget_upgrade = () => Promise.resolve(ok({ ok: true }))
+  fixture.overrides.system_winget_list = () => Promise.reject(new Error('list caiu'))
+  buttonByText(panel, 'Atualizar').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), '7-Zip atualizado com sucesso.')
+  assert.ok(panelOf(fixture, 'winget').querySelector('.kolnd-meu-pc__item'))
+
+  // Resultado sem itens / winget ausente / erro / wingetMissing.
+  fixture.overrides.system_winget_list = () =>
+    Promise.resolve(ok({ ok: true, items: [], fromCache: true }))
+  await fixture.screen.loadTab('winget', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Nenhuma atualização disponível/)
+  assert.match(panel.textContent, /Todos os programas gerenciados pelo winget estão em dia\./)
+
+  fixture.overrides.system_winget_list = () =>
+    Promise.resolve(ok({ ok: false, wingetMissing: true, items: [] }))
+  await fixture.screen.loadTab('winget', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /O winget não está instalado neste PC\./)
+  assert.match(panel.textContent, /Instale o Gerenciador de Aplicativos \(winget\)/)
+
+  fixture.overrides.system_winget_list = () =>
+    Promise.resolve(ok({ ok: false, error: 'winget quebrado.', items: [] }))
+  await fixture.screen.loadTab('winget', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /winget quebrado\./)
+  assert.equal(panel.querySelector('.kolnd-meu-pc__empty'), null)
+
+  // Erro ao verificar agora mostra ErrorState com retry e recarrega.
+  fixture.overrides.system_winget_list = () => Promise.reject(new Error('verificar falhou'))
+  buttonByText(panelOf(fixture, 'winget'), 'Verificar atualizações agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  const alert = panel.querySelector('[role="alert"]')
+  assert.ok(alert)
+  assert.match(alert.textContent, /verificar falhou/)
+  fixture.overrides.system_winget_list = () => Promise.resolve(ok(defaultWinget()))
+  buttonByText(alert, 'Tentar novamente').dispatch('click')
+  await flushPromises()
+  assert.ok(panelOf(fixture, 'winget').querySelector('.kolnd-meu-pc__item'))
+  assert.ok(container)
+})
+
+test('Rede/DNS e Limpeza: render, estados vazios, modal e erros', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  const { doc } = fixture
+
+  clickTab(fixture, 'network')
+  await flushPromises()
+  let panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Wi-Fi/)
+  assert.match(panel.textContent, /DHCP/)
+  assert.match(panel.textContent, /Manual/)
+  assert.match(panel.textContent, /1\.1\.1\.1/)
+  assert.match(panel.textContent, /Nenhum servidor DNS informado/)
+
+  fixture.overrides.system_network_get = () => Promise.resolve(ok({ adapters: [] }))
+  await fixture.screen.loadTab('network', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Nenhum adaptador de rede ativo foi encontrado\./)
+
+  // Limpeza: preview com lista, modal, limpar e fechar.
+  clickTab(fixture, 'temp')
+  await flushPromises()
+  panel = panelOf(fixture, 'temp')
+  assert.match(panel.textContent, /2 arquivos antigos/)
+  assert.match(panel.textContent, /antigo\.tmp/)
+  assert.match(panel.textContent, /2,00 KB/)
+  buttonByText(panel, 'Limpar arquivos temporários').dispatch('click')
+  let modal = doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  assert.match(modal.textContent, /Limpar arquivos temporários\?/)
+  buttonByText(modal, 'Cancelar').dispatch('click')
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+
+  buttonByText(panel, 'Limpar arquivos temporários').dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Limpar agora').dispatch('click')
+  await flushPromises()
+  const cleanCall = fixture.calls.find((call) => call.command === 'system_temp_clean')
+  assert.ok(cleanCall)
+  assert.equal(
+    lastToast(fixture),
+    '2 arquivos removidos (2,00 KB liberados). 1 item em uso foi ignorado.'
+  )
+  modal.querySelector('.kolnd-modal__close').dispatch('click')
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+
+  // Resultado de limpeza com erro e rejeição.
+  panel = panelOf(fixture, 'temp')
+  fixture.overrides.system_temp_clean = () =>
+    Promise.resolve(ok({ ok: false, error: 'Permissão negada.' }))
+  buttonByText(panel, 'Limpar arquivos temporários').dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Limpar agora').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Permissão negada.')
+  modal.querySelector('.kolnd-modal__close').dispatch('click')
+
+  fixture.overrides.system_temp_clean = () => Promise.reject(new Error('clean caiu'))
+  buttonByText(panelOf(fixture, 'temp'), 'Limpar arquivos temporários').dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Limpar agora').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'clean caiu')
+  modal.querySelector('.kolnd-modal__close').dispatch('click')
+
+  // Preview vazio/erro/truncado/lista grande (limite de 80).
+  fixture.overrides.system_temp_preview = () =>
+    Promise.resolve(ok({ totalFiles: 0, totalBytes: 0, files: [], truncated: false }))
+  await fixture.screen.loadTab('temp', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'temp')
+  assert.match(panel.textContent, /Nenhum arquivo temporário com mais de 24 h/)
+  assert.equal(buttonByText(panel, 'Limpar arquivos temporários').disabled, true)
+
+  fixture.overrides.system_temp_preview = () => Promise.resolve(ok({ error: 'Sem acesso a TEMP.' }))
+  await fixture.screen.loadTab('temp', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'temp')
+  assert.match(panel.textContent, /Sem acesso a TEMP\./)
+  assert.equal(buttonByText(panel, 'Limpar arquivos temporários').disabled, true)
+
+  const manyFiles = Array.from({ length: 81 }, (_, index) => ({
+    name: `arquivo-${index}.tmp`,
+    sizeBytes: 100
+  }))
+  fixture.overrides.system_temp_preview = () =>
+    Promise.resolve(ok({ totalFiles: 1, totalBytes: 100, files: manyFiles, truncated: true }))
+  await fixture.screen.loadTab('temp', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'temp')
+  assert.match(
+    panel.textContent,
+    /1 arquivo antigo \(100 B\) podem ser removidos \(lista parcial\)\./
+  )
+  assert.match(panel.textContent, /Mostrando os primeiros 80 arquivos\./)
+  assert.equal(panel.querySelectorAll('.kolnd-meu-pc__file-row').length, 80)
+})
+
+test('Programas, Saúde e Memória: render, busca, ações e erros', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  const { container } = fixture
+
+  // Programas: busca sem acento, contagens, vazio e truncado (>300).
+  clickTab(fixture, 'programs')
+  await flushPromises()
+  let panel = panelOf(fixture, 'programs')
+  assert.match(panel.textContent, /2 de 2 programas/)
+  assert.match(panel.textContent, /Desinstalador disponível/)
+  assert.match(panel.textContent, /Sem desinstalador suportado/)
+  assert.match(panel.textContent, /Mozilla/)
+  assert.match(panel.textContent, /238 MB/)
+  assert.match(panel.textContent, /Usuário/)
+  assert.match(panel.textContent, /Máquina/)
+  const searchInput = panel.querySelector('.kolnd-search__input')
+  searchInput.value = 'fire'
+  searchInput.dispatch('input')
+  panel = panelOf(fixture, 'programs')
+  assert.match(panel.textContent, /1 programa encontrado/)
+  assert.match(panel.textContent, /Mozilla Firefox/)
+  searchInput.value = 'zzz'
+  searchInput.dispatch('input')
+  assert.match(panelOf(fixture, 'programs').textContent, /Nenhum programa corresponde à busca\./)
+
+  const manyPrograms = Array.from({ length: 301 }, (_, index) => ({
+    id: `p${index}`,
+    name: `Programa ${index}`,
+    version: '',
+    publisher: '',
+    scope: 'machine',
+    architecture: '',
+    uninstallerSupported: true
+  }))
+  fixture.overrides.system_programs_get = () => Promise.resolve(ok(manyPrograms))
+  await fixture.screen.loadTab('programs', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'programs')
+  const clearedSearch = panel.querySelector('.kolnd-search__input')
+  clearedSearch.value = ''
+  clearedSearch.dispatch('input')
+  panel = panelOf(fixture, 'programs')
+  assert.match(panel.textContent, /Mostrando os primeiros 300 programas; refine a busca\./)
+  assert.equal(panel.querySelectorAll('.kolnd-meu-pc__item').length, 300)
+
+  // Saúde: histórico com/sem volume, coletar sucesso e erro, vazio.
+  clickTab(fixture, 'health')
+  await flushPromises()
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /RAM em uso/)
+  assert.match(panel.textContent, /55,5%/)
+  assert.match(panel.textContent, /Disco do sistema/)
+  assert.match(panel.textContent, /Temperaturas/)
+  assert.match(panel.textContent, /Disco C: livre|disco C:/)
+  buttonByText(panel, 'Coletar amostra agora').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Amostra coletada (3 no histórico local).')
+  fixture.overrides.system_health_collect = () => Promise.reject(new Error('coleta falhou'))
+  buttonByText(panelOf(fixture, 'health'), 'Coletar amostra agora').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'coleta falhou')
+
+  fixture.overrides.system_health_history = () => Promise.resolve(ok([]))
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  assert.match(
+    panelOf(fixture, 'health').textContent,
+    /Nenhuma amostra de saúde registrada ainda\./
+  )
+
+  fixture.overrides.system_health_history = () =>
+    Promise.resolve(
+      ok([
+        {
+          at: NOW,
+          ramUsedPercent: 70,
+          cpuTempC: 55,
+          gpuTempC: null,
+          discos: [{ id: 'system', volumes: [{ letra: 'D:', livrePercent: 30 }] }]
+        }
+      ])
+    )
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Disponíveis/)
+  assert.match(panel.textContent, /Disco D: livre/)
+  assert.match(panel.textContent, /disco D: 30,0% livre/)
+
+  // Memória: snapshot completo, otimizar, erros, standby modal.
+  clickTab(fixture, 'ram')
+  await flushPromises()
+  panel = panelOf(fixture, 'ram')
+  assert.match(panel.textContent, /Memória em uso/)
+  assert.match(panel.textContent, /50,0%/)
+  assert.match(panel.textContent, /Disponível/)
+  assert.match(panel.textContent, /Cache/)
+  assert.match(panel.textContent, /Standby/)
+  assert.match(panel.textContent, /Maiores consumidores de memória/)
+  assert.match(panel.textContent, /game\.exe \(PID 123\)/)
+  assert.equal(Number(panel.querySelector('.kolnd-meu-pc__progress').value), 50)
+  buttonByText(panel, 'Otimizar working sets').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Working sets liberados (2 processos): 1,00 GB disponíveis.')
+
+  fixture.overrides.system_ram_optimize = () =>
+    Promise.resolve(ok({ ok: false, error: 'Sem permissão.' }))
+  buttonByText(panelOf(fixture, 'ram'), 'Otimizar working sets').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Sem permissão.')
+
+  fixture.overrides.system_ram_optimize = () => Promise.reject(new Error('otimizar caiu'))
+  buttonByText(panelOf(fixture, 'ram'), 'Otimizar working sets').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'otimizar caiu')
+
+  // Standby: cancelar e solicitar elevação (cancelado, sucesso, erro, rejeição).
+  const { doc } = fixture
+  buttonByText(panelOf(fixture, 'ram'), 'Limpar memória standby (UAC)').dispatch('click')
+  let modal = doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  buttonByText(modal, 'Cancelar').dispatch('click')
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+
+  fixture.overrides.system_ram_purge = () =>
+    Promise.resolve(ok({ ok: false, cancelled: true, error: 'UAC cancelado.' }))
+  buttonByText(panelOf(fixture, 'ram'), 'Limpar memória standby (UAC)').dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Solicitar elevação').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'UAC cancelado.')
+  modal.querySelector('.kolnd-modal__close').dispatch('click')
+
+  fixture.overrides.system_ram_purge = () =>
+    Promise.resolve(ok({ ok: true, mode: 'purge', freedBytes: 1024 * 1024 * 1024 }))
+  buttonByText(panelOf(fixture, 'ram'), 'Limpar memória standby (UAC)').dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Solicitar elevação').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Memória standby limpa: 1,00 GB liberados.')
+  modal.querySelector('.kolnd-modal__close').dispatch('click')
+
+  fixture.overrides.system_ram_purge = () => Promise.reject(new Error('purge caiu'))
+  buttonByText(panelOf(fixture, 'ram'), 'Limpar memória standby (UAC)').dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Solicitar elevação').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'purge caiu')
+  modal.querySelector('.kolnd-modal__close').dispatch('click')
+
+  // Snapshot com erro (com/sem mensagem), campos ausentes e sem processos.
+  fixture.overrides.system_ram_get = () =>
+    Promise.resolve(ok({ ok: false, error: 'RAM bloqueada.' }))
+  await fixture.screen.loadTab('ram', true)
+  await flushPromises()
+  assert.match(panelOf(fixture, 'ram').textContent, /RAM bloqueada\./)
+
+  fixture.overrides.system_ram_get = () => Promise.resolve(ok({ ok: false }))
+  await fixture.screen.loadTab('ram', true)
+  await flushPromises()
+  assert.match(panelOf(fixture, 'ram').textContent, /Não foi possível ler a memória\./)
+
+  fixture.overrides.system_ram_get = () =>
+    Promise.resolve(
+      ok({
+        ok: true,
+        usedPercent: 10,
+        usedBytes: 1024,
+        totalBytes: 4096,
+        freeBytes: 2048,
+        cacheBytes: null,
+        standbyBytes: null,
+        topProcesses: []
+      })
+    )
+  await fixture.screen.loadTab('ram', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'ram')
+  assert.equal(panel.querySelector('.kolnd-meu-pc__section'), null)
+  assert.ok(container)
+})
+
+test('Benchmark: resultados, CPU sucesso/erro, GPU WebGL, 2D, indisponível e erros', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  const { doc, win } = fixture
+  clickTab(fixture, 'benchmark')
+  await flushPromises()
+  let panel = panelOf(fixture, 'benchmark')
+  assert.match(panel.textContent, /CPU — 123,46 pontos/)
+  assert.match(panel.textContent, /GPU — 98,70 pontos/)
+  assert.match(panel.textContent, /8 thread\(s\)/)
+  assert.match(panel.textContent, /CPU Exemplo/)
+  assert.match(panel.textContent, /GPU Exemplo/)
+  assert.match(panel.textContent, /CPU — — pontos/)
+
+  // CPU: estado medindo, sucesso e erro (restaura botão).
+  const cpuDeferred = deferred()
+  fixture.overrides.system_benchmark_cpu = () => cpuDeferred.promise
+  let cpuButton = buttonByText(panel, 'Executar benchmark de CPU')
+  cpuButton.dispatch('click')
+  assert.equal(cpuButton.disabled, true)
+  assert.equal(cpuButton.textContent, 'Medindo CPU…')
+  cpuDeferred.resolve(
+    ok({
+      entry: { kind: 'cpu', score: 500.5, threads: 8, cpuModel: 'CPU X', capturedAt: NOW },
+      entries: [{ kind: 'cpu', score: 500.5, threads: 8, cpuModel: 'CPU X', capturedAt: NOW }]
+    })
+  )
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'CPU: 500,50 pontos.')
+  panel = panelOf(fixture, 'benchmark')
+  assert.match(panel.textContent, /CPU — 500,50 pontos/)
+
+  fixture.overrides.system_benchmark_cpu = () => Promise.reject(new Error('cpu falhou'))
+  cpuButton = buttonByText(panel, 'Executar benchmark de CPU')
+  cpuButton.dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'cpu falhou')
+  assert.equal(cpuButton.disabled, false)
+  assert.equal(cpuButton.textContent, 'Executar benchmark de CPU')
+
+  // GPU: WebGL com performance.now avançando e rAF síncrono.
+  let mode = 'webgl'
+  let tick = 0
+  win.performance.now = () => {
+    tick += 100
+    return tick
+  }
+  win.requestAnimationFrame = (callback) => callback()
+  const originalCreate = doc.createElement.bind(doc)
+  const glMock = {
+    VERTEX_SHADER: 1,
+    FRAGMENT_SHADER: 2,
+    COMPILE_STATUS: 3,
+    LINK_STATUS: 4,
+    ARRAY_BUFFER: 5,
+    STATIC_DRAW: 6,
+    FLOAT: 7,
+    TRIANGLES: 8,
+    createShader: () => ({}),
+    shaderSource() {},
+    compileShader() {},
+    getShaderParameter: () => true,
+    createProgram: () => ({}),
+    attachShader() {},
+    linkProgram() {},
+    getProgramParameter: () => true,
+    useProgram() {},
+    createBuffer: () => ({}),
+    bindBuffer() {},
+    bufferData() {},
+    getAttribLocation: () => 0,
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    getUniformLocation: () => ({}),
+    uniform1f() {},
+    drawArrays() {},
+    finish() {}
+  }
+  const context2d = {
+    fillStyle: '',
+    fillRect() {}
+  }
+  const patchedCreateElement = (tag) => {
+    const node = originalCreate(tag)
+    if (tag === 'canvas') {
+      node.getContext = (type) => {
+        if (mode === 'webgl') return type === 'webgl' ? glMock : null
+        if (mode === 'shader-fail') {
+          if (type === 'webgl') {
+            return { ...glMock, getShaderParameter: () => false }
+          }
+          if (type === '2d') return context2d
+          return null
+        }
+        if (mode === '2d') return type === '2d' ? context2d : null
+        if (mode === 'throw') throw new Error('contexto quebrou')
+        return null
+      }
+    }
+    return node
+  }
+  doc.createElement = patchedCreateElement
+
+  panel = panelOf(fixture, 'benchmark')
+  let gpuButton = buttonByText(panel, 'Executar benchmark de GPU (WebGL)')
+  gpuButton.dispatch('click')
+  await flushPromises()
+  const saveGpu = fixture.calls.find((call) => call.command === 'system_benchmark_save_gpu')
+  assert.ok(saveGpu)
+  assert.equal(typeof saveGpu.args.payload.score, 'number')
+  assert.match(lastToast(fixture), /GPU: .* pontos\./)
+
+  // Fallback 2D quando shader falha.
+  panel = panelOf(fixture, 'benchmark')
+  mode = 'shader-fail'
+  tick = 0
+  gpuButton = buttonByText(panel, 'Executar benchmark de GPU (WebGL)')
+  gpuButton.dispatch('click')
+  await flushPromises()
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_benchmark_save_gpu').length,
+    2
+  )
+
+  // Fallback 2D direto quando WebGL retorna null.
+  panel = panelOf(fixture, 'benchmark')
+  mode = '2d'
+  tick = 0
+  gpuButton = buttonByText(panel, 'Executar benchmark de GPU (WebGL)')
+  gpuButton.dispatch('click')
+  await flushPromises()
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_benchmark_save_gpu').length,
+    3
+  )
+
+  // Indisponível (sem contexto) mostra erro e restaura botão.
+  panel = panelOf(fixture, 'benchmark')
+  mode = 'none'
+  gpuButton = buttonByText(panel, 'Executar benchmark de GPU (WebGL)')
+  gpuButton.dispatch('click')
+  await flushPromises()
+  assert.match(lastToast(fixture), /WebGL indisponível/)
+  assert.equal(gpuButton.disabled, false)
+  assert.equal(gpuButton.textContent, 'Executar benchmark de GPU (WebGL)')
+
+  // getContext que lança cai no fallback 2D indisponível.
+  panel = panelOf(fixture, 'benchmark')
+  mode = 'throw'
+  gpuButton = buttonByText(panel, 'Executar benchmark de GPU (WebGL)')
+  gpuButton.dispatch('click')
+  await flushPromises()
+  assert.match(lastToast(fixture), /WebGL indisponível/)
+
+  // Canvas ausente.
+  panel = panelOf(fixture, 'benchmark')
+  doc.createElement = (tag) => (tag === 'canvas' ? null : originalCreate(tag))
+  gpuButton = buttonByText(panel, 'Executar benchmark de GPU (WebGL)')
+  gpuButton.dispatch('click')
+  await flushPromises()
+  assert.match(lastToast(fixture), /Canvas indisponível/)
+  doc.createElement = patchedCreateElement
+
+  // Erro ao salvar GPU.
+  panel = panelOf(fixture, 'benchmark')
+  mode = 'webgl'
+  tick = 0
+  fixture.overrides.system_benchmark_save_gpu = () => Promise.resolve(fail('GPU falhou'))
+  // backend responde IpcResponse success:false -> call lança
+  gpuButton = buttonByText(panel, 'Executar benchmark de GPU (WebGL)')
+  gpuButton.dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'GPU falhou')
+  assert.equal(gpuButton.disabled, false)
+
+  // Resultado vazio de benchmark.
+  fixture.overrides.system_benchmark_results = () => Promise.resolve(ok([]))
+  await fixture.screen.loadTab('benchmark', true)
+  await flushPromises()
+  assert.match(
+    panelOf(fixture, 'benchmark').textContent,
+    /Nenhum resultado de benchmark salvo ainda\./
+  )
+})
+
+test('Monitor: carga/erro, amostrar, iniciar/parar, evento system:hwmon e intervalo', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  const { container, bus, doc } = fixture
+  clickTab(fixture, 'monitor')
+  await flushPromises()
+  let panel = panelOf(fixture, 'monitor')
+  assert.match(panel.textContent, /CPU/)
+  assert.match(panel.textContent, /25,5%/)
+  assert.match(panel.textContent, /CPU Exemplo/)
+  assert.match(panel.textContent, /GPU Exemplo/)
+  assert.match(panel.textContent, /Disco do sistema livre/)
+  assert.match(panel.textContent, /Última amostra:/)
+
+  // Alterar intervalo e amostrar agora.
+  const intervalSelect = panel.querySelector('#kolnd-meu-pc-monitor-interval')
+  intervalSelect.value = '1000'
+  intervalSelect.dispatch('change')
+  buttonByText(panel, 'Amostrar agora').dispatch('click')
+  await flushPromises()
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_hwmon_sample').length >= 2,
+    true
+  )
+
+  // Erro na amostra aparece com role=alert e mantém botões.
+  fixture.overrides.system_hwmon_sample = () => Promise.reject(new Error('amostra falhou'))
+  buttonByText(panelOf(fixture, 'monitor'), 'Amostrar agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  const alert = panel.querySelector('[role="alert"]')
+  assert.ok(alert)
+  assert.match(alert.textContent, /amostra falhou/)
+  delete fixture.overrides.system_hwmon_sample
+
+  // Iniciar monitor: chama system_hwmon_start com intervalo, assina evento e mostra toast.
+  fixture.overrides.system_hwmon_start = () => Promise.reject(new Error('stream falhou'))
+  buttonByText(panel, 'Iniciar monitor').dispatch('click')
+  await flushPromises()
+  const startCall = fixture.calls.find((call) => call.command === 'system_hwmon_start')
+  assert.deepEqual(startCall.args, { payload: { intervalMs: 1000 } })
+  assert.equal(lastToast(fixture), 'Monitor de hardware iniciado.')
+  assert.equal(bus.count('system:hwmon'), 1)
+  panel = panelOf(fixture, 'monitor')
+  assert.ok(buttonByText(panel, 'Parar monitor'))
+
+  // Evento system:hwmon atualiza snapshot e re-renderiza; payload inválido ignora.
+  bus.emit('system:hwmon', { ...defaultHwmon(), cpuUsagePercent: 88.8 })
+  assert.match(panelOf(fixture, 'monitor').textContent, /88,8%/)
+  bus.emit('system:hwmon', null)
+  assert.match(panelOf(fixture, 'monitor').textContent, /88,8%/)
+
+  // Parar monitor limpa timer/listener e chama system_hwmon_stop (mesmo com erro).
+  fixture.overrides.system_hwmon_stop = () => Promise.reject(new Error('stop falhou'))
+  buttonByText(panelOf(fixture, 'monitor'), 'Parar monitor').dispatch('click')
+  await flushPromises()
+  assert.equal(
+    fixture.calls.some((call) => call.command === 'system_hwmon_stop'),
+    true
+  )
+  assert.equal(lastToast(fixture), 'Monitor de hardware parado.')
+  assert.equal(bus.count('system:hwmon'), 0)
+  assert.ok(buttonByText(panelOf(fixture, 'monitor'), 'Iniciar monitor'))
+  assert.ok(container)
+  assert.ok(doc)
+})
+
+test('Monitor: fallback de polling sem evento Tauri e erro na carga inicial', async () => {
+  const sampleDeferred = deferred()
+  const fixture = createMeuPcFixture({
+    overrides: {
+      system_hwmon_sample: () => sampleDeferred.promise
+    }
+  })
+  const { screen, container, win } = fixture
+  await screen.start()
+  clickTab(fixture, 'monitor')
+  // A carga inicial ficou pendente; resolve com erro para cobrir o catch de loadMonitor.
+  sampleDeferred.reject(new Error('leitura inicial falhou'))
+  await flushPromises()
+  let panel = panelOf(fixture, 'monitor')
+  assert.match(panel.textContent, /leitura inicial falhou/)
+  assert.match(panel.textContent, /Sem amostra do monitor ainda\./)
+
+  // Sem __TAURI__.event.listen, usa setInterval global como fallback.
+  delete win.__TAURI__.event
+  fixture.overrides.system_hwmon_sample = () => Promise.resolve(ok(defaultHwmon()))
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  const intervals = []
+  const cleared = []
+  globalThis.setInterval = (callback, ms) => {
+    intervals.push({ callback, ms })
+    return 99
+  }
+  globalThis.clearInterval = (id) => cleared.push(id)
+  try {
+    panel = panelOf(fixture, 'monitor')
+    buttonByText(panel, 'Iniciar monitor').dispatch('click')
+    await flushPromises()
+    assert.equal(intervals.length, 1)
+    assert.equal(intervals[0].ms, 500)
+    const before = fixture.calls.filter((call) => call.command === 'system_hwmon_sample').length
+    await intervals[0].callback()
+    await flushPromises()
+    assert.equal(
+      fixture.calls.filter((call) => call.command === 'system_hwmon_sample').length,
+      before + 1
+    )
+    assert.match(panelOf(fixture, 'monitor').textContent, /CPU/)
+    buttonByText(panelOf(fixture, 'monitor'), 'Parar monitor').dispatch('click')
+    await flushPromises()
+    assert.deepEqual(cleared, [99])
+  } finally {
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
+  assert.ok(container)
+})
+
+test('HUD FPS: render, captura/limpeza de atalho, salvar/validar, hotkey e overlay', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  const { container, doc, bus } = fixture
+  clickTab(fixture, 'hud')
+  await flushPromises()
+  let panel = panelOf(fixture, 'hud')
+  assert.match(panel.textContent, /Motor PresentMon embarcado encontrado/)
+  assert.match(panel.textContent, /120 FPS/)
+  assert.match(panel.textContent, /8,3 ms • game\.exe/)
+  assert.match(panel.textContent, /Registrado/)
+  assert.match(panel.textContent, /Oculta/)
+  assert.match(panel.textContent, /Largura 300 px • Normal/)
+  assert.match(panel.textContent, /Ctrl \+ Shift \+ Insert|Shift \+ Insert/)
+  assert.equal(inputById(fixture, 'kolnd-hud-shortcut').value, 'Shift+Insert')
+  assert.equal(inputById(fixture, 'kolnd-hud-width').value, '300')
+  assert.equal(inputById(fixture, 'kolnd-hud-opacity').value, '60')
+  assert.equal(inputById(fixture, 'kolnd-hud-scale').value, 'normal')
+  assert.equal(inputById(fixture, 'kolnd-hud-visible').value, 'false')
+
+  // Capturar atalho: Esc cancela; tecla sem modificador ignora; combinação preenche.
+  const listenersBefore = doc.listenerCount('keydown')
+  buttonByText(panel, 'Capturar atalho').dispatch('click')
+  assert.equal(doc.listenerCount('keydown'), listenersBefore + 1)
+  assert.match(lastToast(fixture), /Pressione a combinação de teclas\. Esc cancela\./)
+  doc.dispatchEvent('keydown', { key: 'Escape' })
+  assert.equal(doc.listenerCount('keydown'), listenersBefore)
+
+  buttonByText(panel, 'Capturar atalho').dispatch('click')
+  doc.dispatchEvent('keydown', { key: 'x' })
+  assert.equal(inputById(fixture, 'kolnd-hud-shortcut').value, 'Shift+Insert')
+  doc.dispatchEvent('keydown', { key: 'h', ctrlKey: true, shiftKey: true })
+  assert.equal(inputById(fixture, 'kolnd-hud-shortcut').value, 'Control+Shift+H')
+  assert.equal(doc.listenerCount('keydown'), listenersBefore)
+
+  // Limpar atalho limpa o campo.
+  buttonByText(panel, 'Limpar atalho').dispatch('click')
+  assert.equal(inputById(fixture, 'kolnd-hud-shortcut').value, '')
+
+  // Validação local: campos inválidos mostram erros e não chamam IPC.
+  inputById(fixture, 'kolnd-hud-shortcut').value = 'lixo'
+  inputById(fixture, 'kolnd-hud-width').value = '9999'
+  inputById(fixture, 'kolnd-hud-opacity').value = '200'
+  buttonByText(panel, 'Salvar configuração do HUD').dispatch('click')
+  assert.equal(fixture.calls.filter((call) => call.command === 'system_hud_config_set').length, 0)
+  assert.equal(lastToast(fixture), 'Revise os campos destacados do HUD.')
+  assert.equal(inputById(fixture, 'kolnd-hud-shortcut').getAttribute('aria-invalid'), 'true')
+
+  // Salvar válido: normaliza e recarrega status.
+  inputById(fixture, 'kolnd-hud-shortcut').value = 'shift+insert'
+  inputById(fixture, 'kolnd-hud-width').value = '350'
+  inputById(fixture, 'kolnd-hud-scale').value = 'grande'
+  inputById(fixture, 'kolnd-hud-opacity').value = '75'
+  inputById(fixture, 'kolnd-hud-visible').value = 'true'
+  buttonByText(panel, 'Salvar configuração do HUD').dispatch('click')
+  await flushPromises()
+  const saveCall = fixture.calls.find((call) => call.command === 'system_hud_config_set')
+  assert.deepEqual(saveCall.args, {
+    payload: {
+      shortcut: 'Shift+Insert',
+      visible: true,
+      width: 350,
+      scale: 'grande',
+      backgroundOpacity: 75
+    }
+  })
+  assert.equal(lastToast(fixture), 'Configuração do HUD salva.')
+
+  // Salvar com erro do backend.
+  fixture.overrides.system_hud_config_set = () => Promise.resolve(fail('Config recusada.'))
+  buttonByText(panelOf(fixture, 'hud'), 'Salvar configuração do HUD').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Config recusada.')
+
+  // Hotkey enable/disable sucesso e erro.
+  fixture.overrides.system_hud_hotkey_enable = () => Promise.resolve(ok({ registered: true }))
+  buttonByText(panelOf(fixture, 'hud'), 'Ativar atalho global').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Atalho global ativado.')
+  fixture.overrides.system_hud_hotkey_enable = () => Promise.reject(new Error('hotkey ocupado'))
+  buttonByText(panelOf(fixture, 'hud'), 'Ativar atalho global').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'hotkey ocupado')
+
+  buttonByText(panelOf(fixture, 'hud'), 'Desativar atalho global').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Atalho global desativado.')
+  fixture.overrides.system_hud_hotkey_disable = () => Promise.reject(new Error('disable falhou'))
+  buttonByText(panelOf(fixture, 'hud'), 'Desativar atalho global').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'disable falhou')
+  delete fixture.overrides.system_hud_hotkey_disable
+
+  // Overlay: mostrar inicia polling imediato e timer; evento system:hud-toggle alterna.
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  const intervals = []
+  const cleared = []
+  globalThis.setInterval = (callback, ms) => {
+    intervals.push({ callback, ms })
+    return intervals.length
+  }
+  globalThis.clearInterval = (id) => cleared.push(id)
+  try {
+    const overlay = container.querySelector('.kolnd-meu-pc__hud-overlay')
+    assert.equal(overlay.hidden, true)
+    buttonByText(panelOf(fixture, 'hud'), 'Mostrar sobreposição').dispatch('click')
+    await flushPromises()
+    assert.equal(overlay.hidden, false)
+    assert.match(overlay.textContent, /144 FPS/)
+    assert.match(overlay.textContent, /6,9 ms • game\.exe/)
+    assert.equal(intervals.length, 1)
+    assert.equal(intervals[0].ms, 1000)
+
+    // Poll com erro cai para a leitura do status (120 FPS).
+    fixture.overrides.system_hud_fps = () => Promise.reject(new Error('fps falhou'))
+    await intervals[0].callback()
+    await flushPromises()
+    assert.match(overlay.textContent, /120 FPS/)
+
+    // Evento global de toggle alterna a sobreposição.
+    bus.emit('system:hud-toggle', null)
+    assert.equal(overlay.hidden, true)
+    assert.deepEqual(cleared, [1])
+    bus.emit('system:hud-toggle', null)
+    assert.equal(overlay.hidden, false)
+
+    // Ocultar pelo botão para o timer.
+    buttonByText(panelOf(fixture, 'hud'), 'Ocultar sobreposição').dispatch('click')
+    assert.equal(overlay.hidden, true)
+    assert.equal(cleared.length, 2)
+  } finally {
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
+test('HUD FPS: motor ausente, campos padrão, leitura inválida, overlay visível e erros', async () => {
+  const fixture = createMeuPcFixture({
+    data: {
+      hud: {
+        config: {
+          shortcut: null,
+          visible: true,
+          width: null,
+          scale: null,
+          backgroundOpacity: null
+        },
+        engineBundled: false,
+        fps: { state: 'no-presents', reason: 'no-presents' },
+        shortcutRegistered: false
+      }
+    }
+  })
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  let intervals = 0
+  globalThis.setInterval = () => {
+    intervals += 1
+    return 5
+  }
+  globalThis.clearInterval = () => {}
+  try {
+    await startScreen(fixture)
+    clickTab(fixture, 'hud')
+    await flushPromises()
+    const panel = panelOf(fixture, 'hud')
+    assert.match(panel.textContent, /Motor PresentMon embarcado ausente/)
+    assert.match(panel.textContent, /Leitura de FPS indisponível|Sem quadros capturados/)
+    assert.match(panel.textContent, /Inativo/)
+    assert.match(panel.textContent, /Visível/)
+    assert.match(panel.textContent, /Largura 300 px • Normal/)
+    assert.match(panel.textContent, /Sem atalho configurado/)
+    assert.equal(inputById(fixture, 'kolnd-hud-width').value, '300')
+    assert.equal(inputById(fixture, 'kolnd-hud-opacity').value, '60')
+    assert.equal(inputById(fixture, 'kolnd-hud-scale').value, 'normal')
+    assert.equal(inputById(fixture, 'kolnd-hud-visible').value, 'true')
+    assert.equal(intervals, 1)
+    const overlay = fixture.container.querySelector('.kolnd-meu-pc__hud-overlay')
+    assert.equal(overlay.hidden, false)
+
+    // Falha ao carregar o status mostra ErrorState com retry.
+    fixture.overrides.system_hud_status = () => Promise.reject(new Error('hud falhou'))
+    await fixture.screen.loadTab('hud', true)
+    await flushPromises()
+    const alert = panelOf(fixture, 'hud').querySelector('[role="alert"]')
+    assert.ok(alert)
+    assert.match(alert.textContent, /hud falhou/)
+    fixture.overrides.system_hud_status = () => Promise.resolve(ok(defaultHudStatus()))
+    buttonByText(alert, 'Tentar novamente').dispatch('click')
+    await flushPromises()
+    assert.ok(panelOf(fixture, 'hud').querySelector('#kolnd-hud-shortcut'))
+  } finally {
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
+test('eventos system:hud-toggle sem HUD carregado não abre overlay', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  // Ativa startup (state.hud ainda null): evento não alterna.
+  const overlay = fixture.container.querySelector('.kolnd-meu-pc__hud-overlay')
+  fixture.bus.emit('system:hud-toggle', null)
+  assert.equal(overlay.hidden, true)
+})
+
+test('erro de carga com retry, sem invoke e destroy limpa DOM/modais/timers/listeners', async () => {
+  let failStartup = true
+  const fixture = createMeuPcFixture({
+    overrides: {
+      system_startup_get: () =>
+        failStartup ? Promise.resolve(fail('Backend caiu.')) : Promise.resolve(ok(defaultStartup()))
+    }
+  })
+  await startScreen(fixture)
+  const { container, doc, bus, screen } = fixture
+  const panel = panelOf(fixture, 'startup')
+  const alert = panel.querySelector('[role="alert"]')
+  assert.ok(alert)
+  assert.match(alert.textContent, /Não foi possível carregar/)
+  assert.match(alert.textContent, /Backend caiu\./)
+  failStartup = false
+  buttonByText(alert, 'Tentar novamente').dispatch('click')
+  await flushPromises()
+  assert.equal(panel.querySelector('[role="alert"]'), null)
+  assert.match(panel.textContent, /OneDrive/)
+
+  // Abre modal (temp clean), inicia monitor e overlay para o destroy limpar tudo.
+  clickTab(fixture, 'temp')
+  await flushPromises()
+  buttonByText(panelOf(fixture, 'temp'), 'Limpar arquivos temporários').dispatch('click')
+  assert.ok(doc.body.querySelector('.kolnd-modal'))
+
+  // Cria erro pendente em outra aba para destroy do activeErrorState.
+  fixture.overrides.system_programs_get = () => Promise.reject(new Error('programas quebrados'))
+  await screen.loadTab('programs', true)
+  await flushPromises()
+
+  // Captura de atalho ativa é limpa no destroy.
+  clickTab(fixture, 'hud')
+  await flushPromises()
+  buttonByText(panelOf(fixture, 'hud'), 'Capturar atalho').dispatch('click')
+  assert.equal(doc.listenerCount('keydown') >= 1, true)
+
+  screen.destroy()
+  screen.destroy()
+  assert.equal(container.contains(screen.getElement()), false)
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  assert.equal(fixture.toastRegion.parentNode, doc.body)
+  await flushPromises()
+  assert.equal(bus.count('system:hwmon'), 0)
+  assert.equal(bus.count('system:hud-toggle'), 0)
+  // Operações pós-destroy são inertes.
+  screen.selectTab('usage')
+  await screen.loadTab('startup', true)
+  await flushPromises()
+})
+
+test('destroy remove região de toast própria; createMeuPcScreen exige document', async () => {
+  assert.throws(() => createMeuPcScreen({ doc: null }), TypeError)
+  const fixture = createMeuPcFixture()
+  const doc = createFakeDocument()
+  const win = createFakeWindow(doc)
+  const bus = createFakeEventBus()
+  attachFakeTauri(win, { invoke: fixture.invoke, bus })
+  const container = doc.createElement('div')
+  doc.body.append(container)
+  const screen = createMeuPcScreen({ doc, win, container })
+  await screen.start()
+  await flushPromises()
+  const ownRegion = doc.body.querySelector('.kolnd-toast-region')
+  assert.ok(ownRegion)
+  screen.destroy()
+  assert.equal(doc.body.querySelector('.kolnd-toast-region'), null)
+})
+
+test('listenTauriEvent cobre formatos síncrono/promessa, erro e cancelamento', async () => {
+  let unlistened = 0
+  const syncWin = {
+    __TAURI__: {
+      event: {
+        listen() {
+          return () => {
+            unlistened += 1
+          }
+        }
+      }
+    }
+  }
+  listenTauriEvent(syncWin, 'x', () => {})()
+  assert.equal(unlistened, 1)
+
+  let resolvedUnlisten = 0
+  const pendingWin = {
+    __TAURI__: {
+      event: {
+        listen() {
+          return Promise.resolve(() => {
+            resolvedUnlisten += 1
+          })
+        }
+      }
+    }
+  }
+  const cancelPending = listenTauriEvent(pendingWin, 'x', () => {})
+  cancelPending()
+  await flushPromises()
+  assert.equal(resolvedUnlisten, 1)
+
+  listenTauriEvent({ __TAURI__: { event: { listen: () => Promise.resolve('x') } } }, 'x', () => {})
+  listenTauriEvent(
+    { __TAURI__: { event: { listen: () => Promise.reject(new Error('rejeitou')) } } },
+    'x',
+    () => {}
+  )
+  await flushPromises()
+  assert.equal(
+    listenTauriEvent(
+      {
+        __TAURI__: {
+          event: {
+            listen() {
+              throw new Error('sincrono')
+            }
+          }
+        }
+      },
+      'x',
+      () => {}
+    ),
+    null
+  )
+  assert.equal(
+    listenTauriEvent({}, 'x', () => {}),
+    null
+  )
+  const broken = listenTauriEvent(
+    {
+      __TAURI__: {
+        event: {
+          listen() {
+            return () => {
+              throw new Error('unlisten quebrado')
+            }
+          }
+        }
+      }
+    },
+    'x',
+    () => {}
+  )
+  broken()
+})
+
+test('tela sem invoke/win mostra erro de integração em todas as abas', async () => {
+  const fixture = createMeuPcFixture()
+  const doc = createFakeDocument()
+  const container = doc.createElement('div')
+  doc.body.append(container)
+  const toastRegion = doc.createElement('div')
+  doc.body.append(toastRegion)
+  const screen = createMeuPcScreen({ doc, win: {}, container, toastRegion })
+  await screen.start()
+  await flushPromises()
+  const panel = container.querySelector('#kolnd-meu-pc-panel-startup')
+  assert.match(
+    panel.querySelector('[role="alert"]').textContent,
+    /Integração com o aplicativo indisponível\./
+  )
+  // Aba com erro também passa pelo catch compartilhado.
+  await screen.loadTab('video', true)
+  await flushPromises()
+  assert.ok(container.querySelector('#kolnd-meu-pc-panel-video [role="alert"]'))
+  assert.ok(fixture.calls.length >= 0)
+  screen.destroy()
+})

@@ -33,6 +33,23 @@ import type { WingetUpgradeProgress } from '../shared/winget'
 import type { RamAutoPrefs, RamCleanupEntry, RamOptimizeResult, RamSnapshot } from '../shared/ram'
 import type { GameSuspensionPrefs, GameSuspensionStatus } from '../shared/gameSuspension'
 import type {
+  OrganizerDailyPlan,
+  OrganizerDailyReview,
+  OrganizerFrente,
+  OrganizerFrenteInput,
+  OrganizerFrenteUpdateInput,
+  OrganizerMilestone,
+  OrganizerMilestoneInput,
+  OrganizerMilestoneUpdateInput,
+  OrganizerRemovePayload,
+  OrganizerState,
+  OrganizerTask,
+  OrganizerTaskCreateInput,
+  OrganizerTaskMovePayload,
+  OrganizerTaskUpdatePayload,
+  OrganizerWeeklyReview
+} from '../shared/organizador'
+import type {
   SaudeWindowsCancelResult,
   SaudeWindowsProgress,
   SaudeWindowsStartResult
@@ -77,6 +94,7 @@ import type {
   ZeroTierPowerResult
 } from '../shared/remote'
 import type { ProntidaoCheckParams, ProntidaoSnapshot } from '../shared/prontidao-streaming'
+import type { RemoteLicenseStatus, RemoteTelemetryConfig } from '../shared/telemetry'
 import type {
   ChatDisplayRequestPayload,
   ChatDisplayResponsePayload,
@@ -99,6 +117,7 @@ import type {
   GameCachePreviewResult,
   GameCacheTargetId
 } from '../shared/gameCaches'
+import type { HubUiCommand } from '../shared/hubControl'
 
 declare global {
   interface Window {
@@ -151,6 +170,26 @@ declare global {
       installUpdate: (releaseId: number) => Promise<UpdateInstallResult>
       cancelUpdate: () => Promise<{ ok: boolean; cancelled: boolean }>
       onUpdateProgress: (callback: (progress: UpdateProgress) => void) => () => void
+
+      // ── Telemetria remota (consentimento explícito) ──
+      getTelemetryPreferences: () => Promise<{
+        enabled: boolean
+        endpoint: string
+        installationId: string
+      } | null>
+      setTelemetryPreferences: (patch: {
+        enabled?: boolean
+        endpoint?: string
+        apiKey?: string
+      }) => Promise<{ success: boolean; error?: string }>
+      clearTelemetryLocal: () => Promise<{ success: boolean; error?: string }>
+      enqueueTelemetryEvent: (event: unknown) => Promise<{ success: boolean; error?: string }>
+      sendTelemetryError: (error: unknown) => Promise<{ success: boolean; error?: string }>
+      sendTelemetryFeedback: (feedback: unknown) => Promise<{ success: boolean; error?: string }>
+      refreshTelemetryRemote: () => Promise<{
+        config: RemoteTelemetryConfig | null
+        license: { status: RemoteLicenseStatus; expiresAt: string | null } | null
+      }>
 
       // ── Preferências do Hub ───────────────────────────
       getLaunchKloudOnStart: () => Promise<boolean>
@@ -639,9 +678,43 @@ declare global {
         startupImportance?: Record<string, 'critico' | 'recomendado' | 'opcional' | 'inutil'>
       }) => Promise<{ success: boolean; error?: string }>
 
+      // ── Organizador (tarefas, frentes, marcos, plano e revisões) ──
+      // Tipos canônicos em `src/shared/organizador.ts`; o main valida e o
+      // renderer revalida o snapshot recebido pelo evento.
+      organizadorGet: () => Promise<OrganizerState>
+      organizadorCreateTask: (input: OrganizerTaskCreateInput) => Promise<OrganizerTask>
+      organizadorUpdateTask: (payload: OrganizerTaskUpdatePayload) => Promise<OrganizerTask>
+      organizadorMoveTask: (payload: OrganizerTaskMovePayload) => Promise<OrganizerTask>
+      organizadorRemoveTask: (payload: OrganizerRemovePayload) => Promise<{ ok: boolean }>
+      organizadorCreateFrente: (input: OrganizerFrenteInput) => Promise<OrganizerFrente>
+      organizadorUpdateFrente: (payload: {
+        id: string
+        patch: OrganizerFrenteUpdateInput
+      }) => Promise<OrganizerFrente>
+      organizadorRemoveFrente: (payload: OrganizerRemovePayload) => Promise<{ ok: boolean }>
+      organizadorCreateMilestone: (input: OrganizerMilestoneInput) => Promise<OrganizerMilestone>
+      organizadorUpdateMilestone: (payload: {
+        id: string
+        patch: OrganizerMilestoneUpdateInput
+        confirmado?: boolean
+      }) => Promise<OrganizerMilestone>
+      organizadorRemoveMilestone: (payload: OrganizerRemovePayload) => Promise<{ ok: boolean }>
+      organizadorSavePlan: (plano: OrganizerDailyPlan) => Promise<OrganizerDailyPlan>
+      organizadorSaveDailyReview: (revisao: OrganizerDailyReview) => Promise<OrganizerDailyReview>
+      organizadorSaveWeeklyReview: (
+        revisao: OrganizerWeeklyReview
+      ) => Promise<OrganizerWeeklyReview>
+      onOrganizadorChanged: (callback: (state: OrganizerState) => void) => () => void
+
       // ── Events from main process ────────────────────
       onStatusChanged: (callback: (appId: string, status: string) => void) => () => void
       onAppOutput: (callback: (appId: string, data: string) => void) => () => void
+
+      // ── Controle local do Hub (task v1.4.5/03) ──────
+      /** Assina `hub:ui-command` (main -> renderer); devolve o unsubscribe. */
+      onHubUiCommand: (callback: (command: HubUiCommand) => void) => () => void
+      /** Reporta a página atual ao main (`hub:report-page`). */
+      reportHubPage: (page: UsagePage) => Promise<{ success: boolean }>
 
       // ── Primeira execução ───────────────────────────
       firstRunCheck: () => Promise<boolean>

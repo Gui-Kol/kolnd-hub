@@ -5,6 +5,7 @@ import { createActionLimiter } from '../audit/actions'
 import { parseAllowedExternalUrl } from '../../shared/search'
 import { youtubeSearchQueryFromUrl } from '../youtube/search'
 import { createActionToolEntries, registerActionTools, type ActionToolsEnv } from './tools'
+import type { HubControlEnv } from '../hubControl/actions'
 import { createHubKnowledgeTool } from '../knowledge/hubTool'
 import { createAbsolemKnowledgeTool } from '../knowledge/absolemKnowledge'
 
@@ -61,6 +62,15 @@ function env(overrides: Partial<ActionToolsEnv> = {}): ActionToolsEnv {
       sections: [],
       preferences: {}
     }),
+    hubControl: {
+      available: () => false,
+      execute: vi.fn<HubControlEnv['execute']>(async (action) => ({
+        ok: false as const,
+        action,
+        code: 'unavailable' as const,
+        message: 'Controle indisponível.'
+      }))
+    },
     getSystemInfo: async () => ({
       os: { platform: 'win32', release: '10.0.26100', arch: 'x64', hostname: 'PC' },
       cpu: { model: 'CPU', cores: 8, speedMHz: 3_600 },
@@ -324,6 +334,157 @@ describe('ferramentas de ações', () => {
       category: 'internal',
       sensitive: false
     })
+  })
+
+  it('hub_control expõe updates.check na não destrutiva e updates.install só na destrutiva', async () => {
+    const execute = vi.fn<HubControlEnv['execute']>(async (action) => ({
+      ok: true as const,
+      action,
+      message: '',
+      data: { updateAvailable: true, version: 'v9.9.9' }
+    }))
+    const entries = createActionToolEntries(env({ hubControl: { available: () => true, execute } }))
+    const hubControl = entries.find((item) => item.definition.name === 'hub_control')
+    const destructive = entries.find((item) => item.definition.name === 'hub_control_destructive')
+    if (!hubControl || !destructive) throw new Error('hub_control ausente')
+
+    const hubParams = hubControl.definition.parameters as {
+      properties: { action: { enum: string[] } }
+    }
+    const destructiveParams = destructive.definition.parameters as {
+      properties: { action: { enum: string[] } }
+    }
+    expect(hubParams.properties.action.enum).toContain('updates.check')
+    expect(hubParams.properties.action.enum).not.toContain('updates.install')
+    expect(destructiveParams.properties.action.enum).toContain('updates.install')
+    expect(destructiveParams.properties.action.enum).not.toContain('updates.check')
+    expect(hubControl.definition.description).toContain('updates.check')
+
+    const result = await hubControl.handler({ action: 'updates.check' })
+    expect(execute).toHaveBeenCalledWith('updates.check', undefined)
+    expect(result).toMatchObject({
+      ok: true,
+      action: 'updates.check',
+      message: 'Há uma atualização disponível para o Hub.'
+    })
+  })
+
+  it('organizer_task_create plano sem frenteId resolve a primeira frente ativa', async () => {
+    const execute = vi.fn<HubControlEnv['execute']>(async (action) => {
+      if (action === 'organizer.get') {
+        return {
+          ok: true as const,
+          action,
+          message: '',
+          data: {
+            frentes: [
+              { id: 'f-inativa', ativa: false },
+              { id: 'f-trabalho', ativa: true, nome: 'Trabalho' }
+            ],
+            tarefas: [],
+            marcos: [],
+            planos: [],
+            revisoesDiarias: [],
+            revisoesSemanais: []
+          }
+        }
+      }
+      return {
+        ok: true as const,
+        action,
+        message: '',
+        data: { id: 't1', titulo: 'Revisar backlog', lista: 'backlog', frenteId: 'f-trabalho' }
+      }
+    })
+    const entries = createActionToolEntries(env({ hubControl: { available: () => true, execute } }))
+    const entry = entries.find((item) => item.definition.name === 'organizer_task_create')
+    if (!entry) throw new Error('organizer_task_create ausente')
+
+    const result = (await entry.handler({
+      titulo: ' Revisar backlog ',
+      lista: 'backlog'
+    })) as { ok: boolean; frenteId?: string; message: string }
+
+    expect(result.ok).toBe(true)
+    expect(result.frenteId).toBe('f-trabalho')
+    expect(result.message).toContain('Criei a tarefa')
+    expect(execute).toHaveBeenCalledWith('organizer.get', undefined)
+    expect(execute).toHaveBeenCalledWith('organizer.task.create', {
+      titulo: 'Revisar backlog',
+      lista: 'backlog',
+      frenteId: 'f-trabalho',
+      origem: 'absolem'
+    })
+  })
+
+  it('organizer_task_create aceita payload legado e recusa entradas inválidas sem chamar o Hub', async () => {
+    const execute = vi.fn<HubControlEnv['execute']>(async (action) => ({
+      ok: true as const,
+      action,
+      message: '',
+      data:
+        action === 'organizer.get'
+          ? {
+              frentes: [],
+              tarefas: [],
+              marcos: [],
+              planos: [],
+              revisoesDiarias: [],
+              revisoesSemanais: []
+            }
+          : { id: 't1' }
+    }))
+    const entries = createActionToolEntries(env({ hubControl: { available: () => true, execute } }))
+    const entry = entries.find((item) => item.definition.name === 'organizer_task_create')
+    if (!entry) throw new Error('organizer_task_create ausente')
+
+    // Formato legado continua funcionando.
+    const legacy = (await entry.handler({
+      payload: { titulo: 'Tarefa legada', frenteId: 'f1' }
+    })) as { ok: boolean }
+    expect(legacy.ok).toBe(true)
+    expect(execute).toHaveBeenLastCalledWith('organizer.task.create', {
+      titulo: 'Tarefa legada',
+      frenteId: 'f1',
+      origem: 'absolem'
+    })
+
+    execute.mockClear()
+    const semTitulo = (await entry.handler({})) as { ok: boolean; message: string }
+    expect(semTitulo).toMatchObject({ ok: false })
+    expect(semTitulo.message).toContain('título da tarefa')
+    expect(execute).not.toHaveBeenCalled()
+
+    const prazoInvalido = (await entry.handler({
+      titulo: 'X',
+      prazoEm: '31-12-2026'
+    })) as { ok: boolean; message: string }
+    expect(prazoInvalido.ok).toBe(false)
+    expect(prazoInvalido.message).toContain('Prazo inválido')
+    expect(execute).not.toHaveBeenCalled()
+
+    // Sem frente ativa: erro acionável, sem tentar criar com id inventado.
+    const semFrente = (await entry.handler({ titulo: 'X' })) as {
+      ok: boolean
+      message: string
+    }
+    expect(semFrente.ok).toBe(false)
+    expect(semFrente.message).toContain('Nenhuma frente ativa')
+    expect(execute.mock.calls.filter(([action]) => action === 'organizer.task.create')).toEqual([])
+  })
+
+  it('organizer_task_create propaga indisponibilidade do controle sem inventar sucesso', async () => {
+    const execute = vi.fn<HubControlEnv['execute']>()
+    const entries = createActionToolEntries(
+      env({ hubControl: { available: () => false, execute } })
+    )
+    const entry = entries.find((item) => item.definition.name === 'organizer_task_create')
+    if (!entry) throw new Error('organizer_task_create ausente')
+
+    const result = (await entry.handler({ titulo: 'X' })) as { ok: boolean; message: string }
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('não está disponível')
+    expect(execute).not.toHaveBeenCalled()
   })
 
   it('open_url abre http/https e recusa o resto antes do navegador', async () => {

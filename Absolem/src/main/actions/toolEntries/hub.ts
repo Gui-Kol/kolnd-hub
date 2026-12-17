@@ -1,6 +1,112 @@
 import type { ToolEntry } from '../../gemini/tools/internal'
 import type { ActionToolsEnv } from './env'
 import { friendlyError } from './env'
+import { executeHubControl } from '../../hubControl/actions'
+import {
+  CONTROL_PAGE_IDS,
+  DESTRUCTIVE_HUB_CONTROL_ACTIONS,
+  NON_DESTRUCTIVE_HUB_CONTROL_ACTIONS,
+  SETTINGS_SECTION_IDS,
+  type ControlAction
+} from '../../../shared/hubControl'
+
+/** Schema plano compartilhado pelas duas ferramentas de controle do Hub. */
+function hubControlParameters(actions: readonly ControlAction[]): Record<string, unknown> {
+  return {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        description: 'Ação do catálogo do Kolnd Hub.',
+        enum: [...actions]
+      },
+      appId: {
+        type: 'string',
+        description: 'Id do app no Hub (app.launch/app.stop).',
+        maxLength: 100
+      },
+      gameId: { type: 'string', description: 'Id do jogo (games.*).', maxLength: 100 },
+      page: {
+        type: 'string',
+        description: 'Página do Hub (page.open). Chat nunca é aceito.',
+        enum: [...CONTROL_PAGE_IDS]
+      },
+      section: {
+        type: 'string',
+        description: 'Seção de Configurações (settings.open).',
+        enum: [...SETTINGS_SECTION_IDS]
+      },
+      displayId: { type: 'string', description: 'Id da tela (display.set).', maxLength: 100 },
+      visible: { type: 'boolean', description: 'Visibilidade do HUD (hud.setVisible).' },
+      ativo: { type: 'boolean', description: 'Liga/desliga o modo foco (focus.set).' },
+      sairNoFimDoJogo: { type: 'boolean', description: 'Sai do foco ao terminar o jogo.' },
+      minutos: {
+        type: 'integer',
+        description: 'Minutos até desligar (power.scheduleShutdown).',
+        minimum: 1
+      },
+      releaseId: { type: 'integer', description: 'Id da release (updates.install).', minimum: 1 },
+      width: { type: 'integer', description: 'Largura em pixels (display.set).', minimum: 1 },
+      height: { type: 'integer', description: 'Altura em pixels (display.set).', minimum: 1 },
+      refreshHz: { type: 'integer', description: 'Taxa de atualização (display.set).', minimum: 1 },
+      percent: {
+        type: 'integer',
+        description: 'Escala em % (display.set).',
+        minimum: 100,
+        maximum: 500
+      },
+      mode: {
+        type: 'string',
+        description: 'Modo de ram.optimize ou display.set.',
+        enum: ['trim', 'purge', 'resolution', 'scale']
+      },
+      payload: {
+        type: 'object',
+        description:
+          'Objeto da ação organizer.* (prefira as ferramentas organizer_* dedicadas). Contratos: ' +
+          'task.create {titulo, frenteId, descricao?, lista?, prioridade?, milestoneId?, prazoEm?, tags?, origem?} ' +
+          '(prefira organizer_task_create, que aceita campos planos e resolve a frente ativa se omitida); ' +
+          'task.update {id, versaoEsperada, patch}; task.move {id, lista, indice, versaoEsperada}; ' +
+          'frente.create {nome, kind?, ativa?, wipLimit?, cor?}; frente.update {id, patch}; ' +
+          'milestone.create {frenteId, titulo, status?, alvoEm?}; milestone.update {id, patch, confirmado?}; ' +
+          '*.remove {id, confirmado: true}; plan.save {plano}; review.daily/weekly {revisao}.',
+        additionalProperties: true
+      }
+    },
+    required: ['action'],
+    additionalProperties: false
+  }
+}
+
+function hubControlEntry(
+  env: ActionToolsEnv,
+  name: 'hub_control' | 'hub_control_destructive',
+  actions: readonly ControlAction[],
+  sensitive: boolean
+): ToolEntry {
+  return {
+    definition: {
+      name,
+      description:
+        (sensitive
+          ? 'Executa ações sensíveis no Kolnd Hub (parar app/jogo, liberar RAM, energia, ' +
+            'instalar atualização, tela e remoções do organizador). Sempre passa pela confirmação do ' +
+            'usuário. Nunca controla o Chat. Informe a ação e os parâmetros planos dela. '
+          : 'Executa ações reversíveis no Kolnd Hub em nome do usuário: status, listar/iniciar ' +
+            'apps, abrir páginas e seções, Big Picture, HUD, foco, RAM (leitura), biblioteca ' +
+            '(I CAN RUN?), jogos, verificar atualização do Hub (updates.check, sem parâmetros) e ' +
+            'organizador (consultar e criar/editar/mover tarefas, frentes e marcos; prefira as ' +
+            'ferramentas organizer_* dedicadas). Nunca controla o Chat. ') +
+        'Use o resultado ok/message como base da resposta; se indisponível, peça para abrir o ' +
+        'Absolem pelo Kolnd Hub.',
+      parameters: hubControlParameters(actions),
+      sensitive,
+      category: sensitive ? 'system.power' : 'internal',
+      timeoutMs: 35_000
+    },
+    handler: (args) => executeHubControl(env.hubControl, args, actions)
+  }
+}
 
 /** Diagnóstico do Hub e do computador: processos, logs, config, sistema e rede. */
 export function hubToolEntries(env: ActionToolsEnv): ToolEntry[] {
@@ -171,6 +277,8 @@ export function hubToolEntries(env: ActionToolsEnv): ToolEntry[] {
         }
       }
     },
+    hubControlEntry(env, 'hub_control', NON_DESTRUCTIVE_HUB_CONTROL_ACTIONS, false),
+    hubControlEntry(env, 'hub_control_destructive', DESTRUCTIVE_HUB_CONTROL_ACTIONS, true),
     {
       definition: {
         name: 'close_process',

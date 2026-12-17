@@ -1,12 +1,14 @@
 import type { IncomingMessage } from 'http'
-import { request as httpsRequest } from 'https'
+import { Agent, request as httpsRequest } from 'https'
 import { logger } from './logger'
 import {
-  SPEED_TEST_DOWNLOAD_BYTES,
+  SPEED_TEST_DOWNLOAD_CHUNK_BYTES,
+  SPEED_TEST_DOWNLOAD_MAX_BYTES,
   SPEED_TEST_DOWNLOAD_MAX_MS,
   SPEED_TEST_PROGRESS_THROTTLE_MS,
   SPEED_TEST_TOTAL_TIMEOUT_MS,
-  SPEED_TEST_UPLOAD_BYTES,
+  SPEED_TEST_UPLOAD_CHUNK_BYTES,
+  SPEED_TEST_UPLOAD_MAX_BYTES,
   SPEED_TEST_UPLOAD_MAX_MS,
   SPEED_TEST_WARMUP_FRACTION,
   buildSpeedTestUrl,
@@ -26,13 +28,18 @@ import {
  * - SÓ roda por ação explícita do usuário; nunca em background;
  * - endpoints neutros da Cloudflare Speed, sem cookies/credenciais e sem
  *   telemetria própria; URL/host/IP nunca são logados nem devolvidos;
- * - download para em 25 MB ou 10 s; upload em 10 MB ou 8 s (o que vier antes);
- * - o primeiro ~10% é descartado (aquecimento/TCP ramp) da janela medida;
+ * - cada fase roda por TEMPO (~5 s download, ~4 s upload): repete blocos com a
+ *   mesma conexão (keep-alive) até fechar a janela, com teto de bytes por fase;
+ * - o primeiro ~20% do tempo é descartado (aquecimento/TCP ramp) da janela;
  * - progresso sai com throttle de ~200 ms, cancelável, um job por vez;
  * - `request`, relógio e timers são injetáveis para testar sem rede real.
  */
 
 const UPLOAD_CHUNK_BYTES = 64 * 1024
+/** Guarda contra servidor que responda instantaneamente (evita loop sem tempo). */
+const MAX_BLOCOS_POR_FASE = 64
+/** Reaproveita a conexão entre blocos: sem TLS handshake/slow start a cada bloco. */
+const keepAliveAgent = new Agent({ keepAlive: true, maxSockets: 1 })
 const USER_AGENT = 'Kolnd-Hub-SpeedTest'
 /** Códigos de erro do Node que são seguros no log (nunca host/query). */
 const CODIGO_SEGURO = /^[A-Z0-9_]{1,32}$/
@@ -82,8 +89,12 @@ interface FaseConfig {
   phase: SpeedTestPhase
   url: string
   method: 'GET' | 'POST'
-  totalBytes: number
-  timeoutMs: number
+  /** Bytes de cada bloco requisitado (a URL já aponta para esse tamanho). */
+  chunkBytes: number
+  /** Janela alvo da fase; encerra ao fechar o tempo ou o teto de bytes. */
+  durationMs: number
+  /** Teto de segurança de bytes da fase. */
+  maxBytes: number
 }
 
 interface FaseBruta {
@@ -146,28 +157,32 @@ export function criarRequestHttps(
       headers['content-length'] = String(options.bodyBytes)
     }
 
-    request = httpsRequest(url, { method: options.method, headers }, (res) => {
-      response = res
-      if (aborted) {
-        res.destroy()
-        return
-      }
-      const status = res.statusCode ?? 0
-      if (status < 200 || status >= 300) {
-        res.on('error', () => undefined)
-        res.resume()
-        falhar(new Error(`HTTP ${status}`))
-        return
-      }
+    request = httpsRequest(
+      url,
+      { method: options.method, headers, agent: keepAliveAgent },
+      (res) => {
+        response = res
+        if (aborted) {
+          res.destroy()
+          return
+        }
+        const status = res.statusCode ?? 0
+        if (status < 200 || status >= 300) {
+          res.on('error', () => undefined)
+          res.resume()
+          falhar(new Error(`HTTP ${status}`))
+          return
+        }
 
-      handlers.onHead?.()
-      res.on('data', (chunk: Buffer) => {
-        if (aborted || settled) return
-        handlers.onBytes(chunk.length)
-      })
-      res.on('end', concluir)
-      res.on('error', (error: Error) => falhar(error))
-    })
+        handlers.onHead?.()
+        res.on('data', (chunk: Buffer) => {
+          if (aborted || settled) return
+          handlers.onBytes(chunk.length)
+        })
+        res.on('end', concluir)
+        res.on('error', (error: Error) => falhar(error))
+      }
+    )
 
     request.on('error', (error: Error) => falhar(error))
     request.on('timeout', () => {
@@ -262,25 +277,55 @@ export function isSpeedTestRunning(): boolean {
 }
 
 /**
- * Executa UMA fase (download ou upload). Termina por `onDone` ou pelo teto da
- * fase (o que vier primeiro); nesse último caso o que já chegou é medido.
- * Cancamento/timeout de outra camada é sinalizado via `cancelRequested`.
+ * Executa UMA fase (download ou upload) por uma janela de tempo: pede blocos
+ * em sequência reusando a conexão e encerra ao fechar `durationMs` ou atingir
+ * `maxBytes`; o que já chegou é medido. Cancamento/timeout de outra camada é
+ * sinalizado via `cancelRequested`.
  */
 function executarFase(deps: SpeedTestDeps, config: FaseConfig): Promise<FaseBruta> {
   return new Promise((resolve, reject) => {
     const iniciadoEmMs = deps.now()
-    const aquecimentoBytes = Math.max(1, Math.floor(config.totalBytes * SPEED_TEST_WARMUP_FRACTION))
+    const deadline = iniciadoEmMs + Math.max(1, config.durationMs)
+    const aquecimentoMs = Math.max(1, Math.floor(config.durationMs * SPEED_TEST_WARMUP_FRACTION))
+    const aquecimentoDeadline = iniciadoEmMs + aquecimentoMs
     let bytesTotais = 0
     let bytesNoAquecimento: number | null = null
     let aquecimentoEmMs: number | null = null
     let ttfbMs: number | null = null
     let lastEmit = 0
     let settled = false
+    let blocos = 0
+    let timer: unknown = null
+
+    const emitir = (forcar: boolean): void => {
+      const agora = deps.now()
+      if (!forcar && agora - lastEmit < SPEED_TEST_PROGRESS_THROTTLE_MS) return
+      lastEmit = agora
+      const janela = calcularJanelaMedida({
+        bytesTotais,
+        bytesNoAquecimento,
+        iniciadoEmMs,
+        aquecimentoEmMs,
+        terminadoEmMs: agora
+      })
+      try {
+        deps.onProgress({
+          phase: config.phase,
+          bytes: bytesTotais,
+          totalMs: Math.max(1, config.durationMs),
+          percent: calcularPercentual(Math.max(0, agora - iniciadoEmMs), config.durationMs),
+          mbps: janela ? calcularMbps(janela.bytes, janela.duracaoMs) : null,
+          elapsedMs: Math.max(0, agora - iniciadoEmMs)
+        })
+      } catch {
+        // Progresso é acessório: falha de emissão não pode matar a medição.
+      }
+    }
 
     const terminar = (error?: Error): void => {
       if (settled) return
       settled = true
-      deps.clearTimeout(timer)
+      if (timer !== null) deps.clearTimeout(timer)
       activeAbort = null
       if (error) {
         reject(error)
@@ -298,34 +343,9 @@ function executarFase(deps: SpeedTestDeps, config: FaseConfig): Promise<FaseBrut
       })
     }
 
-    const emitir = (forcar: boolean): void => {
-      const agora = deps.now()
-      if (!forcar && agora - lastEmit < SPEED_TEST_PROGRESS_THROTTLE_MS) return
-      lastEmit = agora
-      const janela = calcularJanelaMedida({
-        bytesTotais,
-        bytesNoAquecimento,
-        iniciadoEmMs,
-        aquecimentoEmMs,
-        terminadoEmMs: agora
-      })
-      try {
-        deps.onProgress({
-          phase: config.phase,
-          bytes: bytesTotais,
-          totalBytes: config.totalBytes,
-          percent: calcularPercentual(bytesTotais, config.totalBytes),
-          mbps: janela ? calcularMbps(janela.bytes, janela.duracaoMs) : null,
-          elapsedMs: Math.max(0, agora - iniciadoEmMs)
-        })
-      } catch {
-        // Progresso é acessório: falha de emissão não pode matar a medição.
-      }
-    }
-
-    const timer = deps.setTimeout(
+    timer = deps.setTimeout(
       () => {
-        // Teto da fase: interrompe a transferência e mede o que já chegou.
+        // Teto de tempo da fase: interrompe o bloco atual e mede o que já chegou.
         try {
           activeAbort?.()
         } catch {
@@ -333,53 +353,88 @@ function executarFase(deps: SpeedTestDeps, config: FaseConfig): Promise<FaseBrut
         }
         terminar()
       },
-      Math.max(1, config.timeoutMs)
+      Math.max(1, config.durationMs)
     )
 
     const atualizar = (bytes: number): void => {
       if (settled) return
       if (!Number.isFinite(bytes) || bytes <= 0) return
       bytesTotais += bytes
-      if (bytesNoAquecimento === null && bytesTotais >= aquecimentoBytes) {
+      const agora = deps.now()
+      if (bytesNoAquecimento === null && agora >= aquecimentoDeadline) {
         bytesNoAquecimento = bytesTotais
-        aquecimentoEmMs = deps.now()
+        aquecimentoEmMs = agora
+      }
+      if (bytesTotais >= config.maxBytes) {
+        // Teto de segurança: mede o que já veio e encerra a fase.
+        try {
+          activeAbort?.()
+        } catch {
+          // best-effort: o resultado da fase já está decidido
+        }
+        terminar()
+        return
       }
       emitir(false)
     }
 
-    const handle = deps.request(
-      {
-        url: config.url,
-        method: config.method,
-        bodyBytes: config.method === 'POST' ? config.totalBytes : 0
-      },
-      {
-        onHead: () => {
-          if (settled || ttfbMs !== null) return
-          ttfbMs = Math.max(0, deps.now() - iniciadoEmMs)
+    const iniciarBloco = (): void => {
+      if (settled) return
+      if (
+        deps.now() >= deadline ||
+        bytesTotais >= config.maxBytes ||
+        blocos >= MAX_BLOCOS_POR_FASE
+      ) {
+        terminar()
+        return
+      }
+      blocos += 1
+      const meuBloco = blocos
+      const handle = deps.request(
+        {
+          url: config.url,
+          method: config.method,
+          bodyBytes: config.method === 'POST' ? config.chunkBytes : 0
         },
-        onBytes: atualizar,
-        onDone: () => terminar(),
-        onError: (error) => {
-          if (settled) return
-          if (cancelRequested) {
-            terminar(new SpeedTestCanceladaError())
-            return
+        {
+          onHead: () => {
+            if (settled || ttfbMs !== null) return
+            ttfbMs = Math.max(0, deps.now() - iniciadoEmMs)
+          },
+          onBytes: atualizar,
+          onDone: () => {
+            if (settled) return
+            // Fecha a janela ou pede o próximo bloco na mesma conexão.
+            iniciarBloco()
+          },
+          onError: (error) => {
+            if (settled) return
+            if (cancelRequested) {
+              terminar(new SpeedTestCanceladaError())
+              return
+            }
+            // Já há bytes medidos: entrega o que foi possível medir.
+            if (bytesTotais > 0) {
+              terminar()
+              return
+            }
+            terminar(error)
           }
-          terminar(error)
+        }
+      )
+      if (settled) return
+      // Um bloco mais novo já começou (onDone síncrono): não sobrescreve o abort.
+      if (blocos !== meuBloco) return
+      activeAbort = () => {
+        try {
+          handle.abort()
+        } catch {
+          // best-effort: o cancelamento já foi sinalizado
         }
       }
-    )
-
-    activeAbort = () => {
-      try {
-        handle.abort()
-      } catch {
-        // best-effort: o cancelamento já foi sinalizado
-      }
     }
-    // Requisição que terminou de forma síncrona não deixa abort pendente.
-    if (settled) activeAbort = null
+
+    iniciarBloco()
   })
 }
 
@@ -400,18 +455,19 @@ async function executarTeste(deps: SpeedTestDeps): Promise<SpeedTestResult> {
       return {
         ...resultadoVazio(),
         at: new Date().toISOString(),
-        error: 'O teste de velocidade demorou mais de 30 segundos e foi interrompido.'
+        error: 'O teste de velocidade demorou mais de 20 segundos e foi interrompido.'
       }
     }
 
-    const urlDownload = buildSpeedTestUrl('download', SPEED_TEST_DOWNLOAD_BYTES)
+    const urlDownload = buildSpeedTestUrl('download', SPEED_TEST_DOWNLOAD_CHUNK_BYTES)
     if (!urlDownload) throw new Error('Parâmetros de download inválidos.')
     const download = await executarFase(deps, {
       phase: 'download',
       url: urlDownload,
       method: 'GET',
-      totalBytes: SPEED_TEST_DOWNLOAD_BYTES,
-      timeoutMs: Math.min(SPEED_TEST_DOWNLOAD_MAX_MS, restanteDownload)
+      chunkBytes: SPEED_TEST_DOWNLOAD_CHUNK_BYTES,
+      durationMs: Math.min(SPEED_TEST_DOWNLOAD_MAX_MS, restanteDownload),
+      maxBytes: SPEED_TEST_DOWNLOAD_MAX_BYTES
     })
     if (cancelRequested) throw new SpeedTestCanceladaError()
 
@@ -445,14 +501,15 @@ async function executarTeste(deps: SpeedTestDeps): Promise<SpeedTestResult> {
       }
     }
 
-    const urlUpload = buildSpeedTestUrl('upload', SPEED_TEST_UPLOAD_BYTES)
+    const urlUpload = buildSpeedTestUrl('upload', SPEED_TEST_UPLOAD_CHUNK_BYTES)
     if (!urlUpload) throw new Error('Parâmetros de upload inválidos.')
     const upload = await executarFase(deps, {
       phase: 'upload',
       url: urlUpload,
       method: 'POST',
-      totalBytes: SPEED_TEST_UPLOAD_BYTES,
-      timeoutMs: Math.min(SPEED_TEST_UPLOAD_MAX_MS, restanteUpload)
+      chunkBytes: SPEED_TEST_UPLOAD_CHUNK_BYTES,
+      durationMs: Math.min(SPEED_TEST_UPLOAD_MAX_MS, restanteUpload),
+      maxBytes: SPEED_TEST_UPLOAD_MAX_BYTES
     })
     if (cancelRequested) throw new SpeedTestCanceladaError()
 
@@ -537,6 +594,8 @@ export function startSpeedTest(deps?: SpeedTestDeps): Promise<SpeedTestResult> {
     running = false
     cancelRequested = false
     activeAbort = null
+    // Libera sockets ociosos do keep-alive; o próximo teste abre conexão nova.
+    keepAliveAgent.destroy()
   })
 }
 

@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kolnd Hub — Preview dos componentes base (Task 11)</title>
+    <link rel="stylesheet" href="../styles/index.css" />
+    <link rel="stylesheet" href="./button.css" />
+    <link rel="stylesheet" href="./modal.css" />
+    <link rel="stylesheet" href="./toast.css" />
+    <link rel="stylesheet" href="./errorState.css" />
+    <link rel="stylesheet" href="./searchInput.css" />
+    <style>
+      /* Apenas para o smoke manual desta task; telas reais terão layout próprio. */
+      body {
+        overflow: auto;
+        padding: 32px;
+      }
+
+      main {
+        display: grid;
+        gap: 24px;
+        max-width: 980px;
+        margin: 0 auto;
+      }
+
+      header {
+        display: grid;
+        gap: 8px;
+      }
+
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-bold);
+      }
+
+      .preview-section {
+        display: grid;
+        gap: 16px;
+        padding: 20px;
+      }
+
+      .preview-section h2 {
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption);
+        font-weight: var(--font-weight-bold);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+
+      .preview-samples {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .preview-log {
+        min-height: 44px;
+        padding: 12px 14px;
+        color: var(--text-secondary);
+        font-size: var(--font-size-body-sm);
+      }
+
+      .preview-hint {
+        color: var(--text-secondary);
+        font-size: var(--font-size-body-sm);
+      }
+
+      .preview-search {
+        max-width: 420px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Componentes base — preview manual (Task 11)</h1>
+        <p class="preview-hint">
+          Modal (focus trap, Esc, foco devolvido), Toast (auto-dismiss em 2 s, role status/alert),
+          ErrorState (role alert com foco na ação de recuperação) e SearchInput (label associado,
+          limpar por botão ou Esc).
+        </p>
+      </header>
+
+      <section class="surface-card preview-section" aria-label="Modal">
+        <h2>Modal</h2>
+        <div class="preview-samples">
+          <div id="botao-modal-padrao"></div>
+          <div id="botao-modal-destrutivo"></div>
+          <div id="botao-modal-locked"></div>
+        </div>
+        <p id="log-modal" class="surface-card preview-log" role="status" aria-live="polite">
+          Nenhum modal aberto ainda.
+        </p>
+      </section>
+
+      <section class="surface-card preview-section" aria-label="Toast">
+        <h2>Toast</h2>
+        <div class="preview-samples">
+          <div id="botao-toast-info"></div>
+          <div id="botao-toast-sucesso"></div>
+          <div id="botao-toast-erro"></div>
+          <div id="botao-toast-fixo"></div>
+        </div>
+        <p id="log-toast" class="surface-card preview-log" role="status" aria-live="polite">
+          Nenhum toast exibido ainda.
+        </p>
+      </section>
+
+      <section class="surface-card preview-section" aria-label="ErrorState">
+        <h2>ErrorState</h2>
+        <div class="preview-samples">
+          <div id="botao-erro"></div>
+          <div id="botao-erro-limpar"></div>
+        </div>
+        <div id="error-host"></div>
+        <p id="log-erro" class="surface-card preview-log" role="status" aria-live="polite">
+          Nenhum erro simulado.
+        </p>
+      </section>
+
+      <section class="surface-card preview-section" aria-label="SearchInput">
+        <h2>SearchInput</h2>
+        <div id="search-host" class="preview-search"></div>
+        <p id="log-busca" class="surface-card preview-log" role="status" aria-live="polite">
+          Campo vazio.
+        </p>
+      </section>
+    </main>
+
+    <script type="module">
+      import { createButton } from './button.mjs'
+      import { createModal } from './modal.mjs'
+      import { createToast, createToastRegion } from './toast.mjs'
+      import { createErrorState } from './errorState.mjs'
+      import { createSearchInput } from './searchInput.mjs'
+
+      const logModal = document.querySelector('#log-modal')
+      const logToast = document.querySelector('#log-toast')
+      const logErro = document.querySelector('#log-erro')
+      const logBusca = document.querySelector('#log-busca')
+      const errorHost = document.querySelector('#error-host')
+
+      function abrirModal({ destructive = false, locked = false } = {}) {
+        const modal = createModal({
+          title: destructive ? 'Remover jogo da biblioteca' : 'Salvar alterações',
+          description: destructive
+            ? 'Essa ação não pode ser desfeita.'
+            : 'As mudanças serão aplicadas na hora.',
+          destructive,
+          disableClose: locked,
+          content: destructive
+            ? 'Tem certeza que deseja remover “Jogo Exemplo”? Os arquivos no disco não serão apagados.'
+            : 'Deseja salvar as preferências atualizadas?',
+          actions: destructive
+            ? [
+                { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
+                {
+                  key: 'confirm',
+                  label: 'Remover',
+                  variant: 'danger',
+                  closeOnClick: true,
+                  onClick: () => {
+                    logModal.textContent = 'Ação destrutiva confirmada.'
+                  }
+                }
+              ]
+            : locked
+              ? [
+                  {
+                    key: 'close',
+                    label: 'Fechar',
+                    variant: 'primary',
+                    primary: true,
+                    closeOnClick: true
+                  }
+                ]
+              : [
+                  { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
+                  {
+                    key: 'primary',
+                    label: 'Salvar',
+                    variant: 'primary',
+                    primary: true,
+                    closeOnClick: true,
+                    onClick: () => {
+                      logModal.textContent = 'Alterações salvas.'
+                    }
+                  }
+                ],
+          onClose: ({ reason }) => {
+            logModal.textContent = `Modal fechado (${reason}). Foco devolvido ao gatilho.`
+          }
+        })
+        modal.open()
+      }
+
+      document
+        .querySelector('#botao-modal-padrao')
+        .append(
+          createButton({ label: 'Modal padrão', variant: 'primary', onClick: () => abrirModal() })
+        )
+      document.querySelector('#botao-modal-destrutivo').append(
+        createButton({
+          label: 'Modal destrutivo',
+          variant: 'danger',
+          onClick: () => abrirModal({ destructive: true })
+        })
+      )
+      document.querySelector('#botao-modal-locked').append(
+        createButton({
+          label: 'Modal travado',
+          variant: 'secondary',
+          onClick: () => abrirModal({ locked: true })
+        })
+      )
+
+      createToastRegion()
+
+      function mostrarToast(opcoes) {
+        createToast({
+          ...opcoes,
+          onClose: ({ kind, reason }) => {
+            logToast.textContent = `Toast ${kind} fechado (${reason}).`
+          }
+        })
+        logToast.textContent = `Toast ${opcoes.kind ?? 'info'} exibido.`
+      }
+
+      document.querySelector('#botao-toast-info').append(
+        createButton({
+          label: 'Info 2 s',
+          variant: 'secondary',
+          onClick: () => mostrarToast({ kind: 'info', message: 'Preferências salvas.' })
+        })
+      )
+      document.querySelector('#botao-toast-sucesso').append(
+        createButton({
+          label: 'Sucesso 2 s',
+          variant: 'secondary',
+          onClick: () =>
+            mostrarToast({
+              kind: 'success',
+              title: 'Tudo certo',
+              message: 'Biblioteca atualizada com sucesso.'
+            })
+        })
+      )
+      document.querySelector('#botao-toast-erro').append(
+        createButton({
+          label: 'Erro (alerta)',
+          variant: 'danger',
+          onClick: () =>
+            mostrarToast({
+              kind: 'error',
+              message: 'Não foi possível salvar as configurações.'
+            })
+        })
+      )
+      document.querySelector('#botao-toast-fixo').append(
+        createButton({
+          label: 'Persistente',
+          variant: 'ghost',
+          onClick: () =>
+            mostrarToast({
+              kind: 'info',
+              message: 'Este toast fica até ser fechado.',
+              duration: 0
+            })
+        })
+      )
+
+      let erroAtual = null
+      function simularErro() {
+        if (erroAtual) erroAtual.destroy()
+        erroAtual = createErrorState({
+          title: 'Não foi possível carregar sua biblioteca.',
+          message: 'Verifique sua conexão e tente novamente.',
+          technical: 'Error: fetch failed\n  at loadLibrary (library.mjs:42)',
+          onRetry: () => {
+            logErro.textContent = 'Tentativa de recuperação acionada.'
+          }
+        })
+        errorHost.replaceChildren(erroAtual.getElement())
+        logErro.textContent = 'Erro exibido com foco na ação de recuperação.'
+      }
+
+      document
+        .querySelector('#botao-erro')
+        .append(createButton({ label: 'Simular erro', variant: 'secondary', onClick: simularErro }))
+      document.querySelector('#botao-erro-limpar').append(
+        createButton({
+          label: 'Limpar erro',
+          variant: 'ghost',
+          onClick: () => {
+            if (erroAtual) {
+              erroAtual.destroy()
+              erroAtual = null
+            }
+            errorHost.replaceChildren()
+            logErro.textContent = 'Estado de erro removido.'
+          }
+        })
+      )
+
+      const busca = createSearchInput({
+        label: 'Buscar jogos',
+        placeholder: 'Nome do jogo…',
+        onInput: (valor) => {
+          logBusca.textContent = valor ? `Buscando por “${valor}”…` : 'Campo vazio.'
+        },
+        onClear: () => {
+          logBusca.textContent = 'Busca limpa. Foco devolvido ao campo.'
+        }
+      })
+      document.querySelector('#search-host').append(busca.getElement())
+    </script>
+  </body>
+</html>

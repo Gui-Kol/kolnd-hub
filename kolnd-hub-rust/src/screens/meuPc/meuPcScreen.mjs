@@ -1,0 +1,2283 @@
+// Tela Meu PC do Kolnd Hub (Task 13).
+//
+// Vanilla ESM sem dependências (mesma decisão das Tasks 08–12), consumindo os
+// componentes base (Button, Modal, Toast, ErrorState) e os tokens do tema.
+// O backend Rust expõe os comandos `system_*` (IPC validado e assíncrono);
+// esta tela apenas normaliza o que recebe, exibe e dispara ações explícitas.
+//
+// Nenhum dado do PC sai da máquina: tudo é local, sem telemetria e sem
+// requisições externas. O motor PresentMon nunca é baixado em runtime.
+
+import { createButton } from '../../components/button.mjs'
+import { createModal } from '../../components/modal.mjs'
+import { createSearchInput } from '../../components/searchInput.mjs'
+import { createToast, createToastRegion } from '../../components/toast.mjs'
+import { createErrorState } from '../../components/errorState.mjs'
+
+export const MEU_PC_CLASS = 'kolnd-meu-pc'
+export const MAX_PROGRAMS_RENDER = 300
+export const MAX_TEMP_FILES_RENDER = 80
+export const MAX_HEALTH_SAMPLES_RENDER = 30
+
+export const IMPORTANCE_LEVELS = Object.freeze(['critico', 'recomendado', 'opcional', 'inutil'])
+export const IMPORTANCE_LABELS = Object.freeze({
+  critico: 'Crítico',
+  recomendado: 'Recomendado',
+  opcional: 'Opcional',
+  inutil: 'Inútil'
+})
+
+export const TABS = Object.freeze([
+  Object.freeze({ id: 'startup', label: 'Início' }),
+  Object.freeze({ id: 'video', label: 'Vídeo e energia' }),
+  Object.freeze({ id: 'winget', label: 'Atualizações' }),
+  Object.freeze({ id: 'network', label: 'Rede/DNS' }),
+  Object.freeze({ id: 'temp', label: 'Limpeza' }),
+  Object.freeze({ id: 'programs', label: 'Programas' }),
+  Object.freeze({ id: 'health', label: 'Saúde' }),
+  Object.freeze({ id: 'ram', label: 'Memória' }),
+  Object.freeze({ id: 'benchmark', label: 'Benchmark' }),
+  Object.freeze({ id: 'monitor', label: 'Monitor' }),
+  Object.freeze({ id: 'hud', label: 'HUD FPS' })
+])
+
+export const HUD_SCALES = Object.freeze(['compacta', 'normal', 'grande'])
+export const HUD_SCALE_LABELS = Object.freeze({
+  compacta: 'Compacta',
+  normal: 'Normal',
+  grande: 'Grande'
+})
+export const HUD_DEFAULT_SHORTCUT = 'Shift+Insert'
+export const HUD_WIDTH_MIN = 180
+export const HUD_WIDTH_MAX = 560
+export const HUD_WIDTH_STEP = 10
+export const HUD_DEFAULT_WIDTH = 300
+export const HUD_DEFAULT_BACKGROUND_OPACITY = 60
+
+export const HUD_FPS_STATES = Object.freeze([
+  'live',
+  'warming',
+  'no-target',
+  'no-presents',
+  'unavailable',
+  'outdated',
+  'not-activated'
+])
+export const HUD_FPS_REASONS = Object.freeze([
+  'self-focus',
+  'foreground-ignored',
+  'no-foreground',
+  'no-presents',
+  'stale',
+  'engine-missing',
+  'outdated',
+  'not-activated',
+  'warming'
+])
+export const HUD_FPS_REASON_LABELS = Object.freeze({
+  'self-focus': 'O próprio Hub está em primeiro plano',
+  'foreground-ignored': 'O processo em primeiro plano foi ignorado',
+  'no-foreground': 'Nenhum jogo em primeiro plano',
+  'no-presents': 'Sem quadros capturados',
+  stale: 'Leitura de FPS desatualizada',
+  'engine-missing': 'Motor PresentMon embarcado não encontrado',
+  outdated: 'Captura de FPS desatualizada',
+  'not-activated': 'Captura de FPS não ativada',
+  warming: 'Aquecendo a captura de FPS'
+})
+export const FPS_MAX_FPS = 1000
+export const FPS_MAX_FRAMETIME_MS = 1000
+export const FPS_MAX_PROCESS_NAME_LENGTH = 260
+
+// ── Lógica pura (testada em `meuPcScreen.test.mjs`) ───────────────────────
+
+/** Normaliza texto para busca/filtros: minúsculas, sem acentos e sem espaços nas pontas. */
+export function normalizeSearchText(value) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}
+
+function numberOrZero(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? number : 0
+}
+
+function formatDecimal(value, digits) {
+  const fixed = Number(value).toFixed(digits)
+  return digits > 0 ? fixed.replace('.', ',') : fixed
+}
+
+/** Tamanho em bytes legível em pt-BR (base 1024, até TB). */
+export function formatBytes(bytes) {
+  const value = numberOrZero(bytes)
+  if (value < 1024) return `${Math.round(value)} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let scaled = value / 1024
+  let unitIndex = 0
+  while (scaled >= 1024 && unitIndex < units.length - 1) {
+    scaled /= 1024
+    unitIndex += 1
+  }
+  const digits = scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2
+  return `${formatDecimal(scaled, digits)} ${units[unitIndex]}`
+}
+
+/** Percentual formatado (0–100), ou `—` quando ausente/ inválido. */
+export function formatPercent(value, digits = 0) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  return `${formatDecimal(Math.min(100, Math.max(0, value)), digits)}%`
+}
+
+/** Número inteiro com separador de milhar pt-BR. */
+export function formatNumber(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—'
+  const rounded = Math.round(value)
+  const text = String(rounded)
+  let out = ''
+  for (let index = 0; index < text.length; index += 1) {
+    if (index > 0 && (text.length - index) % 3 === 0) out += '.'
+    out += text[index]
+  }
+  return out
+}
+
+/** Rótulo pt-BR do nível de importância da inicialização. */
+export function importanceLabel(value) {
+  return IMPORTANCE_LABELS[value] ?? 'Recomendado'
+}
+
+/** Valida a resposta estruturada do IPC: devolve `data` ou lança `Error`. */
+export function unwrapIpcResponse(response) {
+  if (!response || typeof response !== 'object') {
+    throw new Error('Resposta inválida do aplicativo.')
+  }
+  if (response.success !== true) {
+    const message =
+      typeof response.error?.message === 'string' && response.error.message.trim()
+        ? response.error.message
+        : 'Não foi possível concluir a ação.'
+    throw new Error(message)
+  }
+  return response.data
+}
+
+/** Resolve o `invoke` do Tauri 2 (com ou sem `withGlobalTauri`). */
+export function createTauriInvoke(win) {
+  const globalTauri = win?.__TAURI__
+  if (globalTauri && typeof globalTauri.core?.invoke === 'function') {
+    return (command, args) => globalTauri.core.invoke(command, args)
+  }
+  const internals = win?.__TAURI_INTERNALS__
+  if (internals && typeof internals.invoke === 'function') {
+    return (command, args) => internals.invoke(command, args)
+  }
+  return null
+}
+
+/** Inscreve em um evento Tauri 2 quando disponível; devolve função de cancelar ou `null`. */
+export function listenTauriEvent(win, name, handler) {
+  const listen = win?.__TAURI__?.event?.listen
+  if (typeof listen !== 'function') return null
+  let unlisten = null
+  let cancelled = false
+  try {
+    const pending = listen.call(win.__TAURI__.event, name, handler)
+    if (pending && typeof pending.then === 'function') {
+      pending
+        .then((fn) => {
+          if (typeof fn !== 'function') return
+          if (cancelled) fn()
+          else unlisten = fn
+        })
+        .catch(() => {})
+    } else if (typeof pending === 'function') {
+      unlisten = pending
+    }
+  } catch {
+    return null
+  }
+  return () => {
+    cancelled = true
+    if (typeof unlisten === 'function') {
+      try {
+        unlisten()
+      } catch {
+        // best-effort
+      }
+      unlisten = null
+    }
+  }
+}
+
+/** Resumo em pt-BR da pré-visualização de limpeza de temporários. */
+export function summarizeTempPreview(preview) {
+  if (!preview || typeof preview !== 'object') return 'Não foi possível ler as pastas temporárias.'
+  if (preview.error) return String(preview.error)
+  const files = Number(preview.totalFiles) || 0
+  const bytes = Number(preview.totalBytes) || 0
+  if (files === 0) return 'Nenhum arquivo temporário com mais de 24 h para remover.'
+  const suffix = preview.truncated ? ' (lista parcial)' : ''
+  return `${files === 1 ? '1 arquivo antigo' : `${formatNumber(files)} arquivos antigos`} (${formatBytes(bytes)}) podem ser removidos${suffix}.`
+}
+
+/** Resumo em pt-BR do resultado da limpeza de temporários. */
+export function summarizeTempClean(result) {
+  if (!result || typeof result !== 'object') return 'A limpeza não retornou resultado.'
+  if (!result.ok) return String(result.error || 'Não foi possível concluir a limpeza.')
+  const removed = Number(result.filesRemoved) || 0
+  const freed = Number(result.bytesFreed) || 0
+  const skipped = Number(result.skippedLocked) || 0
+  let text =
+    removed === 0
+      ? 'Nenhum arquivo temporário foi removido.'
+      : `${removed === 1 ? '1 arquivo removido' : `${formatNumber(removed)} arquivos removidos`} (${formatBytes(freed)} liberados).`
+  if (skipped > 0)
+    text += ` ${skipped === 1 ? '1 item em uso foi ignorado' : `${skipped} itens em uso foram ignorados`}.`
+  return text
+}
+
+/** Resumo em pt-BR do resultado da listagem do winget. */
+export function describeWingetList(result) {
+  if (!result || typeof result !== 'object') return 'Não foi possível consultar o winget.'
+  if (result.wingetMissing) return 'O winget não está instalado neste PC.'
+  if (!result.ok) return String(result.error || 'Não foi possível consultar o winget.')
+  const items = Array.isArray(result.items) ? result.items : []
+  const suffix = result.fromCache ? ' (do cache de 10 min)' : ''
+  if (items.length === 0) return `Nenhuma atualização disponível${suffix}.`
+  return `${items.length === 1 ? '1 atualização disponível' : `${items.length} atualizações disponíveis`}${suffix}.`
+}
+
+/** Resumo em pt-BR do resultado de otimização de memória. */
+export function describeRamOptimize(result) {
+  if (!result || typeof result !== 'object') return 'A otimização não retornou resultado.'
+  if (result.cancelled) return String(result.error || 'A permissão de administrador foi cancelada.')
+  if (!result.ok) return String(result.error || 'Não foi possível otimizar a memória agora.')
+  const freed = formatBytes(result.freedBytes)
+  if (result.mode === 'purge') return `Memória standby limpa: ${freed} liberados.`
+  const count = Number(result.trimmedProcesses) || 0
+  const processes =
+    count === 0 ? 'nenhum processo elegível' : count === 1 ? '1 processo' : `${count} processos`
+  return `Working sets liberados (${processes}): ${freed} disponíveis.`
+}
+
+/** Filtra programas instalados por nome, fabricante ou versão. */
+export function filterPrograms(programs, query) {
+  const list = Array.isArray(programs) ? programs : []
+  const needle = normalizeSearchText(query)
+  if (!needle) return list.slice()
+  return list.filter((program) => {
+    if (!program || typeof program !== 'object') return false
+    const haystack = normalizeSearchText(
+      [program.name, program.publisher, program.version].filter(Boolean).join(' ')
+    )
+    return haystack.includes(needle)
+  })
+}
+
+/**
+ * Normaliza a leitura de FPS do HUD (mesmo contrato de `shared/fps.ts`).
+ * `null` para entrada inválida; em `live` fps/frametime/nome precisam ser
+ * plausíveis; nos demais estados os números são descartados.
+ */
+export function normalizeHudFpsReading(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  if (!HUD_FPS_STATES.includes(input.state)) return null
+  if (input.state === 'live') {
+    const fps = input.fps
+    const frametime = input.frametimeMs
+    if (typeof fps !== 'number' || !Number.isFinite(fps) || fps <= 0 || fps > FPS_MAX_FPS)
+      return null
+    if (
+      typeof frametime !== 'number' ||
+      !Number.isFinite(frametime) ||
+      frametime <= 0 ||
+      frametime > FPS_MAX_FRAMETIME_MS
+    ) {
+      return null
+    }
+    if (typeof input.processName !== 'string') return null
+    const name = input.processName.trim()
+    if (!name || name.length > FPS_MAX_PROCESS_NAME_LENGTH) return null
+    return { state: 'live', fps, frametimeMs: frametime, processName: name }
+  }
+  const reading = { state: input.state, fps: null, frametimeMs: null, processName: null }
+  if (HUD_FPS_REASONS.includes(input.reason)) reading.reason = input.reason
+  return reading
+}
+
+/** Texto de exibição da faixa de FPS: só `live` mostra número; resto é `—` + motivo. */
+export function formatFpsReading(input) {
+  const reading = normalizeHudFpsReading(input)
+  if (!reading) {
+    return { live: false, value: '—', detail: 'Leitura de FPS indisponível', reason: null }
+  }
+  if (reading.state === 'live') {
+    const fps = Math.round(reading.fps)
+    return {
+      live: true,
+      value: `${fps} FPS`,
+      detail: `${formatDecimal(reading.frametimeMs, 1)} ms • ${reading.processName}`,
+      reason: null
+    }
+  }
+  const reason = reading.reason ?? null
+  return {
+    live: false,
+    value: '—',
+    detail: HUD_FPS_REASON_LABELS[reason] ?? 'Captura de FPS indisponível',
+    reason
+  }
+}
+
+const MODIFIER_ALIASES = Object.freeze({
+  control: 'Control',
+  ctrl: 'Control',
+  commandorcontrol: 'Control',
+  cmdorctrl: 'Control',
+  alt: 'Alt',
+  option: 'Alt',
+  shift: 'Shift',
+  super: 'Super',
+  meta: 'Super',
+  command: 'Super',
+  cmd: 'Super'
+})
+const MODIFIER_ORDER = ['Control', 'Alt', 'Shift', 'Super']
+const MODIFIER_LABELS = Object.freeze({ Control: 'Ctrl', Alt: 'Alt', Shift: 'Shift', Super: 'Win' })
+const NAMED_KEYS = Object.freeze({
+  space: 'Space',
+  tab: 'Tab',
+  enter: 'Enter',
+  return: 'Enter',
+  escape: 'Esc',
+  esc: 'Esc',
+  backspace: 'Backspace',
+  delete: 'Delete',
+  insert: 'Insert',
+  home: 'Home',
+  end: 'End',
+  pageup: 'PageUp',
+  pagedown: 'PageDown',
+  up: 'Up',
+  down: 'Down',
+  left: 'Left',
+  right: 'Right',
+  arrowup: 'Up',
+  arrowdown: 'Down',
+  arrowleft: 'Left',
+  arrowright: 'Right',
+  printscreen: 'PrintScreen',
+  pause: 'Pause'
+})
+
+function normalizeShortcutKey(value) {
+  if (value === ' ') return 'Space'
+  const part = String(value ?? '').trim()
+  if (!part) return null
+  if (/^[a-z]$/i.test(part)) return part.toUpperCase()
+  if (/^[0-9]$/.test(part)) return part
+  const match = /^f([1-9]|1[0-9]|2[0-4])$/i.exec(part)
+  if (match) return `F${match[1]}`
+  return NAMED_KEYS[part.toLowerCase()] ?? null
+}
+
+/** Valida/normaliza um accelerator no formato canônico (mesma regra do backend). */
+export function normalizeAccelerator(input) {
+  if (typeof input !== 'string') return null
+  const trimmed = input.trim()
+  if (!trimmed || trimmed.length > 64) return null
+  const parts = trimmed
+    .split('+')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (parts.length < 2 || parts.length > MODIFIER_ORDER.length + 1) return null
+  const modifiers = new Set()
+  let key = null
+  for (const part of parts) {
+    const modifier = MODIFIER_ALIASES[part.toLowerCase()]
+    if (modifier) {
+      if (modifiers.has(modifier)) return null
+      modifiers.add(modifier)
+      continue
+    }
+    if (key !== null) return null
+    key = normalizeShortcutKey(part)
+    if (!key) return null
+  }
+  if (!key || modifiers.size === 0) return null
+  const ordered = MODIFIER_ORDER.filter((modifier) => modifiers.has(modifier))
+  return [...ordered, key].join('+')
+}
+
+/** Converte um `keydown` em accelerator; teclas isoladas/sem modificador → `null`. */
+export function acceleratorFromKeyEvent(event) {
+  const key = normalizeShortcutKey(event?.key)
+  if (!key) return null
+  const modifiers = []
+  if (event.ctrlKey) modifiers.push('Control')
+  if (event.altKey) modifiers.push('Alt')
+  if (event.shiftKey) modifiers.push('Shift')
+  if (event.metaKey) modifiers.push('Super')
+  if (modifiers.length === 0) return null
+  return [...modifiers, key].join('+')
+}
+
+/** Rótulo legível do atalho (`Control+Alt+M` → `Ctrl + Alt + M`). */
+export function formatAcceleratorLabel(accelerator) {
+  const normalized = normalizeAccelerator(accelerator)
+  if (!normalized) return String(accelerator ?? '')
+  return normalized
+    .split('+')
+    .map((part) => MODIFIER_LABELS[part] ?? part)
+    .join(' + ')
+}
+
+/** Valida o formulário de configuração do HUD (espelha os limites do backend). */
+export function validateHudForm(input = {}) {
+  const errors = {}
+  const rawShortcut = String(input.shortcut ?? '').trim()
+  let shortcut = null
+  if (rawShortcut) {
+    shortcut = normalizeAccelerator(rawShortcut)
+    if (!shortcut) errors.shortcut = 'Use ao menos um modificador e uma tecla (ex.: Shift+Insert).'
+  }
+  const width = Number(input.width)
+  if (!Number.isFinite(width) || width < HUD_WIDTH_MIN || width > HUD_WIDTH_MAX) {
+    errors.width = `A largura deve ficar entre ${HUD_WIDTH_MIN} e ${HUD_WIDTH_MAX} px.`
+  }
+  const opacity = Number(input.backgroundOpacity)
+  if (!Number.isFinite(opacity) || opacity < 0 || opacity > 100) {
+    errors.backgroundOpacity = 'A opacidade deve ficar entre 0 e 100%.'
+  }
+  const scale = String(input.scale ?? 'normal')
+  if (!HUD_SCALES.includes(scale)) errors.scale = 'Escala inválida.'
+  const visible = Boolean(input.visible)
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+    values: {
+      shortcut,
+      visible,
+      width: Math.round(width / HUD_WIDTH_STEP) * HUD_WIDTH_STEP,
+      scale,
+      backgroundOpacity: Math.round(opacity / 5) * 5
+    }
+  }
+}
+
+// ── Helpers de DOM (sem innerHTML) ────────────────────────────────────────
+
+function createEl(doc, tag, className, text) {
+  const node = doc.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined && text !== null) node.textContent = String(text)
+  return node
+}
+
+function clearNode(node) {
+  while (node.firstChild) node.removeChild(node.firstChild)
+}
+
+function createBadge(doc, text, tone = 'neutral') {
+  return createEl(doc, 'span', `kolnd-meu-pc__badge kolnd-meu-pc__badge--${tone}`, text)
+}
+
+function createInfoCard(doc, label, value, detail) {
+  const card = createEl(doc, 'div', 'kolnd-meu-pc__stat surface-card')
+  card.append(createEl(doc, 'span', 'kolnd-meu-pc__stat-label', label))
+  card.append(createEl(doc, 'strong', 'kolnd-meu-pc__stat-value tnum', value))
+  if (detail) card.append(createEl(doc, 'span', 'kolnd-meu-pc__stat-detail', detail))
+  return card
+}
+
+function createField(doc, { id, label, type = 'text', value = '', min, max, step, placeholder }) {
+  const wrap = createEl(doc, 'div', 'kolnd-meu-pc__field')
+  const labelEl = createEl(doc, 'label', 'kolnd-meu-pc__label', label)
+  labelEl.htmlFor = id
+  const input = createEl(doc, 'input', 'kolnd-meu-pc__input')
+  input.id = id
+  input.type = type
+  input.value = value
+  if (type === 'number') {
+    if (min !== undefined) input.min = String(min)
+    if (max !== undefined) input.max = String(max)
+    if (step !== undefined) input.step = String(step)
+  }
+  if (placeholder) input.placeholder = placeholder
+  if (type === 'text') input.autocomplete = 'off'
+  const error = createEl(doc, 'p', 'kolnd-meu-pc__field-error')
+  error.setAttribute('role', 'alert')
+  error.hidden = true
+  wrap.append(labelEl, input, error)
+  return { wrap, input, error }
+}
+
+function setFieldError(field, message) {
+  field.error.textContent = message ?? ''
+  field.error.hidden = !message
+  if (message) field.input.setAttribute('aria-invalid', 'true')
+  else field.input.removeAttribute('aria-invalid')
+}
+
+// ── Controlador da tela ───────────────────────────────────────────────────
+
+/**
+ * Cria a tela Meu PC.
+ *
+ * @param {{
+ *   doc?: Document,
+ *   win?: Window,
+ *   invoke?: ((command: string, args?: object) => Promise<any>) | null,
+ *   container?: Element | null,
+ *   toastRegion?: Element | null,
+ *   toastContainer?: Element | null,
+ *   title?: string
+ * }} [options]
+ */
+export function createMeuPcScreen(options = {}) {
+  const doc = options.doc ?? (typeof document !== 'undefined' ? document : null)
+  if (!doc) throw new TypeError('createMeuPcScreen precisa de um document')
+  const win = options.win ?? doc.defaultView ?? (typeof window !== 'undefined' ? window : null)
+  const invoke = typeof options.invoke === 'function' ? options.invoke : createTauriInvoke(win)
+
+  const state = {
+    activeTab: 'startup',
+    started: false,
+    destroyed: false,
+    startup: null,
+    video: null,
+    winget: null,
+    wingetBusyId: null,
+    network: null,
+    temp: null,
+    programs: null,
+    programsQuery: '',
+    health: null,
+    ram: null,
+    benchmark: null,
+    monitor: { running: false, intervalMs: 500, snapshot: null, error: null },
+    hud: null,
+    hudOverlayVisible: false,
+    hudReading: null,
+    hudFpsTimer: null
+  }
+
+  const ownedModals = new Set()
+  let activeErrorState = null
+  let destroyHandlers = []
+  let monitorTimer = null
+  let monitorUnlisten = null
+  let hudToggleUnlisten = null
+  let shortcutsCleanup = null
+
+  const ownToastRegion = !options.toastRegion
+  const toastRegion =
+    options.toastRegion ?? createToastRegion({ doc, container: options.toastContainer ?? doc.body })
+
+  async function call(command, args) {
+    if (!invoke) throw new Error('Integração com o aplicativo indisponível.')
+    return unwrapIpcResponse(await invoke(command, args))
+  }
+
+  function errorMessage(err) {
+    const text = err && typeof err.message === 'string' ? err.message.trim() : ''
+    return text || 'Não foi possível concluir a ação.'
+  }
+
+  function showToast(kind, message) {
+    createToast({ doc, win, container: toastRegion, kind, message, duration: 4500 })
+  }
+
+  function openModal(modalOptions) {
+    let modal = null
+    modal = createModal({
+      doc,
+      win,
+      ...modalOptions,
+      onClose: (info) => {
+        if (modal) ownedModals.delete(modal)
+        modal?.destroy()
+        if (typeof modalOptions.onClose === 'function') modalOptions.onClose(info)
+      }
+    })
+    ownedModals.add(modal)
+    modal.open()
+    return modal
+  }
+
+  function setPanelBusy(panel, busy) {
+    if (!panel) return
+    panel.setAttribute('aria-busy', busy ? 'true' : 'false')
+  }
+
+  function createLoadingNode(message) {
+    const loading = createEl(doc, 'p', 'kolnd-meu-pc__loading', message)
+    loading.setAttribute('role', 'status')
+    loading.setAttribute('aria-live', 'polite')
+    return loading
+  }
+
+  function showPanelError(panel, message, retry) {
+    clearNode(panel)
+    setPanelBusy(panel, false)
+    const stateNode = createErrorState({
+      doc,
+      title: 'Não foi possível carregar',
+      message,
+      onRetry: retry,
+      autoFocus: false
+    })
+    activeErrorState = stateNode
+    panel.append(stateNode.getElement())
+  }
+
+  // ── Estrutura base ─────────────────────────────────────────────────────
+
+  const root = createEl(doc, 'section', MEU_PC_CLASS)
+  root.setAttribute('aria-labelledby', 'kolnd-meu-pc-title')
+
+  const header = createEl(doc, 'header', 'kolnd-meu-pc__header')
+  const headingWrap = createEl(doc, 'div', 'kolnd-meu-pc__heading')
+  const titleEl = createEl(doc, 'h1', 'kolnd-meu-pc__title', options.title ?? 'Meu PC')
+  titleEl.id = 'kolnd-meu-pc-title'
+  const subtitle = createEl(
+    doc,
+    'p',
+    'kolnd-meu-pc__subtitle',
+    'Diagnóstico e ajustes locais do computador. Nada sai da máquina.'
+  )
+  headingWrap.append(titleEl, subtitle)
+  const headerActions = createEl(doc, 'div', 'kolnd-meu-pc__header-actions')
+  const refreshGroup = createButton({
+    doc,
+    label: 'Atualizar',
+    variant: 'ghost',
+    onClick: () => reloadActiveTab()
+  })
+  headerActions.append(refreshGroup)
+  header.append(headingWrap, headerActions)
+
+  const tabList = createEl(doc, 'div', 'kolnd-meu-pc__tabs')
+  tabList.setAttribute('role', 'tablist')
+  tabList.setAttribute('aria-label', 'Seções de Meu PC')
+  const tabButtons = new Map()
+  for (const tab of TABS) {
+    const button = createEl(doc, 'button', 'kolnd-meu-pc__tab', tab.label)
+    button.type = 'button'
+    button.id = `kolnd-meu-pc-tab-${tab.id}`
+    button.setAttribute('role', 'tab')
+    button.setAttribute('aria-controls', `kolnd-meu-pc-panel-${tab.id}`)
+    button.setAttribute('aria-selected', 'false')
+    button.tabIndex = -1
+    button.addEventListener('click', () => selectTab(tab.id))
+    button.addEventListener('keydown', (event) => handleTabKeydown(event, tab.id))
+    tabList.append(button)
+    tabButtons.set(tab.id, button)
+  }
+
+  const panelHost = createEl(doc, 'div', 'kolnd-meu-pc__panels')
+  const panels = new Map()
+  for (const tab of TABS) {
+    const panel = createEl(doc, 'div', 'kolnd-meu-pc__panel')
+    panel.id = `kolnd-meu-pc-panel-${tab.id}`
+    panel.setAttribute('role', 'tabpanel')
+    panel.setAttribute('aria-labelledby', `kolnd-meu-pc-tab-${tab.id}`)
+    panel.hidden = true
+    panelHost.append(panel)
+    panels.set(tab.id, panel)
+  }
+
+  const overlay = createEl(doc, 'aside', 'kolnd-meu-pc__hud-overlay')
+  overlay.hidden = true
+  overlay.setAttribute('aria-label', 'Sobreposição do HUD')
+  const overlayTitle = createEl(doc, 'strong', 'kolnd-meu-pc__overlay-fps', '— FPS')
+  const overlayDetail = createEl(
+    doc,
+    'span',
+    'kolnd-meu-pc__overlay-detail',
+    'Captura de FPS não ativada'
+  )
+  overlay.append(overlayTitle, overlayDetail)
+
+  root.append(header, tabList, panelHost, overlay)
+
+  // ── Navegação ──────────────────────────────────────────────────────────
+
+  function selectTab(tabId) {
+    if (state.destroyed) return
+    if (!TABS.some((tab) => tab.id === tabId)) return
+    const previous = state.activeTab
+    state.activeTab = tabId
+    for (const tab of TABS) {
+      const button = tabButtons.get(tab.id)
+      const panel = panels.get(tab.id)
+      const active = tab.id === tabId
+      button.setAttribute('aria-selected', active ? 'true' : 'false')
+      button.tabIndex = active ? 0 : -1
+      panel.hidden = !active
+      if (active && previous !== tabId) button.classList.add('kolnd-meu-pc__tab--active')
+      else button.classList.remove('kolnd-meu-pc__tab--active')
+    }
+    if (tabButtons.get(tabId)) tabButtons.get(tabId).classList.add('kolnd-meu-pc__tab--active')
+    loadTab(tabId)
+  }
+
+  function handleTabKeydown(event, tabId) {
+    const index = TABS.findIndex((tab) => tab.id === tabId)
+    if (index < 0) return
+    let nextIndex = null
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % TABS.length
+    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + TABS.length) % TABS.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = TABS.length - 1
+    if (nextIndex === null) return
+    event.preventDefault()
+    const nextId = TABS[nextIndex].id
+    selectTab(nextId)
+    tabButtons.get(nextId)?.focus()
+  }
+
+  function panelOf(tabId) {
+    return panels.get(tabId)
+  }
+
+  function reloadActiveTab() {
+    loadTab(state.activeTab, true)
+  }
+
+  const panelsLoaded = new Set()
+
+  async function loadTab(tabId, force = false) {
+    if (state.destroyed) return
+    const panel = panelOf(tabId)
+    if (!panel) return
+    if (!force && panel.childElementCount > 0 && panelsLoaded.has(tabId)) {
+      return
+    }
+    const loaders = {
+      startup: loadStartup,
+      video: loadVideo,
+      winget: loadWinget,
+      network: loadNetwork,
+      temp: loadTemp,
+      programs: loadPrograms,
+      health: loadHealth,
+      ram: loadRam,
+      benchmark: loadBenchmark,
+      monitor: loadMonitor,
+      hud: loadHud
+    }
+    const loader = loaders[tabId]
+    if (!loader) return
+    clearNode(panel)
+    setPanelBusy(panel, true)
+    panel.append(createLoadingNode('Carregando informações do PC…'))
+    try {
+      await loader(force)
+      panelsLoaded.add(tabId)
+      setPanelBusy(panel, false)
+    } catch (err) {
+      panelsLoaded.delete(tabId)
+      showPanelError(panel, errorMessage(err), () => loadTab(tabId, true))
+    }
+  }
+
+  // ── Inicialização ──────────────────────────────────────────────────────
+
+  async function loadStartup() {
+    const panel = panelOf('startup')
+    const items = await call('system_startup_get')
+    state.startup = Array.isArray(items) ? items : []
+    renderStartup(panel)
+  }
+
+  function renderStartup(panel) {
+    clearNode(panel)
+    const items = Array.isArray(state.startup) ? state.startup : []
+    const counts = { critico: 0, recomendado: 0, opcional: 0, inutil: 0 }
+    for (const item of items) {
+      if (counts[item.importance] !== undefined) counts[item.importance] += 1
+    }
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    stats.append(
+      createInfoCard(doc, 'Programas na inicialização', String(items.length)),
+      createInfoCard(doc, 'Críticos', String(counts.critico)),
+      createInfoCard(doc, 'Recomendados', String(counts.recomendado)),
+      createInfoCard(doc, 'Opcionais/Inúteis', String(counts.opcional + counts.inutil))
+    )
+    panel.append(stats)
+    panel.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Ativar/desativar grava o status em StartupApproved (somente itens do usuário). Itens do sistema são somente leitura. A importância fica salva localmente.'
+      )
+    )
+    if (items.length === 0) {
+      panel.append(
+        createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum programa de inicialização encontrado.')
+      )
+      return
+    }
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+    for (const item of items) {
+      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+      head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', item.name || 'Item'))
+      const status = item.status === 'enabled' ? 'Ativado' : 'Desativado'
+      head.append(createBadge(doc, status, item.status === 'enabled' ? 'success' : 'neutral'))
+      head.append(createBadge(doc, importanceLabel(item.importance), item.importance))
+      if (item.importanceSource === 'manual') head.append(createBadge(doc, 'Manual', 'accent'))
+      if (item.scope === 'sistema') head.append(createBadge(doc, 'Sistema', 'warning'))
+      li.append(head)
+      if (item.command) {
+        const command = createEl(doc, 'code', 'kolnd-meu-pc__code', item.command)
+        li.append(command)
+      }
+      const metaParts = []
+      metaParts.push(
+        item.location === 'pasta-inicializacao' ? 'Pasta de Inicialização' : 'Registro'
+      )
+      if (item.arch) metaParts.push(`${item.arch} bits`)
+      if (item.detail) metaParts.push(item.detail)
+      if (metaParts.length)
+        li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', metaParts.join(' • ')))
+
+      const actions = createEl(doc, 'div', 'kolnd-meu-pc__item-actions')
+      const toggleGroup = createButton({
+        doc,
+        label: item.status === 'enabled' ? 'Desativar' : 'Ativar',
+        variant: item.status === 'enabled' ? 'subtle-danger' : 'secondary',
+        size: 'sm',
+        onClick: () => toggleStartupItem(item)
+      })
+      if (!item.editable) {
+        toggleGroup.button.disabled = true
+        toggleGroup.button.title = 'Itens do sistema exigem permissão de administrador.'
+      }
+      actions.append(toggleGroup)
+
+      const selectId = `kolnd-startup-importance-${encodeURIComponent(item.id).slice(0, 48)}`
+      const label = createEl(doc, 'label', 'kolnd-meu-pc__inline-label', 'Importância')
+      label.htmlFor = selectId
+      const select = createEl(doc, 'select', 'kolnd-meu-pc__select')
+      select.id = selectId
+      for (const level of IMPORTANCE_LEVELS) {
+        const option = createEl(doc, 'option', null, importanceLabel(level))
+        option.value = level
+        if (level === item.importance) option.selected = true
+        select.append(option)
+      }
+      select.addEventListener('change', () => setStartupImportance(item, select.value))
+      actions.append(label, select)
+      li.append(actions)
+      list.append(li)
+    }
+    panel.append(list)
+  }
+
+  async function toggleStartupItem(item) {
+    try {
+      await call('system_startup_toggle', {
+        payload: { id: item.id, enabled: item.status !== 'enabled' }
+      })
+      showToast(
+        'success',
+        item.status === 'enabled'
+          ? 'Item desativado na inicialização.'
+          : 'Item ativado na inicialização.'
+      )
+      await loadStartup()
+    } catch (err) {
+      showToast('error', errorMessage(err))
+    }
+  }
+
+  async function setStartupImportance(item, importance) {
+    try {
+      await call('system_startup_set_importance', { payload: { id: item.id, importance } })
+      showToast('success', `Importância definida como ${importanceLabel(importance)}.`)
+      await loadStartup()
+    } catch (err) {
+      showToast('error', errorMessage(err))
+    }
+  }
+
+  // ── Vídeo e energia ────────────────────────────────────────────────────
+
+  async function loadVideo() {
+    const panel = panelOf('video')
+    state.video = await call('system_video_get')
+    renderVideo(panel)
+  }
+
+  function renderVideo(panel) {
+    clearNode(panel)
+    const info = state.video || {}
+    const displays = Array.isArray(info.displays) ? info.displays : []
+    panel.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Leitura apenas: nada é alterado nas configurações de vídeo ou energia.'
+      )
+    )
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    stats.append(
+      createInfoCard(
+        doc,
+        'Escala do Windows',
+        info.scalePercent ? `${info.scalePercent}%` : '—',
+        'Aplicada ao monitor principal'
+      ),
+      createInfoCard(
+        doc,
+        'Plano de energia ativo',
+        info.powerPlan?.name ?? '—',
+        info.powerPlan?.id ? 'Definido pelo Windows' : 'Não foi possível ler o powercfg'
+      ),
+      createInfoCard(doc, 'Adaptadores de vídeo', String(displays.length))
+    )
+    panel.append(stats)
+    if (displays.length === 0) {
+      panel.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum adaptador de vídeo foi lido.'))
+    } else {
+      const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+      for (const display of displays) {
+        const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+        const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+        head.append(
+          createEl(doc, 'strong', 'kolnd-meu-pc__item-title', display.name || 'Adaptador')
+        )
+        if (display.primary) head.append(createBadge(doc, 'Principal', 'accent'))
+        li.append(head)
+        const resolution =
+          display.width && display.height
+            ? `${display.width} × ${display.height}`
+            : 'Resolução não informada'
+        const refresh = display.refreshHz ? ` • ${display.refreshHz} Hz` : ''
+        li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', `${resolution}${refresh}`))
+        list.append(li)
+      }
+      panel.append(list)
+    }
+    const plans = Array.isArray(info.powerPlans) ? info.powerPlans : []
+    if (plans.length > 0) {
+      const section = createEl(doc, 'div', 'kolnd-meu-pc__section')
+      section.append(
+        createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Planos de energia disponíveis')
+      )
+      const chips = createEl(doc, 'div', 'kolnd-meu-pc__chips')
+      for (const plan of plans) {
+        const active = info.powerPlan?.id && plan.id === info.powerPlan.id
+        chips.append(
+          createBadge(
+            doc,
+            active ? `${plan.name} (ativo)` : plan.name,
+            active ? 'accent' : 'neutral'
+          )
+        )
+      }
+      section.append(chips)
+      panel.append(section)
+    }
+  }
+
+  // ── Atualizações (winget) ──────────────────────────────────────────────
+
+  async function loadWinget(force = false) {
+    const panel = panelOf('winget')
+    try {
+      state.winget = await call('system_winget_list', { force: Boolean(force) })
+    } finally {
+      state.wingetBusyId = null
+    }
+    renderWinget(panel)
+  }
+
+  function renderWinget(panel) {
+    clearNode(panel)
+    const result = state.winget || {}
+    const items = Array.isArray(result.items) ? result.items : []
+    const headBar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    const summary = createEl(doc, 'p', 'kolnd-meu-pc__note', describeWingetList(result))
+    const checkGroup = createButton({
+      doc,
+      label: 'Verificar atualizações agora',
+      variant: 'primary',
+      onClick: async () => {
+        clearNode(panel)
+        setPanelBusy(panel, true)
+        panel.append(createLoadingNode('Consultando o winget…'))
+        try {
+          await loadWinget(true)
+          setPanelBusy(panel, false)
+        } catch (err) {
+          showPanelError(panel, errorMessage(err), () => loadTab('winget', true))
+        }
+      }
+    })
+    const cancelGroup = createButton({
+      doc,
+      label: 'Cancelar atualização em andamento',
+      variant: 'subtle-danger',
+      onClick: async () => {
+        try {
+          const cancelResult = await call('system_winget_cancel')
+          if (cancelResult?.ok) showToast('info', 'Cancelamento solicitado ao winget.')
+          else showToast('error', cancelResult?.error || 'Nenhuma atualização em andamento.')
+        } catch (err) {
+          showToast('error', errorMessage(err))
+        }
+      }
+    })
+    headBar.append(summary, checkGroup, cancelGroup)
+    panel.append(headBar)
+    if (!result.ok) {
+      if (result.wingetMissing) {
+        panel.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__empty',
+            'Instale o Gerenciador de Aplicativos (winget) para listar e aplicar atualizações.'
+          )
+        )
+      }
+      return
+    }
+    if (items.length === 0) {
+      panel.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          'Todos os programas gerenciados pelo winget estão em dia.'
+        )
+      )
+      return
+    }
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+    for (const item of items) {
+      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+      head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', item.name || item.id))
+      li.append(head)
+      li.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta',
+          `${item.id} • ${item.currentVersion || '?'} → ${item.availableVersion}`
+        )
+      )
+      const busy = state.wingetBusyId === item.id
+      const upgradeGroup = createButton({
+        doc,
+        label: busy ? 'Atualizando…' : 'Atualizar',
+        variant: 'secondary',
+        size: 'sm',
+        onClick: async () => {
+          if (state.wingetBusyId) return
+          state.wingetBusyId = item.id
+          renderWinget(panel)
+          try {
+            const upgradeResult = await call('system_winget_upgrade', { payload: { id: item.id } })
+            if (upgradeResult?.ok)
+              showToast('success', `${item.name || item.id} atualizado com sucesso.`)
+            else
+              showToast('error', upgradeResult?.error || 'Não foi possível atualizar este pacote.')
+          } catch (err) {
+            showToast('error', errorMessage(err))
+          } finally {
+            state.wingetBusyId = null
+            try {
+              await loadWinget(true)
+            } catch {
+              renderWinget(panel)
+            }
+          }
+        }
+      })
+      upgradeGroup.button.disabled = Boolean(state.wingetBusyId)
+      li.append(upgradeGroup)
+      list.append(li)
+    }
+    panel.append(list)
+  }
+
+  // ── Rede/DNS ───────────────────────────────────────────────────────────
+
+  async function loadNetwork() {
+    const panel = panelOf('network')
+    state.network = await call('system_network_get')
+    renderNetwork(panel)
+  }
+
+  function renderNetwork(panel) {
+    clearNode(panel)
+    const adapters = Array.isArray(state.network?.adapters) ? state.network.adapters : []
+    panel.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Leitura apenas: servidores DNS e adaptadores vêm do Windows e não são alterados aqui.'
+      )
+    )
+    if (adapters.length === 0) {
+      panel.append(
+        createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum adaptador de rede ativo foi encontrado.')
+      )
+      return
+    }
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+    for (const adapter of adapters) {
+      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+      head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', adapter.name || 'Adaptador'))
+      head.append(
+        createBadge(
+          doc,
+          adapter.dhcpEnabled ? 'DHCP' : 'Manual',
+          adapter.dhcpEnabled ? 'accent' : 'neutral'
+        )
+      )
+      li.append(head)
+      const dns = Array.isArray(adapter.dnsServers) ? adapter.dnsServers : []
+      const chips = createEl(doc, 'div', 'kolnd-meu-pc__chips')
+      if (dns.length === 0)
+        chips.append(createEl(doc, 'span', 'kolnd-meu-pc__meta', 'Nenhum servidor DNS informado'))
+      else for (const server of dns) chips.append(createBadge(doc, server, 'neutral'))
+      li.append(chips)
+      list.append(li)
+    }
+    panel.append(list)
+  }
+
+  // ── Limpeza de temporários ─────────────────────────────────────────────
+
+  async function loadTemp() {
+    const panel = panelOf('temp')
+    state.temp = await call('system_temp_preview')
+    renderTemp(panel)
+  }
+
+  function renderTemp(panel) {
+    clearNode(panel)
+    const preview = state.temp || {}
+    panel.append(createEl(doc, 'p', 'kolnd-meu-pc__note', summarizeTempPreview(preview)))
+    panel.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta',
+        'Somente arquivos com mais de 24 h nas pastas TEMP/TMP, %LOCALAPPDATA%\\Temp e %SystemRoot%\\Temp são considerados. Itens em uso são preservados.'
+      )
+    )
+    const cleanGroup = createButton({
+      doc,
+      label: 'Limpar arquivos temporários',
+      variant: 'danger',
+      helpId: 'screen.pc',
+      helpTitle: 'Limpeza de arquivos temporários',
+      onClick: () => confirmTempClean()
+    })
+    cleanGroup.button.disabled = Boolean(preview.error) || (Number(preview.totalFiles) || 0) === 0
+    panel.append(cleanGroup)
+    const files = Array.isArray(preview.files) ? preview.files : []
+    if (files.length > 0) {
+      const list = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-meu-pc__list--compact')
+      for (const file of files.slice(0, MAX_TEMP_FILES_RENDER)) {
+        const li = createEl(doc, 'li', 'kolnd-meu-pc__file-row')
+        li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-name', file.name || ''))
+        li.append(
+          createEl(doc, 'span', 'kolnd-meu-pc__file-size tnum', formatBytes(file.sizeBytes))
+        )
+        list.append(li)
+      }
+      panel.append(list)
+      if (files.length > MAX_TEMP_FILES_RENDER) {
+        panel.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            `Mostrando os primeiros ${MAX_TEMP_FILES_RENDER} arquivos.`
+          )
+        )
+      }
+    }
+  }
+
+  function confirmTempClean() {
+    const preview = state.temp || {}
+    openModal({
+      title: 'Limpar arquivos temporários?',
+      description: summarizeTempPreview(preview),
+      destructive: true,
+      content: [
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta',
+          'Os arquivos elegíveis (mais de 24 h) serão removidos das pastas temporárias. Arquivos em uso são ignorados e nada fora dessas pastas é alterado.'
+        )
+      ],
+      actions: [
+        { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
+        {
+          key: 'clean',
+          label: 'Limpar agora',
+          variant: 'danger',
+          primary: true,
+          onClick: async () => {
+            try {
+              const result = await call('system_temp_clean')
+              showToast(result?.ok ? 'success' : 'error', summarizeTempClean(result))
+              await loadTemp()
+            } catch (err) {
+              showToast('error', errorMessage(err))
+            }
+          }
+        }
+      ]
+    })
+  }
+
+  // ── Programas instalados ───────────────────────────────────────────────
+
+  async function loadPrograms() {
+    const panel = panelOf('programs')
+    state.programs = await call('system_programs_get')
+    renderPrograms(panel)
+  }
+
+  function renderPrograms(panel) {
+    clearNode(panel)
+    const programs = Array.isArray(state.programs) ? state.programs : []
+    const search = createSearchInput({
+      doc,
+      win,
+      label: 'Buscar programas instalados',
+      placeholder: 'Nome, fabricante ou versão…',
+      onInput: (value) => {
+        state.programsQuery = value
+        renderProgramList()
+      }
+    })
+    const toolbar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    toolbar.append(search.getElement())
+    panel.append(toolbar)
+
+    const listHost = createEl(doc, 'div', 'kolnd-meu-pc__programs-host')
+    panel.append(listHost)
+
+    function renderProgramList() {
+      clearNode(listHost)
+      const filtered = filterPrograms(programs, state.programsQuery)
+      listHost.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta tnum',
+          filtered.length === 1
+            ? '1 programa encontrado'
+            : `${formatNumber(filtered.length)} de ${formatNumber(programs.length)} programas`
+        )
+      )
+      if (filtered.length === 0) {
+        listHost.append(
+          createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum programa corresponde à busca.')
+        )
+        return
+      }
+      const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+      for (const program of filtered.slice(0, MAX_PROGRAMS_RENDER)) {
+        const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+        const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+        head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', program.name || 'Programa'))
+        if (program.version) head.append(createBadge(doc, `v${program.version}`, 'neutral'))
+        head.append(
+          createBadge(
+            doc,
+            program.uninstallerSupported
+              ? 'Desinstalador disponível'
+              : 'Sem desinstalador suportado',
+            program.uninstallerSupported ? 'success' : 'warning'
+          )
+        )
+        li.append(head)
+        const parts = []
+        if (program.publisher) parts.push(program.publisher)
+        if (program.estimatedSizeBytes) parts.push(formatBytes(program.estimatedSizeBytes))
+        parts.push(program.scope === 'user' ? 'Usuário' : 'Máquina')
+        if (program.architecture) parts.push(`${program.architecture} bits`)
+        li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', parts.join(' • ')))
+        list.append(li)
+      }
+      listHost.append(list)
+      if (filtered.length > MAX_PROGRAMS_RENDER) {
+        listHost.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            `Mostrando os primeiros ${MAX_PROGRAMS_RENDER} programas; refine a busca.`
+          )
+        )
+      }
+    }
+
+    renderProgramList()
+  }
+
+  // ── Saúde ──────────────────────────────────────────────────────────────
+
+  async function loadHealth() {
+    const panel = panelOf('health')
+    state.health = await call('system_health_history')
+    renderHealth(panel)
+  }
+
+  function renderHealth(panel) {
+    clearNode(panel)
+    const history = Array.isArray(state.health) ? state.health : []
+    const collectGroup = createButton({
+      doc,
+      label: 'Coletar amostra agora',
+      variant: 'primary',
+      onClick: async () => {
+        try {
+          const snapshot = await call('system_health_collect')
+          showToast('info', `Amostra coletada (${snapshot?.historyCount ?? 0} no histórico local).`)
+          await loadHealth()
+        } catch (err) {
+          showToast('error', errorMessage(err))
+        }
+      }
+    })
+    const bar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    bar.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Histórico local com até 500 amostras / 30 dias. Somente métricas agregadas (RAM, disco e temperaturas quando disponíveis); nenhum dado pessoal é gravado.'
+      ),
+      collectGroup
+    )
+    panel.append(bar)
+    if (history.length === 0) {
+      panel.append(
+        createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhuma amostra de saúde registrada ainda.')
+      )
+      return
+    }
+    const latest = history[0]
+    const volume = Array.isArray(latest.discos?.[0]?.volumes) ? latest.discos[0].volumes[0] : null
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    stats.append(
+      createInfoCard(
+        doc,
+        'RAM em uso',
+        formatPercent(latest.ramUsedPercent, 1),
+        latest.at ? formatTimestamp(latest.at) : undefined
+      ),
+      createInfoCard(
+        doc,
+        volume ? `Disco ${volume.letra} livre` : 'Disco do sistema',
+        volume ? formatPercent(volume.livrePercent, 1) : '—',
+        'Volume do sistema'
+      ),
+      createInfoCard(doc, 'Amostras no histórico', String(history.length)),
+      createInfoCard(
+        doc,
+        'Temperaturas',
+        latest.cpuTempC != null || latest.gpuTempC != null ? 'Disponíveis' : '—',
+        'Leituras térmicas exigem sensores locais'
+      )
+    )
+    panel.append(stats)
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-meu-pc__list--compact')
+    for (const sample of history.slice(0, MAX_HEALTH_SAMPLES_RENDER)) {
+      const li = createEl(doc, 'li', 'kolnd-meu-pc__file-row')
+      li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-name', formatTimestamp(sample.at)))
+      const disk = sample.discos?.[0]?.volumes?.[0]
+      const parts = [`RAM ${formatPercent(sample.ramUsedPercent, 1)}`]
+      if (disk) parts.push(`disco ${disk.letra} ${formatPercent(disk.livrePercent, 1)} livre`)
+      li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-size', parts.join(' • ')))
+      list.append(li)
+    }
+    panel.append(list)
+  }
+
+  function formatTimestamp(iso) {
+    if (typeof iso !== 'string' || iso.length < 16) return String(iso ?? '')
+    const date = new Date(iso)
+    if (Number.isNaN(date.getTime())) return iso
+    const pad = (value) => String(value).padStart(2, '0')
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  }
+
+  // ── Memória ────────────────────────────────────────────────────────────
+
+  async function loadRam() {
+    const panel = panelOf('ram')
+    state.ram = await call('system_ram_get')
+    renderRam(panel)
+  }
+
+  function renderRam(panel) {
+    clearNode(panel)
+    const snapshot = state.ram || {}
+    if (snapshot.ok === false) {
+      panel.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          snapshot.error || 'Não foi possível ler a memória.'
+        )
+      )
+      return
+    }
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    const available = snapshot.availableBytes ?? snapshot.freeBytes
+    stats.append(
+      createInfoCard(
+        doc,
+        'Memória em uso',
+        formatPercent(snapshot.usedPercent, 1),
+        `${formatBytes(snapshot.usedBytes)} de ${formatBytes(snapshot.totalBytes)}`
+      ),
+      createInfoCard(
+        doc,
+        'Disponível',
+        formatBytes(available),
+        'Inclui memória standby reaproveitável'
+      ),
+      createInfoCard(
+        doc,
+        'Cache',
+        snapshot.cacheBytes != null ? formatBytes(snapshot.cacheBytes) : '—'
+      ),
+      createInfoCard(
+        doc,
+        'Standby',
+        snapshot.standbyBytes != null ? formatBytes(snapshot.standbyBytes) : '—'
+      )
+    )
+    panel.append(stats)
+    const progress = createEl(doc, 'progress', 'kolnd-meu-pc__progress')
+    progress.max = 100
+    progress.value = Math.min(100, Math.max(0, Number(snapshot.usedPercent) || 0))
+    progress.setAttribute('aria-label', 'Uso de memória RAM')
+    panel.append(progress)
+
+    const actions = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    const optimizeGroup = createButton({
+      doc,
+      label: 'Otimizar working sets',
+      variant: 'primary',
+      onClick: async () => {
+        try {
+          const result = await call('system_ram_optimize')
+          showToast(result?.ok ? 'success' : 'error', describeRamOptimize(result))
+          await loadRam()
+        } catch (err) {
+          showToast('error', errorMessage(err))
+        }
+      }
+    })
+    const purgeGroup = createButton({
+      doc,
+      label: 'Limpar memória standby (UAC)',
+      variant: 'secondary',
+      onClick: () => confirmRamPurge()
+    })
+    actions.append(optimizeGroup, purgeGroup)
+    panel.append(actions)
+
+    const processes = Array.isArray(snapshot.topProcesses) ? snapshot.topProcesses : []
+    if (processes.length > 0) {
+      const section = createEl(doc, 'div', 'kolnd-meu-pc__section')
+      section.append(
+        createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Maiores consumidores de memória')
+      )
+      const list = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-meu-pc__list--compact')
+      for (const process of processes) {
+        const li = createEl(doc, 'li', 'kolnd-meu-pc__file-row')
+        li.append(
+          createEl(doc, 'span', 'kolnd-meu-pc__file-name', `${process.name} (PID ${process.pid})`)
+        )
+        li.append(
+          createEl(
+            doc,
+            'span',
+            'kolnd-meu-pc__file-size tnum',
+            formatBytes(process.workingSetBytes)
+          )
+        )
+        list.append(li)
+      }
+      section.append(list)
+      panel.append(section)
+    }
+  }
+
+  function confirmRamPurge() {
+    openModal({
+      title: 'Limpar memória standby?',
+      description:
+        'O Windows pedirá permissão de administrador (UAC). Nenhum programa é fechado; se você cancelar, nada é alterado.',
+      content: [
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta',
+          'A limpeza da standby list é uma operação avançada do Windows. A otimização de working sets não exige administrador.'
+        )
+      ],
+      actions: [
+        { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
+        {
+          key: 'purge',
+          label: 'Solicitar elevação',
+          variant: 'primary',
+          primary: true,
+          closeOnClick: false,
+          onClick: async () => {
+            try {
+              const result = await call('system_ram_purge')
+              showToast(
+                result?.ok ? 'success' : result?.cancelled ? 'info' : 'error',
+                describeRamOptimize(result)
+              )
+              await loadRam()
+            } catch (err) {
+              showToast('error', errorMessage(err))
+            }
+            return true
+          }
+        }
+      ]
+    })
+  }
+
+  // ── Benchmark CPU/GPU ──────────────────────────────────────────────────
+
+  async function loadBenchmark() {
+    const panel = panelOf('benchmark')
+    state.benchmark = await call('system_benchmark_results')
+    renderBenchmark(panel)
+  }
+
+  function renderBenchmark(panel) {
+    clearNode(panel)
+    const entries = Array.isArray(state.benchmark) ? state.benchmark : []
+    const bar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    const cpuGroup = createButton({
+      doc,
+      label: 'Executar benchmark de CPU',
+      variant: 'primary',
+      onClick: async () => {
+        const original = cpuGroup.button.textContent
+        cpuGroup.button.disabled = true
+        cpuGroup.button.textContent = 'Medindo CPU…'
+        try {
+          const outcome = await call('system_benchmark_cpu', { payload: {} })
+          state.benchmark = Array.isArray(outcome?.entries) ? outcome.entries : state.benchmark
+          showToast('success', `CPU: ${formatBenchmarkScore(outcome?.entry?.score)} pontos.`)
+          renderBenchmark(panel)
+        } catch (err) {
+          showToast('error', errorMessage(err))
+          cpuGroup.button.disabled = false
+          cpuGroup.button.textContent = original
+        }
+      }
+    })
+    const gpuGroup = createButton({
+      doc,
+      label: 'Executar benchmark de GPU (WebGL)',
+      variant: 'secondary',
+      onClick: async () => {
+        gpuGroup.button.disabled = true
+        gpuGroup.button.textContent = 'Medindo GPU…'
+        try {
+          const workload = await runGpuBenchmark(win, doc)
+          if (!workload.available) {
+            showToast('error', workload.reason || 'WebGL indisponível para medir a GPU.')
+            gpuGroup.button.disabled = false
+            gpuGroup.button.textContent = 'Executar benchmark de GPU (WebGL)'
+            return
+          }
+          const outcome = await call('system_benchmark_save_gpu', {
+            payload: { score: workload.score }
+          })
+          state.benchmark = Array.isArray(outcome?.entries) ? outcome.entries : state.benchmark
+          showToast('success', `GPU: ${formatBenchmarkScore(outcome?.entry?.score)} pontos.`)
+          renderBenchmark(panel)
+        } catch (err) {
+          showToast('error', errorMessage(err))
+          gpuGroup.button.disabled = false
+          gpuGroup.button.textContent = 'Executar benchmark de GPU (WebGL)'
+        }
+      }
+    })
+    bar.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Testes locais e determinísticos; resultados salvos apenas neste PC (últimos 20).'
+      ),
+      cpuGroup,
+      gpuGroup
+    )
+    panel.append(bar)
+    if (entries.length === 0) {
+      panel.append(
+        createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum resultado de benchmark salvo ainda.')
+      )
+      return
+    }
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+    for (const entry of entries) {
+      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+      head.append(
+        createEl(
+          doc,
+          'strong',
+          'kolnd-meu-pc__item-title',
+          `${entry.kind === 'gpu' ? 'GPU' : 'CPU'} — ${formatBenchmarkScore(entry.score)} pontos`
+        )
+      )
+      head.append(
+        createBadge(
+          doc,
+          entry.kind === 'gpu' ? 'GPU' : 'CPU',
+          entry.kind === 'gpu' ? 'accent' : 'success'
+        )
+      )
+      li.append(head)
+      const parts = []
+      if (entry.threads) parts.push(`${entry.threads} thread(s)`)
+      if (entry.cpuModel) parts.push(entry.cpuModel)
+      if (entry.gpuModel) parts.push(entry.gpuModel)
+      if (entry.capturedAt) parts.push(formatTimestamp(entry.capturedAt))
+      li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', parts.join(' • ')))
+      list.append(li)
+    }
+    panel.append(list)
+  }
+
+  function formatBenchmarkScore(score) {
+    if (typeof score !== 'number' || !Number.isFinite(score)) return '—'
+    return formatDecimal(score, 2)
+  }
+
+  /**
+   * Carga local de GPU via WebGL (ou fallback 2D) para o benchmark. Nunca faz
+   * requisição externa; se o WebGL não estiver disponível devolve
+   * `{ available: false }` sem inventar pontuação.
+   */
+  function runGpuBenchmark(targetWin, targetDoc) {
+    return new Promise((resolve) => {
+      const createCanvas = () => targetDoc?.createElement?.('canvas')
+      const canvas = createCanvas()
+      if (!canvas) {
+        resolve({ available: false, reason: 'Canvas indisponível para medir a GPU.' })
+        return
+      }
+      const now = () =>
+        typeof targetWin?.performance?.now === 'function' ? targetWin.performance.now() : Date.now()
+      const finish =
+        typeof targetWin?.requestAnimationFrame === 'function'
+          ? (callback) => targetWin.requestAnimationFrame(callback)
+          : (callback) => setTimeout(() => callback(now()), 16)
+
+      let gl = null
+      try {
+        gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl')
+      } catch {
+        gl = null
+      }
+      if (gl && typeof gl.createShader === 'function') {
+        try {
+          const compile = (type, source) => {
+            const shader = gl.createShader(type)
+            gl.shaderSource(shader, source)
+            gl.compileShader(shader)
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+              throw new Error('shader')
+            }
+            return shader
+          }
+          const vertex = compile(
+            gl.VERTEX_SHADER,
+            'attribute vec2 p;void main(){gl_Position=vec4(p,0.0,1.0);}'
+          )
+          const fragment = compile(
+            gl.FRAGMENT_SHADER,
+            'precision highp float;uniform float t;void main(){float a=0.0;for(int i=0;i<64;i++){a+=sin(float(i)+t)*cos(t*0.5+float(i)*0.25);}gl_FragColor=vec4(fract(a),0.0,0.0,1.0);}'
+          )
+          const program = gl.createProgram()
+          gl.attachShader(program, vertex)
+          gl.attachShader(program, fragment)
+          gl.linkProgram(program)
+          if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error('link')
+          gl.useProgram(program)
+          const buffer = gl.createBuffer()
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+          const location = gl.getAttribLocation(program, 'p')
+          gl.enableVertexAttribArray(location)
+          gl.vertexAttribPointer(location, 2, gl.FLOAT, false, 0, 0)
+          const timeLocation = gl.getUniformLocation(program, 't')
+          const started = now()
+          let frames = 0
+          const draw = () => {
+            const elapsed = now() - started
+            gl.uniform1f(timeLocation, elapsed / 100)
+            gl.drawArrays(gl.TRIANGLES, 0, 3)
+            gl.finish()
+            frames += 1
+            if (elapsed < 300) {
+              finish(draw)
+              return
+            }
+            const score = Math.max(0, frames * 10)
+            resolve({ available: true, score: Math.round(score * 100) / 100 })
+          }
+          finish(draw)
+          return
+        } catch {
+          // cai no fallback 2D
+        }
+      }
+      let context2d = null
+      try {
+        context2d = canvas.getContext('2d')
+      } catch {
+        context2d = null
+      }
+      if (!context2d) {
+        resolve({ available: false, reason: 'WebGL indisponível para medir a GPU neste ambiente.' })
+        return
+      }
+      const started = now()
+      let frames = 0
+      const draw2d = () => {
+        const elapsed = now() - started
+        context2d.fillStyle = frames % 2 === 0 ? '#e2a33f' : '#151d26'
+        context2d.fillRect(0, 0, 128, 128)
+        frames += 1
+        if (elapsed < 200) {
+          finish(draw2d)
+          return
+        }
+        const score = Math.max(0, frames * 5)
+        resolve({ available: true, score: Math.round(score * 100) / 100 })
+      }
+      finish(draw2d)
+    })
+  }
+
+  // ── Monitor de hardware ────────────────────────────────────────────────
+
+  async function loadMonitor() {
+    const panel = panelOf('monitor')
+    if (!state.monitor.snapshot) {
+      try {
+        state.monitor.snapshot = await call('system_hwmon_sample')
+      } catch (err) {
+        state.monitor.error = errorMessage(err)
+      }
+    }
+    renderMonitor(panel)
+  }
+
+  function renderMonitor(panel) {
+    clearNode(panel)
+    const monitor = state.monitor
+    const snapshot = monitor.snapshot
+    const controls = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    const intervalLabel = createEl(doc, 'label', 'kolnd-meu-pc__inline-label', 'Intervalo')
+    intervalLabel.htmlFor = 'kolnd-meu-pc-monitor-interval'
+    const intervalSelect = createEl(doc, 'select', 'kolnd-meu-pc__select')
+    intervalSelect.id = 'kolnd-meu-pc-monitor-interval'
+    for (const value of [250, 500, 1000, 2000]) {
+      const option = createEl(doc, 'option', null, value === 1000 ? '1 s' : `${value} ms`)
+      option.value = String(value)
+      if (value === monitor.intervalMs) option.selected = true
+      intervalSelect.append(option)
+    }
+    intervalSelect.addEventListener('change', () => {
+      monitor.intervalMs = Number(intervalSelect.value) || 500
+    })
+    const startGroup = createButton({
+      doc,
+      label: monitor.running ? 'Parar monitor' : 'Iniciar monitor',
+      variant: monitor.running ? 'subtle-danger' : 'primary',
+      onClick: () => (monitor.running ? stopMonitor() : startMonitor())
+    })
+    const sampleGroup = createButton({
+      doc,
+      label: 'Amostrar agora',
+      variant: 'ghost',
+      onClick: async () => {
+        await sampleOnce()
+        renderMonitor(panel)
+      }
+    })
+    controls.append(intervalLabel, intervalSelect, startGroup, sampleGroup)
+    panel.append(controls)
+    panel.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Amostragem leve local (uso de CPU, memória e disco do sistema). O evento system:hwmon é usado quando disponível; sem ele, a tela consulta por intervalo.'
+      )
+    )
+    if (monitor.error) {
+      const errorNode = createEl(doc, 'p', 'kolnd-meu-pc__empty', monitor.error)
+      errorNode.setAttribute('role', 'alert')
+      panel.append(errorNode)
+    }
+    if (!snapshot) {
+      panel.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Sem amostra do monitor ainda.'))
+      return
+    }
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    stats.append(
+      createInfoCard(
+        doc,
+        'CPU',
+        formatPercent(snapshot.cpuUsagePercent, 1),
+        snapshot.cpuModel || 'Modelo não detectado'
+      ),
+      createInfoCard(
+        doc,
+        'RAM',
+        formatPercent(snapshot.ramUsedPercent, 1),
+        `${formatBytes(snapshot.ramUsedBytes)} de ${formatBytes(snapshot.ramTotalBytes)}`
+      ),
+      createInfoCard(
+        doc,
+        'Disco do sistema livre',
+        formatPercent(snapshot.systemDiskFreePercent, 1)
+      ),
+      createInfoCard(doc, 'GPU', snapshot.gpuModel || 'Não detectada')
+    )
+    panel.append(stats)
+    panel.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta',
+        `Última amostra: ${formatTimestamp(snapshot.capturedAt)}`
+      )
+    )
+  }
+
+  async function sampleOnce() {
+    try {
+      const snapshot = await call('system_hwmon_sample')
+      state.monitor.snapshot = snapshot
+      state.monitor.error = null
+    } catch (err) {
+      state.monitor.error = errorMessage(err)
+    }
+  }
+
+  async function startMonitor() {
+    const monitor = state.monitor
+    if (monitor.running) return
+    monitor.running = true
+    monitor.error = null
+    try {
+      await call('system_hwmon_start', { payload: { intervalMs: monitor.intervalMs } })
+    } catch {
+      // fallback: polling local abaixo
+    }
+    monitorUnlisten = listenTauriEvent(win, 'system:hwmon', (event) => {
+      const snapshot = event?.payload
+      if (snapshot && typeof snapshot === 'object') {
+        monitor.snapshot = snapshot
+        monitor.error = null
+        renderMonitorIfActive()
+      }
+    })
+    if (!monitorUnlisten) {
+      if (monitorTimer) clearInterval(monitorTimer)
+      monitorTimer = setInterval(
+        async () => {
+          if (state.destroyed || !monitor.running) return
+          await sampleOnce()
+          renderMonitorIfActive()
+        },
+        Math.max(100, monitor.intervalMs)
+      )
+    }
+    renderMonitor(panelOf('monitor'))
+    showToast('info', 'Monitor de hardware iniciado.')
+  }
+
+  async function stopMonitor() {
+    const monitor = state.monitor
+    if (!monitor.running) return
+    monitor.running = false
+    if (monitorTimer) {
+      clearInterval(monitorTimer)
+      monitorTimer = null
+    }
+    if (monitorUnlisten) {
+      monitorUnlisten()
+      monitorUnlisten = null
+    }
+    try {
+      await call('system_hwmon_stop')
+    } catch {
+      // best-effort
+    }
+    renderMonitorIfActive()
+    showToast('info', 'Monitor de hardware parado.')
+  }
+
+  function renderMonitorIfActive() {
+    if (state.activeTab === 'monitor') renderMonitor(panelOf('monitor'))
+  }
+
+  // ── HUD FPS (PresentMon embarcado) ─────────────────────────────────────
+
+  async function loadHud() {
+    const panel = panelOf('hud')
+    state.hud = await call('system_hud_status')
+    state.hudOverlayVisible = Boolean(state.hud?.config?.visible)
+    renderHud(panel)
+    if (state.hudOverlayVisible) startHudOverlay()
+    else stopHudOverlay()
+  }
+
+  function renderHud(panel) {
+    clearNode(panel)
+    const status = state.hud || {}
+    const config = status.config || {}
+    const engineOk = Boolean(status.engineBundled)
+    panel.append(
+      createEl(
+        doc,
+        'p',
+        engineOk ? 'kolnd-meu-pc__note' : 'kolnd-meu-pc__warning',
+        engineOk
+          ? 'Motor PresentMon embarcado encontrado em resources/fps. O Hub não baixa o motor em runtime.'
+          : 'Motor PresentMon embarcado ausente em resources/fps. Nada é baixado em runtime; a captura de FPS fica indisponível.'
+      )
+    )
+    const fpsInfo = formatFpsReading(status.fps)
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    stats.append(
+      createInfoCard(doc, 'FPS atual', fpsInfo.value, fpsInfo.detail),
+      createInfoCard(
+        doc,
+        'Atalho global',
+        status.shortcutRegistered ? 'Registrado' : 'Inativo',
+        config.shortcut ? formatAcceleratorLabel(config.shortcut) : 'Sem atalho configurado'
+      ),
+      createInfoCard(
+        doc,
+        'Sobreposição',
+        config.visible ? 'Visível' : 'Oculta',
+        `Largura ${config.width ?? HUD_DEFAULT_WIDTH} px • ${HUD_SCALE_LABELS[config.scale] ?? 'Normal'}`
+      )
+    )
+    panel.append(stats)
+
+    const form = createEl(doc, 'div', 'kolnd-meu-pc__form surface-card')
+    form.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Configuração do HUD'))
+    const shortcutField = createField(doc, {
+      id: 'kolnd-hud-shortcut',
+      label: 'Atalho global (ex.: Shift+Insert)',
+      value: config.shortcut ?? '',
+      placeholder: HUD_DEFAULT_SHORTCUT
+    })
+    const shortcutRow = createEl(doc, 'div', 'kolnd-meu-pc__field-row')
+    const captureGroup = createButton({
+      doc,
+      label: 'Capturar atalho',
+      variant: 'ghost',
+      size: 'sm',
+      onClick: () => captureShortcut(shortcutField)
+    })
+    const clearGroup = createButton({
+      doc,
+      label: 'Limpar atalho',
+      variant: 'ghost',
+      size: 'sm',
+      onClick: () => {
+        shortcutField.input.value = ''
+        setFieldError(shortcutField, '')
+      }
+    })
+    shortcutRow.append(captureGroup, clearGroup)
+    const widthField = createField(doc, {
+      id: 'kolnd-hud-width',
+      label: `Largura (${HUD_WIDTH_MIN}–${HUD_WIDTH_MAX} px)`,
+      type: 'number',
+      value: String(config.width ?? HUD_DEFAULT_WIDTH),
+      min: HUD_WIDTH_MIN,
+      max: HUD_WIDTH_MAX,
+      step: HUD_WIDTH_STEP
+    })
+    const opacityField = createField(doc, {
+      id: 'kolnd-hud-opacity',
+      label: 'Opacidade do fundo (0–100%)',
+      type: 'number',
+      value: String(config.backgroundOpacity ?? HUD_DEFAULT_BACKGROUND_OPACITY),
+      min: 0,
+      max: 100,
+      step: 5
+    })
+    const scaleWrap = createEl(doc, 'div', 'kolnd-meu-pc__field')
+    const scaleLabel = createEl(doc, 'label', 'kolnd-meu-pc__label', 'Escala')
+    scaleLabel.htmlFor = 'kolnd-hud-scale'
+    const scaleSelect = createEl(doc, 'select', 'kolnd-meu-pc__select')
+    scaleSelect.id = 'kolnd-hud-scale'
+    for (const scale of HUD_SCALES) {
+      const option = createEl(doc, 'option', null, HUD_SCALE_LABELS[scale] ?? scale)
+      option.value = scale
+      if (scale === (config.scale ?? 'normal')) option.selected = true
+      scaleSelect.append(option)
+    }
+    scaleWrap.append(scaleLabel, scaleSelect)
+
+    const visibleField = createEl(doc, 'div', 'kolnd-meu-pc__field')
+    const visibleLabel = createEl(doc, 'label', 'kolnd-meu-pc__label', 'Sobreposição')
+    visibleLabel.htmlFor = 'kolnd-hud-visible'
+    const visibleSelect = createEl(doc, 'select', 'kolnd-meu-pc__select')
+    visibleSelect.id = 'kolnd-hud-visible'
+    for (const [value, label] of [
+      ['true', 'Visível'],
+      ['false', 'Oculta']
+    ]) {
+      const option = createEl(doc, 'option', null, label)
+      option.value = value
+      if (String(Boolean(config.visible)) === value) option.selected = true
+      visibleSelect.append(option)
+    }
+    visibleField.append(visibleLabel, visibleSelect)
+
+    form.append(
+      shortcutField.wrap,
+      shortcutRow,
+      widthField.wrap,
+      scaleWrap,
+      opacityField.wrap,
+      visibleField
+    )
+
+    const actions = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    const saveGroup = createButton({
+      doc,
+      label: 'Salvar configuração do HUD',
+      variant: 'primary',
+      onClick: async () => {
+        const validation = validateHudForm({
+          shortcut: shortcutField.input.value,
+          visible: visibleSelect.value === 'true',
+          width: widthField.input.value,
+          scale: scaleSelect.value,
+          backgroundOpacity: opacityField.input.value
+        })
+        setFieldError(shortcutField, validation.errors.shortcut)
+        setFieldError(widthField, validation.errors.width)
+        setFieldError(opacityField, validation.errors.backgroundOpacity)
+        if (!validation.ok) {
+          showToast('error', 'Revise os campos destacados do HUD.')
+          return
+        }
+        try {
+          await call('system_hud_config_set', { payload: validation.values })
+          showToast('success', 'Configuração do HUD salva.')
+          await loadHud()
+        } catch (err) {
+          showToast('error', errorMessage(err))
+        }
+      }
+    })
+    const enableHotkey = createButton({
+      doc,
+      label: 'Ativar atalho global',
+      variant: 'secondary',
+      onClick: async () => {
+        try {
+          await call('system_hud_hotkey_enable')
+          showToast('success', 'Atalho global ativado.')
+          await loadHud()
+        } catch (err) {
+          showToast('error', errorMessage(err))
+        }
+      }
+    })
+    const disableHotkey = createButton({
+      doc,
+      label: 'Desativar atalho global',
+      variant: 'ghost',
+      onClick: async () => {
+        try {
+          await call('system_hud_hotkey_disable')
+          showToast('info', 'Atalho global desativado.')
+          await loadHud()
+        } catch (err) {
+          showToast('error', errorMessage(err))
+        }
+      }
+    })
+    const overlayGroup = createButton({
+      doc,
+      label: state.hudOverlayVisible ? 'Ocultar sobreposição' : 'Mostrar sobreposição',
+      variant: 'ghost',
+      onClick: () => toggleHudOverlay()
+    })
+    actions.append(saveGroup, enableHotkey, disableHotkey, overlayGroup)
+    form.append(actions)
+    panel.append(form)
+    updateOverlay()
+  }
+
+  function captureShortcut(field) {
+    if (shortcutsCleanup) shortcutsCleanup()
+    const onKeydown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        cleanup()
+        return
+      }
+      const accelerator = acceleratorFromKeyEvent(event)
+      if (!accelerator) return
+      event.preventDefault()
+      event.stopPropagation()
+      field.input.value = accelerator
+      setFieldError(field, '')
+      cleanup()
+    }
+    const cleanup = () => {
+      doc.removeEventListener('keydown', onKeydown, true)
+      shortcutsCleanup = null
+    }
+    doc.addEventListener('keydown', onKeydown, true)
+    shortcutsCleanup = cleanup
+    showToast('info', 'Pressione a combinação de teclas. Esc cancela.')
+  }
+
+  function toggleHudOverlay() {
+    state.hudOverlayVisible = !state.hudOverlayVisible
+    if (state.hudOverlayVisible) startHudOverlay()
+    else stopHudOverlay()
+    updateOverlay()
+    renderHud(panelOf('hud'))
+  }
+
+  function startHudOverlay() {
+    overlay.hidden = false
+    if (state.hudFpsTimer) return
+    const poll = async () => {
+      if (state.destroyed || !state.hudOverlayVisible) return
+      try {
+        const payload = await call('system_hud_fps')
+        state.hudReading = payload?.reading ?? null
+      } catch {
+        state.hudReading = null
+      }
+      updateOverlay()
+    }
+    poll()
+    state.hudFpsTimer = setInterval(poll, 1000)
+  }
+
+  function stopHudOverlay() {
+    overlay.hidden = true
+    if (state.hudFpsTimer) {
+      clearInterval(state.hudFpsTimer)
+      state.hudFpsTimer = null
+    }
+  }
+
+  function updateOverlay() {
+    overlay.hidden = !state.hudOverlayVisible
+    const info = formatFpsReading(state.hudReading ?? state.hud?.fps)
+    overlayTitle.textContent = info.value
+    overlayDetail.textContent = info.detail
+  }
+
+  hudToggleUnlisten = listenTauriEvent(win, 'system:hud-toggle', () => {
+    if (state.activeTab === 'hud' || state.hud) toggleHudOverlay()
+  })
+
+  // ── API do controlador ─────────────────────────────────────────────────
+
+  function mount(container) {
+    const target = container ?? options.container
+    if (target && typeof target.append === 'function') {
+      if (root.parentNode !== target) target.append(root)
+    }
+  }
+
+  async function start() {
+    if (state.started) return
+    state.started = true
+    mount()
+    selectTab(state.activeTab)
+  }
+
+  function destroy() {
+    if (state.destroyed) return
+    state.destroyed = true
+    stopMonitor()
+    stopHudOverlay()
+    if (shortcutsCleanup) shortcutsCleanup()
+    if (hudToggleUnlisten) hudToggleUnlisten()
+    for (const modal of Array.from(ownedModals)) {
+      try {
+        modal.destroy()
+      } catch {
+        // best-effort
+      }
+    }
+    ownedModals.clear()
+    if (activeErrorState && typeof activeErrorState.destroy === 'function') {
+      try {
+        activeErrorState.destroy()
+      } catch {
+        // best-effort
+      }
+    }
+    if (ownToastRegion && typeof toastRegion.remove === 'function') toastRegion.remove()
+    if (root.parentNode) root.parentNode.removeChild(root)
+    for (const cleanup of destroyHandlers) cleanup()
+    destroyHandlers = []
+  }
+
+  mount()
+
+  return {
+    getElement: () => root,
+    mount,
+    start,
+    loadTab,
+    reloadActiveTab,
+    selectTab,
+    getActiveTab: () => state.activeTab,
+    destroy,
+    toggleHudOverlay
+  }
+}

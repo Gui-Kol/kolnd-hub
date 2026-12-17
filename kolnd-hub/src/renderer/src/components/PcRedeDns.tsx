@@ -187,9 +187,9 @@ function SpeedTestCard({
       {confirming ? (
         <div className="space-y-3 rounded-control border border-accent-border bg-accent-muted/40 p-4">
           <p className="text-[11px] leading-relaxed text-ink-secondary">
-            O teste baixa e envia <strong className="text-ink-primary">bytes anônimos</strong> para
-            um servidor neutro (Cloudflare Speed). Nenhum dado pessoal é enviado ou salvo; seu IP e
-            a URL do teste não entram no log nem no resultado.
+            O teste baixa e envia <strong className="text-ink-primary">bytes anônimos</strong> por
+            ~10 s para um servidor neutro (Cloudflare Speed). Nenhum dado pessoal é enviado ou
+            salvo; seu IP e a URL do teste não entram no log nem no resultado.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" size="md" onClick={onConfirm}>
@@ -236,8 +236,8 @@ function SpeedTestCard({
 
           <p className="text-[10px] leading-relaxed text-ink-tertiary">
             {progress
-              ? `${formatarBytes(progress.bytes)} de ${formatarBytes(progress.totalBytes)} · ${(progress.elapsedMs / 1000).toFixed(1).replace('.', ',')} s`
-              : 'O primeiro ~10% é descartado como aquecimento; nada é salvo.'}
+              ? `${formatarBytes(progress.bytes)} · ${(progress.elapsedMs / 1000).toFixed(1).replace('.', ',')} s de ${(progress.totalMs / 1000).toFixed(1).replace('.', ',')} s`
+              : 'O primeiro ~20% do tempo é descartado como aquecimento; nada é salvo.'}
           </p>
         </div>
       ) : (
@@ -247,8 +247,8 @@ function SpeedTestCard({
             Testar velocidade
           </Button>
           <p className="text-[10px] leading-relaxed text-ink-tertiary">
-            Só roda quando você confirma. Download até 25 MB/10 s e upload até 10 MB/8 s (o que vier
-            primeiro).
+            Só roda quando você confirma. Download por ~5 s e upload por ~4 s, com o primeiro trecho
+            descartado como aquecimento. Em conexões rápidas o teste pode passar de centenas de MB.
           </p>
         </div>
       )}

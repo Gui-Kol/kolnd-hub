@@ -308,6 +308,15 @@ function toggleHud(): HudStatus {
   return applyVisible(!visible, true)
 }
 
+/** Caminhos do controle local (task 03): mesma lógica do IPC, sem UAC. */
+export function setHudVisibleFromControl(next: boolean): HudStatus {
+  return applyVisible(next, true)
+}
+
+export function toggleHudFromControl(): HudStatus {
+  return toggleHud()
+}
+
 /**
  * Caminho do ATALHO (D1): no máximo UMA ativação por sessão, em background.
  * Só este caminho pede UAC; `hud:set-visible` e `hud:toggle` por IPC nunca

@@ -1125,6 +1125,123 @@ export function resetDisplayConfirmationForTests(): void {
 }
 
 /** Registra os canais IPC de monitor/escala/resolução/taxa de atualização. */
+/**
+ * Aplica uma resolução e agenda a confirmação de 10 s. Compartilhado entre o
+ * IPC do renderer e o controle local (task 03) — a lógica de revert é a mesma.
+ */
+export async function setDisplayResolution(
+  displayId: unknown,
+  width: unknown,
+  height: unknown,
+  refreshHz: unknown
+): Promise<DisplaySetResult> {
+  const id = readDisplayId(displayId)
+  if (id === null) return { ok: false, error: MONITOR_INVALID_ERROR }
+
+  const nextWidth = readInt(width, MIN_WIDTH, MAX_WIDTH)
+  const nextHeight = readInt(height, MIN_HEIGHT, MAX_HEIGHT)
+  if (nextWidth === null || nextHeight === null) {
+    return { ok: false, error: 'Resolução inválida.' }
+  }
+  const nextHz = readInt(refreshHz, MIN_REFRESH_HZ, MAX_REFRESH_HZ)
+  if (nextHz === null) {
+    return { ok: false, error: 'Taxa de atualização inválida.' }
+  }
+
+  try {
+    const probe = await readProbe()
+    if (!probe) return { ok: false, error: MONITOR_PROBE_ERROR }
+    const display = findDisplay(probe, id)
+    if (!display) return { ok: false, error: MONITOR_NOT_FOUND_ERROR }
+
+    // Estado anterior do monitor: é o que o timeout/manual restaura.
+    const previous = {
+      width: display.width,
+      height: display.height,
+      refreshHz: display.refreshHz
+    }
+
+    const applied = await executeMode(id, nextWidth, nextHeight, nextHz)
+    if (!applied.ok) return applied
+
+    const change = scheduleConfirmation(() =>
+      executeMode(id, previous.width, previous.height, previous.refreshHz)
+    )
+    return { ok: true, change }
+  } catch (err) {
+    logger.warn('display', `falha inesperada ao alterar a resolução: ${String(err)}`)
+    return { ok: false, error: GENERIC_RESOLUTION_ERROR }
+  }
+}
+
+/** Aplica uma escala; mesma confirmação de 10 s da resolução. */
+export async function setDisplayScale(
+  displayId: unknown,
+  percent: unknown
+): Promise<DisplaySetResult> {
+  const id = readDisplayId(displayId)
+  if (id === null) return { ok: false, error: MONITOR_INVALID_ERROR }
+
+  const nextPercent = readScalePercent(percent)
+  if (nextPercent === null) {
+    return { ok: false, error: 'Escala inválida.' }
+  }
+
+  try {
+    // O IPC recebe percentual; a API de DPI espera o índice relativo ao
+    // recomendado daquele monitor, que só o probe atual informa.
+    const probe = await readProbe()
+    if (!probe) return { ok: false, error: MONITOR_PROBE_ERROR }
+    const display = findDisplay(probe, id)
+    if (!display) return { ok: false, error: MONITOR_NOT_FOUND_ERROR }
+
+    const scaleInfo = display.scale
+      ? buildScaleInfo(display.scale.minRel, display.scale.curRel, display.scale.maxRel)
+      : null
+    if (!display.scale || !scaleInfo) {
+      logger.warn('display', `${id}: escala indisponível ao tentar alterar`)
+      return { ok: false, error: 'Não foi possível ler a escala atual da tela.' }
+    }
+
+    const scaleRel = scaleRelForPercent(
+      nextPercent,
+      scaleInfo.recommended,
+      display.scale.minRel,
+      display.scale.maxRel
+    )
+    if (scaleRel === null) {
+      logger.warn('display', `${id}: escala ${nextPercent}% fora dos degraus suportados`)
+      return { ok: false, error: scaleErrorMessage(-100) }
+    }
+
+    // Índice relativo bruto anterior: o revert não depende do percentual.
+    const previousRel = display.scale.curRel
+    const applied = await executeScale(id, scaleRel)
+    if (!applied.ok) return applied
+
+    const change = scheduleConfirmation(() => executeScale(id, previousRel))
+    return { ok: true, change }
+  } catch (err) {
+    logger.warn('display', `falha inesperada ao alterar a escala: ${String(err)}`)
+    return { ok: false, error: GENERIC_SCALE_ERROR }
+  }
+}
+
+/**
+ * Confirma a alteração pendente (commit). O controle local chama logo após
+ * aplicar: a confirmação explícita do Absolem substitui a janela de 10 s.
+ */
+export async function confirmDisplayChange(): Promise<DisplayConfirmResult> {
+  const confirmed = pendingConfirmation !== null
+  clearPendingConfirmation()
+  // Se o timeout já disparou, o revert está em andamento: espera terminar
+  // antes de responder, para a UI reler o estado real e não anunciar sucesso.
+  if (!confirmed && revertInFlight) {
+    await revertInFlight
+  }
+  return { ok: true, confirmed }
+}
+
 export function registerDisplayIpc(ctx: IpcContext): void {
   ipcContext = ctx
 
@@ -1149,108 +1266,17 @@ export function registerDisplayIpc(ctx: IpcContext): void {
       width: unknown,
       height: unknown,
       refreshHz: unknown
-    ): Promise<DisplaySetResult> => {
-      const id = readDisplayId(displayId)
-      if (id === null) return { ok: false, error: MONITOR_INVALID_ERROR }
-
-      const nextWidth = readInt(width, MIN_WIDTH, MAX_WIDTH)
-      const nextHeight = readInt(height, MIN_HEIGHT, MAX_HEIGHT)
-      if (nextWidth === null || nextHeight === null) {
-        return { ok: false, error: 'Resolução inválida.' }
-      }
-      const nextHz = readInt(refreshHz, MIN_REFRESH_HZ, MAX_REFRESH_HZ)
-      if (nextHz === null) {
-        return { ok: false, error: 'Taxa de atualização inválida.' }
-      }
-
-      try {
-        const probe = await readProbe()
-        if (!probe) return { ok: false, error: MONITOR_PROBE_ERROR }
-        const display = findDisplay(probe, id)
-        if (!display) return { ok: false, error: MONITOR_NOT_FOUND_ERROR }
-
-        // Estado anterior do monitor: é o que o timeout/manual restaura.
-        const previous = {
-          width: display.width,
-          height: display.height,
-          refreshHz: display.refreshHz
-        }
-
-        const applied = await executeMode(id, nextWidth, nextHeight, nextHz)
-        if (!applied.ok) return applied
-
-        const change = scheduleConfirmation(() =>
-          executeMode(id, previous.width, previous.height, previous.refreshHz)
-        )
-        return { ok: true, change }
-      } catch (err) {
-        logger.warn('display', `falha inesperada ao alterar a resolução: ${String(err)}`)
-        return { ok: false, error: GENERIC_RESOLUTION_ERROR }
-      }
-    }
+    ): Promise<DisplaySetResult> => setDisplayResolution(displayId, width, height, refreshHz)
   )
 
   ipcMain.handle(
     'display:set-scale',
-    async (_event, displayId: unknown, percent: unknown): Promise<DisplaySetResult> => {
-      const id = readDisplayId(displayId)
-      if (id === null) return { ok: false, error: MONITOR_INVALID_ERROR }
-
-      const nextPercent = readScalePercent(percent)
-      if (nextPercent === null) {
-        return { ok: false, error: 'Escala inválida.' }
-      }
-
-      try {
-        // O IPC recebe percentual; a API de DPI espera o índice relativo ao
-        // recomendado daquele monitor, que só o probe atual informa.
-        const probe = await readProbe()
-        if (!probe) return { ok: false, error: MONITOR_PROBE_ERROR }
-        const display = findDisplay(probe, id)
-        if (!display) return { ok: false, error: MONITOR_NOT_FOUND_ERROR }
-
-        const scaleInfo = display.scale
-          ? buildScaleInfo(display.scale.minRel, display.scale.curRel, display.scale.maxRel)
-          : null
-        if (!display.scale || !scaleInfo) {
-          logger.warn('display', `${id}: escala indisponível ao tentar alterar`)
-          return { ok: false, error: 'Não foi possível ler a escala atual da tela.' }
-        }
-
-        const scaleRel = scaleRelForPercent(
-          nextPercent,
-          scaleInfo.recommended,
-          display.scale.minRel,
-          display.scale.maxRel
-        )
-        if (scaleRel === null) {
-          logger.warn('display', `${id}: escala ${nextPercent}% fora dos degraus suportados`)
-          return { ok: false, error: scaleErrorMessage(-100) }
-        }
-
-        // Índice relativo bruto anterior: o revert não depende do percentual.
-        const previousRel = display.scale.curRel
-        const applied = await executeScale(id, scaleRel)
-        if (!applied.ok) return applied
-
-        const change = scheduleConfirmation(() => executeScale(id, previousRel))
-        return { ok: true, change }
-      } catch (err) {
-        logger.warn('display', `falha inesperada ao alterar a escala: ${String(err)}`)
-        return { ok: false, error: GENERIC_SCALE_ERROR }
-      }
-    }
+    async (_event, displayId: unknown, percent: unknown): Promise<DisplaySetResult> =>
+      setDisplayScale(displayId, percent)
   )
 
   ipcMain.handle('display:confirm-change', async (): Promise<DisplayConfirmResult> => {
-    const confirmed = pendingConfirmation !== null
-    clearPendingConfirmation()
-    // Se o timeout já disparou, o revert está em andamento: espera terminar
-    // antes de responder, para a UI reler o estado real e não anunciar sucesso.
-    if (!confirmed && revertInFlight) {
-      await revertInFlight
-    }
-    return { ok: true, confirmed }
+    return confirmDisplayChange()
   })
 
   ipcMain.handle('display:revert-change', async (): Promise<{ ok: boolean; error?: string }> => {

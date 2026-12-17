@@ -8,6 +8,12 @@ Repositório: <https://github.com/Gui-Kol/kolnd-hub>
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Clique deslocado (~40 px) após sair da tela cheia do Go Live/WhatsApp**: depois do ciclo de fullscreen HTML do guest, os cliques do Hub respondiam ~40 px **acima** do elemento sob o cursor (a origem da área cliente da janela ficava deslocada, como o caption nativo; a pintura continuava correta). O Electron já entra/sai do fullscreen nativo sozinho e devolve a janela ao estado anterior; as chamadas manuais de `window.api.setFullScreen` no renderer e no main duplicavam esse restore. Agora o **main é o dono único do ciclo**: na saída do guest força o repaint do frame (`webContents.invalidate()`) e só desliga o fullscreen — por um fallback de 1 s e uma única vez — se a janela tiver ficado presa nele. O renderer não chama mais `setFullScreen` nesse fluxo, o Esc do guest usa o mesmo caminho e o handler `window:set-full-screen` ficou idempotente (não chama de novo se o estado já é o pedido). Sem mudança de `titleBarStyle`/`frame`, sem recriar o guest e sem dependência nova
+
+- **Teste de velocidade mais longo e estável**: em **Meu PC → Saúde → Rede e DNS**, a medição deixou de parar por bytes (25 MB/10 MB) e passou a rodar por **tempo** — **~5 s de download e ~4 s de upload** —, repetindo blocos de 25 MB/10 MB na mesma conexão (keep-alive) até fechar a janela, com teto de segurança de bytes por fase. O aquecimento descartado passou a ser os primeiros **~20% do tempo** (em vez de 10% dos bytes), e o progresso agora avança por tempo. Em links rápidos o teste anterior terminava em menos de 1 s e a leitura variava muito entre execuções; a janela maior reduz essa oscilação. Nada é persistido, nenhum dado pessoal é enviado e não há dependência nova
+
 ---
 
 ## [1.4.0] - 2026-12-08

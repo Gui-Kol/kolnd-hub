@@ -55,6 +55,16 @@ interface LocalToast {
   kind: ToastKind
 }
 
+interface BibliotecaProps {
+  /**
+   * Pedido do controle local para abrir o I CAN RUN? (task v1.4.5/03).
+   * É um número de sequência; o componente abre uma vez e avisa o App para
+   * limpar o pedido, evitando reabrir num remount.
+   */
+  openCanRunRequest?: number | null
+  onCanRunRequestConsumed?: () => void
+}
+
 /**
  * Biblioteca de jogos do Kolnd Hub — página exclusiva para jogos instalados.
  * Os cards lançam o executável via `window.api.launchGame(id)` (spawn direto,
@@ -62,7 +72,10 @@ interface LocalToast {
  * Se o jogo já estiver aberto, o launch foca a janela existente em vez de
  * abrir outra instância.
  */
-export function Biblioteca(): JSX.Element {
+export function Biblioteca({
+  openCanRunRequest,
+  onCanRunRequestConsumed
+}: BibliotecaProps = {}): JSX.Element {
   // Movimento decorativo (entradas, menu, toast) vira fade curto com reduce.
   const reduced = useReducedMotion()
   const [games, setGames] = useState<Game[]>([])
@@ -107,6 +120,18 @@ export function Biblioteca(): JSX.Element {
   const [editFocus, setEditFocus] = useState<'cover' | null>(null)
   // I CAN RUN? (feature 12): modal de consulta local, sem persistência.
   const [compatibilidadeOpen, setCompatibilidadeOpen] = useState(false)
+
+  // Controle local (task v1.4.5/03): abre o mesmo modal do botão, sem clique
+  // simulado. O pedido é uma sequência; consumir avisa o App para limpar.
+  useEffect(() => {
+    if (!openCanRunRequest) return
+    // setState no effect é anti-pattern; usamos callback para evitar cascata
+    const id = setTimeout(() => {
+      setCompatibilidadeOpen(true)
+      onCanRunRequestConsumed?.()
+    }, 0)
+    return () => clearTimeout(id)
+  }, [openCanRunRequest, onCanRunRequestConsumed])
   // Remoção em lote: modo de seleção, ids marcados e confirmação destrutiva.
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())

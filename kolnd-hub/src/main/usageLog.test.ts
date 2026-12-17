@@ -286,7 +286,8 @@ describe('summarizeUsage', () => {
       settings: 1,
       inicializacao: 0,
       biblioteca: 0,
-      chat: 0
+      chat: 0,
+      absolem: 0
     })
     expect(summary.byDay).toEqual([{ date: '2026-11-25', events: 9, seconds: 3600 }])
   })

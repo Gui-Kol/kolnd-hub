@@ -1,0 +1,9 @@
+/*
+ * Ponto de entrada de estilo do frontend do Kolnd Hub (v1.5.0).
+ * Ordem: fontes → tokens → base. Importar este arquivo no HTML/entrypoint
+ * do frontend (ex.: `<link rel="stylesheet" href=".../styles/index.css">`
+ * ou `import './styles/index.css'`).
+ */
+@import './fonts.css';
+@import './tokens.css';
+@import './base.css';

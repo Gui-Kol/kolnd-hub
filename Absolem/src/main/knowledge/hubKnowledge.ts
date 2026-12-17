@@ -8,8 +8,8 @@
  * `hub_help`; o bloco compacto do prompt vem de `buildHubOverview()`.
  */
 
-export const HUB_KNOWLEDGE_VERSION = '1.2.0'
-export const HUB_KNOWLEDGE_LAST_UPDATED = '2026-11-30'
+export const HUB_KNOWLEDGE_VERSION = '1.5.0'
+export const HUB_KNOWLEDGE_LAST_UPDATED = '2026-12-10'
 
 export interface HubKnowledgeSection {
   readonly id: string
@@ -42,14 +42,14 @@ export interface HubKnowledgeSearchOptions {
   readonly limit?: number
 }
 
-/** Ordem fixa das 19 seções. */
+/** Ordem fixa das 20 seções. */
 export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
   {
     id: 'visao-geral',
     title: 'Visão geral',
     body:
       'O Kolnd Hub é a central de controle do ecossistema Kolnd no Windows. ' +
-      'A barra superior tem cinco páginas: Ferramentas, Biblioteca, Chat, Meu PC e Configurações. ' +
+      'A barra superior inclui Ferramentas, Biblioteca, Chat, Meu PC, Absolem (com o Organizador) e Configurações. ' +
       'Em Ferramentas ficam os cards dos programas (Absolem e Kloud Games), com iniciar, parar, detalhes e logs. ' +
       'O X da janela esconde o Hub na bandeja; para encerrar de verdade use Mais > Encerrar Hub ou Sair na bandeja. ' +
       'O Absolem é distribuído junto com o Hub e o Kloud Games é instalado pelo MSI embutido.',
@@ -106,7 +106,8 @@ export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
     title: 'Meu PC',
     body:
       'Página Meu PC: abas Inicialização (programas que abrem com o Windows, com importância e remoção), ' +
-      'Tela (resolução e escala), Atualizações (winget, com cache de 10 min e "Verificar novamente"), ' +
+      'Tela (resolução e escala), Atualizações de apps do Windows via winget (cache de 10 min; não é a ' +
+      'atualização do próprio Hub), ' +
       'Limpeza (temporários com mais de 24 h), Memória (uso, cache/standby, top processos, liberar RAM e ' +
       'otimização automática opcional), Benchmark de CPU e Monitor de hardware (CPU/GPU, temperaturas, energia e HUD). ' +
       'A parte de energia aparece como card dentro do Monitor, não como aba separada.',
@@ -291,19 +292,28 @@ export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
     id: 'limites',
     title: 'Limites',
     body:
-      'Limitações do Absolem: ele explica o Hub, mas não abre telas nem altera configurações por conta própria; ações assim ' +
-      'exigem pedido e confirmação. Ele não garante que o streaming do Kloud Games funcione (depende de rede, ' +
-      'ZeroTier, Moonlight e GPU), não instala programas sozinho e não substitui os botões do app. O conteúdo desta ' +
-      'base vem da documentação do repositório; se um recurso não estiver documentado aqui, diga que não está ' +
-      'documentado e indique a página do Hub onde conferir.',
+      'Limites e capacidades no Hub: sob pedido, o Absolem opera o Hub pelo controle local — ' +
+      'status; updates.check e instalação com confirmação; apps e jogos; ' +
+      'páginas e Configurações; Big Picture, HUD, foco, RAM, sensores e tela; biblioteca; energia ' +
+      'agendada; Organizador completo (tarefas, frentes, marcos, plano, revisões). ' +
+      'Destrutivas pedem confirmação; Chat, desinstalação e comando arbitrário nunca. Sem o controle ' +
+      '(canal ausente neste processo), oriente iniciar pelo Hub com instâncias fora dele fechadas; ' +
+      'a elevação UAC pode descartar o env do lançamento (logs [hubControl]/[control]).',
     keywords: [
       'limites',
+      'limitações',
+      'limitacoes',
       'não faz',
       'não pode',
       'confirmação',
       'inventar',
       'documentado',
-      'segurança'
+      'segurança',
+      'controle do hub',
+      'hub_control',
+      'o que você pode fazer',
+      'capacidades',
+      'updates.check'
     ]
   },
   {
@@ -490,11 +500,11 @@ export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
     title: 'Instalação e atualização',
     body:
       'Instalação e atualização: o instalador NSIS "Kolnd Hub Setup <versão>.exe" é por usuário e não exige ' +
-      'administrador; a primeira execução pode pedir UAC para Python (winget) e Kloud Games (MSI embutido). O ' +
-      'Absolem vai embutido, sem instalador próprio. A cada abertura o Hub consulta a release estável do GitHub, ' +
-      'compara por SemVer e mostra "Nova atualização disponível" (pode adiar até a próxima sessão); o download tem ' +
-      'progresso/cancelamento e o instalador só roda com SHA-256 publicado e conferido. Atualizar preserva ' +
-      '%APPDATA%\\kolnd-hub. Sem assinatura de código, o SmartScreen pode alertar.',
+      'administrador; o Absolem vai embutido, sem instalador próprio. A cada abertura o Hub consulta a release ' +
+      'estável do GitHub, compara por SemVer e pode mostrar "Nova atualização disponível". Pelo Absolem, dá ' +
+      'para verificar com hub_control updates.check e instalar com confirmação (hub_control_destructive). ' +
+      'Isso é diferente da aba Meu PC > Atualizações (winget de apps do Windows). Atualizar preserva ' +
+      '%APPDATA%\\kolnd-hub; sem assinatura de código, o SmartScreen pode alertar.',
     keywords: [
       'instalar',
       'instalação',
@@ -517,7 +527,45 @@ export const HUB_KNOWLEDGE_SECTIONS: readonly HubKnowledgeSection[] = [
       'release',
       'github',
       'falha na atualização',
-      'hash inválido'
+      'hash inválido',
+      'ver atualizações',
+      'verificar atualização',
+      'updates.check',
+      'há atualização nova'
+    ]
+  },
+  {
+    id: 'organizador',
+    title: 'Organizador',
+    body:
+      'O Organizador fica na página Absolem (aba Tarefas) e reúne Kanban (backlog, executando, pronto, finalizado), ' +
+      'frentes (backlog, trabalho, projeto, pessoal, lazer) com limite WIP e marcos (aberto, concluido, congelado). ' +
+      'Criar tarefa exige titulo e frenteId; sem frenteId, organizer_task_create usa a primeira frente ativa e a ' +
+      'lista backlog por padrão. Cada tarefa tem prioridade e campo versao para editar ou mover. Também gera ' +
+      'plano do dia com blocos de tempo e MIT, verifica regras anti-dispersão e salva revisões diária e semanal. ' +
+      'Remoções e conclusão/congelamento de marcos pedem confirmação.',
+    keywords: [
+      'organizador',
+      'kanban',
+      'tarefas',
+      'frentes',
+      'marcos',
+      'milestones',
+      'wip',
+      'plano do dia',
+      'time blocking',
+      'mit',
+      'revisao diaria',
+      'revisao semanal',
+      'anti-dispersao',
+      'versao',
+      'backlog',
+      'executando',
+      'criar tarefa',
+      'criar tarefa no backlog',
+      'nova tarefa',
+      'adicionar tarefa',
+      'organizer_task_create'
     ]
   }
 ]
@@ -578,10 +626,11 @@ export function hubQueryTokens(query: string): string[] {
 export function buildHubOverview(): string {
   return [
     'Kolnd Hub (Windows): central de controle do ecossistema Kolnd.',
-    'Páginas: Ferramentas (cards de Absolem e Kloud Games: iniciar, parar, detalhes e logs), Biblioteca (jogos de Steam, Epic e Minecraft, mais .exe: capas, favoritos, coleções e tempo de jogo), Chat (Go Live embutido), Meu PC (abas Inicialização, Tela, Atualizações, Limpeza, Memória, Benchmark e Monitor com HUD) e Configurações (programas, acesso remoto, backup, diagnóstico, registro de uso e Zona de perigo).',
+    'Páginas: Ferramentas (cards de Absolem e Kloud Games: iniciar, parar, detalhes e logs), Biblioteca (jogos de Steam, Epic e Minecraft, mais .exe: capas, favoritos, coleções e tempo de jogo), Chat (Go Live embutido), Meu PC (abas Inicialização, Tela, Atualizações, Limpeza, Memória, Benchmark e Monitor com HUD), Absolem (com o Organizador: Kanban por frentes, marcos, plano do dia e revisões) e Configurações (programas, acesso remoto, backup, diagnóstico, registro de uso e Zona de perigo).',
     'Extras: HUD sobreposto ao jogo (Shift+Insert); acesso remoto com Kloud Games + ZeroTier + Moonlight.',
+    'Suas capacidades no Hub (com pedido do usuário, via hub_control/organizer_*): status; verificar a atualização do Hub (updates.check) e instalar com confirmação; apps e jogos; páginas e Configurações; Big Picture, HUD, foco, RAM, sensores e tela; biblioteca; energia agendada; Organizador completo, incl. criar tarefa no backlog. Nunca Chat, desinstalação nem comando arbitrário.',
     'Dados: configuração, biblioteca, logs e ícones em %APPDATA%\\kolnd-hub; Absolem em %APPDATA%\\absolem. Sem telemetria.',
-    'Regras: responda em passos curtos com os nomes exatos das telas; nunca invente recurso nem diga que abriu ou alterou algo; se não estiver nesta base, diga que não está documentado e indique onde ver no app; não abra telas por conta própria.'
+    'Regras: responda em passos curtos com os nomes exatos das telas; nunca invente recurso nem diga que abriu ou alterou algo; se não estiver nesta base, diga que não está documentado e indique onde ver no app; não abra telas por conta própria — só aja no Hub com pedido do usuário, e nesse caso use a ferramenta em vez de recusar.'
   ].join('\n')
 }
 

@@ -71,7 +71,7 @@ export interface AppState {
   stopping?: boolean
 }
 
-export type Page = 'dashboard' | 'settings' | 'inicializacao' | 'biblioteca' | 'chat'
+export type Page = 'dashboard' | 'settings' | 'inicializacao' | 'biblioteca' | 'chat' | 'absolem'
 
 // Tipos do monitor de hardware (Fase A) — fonte única em `src/shared/hwmon.ts`.
 export type {

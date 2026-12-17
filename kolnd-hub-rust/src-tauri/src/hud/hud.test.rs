@@ -1,0 +1,261 @@
+use super::*;
+use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms_ref() -> i64 {
+    parse_iso_timestamp_ms("2026-12-16T12:00:10.000Z").unwrap()
+}
+
+fn temp_dir() -> PathBuf {
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kolnd-hud-test-{}-{}", std::process::id(), id));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn sink_vivo_com_pid_em_primeiro_plano_vira_live() {
+    let raw = json!({
+        "schema": 2,
+        "engine": { "name": "PresentMon", "version": "2.6.0" },
+        "timestamp": "2026-12-16T12:00:09.000Z",
+        "foregroundPid": 1234,
+        "foregroundName": "jogo.exe",
+        "windowMs": 1000,
+        "pids": [
+            { "pid": 99, "name": "outro", "presents": 30, "frametimeMs": 20.0 },
+            { "pid": 1234, "name": "Jogo", "presents": 144, "frametimeMs": 6.94 }
+        ]
+    });
+    let reading = parse_sink(&raw.to_string(), now_ms_ref());
+    assert_eq!(reading.state, "live");
+    assert_eq!(reading.process_name.as_deref(), Some("Jogo"));
+    assert!((reading.fps.unwrap() - 144.09).abs() < 0.05);
+    assert_eq!(reading.frametime_ms, Some(6.94));
+    assert!(reading.reason.is_none());
+}
+
+#[test]
+fn sink_vivo_sem_frametime_usa_presents_por_janela() {
+    let raw = json!({
+        "schema": 2,
+        "timestamp": "2026-12-16T12:00:09.000Z",
+        "foregroundPid": 7,
+        "windowMs": 500,
+        "pids": [{ "pid": 7, "name": "jogo", "presents": 30 }]
+    });
+    let reading = parse_sink(&raw.to_string(), now_ms_ref());
+    assert_eq!(reading.state, "live");
+    assert_eq!(reading.fps, Some(60.0));
+    assert_eq!(reading.frametime_ms, Some(16.666666666666668));
+}
+
+#[test]
+fn sink_sem_foreground_ou_sem_amostra_fica_neutro() {
+    let no_fg = json!({
+        "schema": 2,
+        "timestamp": "2026-12-16T12:00:09.000Z",
+        "foregroundPid": null,
+        "windowMs": 1000,
+        "pids": []
+    });
+    let reading = parse_sink(&no_fg.to_string(), now_ms_ref());
+    assert_eq!(reading.state, "no-target");
+    assert_eq!(reading.reason.as_deref(), Some("no-foreground"));
+    assert!(reading.fps.is_none());
+
+    let no_presents = json!({
+        "schema": 2,
+        "timestamp": "2026-12-16T12:00:09.000Z",
+        "foregroundPid": 5,
+        "windowMs": 1000,
+        "pids": [{ "pid": 5, "name": "jogo", "presents": 0, "frametimeMs": 0 }]
+    });
+    let reading = parse_sink(&no_presents.to_string(), now_ms_ref());
+    assert_eq!(reading.state, "no-presents");
+    assert_eq!(reading.reason.as_deref(), Some("no-presents"));
+    assert!(reading.fps.is_none());
+}
+
+#[test]
+fn sink_desatualizado_ou_schema_errado_nunca_carrega_numero() {
+    let stale = json!({
+        "schema": 2,
+        "timestamp": "2026-12-16T12:00:00.000Z",
+        "foregroundPid": 1234,
+        "windowMs": 1000,
+        "pids": [{ "pid": 1234, "name": "Jogo", "presents": 144, "frametimeMs": 6.94 }]
+    });
+    let reading = parse_sink(&stale.to_string(), now_ms_ref());
+    assert_eq!(reading.state, "unavailable");
+    assert_eq!(reading.reason.as_deref(), Some("stale"));
+    assert!(reading.fps.is_none());
+    assert!(reading.process_name.is_none());
+
+    let outdated = json!({ "schema": 1, "timestamp": "2026-12-16T12:00:09.000Z" });
+    let reading = parse_sink(&outdated.to_string(), now_ms_ref());
+    assert_eq!(reading.state, "outdated");
+    assert_eq!(reading.reason.as_deref(), Some("outdated"));
+
+    let garbage = parse_sink("nao e json", now_ms_ref());
+    assert_eq!(garbage.state, "warming");
+    assert!(garbage.fps.is_none());
+    assert!(garbage.frametime_ms.is_none());
+}
+
+#[test]
+fn leitura_do_sink_ausente_e_nao_ativado() {
+    let dir = temp_dir();
+    let missing = sink_path(&dir);
+    let reading = read_fps(&missing, now_ms_ref());
+    assert_eq!(reading.state, "not-activated");
+    assert_eq!(reading.reason.as_deref(), Some("not-activated"));
+    assert!(reading.fps.is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn leitura_do_sink_valido_em_arquivo() {
+    let dir = temp_dir();
+    let sink = sink_path(&dir);
+    fs::write(
+        &sink,
+        json!({
+            "schema": 2,
+            "timestamp": "2026-12-16T12:00:09.000Z",
+            "foregroundPid": 42,
+            "windowMs": 1000,
+            "pids": [{ "pid": 42, "name": "Jogo", "presents": 60, "frametimeMs": 16.6667 }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let reading = read_fps(&sink, now_ms_ref());
+    assert_eq!(reading.state, "live");
+    assert_eq!(reading.fps, Some(60.0));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn caminhos_do_motor_e_do_sink_ficam_em_locais_esperados() {
+    let resources = Path::new("C:\\Apps\\Kolnd Hub\\resources");
+    let bundled = resolve_bundled_presentmon(resources);
+    assert!(bundled.ends_with(Path::new("fps").join(PRESENTMON_FILE)));
+    let capture = resolve_capture_dir(Path::new("C:\\ProgramData"));
+    assert_eq!(
+        capture,
+        Path::new("C:\\ProgramData")
+            .join("Kolnd Hub")
+            .join("capture")
+    );
+    assert!(sink_path(&capture).ends_with("latest.json"));
+    let heartbeat = resolve_heartbeat_path(Path::new("C:\\Users\\X\\AppData\\Roaming\\kolnd-hub"));
+    assert!(heartbeat.ends_with(Path::new("fps").join("heartbeat")));
+}
+
+#[test]
+fn motor_embarcado_e_conferido_pelo_tamanho_pinado() {
+    let dir = temp_dir();
+    let exe = resolve_bundled_presentmon(&dir);
+    assert!(!is_presentmon_binary(&exe));
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    let file = fs::File::create(&exe).unwrap();
+    file.set_len(PRESENTMON_SIZE - 1).unwrap();
+    assert!(!is_presentmon_binary(&exe));
+    file.set_len(PRESENTMON_SIZE).unwrap();
+    assert!(is_presentmon_binary(&exe));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn heartbeat_e_gravado_em_pasta_propria() {
+    let dir = temp_dir();
+    let heartbeat = resolve_heartbeat_path(&dir);
+    assert!(write_heartbeat(&heartbeat));
+    let content = fs::read_to_string(&heartbeat).unwrap();
+    assert!(content.ends_with('Z'));
+    assert_eq!(content.len(), 24);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn patch_do_hud_valida_e_normaliza_campos() {
+    let patch = validate_hud_patch(&json!({
+        "shortcut": "ctrl+alt+k",
+        "visible": true,
+        "width": 337,
+        "scale": "grande",
+        "backgroundOpacity": 63
+    }))
+    .unwrap();
+    assert_eq!(
+        patch.get("shortcut").and_then(Value::as_str),
+        Some("Control+Alt+K")
+    );
+    assert_eq!(patch.get("visible").and_then(Value::as_bool), Some(true));
+    assert_eq!(patch.get("width").and_then(Value::as_u64), Some(340));
+    assert_eq!(patch.get("scale").and_then(Value::as_str), Some("grande"));
+    assert_eq!(
+        patch.get("backgroundOpacity").and_then(Value::as_u64),
+        Some(65)
+    );
+
+    let disabled = validate_hud_patch(&json!({ "shortcut": null })).unwrap();
+    assert_eq!(disabled.get("shortcut"), Some(&Value::Null));
+
+    assert!(validate_hud_patch(&json!({})).is_err());
+    assert!(validate_hud_patch(&json!({ "shortcut": "K" })).is_err());
+    assert!(validate_hud_patch(&json!({ "shortcut": 5 })).is_err());
+    assert!(validate_hud_patch(&json!({ "visible": "sim" })).is_err());
+    assert!(validate_hud_patch(&json!({ "width": "300" })).is_err());
+    assert!(validate_hud_patch(&json!({ "scale": "gigante" })).is_err());
+    assert!(validate_hud_patch(&json!({ "backgroundOpacity": true })).is_err());
+    assert!(validate_hud_patch(&json!({ "extra": 1 })).is_err());
+}
+
+#[test]
+fn patch_e_mesclado_e_persistido_no_store() {
+    let path = std::env::temp_dir().join(format!(
+        "kolnd-hud-store-{}-{}.json",
+        std::process::id(),
+        crate::store_schema::now_ms()
+    ));
+    let store = ConfigStore::at(&path);
+    let patch = validate_hud_patch(&json!({
+        "shortcut": "Control+Alt+M",
+        "visible": true,
+        "width": 320,
+        "scale": "compacta",
+        "backgroundOpacity": 80
+    }))
+    .unwrap();
+    let updated = update_hud_config(&store, &patch).unwrap();
+    assert_eq!(updated.shortcut.as_deref(), Some("Control+Alt+M"));
+    assert!(updated.visible);
+    assert_eq!(updated.width, 320);
+    assert_eq!(updated.scale, HudScale::Compacta);
+    assert_eq!(updated.background_opacity, 80);
+
+    let no_shortcut = validate_hud_patch(&json!({ "shortcut": null })).unwrap();
+    let updated = update_hud_config(&store, &no_shortcut).unwrap();
+    assert!(updated.shortcut.is_none());
+    assert!(updated.visible);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn status_monta_config_motor_leitura_e_atalho() {
+    let dir = temp_dir();
+    let sink = sink_path(&dir);
+    let status = build_status(HudConfig::default(), false, &sink, now_ms_ref(), false);
+    assert!(!status.engine_bundled);
+    assert!(!status.shortcut_registered);
+    assert_eq!(status.fps.state, "not-activated");
+    let json = serde_json::to_value(&status).unwrap();
+    assert!(json.get("engineBundled").is_some());
+    assert!(json.get("shortcutRegistered").is_some());
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -1,0 +1,199 @@
+/*
+ * Base do frontend do Kolnd Hub (tema escuro / acento âmbar / Inter).
+ * Depende de `tokens.css` e `fonts.css` (ver `index.css`).
+ *
+ * Regras de foco e reduced motion ficam FORA de @layer/prioridade baixa de
+ * propósito: precisam vencer utilitários de reset que venham a existir
+ * quando a stack do frontend (React ou vanilla) for definida.
+ */
+
+/* Reset mínimo */
+*,
+*::before,
+*::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-normal);
+  color: var(--text-primary);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Quase plano: bg-base → bg-sunken + vinheta fria ≤ 8% (mesma cor de --shadow-*) */
+  background:
+    radial-gradient(ellipse at center, transparent 55%, rgba(2, 8, 16, 0.08) 100%),
+    linear-gradient(180deg, var(--bg-base) 0%, var(--bg-sunken) 100%);
+}
+
+/* Foco visível obrigatório (WCAG 2.4.7): anel de 2px --focus-ring com offset
+   em qualquer elemento focável via teclado. */
+:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+::selection {
+  background: var(--accent-muted);
+  color: var(--text-primary);
+}
+
+/* Scrollbar nativa — tokens (thumb surface-3 → hover accent-muted + borda) */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-sunken);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: var(--radius-pill);
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-muted);
+  border: 1px solid var(--border-strong);
+}
+
+/* ── Superfícies por camada (tasks 09–11) ──
+   Card/Modal/Toast/Popover reaproveitam estes tokens de camada via classes
+   base. Borda 1px + sombra fria curta; sem glow/gradiente. */
+.surface-card {
+  background: var(--surface-card-bg);
+  border: 1px solid var(--surface-card-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--surface-card-shadow);
+}
+
+.surface-popover {
+  background: var(--surface-popover-bg);
+  border: 1px solid var(--surface-popover-border);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--surface-popover-shadow);
+}
+
+.surface-toast {
+  background: var(--surface-toast-bg);
+  border: 1px solid var(--surface-toast-border);
+  border-radius: var(--radius-toast);
+  box-shadow: var(--surface-toast-shadow);
+}
+
+.surface-modal {
+  background: var(--surface-modal-bg);
+  border: 1px solid var(--surface-modal-border);
+  border-radius: var(--radius-modal);
+  box-shadow: var(--surface-modal-shadow), var(--highlight);
+}
+
+/* Utilitário de foco para componentes que trocam o outline por box-shadow */
+.focus-ring:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* Números tabulares: contadores não "pulam" ao mudar o dígito */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Texto apenas para leitores de tela */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Skeleton discreto (task 11 usa em carregamentos) */
+.skeleton {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 50%,
+    var(--surface-2) 100%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* ── Reduced motion (T8 / acessibilidade) ──
+   Quem pediu menos movimento recebe menos movimento: tokens de duração
+   zerados + animações/transições CSS praticamente instantâneas. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+    --motion-slow: 0ms;
+    --motion-screen: 0ms;
+    --dur-1: 0ms;
+    --dur-2: 0ms;
+    --dur-3: 0ms;
+    --dur-4: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .animate-pulse,
+  .animate-skew,
+  .skeleton,
+  .skeleton-shimmer {
+    animation: none !important;
+  }
+}
+
+/* Modo foco do Hub: desliga só as animações decorativas conhecidas, sem
+   mexer na preferência `prefers-reduced-motion` do Windows. Spinners e
+   progressos funcionais continuam. */
+html[data-focus-mode='true'] .animate-pulse,
+html[data-focus-mode='true'] .animate-skew,
+html[data-focus-mode='true'] .skeleton,
+html[data-focus-mode='true'] .skeleton-shimmer {
+  animation: none !important;
+}

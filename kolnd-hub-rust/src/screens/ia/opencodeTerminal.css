@@ -1,0 +1,270 @@
+/*
+ * Terminal OpenCode / Kolnd-IA (Task 23) — sub-aba OpenCode da página IA.
+ * Consome os tokens de `styles/tokens.css` (Task 08) e os estilos dos botões
+ * (`components/button.css`), carregados antes deste arquivo.
+ */
+
+.kolnd-opencode {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+}
+
+.kolnd-opencode [hidden] {
+  display: none !important;
+}
+
+.kolnd-opencode__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kolnd-opencode__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kolnd-opencode__title {
+  margin: 0;
+  font-size: var(--font-size-title-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+}
+
+.kolnd-opencode__subtitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-opencode__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption, 12px);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kolnd-opencode__status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+}
+
+.kolnd-opencode__status[data-status="starting"] {
+  color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-muted);
+}
+
+.kolnd-opencode__status[data-status="starting"] .kolnd-opencode__status-dot {
+  background: var(--warning);
+}
+
+.kolnd-opencode__status[data-status="ready"] {
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-muted);
+}
+
+.kolnd-opencode__status[data-status="ready"] .kolnd-opencode__status-dot {
+  background: var(--success);
+}
+
+.kolnd-opencode__status[data-status="error"] {
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-muted);
+}
+
+.kolnd-opencode__status[data-status="error"] .kolnd-opencode__status-dot {
+  background: var(--danger);
+}
+
+.kolnd-opencode__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kolnd-opencode__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-muted);
+  color: var(--danger);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-opencode__error-text {
+  margin: 0;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.kolnd-opencode__terminal {
+  height: clamp(280px, 52vh, 620px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: #05080c;
+  overflow: hidden;
+}
+
+.kolnd-terminal {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 10px 12px;
+  background: #05080c;
+  color: #d8e0e8;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  outline: none;
+  cursor: text;
+  overflow: hidden;
+}
+
+.kolnd-terminal:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
+.kolnd-terminal__measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre;
+  font: inherit;
+  line-height: inherit;
+}
+
+.kolnd-terminal__rows {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.kolnd-terminal__row {
+  flex: 0 0 auto;
+  height: 1.45em;
+  line-height: 1.45;
+  white-space: pre;
+  overflow: hidden;
+}
+
+.kolnd-terminal__run {
+  white-space: pre;
+}
+
+.kolnd-opencode__logs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kolnd-opencode__logs-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kolnd-opencode__logs-title {
+  margin: 0;
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+}
+
+.kolnd-opencode__logs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.kolnd-opencode__log-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 150px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.kolnd-opencode__log-list:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.kolnd-opencode__log-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kolnd-opencode__log-time {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.kolnd-opencode__log-level {
+  color: var(--accent);
+  font-weight: var(--font-weight-semibold);
+  flex-shrink: 0;
+}
+
+.kolnd-opencode__log-item[data-level="warn"] .kolnd-opencode__log-level {
+  color: var(--warning);
+}
+
+.kolnd-opencode__log-item[data-level="error"] .kolnd-opencode__log-level {
+  color: var(--danger);
+}
+
+.kolnd-opencode__log-message {
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.kolnd-opencode__log-empty {
+  color: var(--text-tertiary);
+}

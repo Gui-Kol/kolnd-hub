@@ -1,0 +1,885 @@
+// Testes de fluxo da tela Chat (fake DOM + invoke/eventos fake): montagem,
+// preferências, erros de carga e painéis, offline/online, menu de opções,
+// teclado das abas, zoom/mudo, foco, inspeção e destroy.
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  CHAT_COMMANDS,
+  CHAT_MUTE_LABELS,
+  createChatScreen
+} from './chatScreen.mjs'
+import {
+  CHAT_LOAD_ERROR_EVENT,
+  CHAT_LOAD_STATE_EVENT,
+  CHAT_OFFLINE_BANNER_TEXT
+} from './chatErrors.mjs'
+import { CHAT_UNREAD_EVENT } from './chatNotifications.mjs'
+import {
+  attachFakeTauri,
+  createFakeDocument,
+  createFakeEventBus,
+  createFakeWindow,
+  findButtonByText,
+  flushPromises
+} from '../../test/fakeDom.mjs'
+
+const ok = (data) => ({ success: true, data })
+const fail = (message = 'Falha simulada.') => ({
+  success: false,
+  error: { code: 'invalid_argument', message }
+})
+
+function createFixture(options = {}) {
+  const doc = createFakeDocument()
+  const win = createFakeWindow(doc)
+  options.winSetup?.(win, doc)
+  const container = doc.createElement('div')
+  doc.body.append(container)
+  const bus = createFakeEventBus()
+  const calls = []
+  const data = {
+    prefs: { lastPath: '/rooms/42' },
+    unread: {
+      golive: { count: 0, hasUnread: false },
+      whatsapp: { count: 0, hasUnread: false }
+    },
+    errorSnapshots: {},
+    ...(options.data ?? {})
+  }
+  const overrides = { ...(options.overrides ?? {}) }
+  const invoke = (command, args) => {
+    calls.push({ command, args })
+    if (typeof overrides[command] === 'function') {
+      return overrides[command](args, calls, data)
+    }
+    switch (command) {
+      case CHAT_COMMANDS.ensure:
+      case CHAT_COMMANDS.setBounds:
+      case CHAT_COMMANDS.setVisible:
+      case CHAT_COMMANDS.openDevtools:
+      case CHAT_COMMANDS.loadRetry:
+      case CHAT_COMMANDS.restart:
+      case CHAT_COMMANDS.openInBrowser:
+      case CHAT_COMMANDS.goHome:
+      case CHAT_COMMANDS.clearSession:
+        return ok(null)
+      case CHAT_COMMANDS.inspectAllowed:
+        return ok(true)
+      case CHAT_COMMANDS.prefsGet:
+        return ok(data.prefs)
+      case CHAT_COMMANDS.unreadGet:
+        return ok(data.unread)
+      case CHAT_COMMANDS.errorStateGet: {
+        const partition = args?.partition
+        if (partition in data.errorSnapshots) return data.errorSnapshots[partition]
+        return ok({ partition, state: 'loaded', retries: 0, error: null })
+      }
+      default:
+        return fail(`Comando desconhecido: ${command}`)
+    }
+  }
+  if (!options.listenEvent && !options.noTauri) attachFakeTauri(win, { invoke, bus })
+  const errors = []
+  const unreadChanges = []
+  const screen = createChatScreen({
+    doc,
+    win,
+    container,
+    invoke: options.noInvoke ? undefined : invoke,
+    listenEvent: options.listenEvent,
+    initialTab: options.initialTab,
+    onError: options.onError ?? ((message) => errors.push(message)),
+    onUnreadChange:
+      options.onUnreadChange ??
+      ((snapshot, meta) => unreadChanges.push({ snapshot, meta }))
+  })
+  return {
+    doc,
+    win,
+    container,
+    bus,
+    calls,
+    data,
+    overrides,
+    invoke,
+    screen,
+    errors,
+    unreadChanges
+  }
+}
+
+function emitWin(win, type, event = {}) {
+  for (const handler of [...(win.listeners.get(type) ?? [])]) handler({ type, ...event })
+}
+
+function buttonOf(root, action) {
+  return root.querySelector(`[data-chat-action="${action}"]`)
+}
+
+function callCount(calls, command) {
+  return calls.filter((call) => call.command === command).length
+}
+
+test('createChatScreen exige doc, win e container', () => {
+  assert.throws(() => createChatScreen({}), /doc, win e container/)
+})
+
+test('start monta a tela, lê preferência/snapshot e ativa a aba inicial', async () => {
+  const ctx = createFixture()
+  const { screen, container, calls, doc } = ctx
+  const started = await screen.start()
+  assert.equal(started, true)
+  const root = screen.getElement()
+  assert.equal(root.parentNode, container)
+  assert.equal(root.querySelector('.kolnd-chat-title').textContent, 'Chat')
+  assert.equal(root.querySelector('[data-chat-subtitle]').textContent, 'Chat do Go Live')
+  assert.equal(root.dataset.chatPageActive, 'true')
+  assert.equal(screen.getState().activeTabId, 'golive')
+  assert.deepEqual(screen.getState().created, ['persist:golive'])
+  assert.equal(screen.getState().lastPath, '/rooms/42')
+  assert.equal(screen.getState().status, '')
+  assert.equal(screen.getState().offline, false)
+  assert.equal(screen.getState().zoom, 1)
+  assert.equal(screen.getState().soundEnabled, true)
+  assert.equal(screen.getState().muted, false)
+  assert.equal(screen.getState().screenActive, true)
+  assert.equal(screen.getState().menuOpen, false)
+  assert.equal(screen.getState().clearingSession, false)
+  assert.equal(screen.getState().clearSessionOpen, false)
+  assert.equal(screen.getState().destroyed, false)
+  assert.equal(callCount(calls, CHAT_COMMANDS.setVisible) >= 1, true)
+  assert.equal(callCount(calls, CHAT_COMMANDS.ensure), 1)
+  assert.equal(callCount(calls, CHAT_COMMANDS.setBounds), 1)
+  const boundsCall = calls.find((call) => call.command === CHAT_COMMANDS.setBounds)
+  assert.deepEqual(boundsCall.args, {
+    args: {
+      partition: 'persist:golive',
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 40,
+      visible: true,
+      zoom: 1
+    }
+  })
+  // Host da aba inativa está inerte/oculto e o ativo não.
+  const panels = root.querySelectorAll('[data-chat-panel]')
+  const golivePanel = panels.find((panel) => panel.dataset.chatPanel === 'golive')
+  const whatsappPanel = panels.find((panel) => panel.dataset.chatPanel === 'whatsapp')
+  assert.equal(golivePanel.dataset.chatActive, 'true')
+  assert.equal(golivePanel.hasAttribute('aria-hidden'), false)
+  assert.equal(golivePanel.hasAttribute('inert'), false)
+  assert.equal(whatsappPanel.dataset.chatActive, 'false')
+  assert.equal(whatsappPanel.getAttribute('aria-hidden'), 'true')
+  assert.equal(whatsappPanel.hasAttribute('inert'), true)
+  assert.equal(root.querySelector('.kolnd-chat-offline').hidden, true)
+  assert.equal(screen.getActiveTab().id, 'golive')
+  assert.equal(screen.getUnreadState().golive.count, 0)
+  assert.equal(screen.getChatTabBadge(), null)
+  assert.equal(screen.getChatTabAriaLabel(), 'Chat')
+  screen.destroy()
+})
+
+test('defaultViewport cai no documentElement quando a janela não informa tamanho', async () => {
+  const ctx = createFixture({
+    winSetup: (win, doc) => {
+      win.innerWidth = 0
+      win.innerHeight = 0
+      doc.documentElement.clientWidth = 800
+      doc.documentElement.clientHeight = 600
+    }
+  })
+  const started = await ctx.screen.start()
+  assert.equal(started, true)
+  assert.equal(callCount(ctx.calls, CHAT_COMMANDS.setBounds), 1)
+  ctx.screen.destroy()
+})
+
+test('falhas de preferência/snapshot/hide/bounds e integração ausente são toleradas', async () => {
+  const ctx = createFixture({
+    overrides: {
+      [CHAT_COMMANDS.prefsGet]: () => {
+        throw new Error('prefs falharam')
+      },
+      [CHAT_COMMANDS.errorStateGet]: () => {
+        throw new Error('snapshot falhou')
+      },
+      [CHAT_COMMANDS.setVisible]: () => {
+        throw new Error('hide falhou')
+      },
+      [CHAT_COMMANDS.setBounds]: () => {
+        throw new Error('bounds falhou')
+      }
+    }
+  })
+  const result = await ctx.screen.start()
+  assert.equal(result, false)
+  assert.equal(ctx.screen.getState().lastPath, '')
+  assert.equal(ctx.screen.getState().status, 'bounds falhou')
+  assert.deepEqual(ctx.errors, ['bounds falhou'])
+  ctx.screen.destroy()
+
+  // Erro não-Error usa fallback e callback onError lançando não derruba.
+  const throwingCallback = createFixture({
+    overrides: {
+      [CHAT_COMMANDS.ensure]: () => {
+        throw 'texto solto'
+      }
+    },
+    onError: () => {
+      throw new Error('callback quebrou')
+    }
+  })
+  assert.equal(await throwingCallback.screen.start(), false)
+  assert.equal(throwingCallback.screen.getState().status, 'Não foi possível carregar o Chat.')
+  throwingCallback.screen.destroy()
+
+  // Sem invoke/Tauri: resolveInvoke lança erro de integração.
+  const noInvoke = createFixture({ noInvoke: true, noTauri: true })
+  assert.equal(await noInvoke.screen.start(), false)
+  assert.match(noInvoke.screen.getState().status, /integração com o aplicativo/i)
+  noInvoke.screen.destroy()
+})
+
+test('menu de opções: teclado, clique fora, foco e ações dos itens', async () => {
+  const ctx = createFixture()
+  await ctx.screen.start()
+  const { doc, calls } = ctx
+  const root = ctx.screen.getElement()
+  const optionsButton = buttonOf(root, 'menu')
+  const menu = root.querySelector('[role="menu"]')
+  const items = menu.querySelectorAll('[data-chat-menu-item]')
+  assert.equal(items.length, 4)
+  const [reload, restart, openBrowser, clearSession] = items
+
+  // Teclado no botão: ArrowDown abre e foca o primeiro item; ArrowUp idem último.
+  optionsButton.dispatch('keydown')
+  const down = optionsButton.dispatch('keydown', { key: 'ArrowDown' })
+  assert.equal(down.defaultPrevented, true)
+  assert.equal(ctx.screen.getState().menuOpen, true)
+  assert.equal(menu.hidden, false)
+  assert.equal(optionsButton.getAttribute('aria-expanded'), 'true')
+  assert.equal(doc.activeElement, reload)
+  assert.equal(optionsButton.dispatch('keydown', { key: 'ArrowUp' }).defaultPrevented, true)
+  assert.equal(doc.activeElement, reload)
+  const escapeButton = optionsButton.dispatch('keydown', { key: 'Escape' })
+  assert.equal(escapeButton.defaultPrevented, true)
+  assert.equal(ctx.screen.getState().menuOpen, false)
+  assert.equal(menu.hidden, true)
+  assert.equal(doc.activeElement, optionsButton)
+  // Escape fechado não faz nada.
+  assert.equal(optionsButton.dispatch('keydown', { key: 'Escape' }).defaultPrevented, false)
+  // ArrowUp abre focando o último item.
+  optionsButton.dispatch('keydown', { key: 'ArrowUp' })
+  assert.equal(doc.activeElement, clearSession)
+  ctx.screen.closeOptionsMenu(true)
+  assert.equal(doc.activeElement, optionsButton)
+
+  // Clique no botão alterna abrir/fechar.
+  optionsButton.click()
+  assert.equal(ctx.screen.getState().menuOpen, true)
+  optionsButton.click()
+  assert.equal(ctx.screen.getState().menuOpen, false)
+
+  // API programática.
+  assert.equal(ctx.screen.openOptionsMenu(), true)
+  assert.equal(ctx.screen.openOptionsMenu(), false)
+  assert.equal(ctx.screen.closeOptionsMenu(false), true)
+  assert.equal(ctx.screen.closeOptionsMenu(true), false)
+
+  // Teclado no menu: setas/Home/End/desconhecida/Tab/Escape.
+  optionsButton.click()
+  assert.equal(doc.activeElement, reload)
+  assert.equal(reload.dispatch('keydown').defaultPrevented, false)
+  const arrowDown = reload.dispatch('keydown', { key: 'ArrowDown' })
+  assert.equal(arrowDown.defaultPrevented, true)
+  assert.equal(doc.activeElement, restart)
+  reload.dispatch('keydown', { key: 'ArrowUp' })
+  assert.equal(doc.activeElement, clearSession)
+  reload.dispatch('keydown', { key: 'Home' })
+  assert.equal(doc.activeElement, reload)
+  reload.dispatch('keydown', { key: 'End' })
+  assert.equal(doc.activeElement, clearSession)
+  assert.equal(clearSession.dispatch('keydown', { key: 'x' }).defaultPrevented, false)
+  menu.dispatch('keydown')
+  menu.dispatch('keydown', { key: 'ArrowDown' })
+  assert.equal(doc.activeElement, reload)
+  const escapeMenu = reload.dispatch('keydown', { key: 'Escape' })
+  assert.equal(escapeMenu.defaultPrevented, true)
+  assert.equal(escapeMenu.propagationStopped, true)
+  assert.equal(ctx.screen.getState().menuOpen, false)
+  assert.equal(doc.activeElement, optionsButton)
+  optionsButton.click()
+  const tabMenu = reload.dispatch('keydown', { key: 'Tab' })
+  assert.equal(tabMenu.defaultPrevented, false)
+  assert.equal(ctx.screen.getState().menuOpen, false)
+  assert.equal(doc.activeElement, reload)
+
+  // Clique no documento: no gatilho ou dentro do menu não fecha.
+  optionsButton.click()
+  assert.equal(ctx.screen.getState().menuOpen, true)
+  doc.dispatchEvent('click', { target: optionsButton })
+  assert.equal(ctx.screen.getState().menuOpen, true)
+  doc.dispatchEvent('click', { target: reload })
+  assert.equal(ctx.screen.getState().menuOpen, true)
+  const outside = doc.createElement('div')
+  doc.body.append(outside)
+  outside.click()
+  assert.equal(ctx.screen.getState().menuOpen, false)
+  // Menu fechado: clique no documento ignora.
+  doc.dispatchEvent('click', { target: outside })
+  assert.equal(ctx.screen.getState().menuOpen, false)
+
+  // Ações dos itens chamam os comandos correspondentes.
+  optionsButton.click()
+  reload.click()
+  await flushPromises()
+  assert.equal(callCount(calls, CHAT_COMMANDS.loadRetry), 1)
+  optionsButton.click()
+  restart.click()
+  await flushPromises()
+  assert.equal(callCount(calls, CHAT_COMMANDS.restart), 1)
+  optionsButton.click()
+  openBrowser.click()
+  await flushPromises()
+  assert.equal(callCount(calls, CHAT_COMMANDS.openInBrowser), 1)
+  optionsButton.click()
+  clearSession.click()
+  assert.equal(ctx.screen.getState().clearSessionOpen, true)
+  assert.equal(ctx.screen.closeClearSession(), true)
+  assert.equal(ctx.screen.getState().clearSessionOpen, false)
+  ctx.screen.destroy()
+})
+
+test('zoom, mudo, abas (clique/teclado), foco e página ativa', async () => {
+  const ctx = createFixture()
+  await ctx.screen.start()
+  const { doc, calls } = ctx
+  const root = ctx.screen.getElement()
+  const zoomIn = buttonOf(root, 'zoom-in')
+  const zoomOut = buttonOf(root, 'zoom-out')
+  const zoomReset = buttonOf(root, 'zoom-reset')
+  const mute = buttonOf(root, 'mute')
+  const live = root.querySelector('[data-chat-live]')
+
+  // Zoom por botões e API.
+  zoomIn.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getZoom(), 1.1)
+  assert.equal(zoomReset.textContent, '110%')
+  assert.match(zoomReset.getAttribute('aria-label'), /110%/)
+  assert.equal(zoomReset.title, zoomReset.getAttribute('aria-label'))
+  assert.equal(live.textContent, 'Zoom 110%')
+  const lastBounds = calls
+    .filter((call) => call.command === CHAT_COMMANDS.setBounds)
+    .slice(-1)[0]
+  assert.equal(lastBounds.args.args.zoom, 1.1)
+
+  zoomOut.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getZoom(), 1)
+  zoomReset.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getZoom(), 1)
+
+  await ctx.screen.setZoom(2)
+  assert.equal(zoomIn.disabled, true)
+  assert.equal(zoomOut.disabled, false)
+  assert.equal(live.textContent, 'Zoom 200%')
+  await ctx.screen.setZoom(0.5)
+  assert.equal(zoomOut.disabled, true)
+  assert.equal(zoomIn.disabled, false)
+  assert.equal(live.textContent, 'Zoom 50%')
+  assert.equal(await ctx.screen.zoomIn(), 0.6)
+  assert.equal(await ctx.screen.zoomOut(), 0.5)
+  assert.equal(await ctx.screen.resetZoom(), 1)
+  assert.equal(zoomIn.disabled, false)
+  assert.equal(zoomOut.disabled, false)
+
+  // Mudo: clique alterna som local, rótulo e anúncio.
+  const muteLabel = root.querySelector('[data-chat-mute-label]')
+  assert.equal(mute.getAttribute('aria-pressed'), 'false')
+  assert.equal(muteLabel.textContent, 'Som')
+  mute.click()
+  assert.equal(ctx.screen.getState().soundEnabled, false)
+  assert.equal(ctx.screen.getState().muted, true)
+  assert.equal(mute.getAttribute('aria-pressed'), 'true')
+  assert.equal(mute.getAttribute('aria-label'), CHAT_MUTE_LABELS.muted)
+  assert.equal(muteLabel.textContent, 'Mudo')
+  assert.equal(live.textContent, CHAT_MUTE_LABELS.silenced)
+  mute.click()
+  assert.equal(ctx.screen.getState().soundEnabled, true)
+  assert.equal(live.textContent, CHAT_MUTE_LABELS.activated)
+  // Valor igual não reanuncia.
+  ctx.screen.setSoundEnabled(true)
+  assert.equal(live.textContent, CHAT_MUTE_LABELS.activated)
+  ctx.screen.setSoundEnabled(false)
+  assert.equal(live.textContent, CHAT_MUTE_LABELS.silenced)
+  ctx.screen.setSoundEnabled(true)
+
+  // Não lidas alimentam badge/rótulos e getters.
+  ctx.bus.emit(CHAT_UNREAD_EVENT, { count: 2, hasUnread: true })
+  assert.equal(ctx.screen.getUnreadState().golive.count, 2)
+  assert.deepEqual(ctx.screen.getChatTabBadge(), { kind: 'count', text: '2' })
+  assert.equal(ctx.screen.getChatTabAriaLabel(), 'Chat, 2 não lidas')
+  assert.equal(ctx.unreadChanges.length >= 1, true)
+
+  // Clique na aba WhatsApp ativa a partição e foca a aba (primeSound incluído).
+  const goliveTab = root.querySelector('[data-chat-tab="golive"]')
+  const whatsappTab = root.querySelector('[data-chat-tab="whatsapp"]')
+  whatsappTab.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().activeTabId, 'whatsapp')
+  assert.equal(root.querySelector('[data-chat-subtitle]').textContent, 'Chat do WhatsApp Web')
+  assert.equal(ctx.screen.getState().created.includes('persist:whatsapp'), true)
+  assert.equal(doc.activeElement, whatsappTab)
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.command === CHAT_COMMANDS.setVisible &&
+        call.args.args.partition === 'persist:golive' &&
+        call.args.args.visible === false
+    ),
+    true
+  )
+
+  // Teclado das abas: ArrowLeft volta ao Go Live, Enter não faz nada.
+  const arrowLeft = whatsappTab.dispatch('keydown', { key: 'ArrowLeft' })
+  assert.equal(arrowLeft.defaultPrevented, true)
+  await flushPromises()
+  assert.equal(ctx.screen.getState().activeTabId, 'golive')
+  assert.equal(doc.activeElement, goliveTab)
+  assert.equal(goliveTab.dispatch('keydown', { key: 'Enter' }).defaultPrevented, false)
+  const tablist = root.querySelector('[role="tablist"]')
+  tablist.dispatch('keydown')
+  tablist.dispatch('keydown', { key: 'ArrowRight' })
+  goliveTab.dispatch('keydown')
+  const arrowRight = goliveTab.dispatch('keydown', { key: 'ArrowRight' })
+  assert.equal(arrowRight.defaultPrevented, true)
+  await flushPromises()
+  assert.equal(ctx.screen.getState().activeTabId, 'whatsapp')
+  assert.equal(doc.activeElement, whatsappTab)
+
+  // Página inativa: raiz inerte/aria-hidden, menu fecha, foco não vai ao heading.
+  optionsButtonOpen(root)
+  untilMenuOpen(ctx.screen)
+  ctx.screen.setPageActive(false)
+  assert.equal(ctx.screen.getState().screenActive, false)
+  assert.equal(ctx.screen.getState().menuOpen, false)
+  assert.equal(root.getAttribute('aria-hidden'), 'true')
+  assert.equal(root.dataset.chatPageActive, 'false')
+  assert.equal(root.hasAttribute('inert'), true)
+  assert.equal(ctx.screen.focusHeading(), false)
+  assert.equal(ctx.screen.setPageActive(false), false)
+  // Voltar para o Chat foca o heading e remove aria-hidden/inert.
+  const heading = root.querySelector('.kolnd-chat-title')
+  assert.equal(ctx.screen.setPageActive(true), true)
+  assert.equal(ctx.screen.getState().screenActive, true)
+  assert.equal(root.hasAttribute('aria-hidden'), false)
+  assert.equal(root.hasAttribute('inert'), false)
+  assert.equal(doc.activeElement, heading)
+  ctx.screen.setPageActive(true)
+
+  // focusElement tolera exceção do focus() do heading.
+  heading.focus = () => {
+    throw new Error('foco bloqueado')
+  }
+  assert.equal(ctx.screen.focusHeading(), false)
+
+  ctx.screen.destroy()
+})
+
+function optionsButtonOpen(root) {
+  root.querySelector('[data-chat-action="menu"]').click()
+}
+
+function untilMenuOpen(screen) {
+  assert.equal(screen.getState().menuOpen, true)
+}
+
+test('erros de carga: painel, ações (retry/restart/navegador), eventos e falhas', async () => {
+  const ctx = createFixture()
+  await ctx.screen.start()
+  const { doc, bus, calls } = ctx
+  const root = ctx.screen.getElement()
+  const layer = root.querySelector('[data-chat-error="persist:golive"]')
+  const heading = root.querySelector('.kolnd-chat-title')
+
+  // Evento chat:load-error (payload rico) monta painel e foca Retry.
+  bus.emit(CHAT_LOAD_ERROR_EVENT, {
+    partition: 'persist:golive',
+    kind: 'load',
+    reason: 'offline',
+    title: '',
+    message: 'Sem conexão',
+    retryable: true,
+    retries: 1
+  })
+  assert.equal(layer.hidden, false)
+  assert.ok(layer.firstChild)
+  assert.equal(ctx.screen.getError('golive').message, 'Sem conexão')
+  assert.equal(ctx.screen.getState().loadStates['persist:golive'], 'error')
+  assert.equal(ctx.screen.getError('nope'), null)
+  const retryBtn = findButtonByText(layer, 'Tentar novamente')
+  assert.ok(retryBtn)
+  assert.equal(doc.activeElement, retryBtn)
+
+  // Clique em Tentar novamente chama chat_load_retry e limpa o erro.
+  retryBtn.click()
+  await flushPromises()
+  assert.equal(callCount(calls, CHAT_COMMANDS.loadRetry), 1)
+  const retryCall = calls.filter((call) => call.command === CHAT_COMMANDS.loadRetry).pop()
+  assert.deepEqual(retryCall.args, { partition: 'persist:golive' })
+  assert.equal(ctx.screen.getError('golive'), null)
+  assert.equal(ctx.screen.getState().loadStates['persist:golive'], 'loading')
+  assert.equal(layer.hidden, true)
+  assert.equal(doc.activeElement, heading)
+
+  // Novo erro de carga: botão Reiniciar Chat chama chat_restart.
+  ctx.screen.handleLoadError({
+    partition: 'persist:golive',
+    kind: 'load',
+    reason: 'timeout',
+    message: 'Demorou'
+  })
+  assert.equal(layer.hidden, false)
+  const restartBtn = findButtonByText(layer, 'Reiniciar Chat')
+  assert.ok(restartBtn)
+  restartBtn.click()
+  await flushPromises()
+  assert.equal(callCount(calls, CHAT_COMMANDS.restart), 1)
+  assert.equal(ctx.screen.getError('golive'), null)
+  assert.equal(ctx.screen.getState().loadStates['persist:golive'], 'loading')
+
+  // Crash: sem Retry (foco no primeiro extra) e Abrir no navegador.
+  ctx.screen.handleLoadError({
+    partition: 'persist:whatsapp',
+    kind: 'crash',
+    reason: 'crash',
+    message: 'Parou'
+  })
+  const whatsLayer = root.querySelector('[data-chat-error="persist:whatsapp"]')
+  assert.equal(whatsLayer.hidden, false)
+  assert.equal(findButtonByText(whatsLayer, 'Tentar novamente'), null)
+  const openBrowserBtn = findButtonByText(whatsLayer, 'Abrir no navegador')
+  assert.ok(openBrowserBtn)
+  assert.equal(ctx.screen.getError('whatsapp').kind, 'crash')
+  openBrowserBtn.click()
+  await flushPromises()
+  const openCall = calls.filter((call) => call.command === CHAT_COMMANDS.openInBrowser).pop()
+  assert.deepEqual(openCall.args, { partition: 'persist:whatsapp' })
+  // openInBrowser não limpa o erro sozinho.
+  assert.equal(ctx.screen.getError('whatsapp').kind, 'crash')
+
+  // Evento chat:load-state: estado não-erro limpa o painel; inválido ignora.
+  bus.emit(CHAT_LOAD_STATE_EVENT, { partition: 'persist:whatsapp', state: 'loaded' })
+  assert.equal(ctx.screen.getError('whatsapp'), null)
+  assert.equal(whatsLayer.hidden, true)
+  assert.equal(ctx.screen.getState().loadStates['persist:whatsapp'], 'loaded')
+  assert.equal(ctx.screen.handleLoadState(null), null)
+  assert.equal(ctx.screen.handleLoadError(null), null)
+  assert.equal(ctx.screen.handleLoadState('lixo'), null)
+
+  // Erros não limpam quando o estado é error.
+  ctx.screen.handleLoadError({
+    partition: 'persist:golive',
+    kind: 'load',
+    reason: 'unknown',
+    message: 'Falha'
+  })
+  ctx.screen.handleLoadState({ partition: 'persist:golive', state: 'error' })
+  assert.equal(ctx.screen.getError('golive') !== null, true)
+
+  // retryLoad/restartChat/openInBrowser com falha e validações de entrada.
+  ctx.overrides[CHAT_COMMANDS.loadRetry] = () => {
+    throw new Error('retry falhou')
+  }
+  assert.equal(await ctx.screen.retryLoad('golive'), false)
+  assert.equal(ctx.screen.getState().status, 'retry falhou')
+  ctx.overrides[CHAT_COMMANDS.restart] = () => {
+    throw new Error('restart falhou')
+  }
+  assert.equal(await ctx.screen.restartChat('golive'), false)
+  assert.equal(ctx.screen.getState().status, 'restart falhou')
+  assert.equal(await ctx.screen.openInBrowser('golive'), true)
+  ctx.overrides[CHAT_COMMANDS.openInBrowser] = () => {
+    throw new Error('navegador falhou')
+  }
+  assert.equal(await ctx.screen.openInBrowser('golive'), false)
+  assert.equal(ctx.screen.getState().status, 'navegador falhou')
+  assert.equal(await ctx.screen.retryLoad('nope'), false)
+  assert.equal(await ctx.screen.restartChat('nope'), false)
+  assert.equal(await ctx.screen.openInBrowser('nope'), false)
+  ctx.screen.destroy()
+})
+
+test('snapshot inicial com erro já ativo foca o painel ao ativar a aba', async () => {
+  const error = {
+    partition: 'persist:golive',
+    kind: 'load',
+    reason: 'timeout',
+    title: 'Não foi possível abrir o Chat',
+    message: 'Tempo esgotado',
+    retryable: true,
+    retries: 0
+  }
+  const ctx = createFixture({
+    data: {
+      errorSnapshots: {
+        'persist:golive': ok({
+          partition: 'persist:golive',
+          state: 'error',
+          retries: 0,
+          error
+        })
+      }
+    }
+  })
+  const started = await ctx.screen.start()
+  assert.equal(started, true)
+  assert.notEqual(ctx.screen.getError('golive'), null)
+  const layer = ctx.screen.getElement().querySelector('[data-chat-error="persist:golive"]')
+  assert.equal(layer.hidden, false)
+  const retryBtn = findButtonByText(layer, 'Tentar novamente')
+  assert.ok(retryBtn)
+  assert.equal(ctx.doc.activeElement, retryBtn)
+  // Reativar a aba com erro foca o painel de novo (early return).
+  const focusedAgain = await ctx.screen.activateTab('golive')
+  assert.equal(focusedAgain, true)
+  assert.equal(ctx.doc.activeElement, retryBtn)
+  ctx.screen.destroy()
+})
+
+test('offline/online: faixa de status e recuperação única de carregamento preso', async () => {
+  const ctx = createFixture()
+  await ctx.screen.start()
+  const { win, screen, calls } = ctx
+  const banner = screen.getElement().querySelector('.kolnd-chat-offline')
+  assert.equal(banner.hidden, true)
+  screen.handleLoadState({ partition: 'persist:golive', state: 'loading' })
+
+  emitWin(win, 'offline')
+  assert.equal(screen.getState().offline, true)
+  assert.equal(banner.hidden, false)
+  assert.equal(banner.firstChild.textContent, CHAT_OFFLINE_BANNER_TEXT)
+
+  emitWin(win, 'online')
+  await flushPromises()
+  assert.equal(screen.getState().offline, false)
+  assert.equal(banner.hidden, true)
+  assert.equal(callCount(calls, CHAT_COMMANDS.loadRetry), 1)
+
+  // Online sem ter ficado offline não dispara recuperação.
+  emitWin(win, 'online')
+  await flushPromises()
+  assert.equal(callCount(calls, CHAT_COMMANDS.loadRetry), 1)
+
+  // Offline com página já carregada: online não recarrega.
+  screen.handleLoadState({ partition: 'persist:golive', state: 'loaded' })
+  emitWin(win, 'offline')
+  emitWin(win, 'online')
+  await flushPromises()
+  assert.equal(callCount(calls, CHAT_COMMANDS.loadRetry), 1)
+
+  // Offline + retrying dispara nova recuperação (outra transição).
+  screen.handleLoadState({ partition: 'persist:golive', state: 'retrying' })
+  emitWin(win, 'offline')
+  emitWin(win, 'online')
+  await flushPromises()
+  assert.equal(callCount(calls, CHAT_COMMANDS.loadRetry), 2)
+  screen.destroy()
+})
+
+test('isInspectAllowed e openDevtools cobrem sucesso, falha, inválidos e destroy', async () => {
+  const ctx = createFixture()
+  await ctx.screen.start()
+  const { calls, screen } = ctx
+  assert.equal(await screen.isInspectAllowed(), true)
+  ctx.overrides[CHAT_COMMANDS.inspectAllowed] = () => ok(false)
+  assert.equal(await screen.isInspectAllowed(), false)
+  ctx.overrides[CHAT_COMMANDS.inspectAllowed] = () => {
+    throw new Error('inspeção bloqueada')
+  }
+  assert.equal(await screen.isInspectAllowed(), false)
+
+  assert.equal(await screen.openDevtools('golive'), true)
+  const devtoolsCall = calls.filter((call) => call.command === CHAT_COMMANDS.openDevtools).pop()
+  assert.deepEqual(devtoolsCall.args, { partition: 'persist:golive' })
+  assert.equal(await screen.openDevtools('nope'), false)
+  ctx.overrides[CHAT_COMMANDS.openDevtools] = () => {
+    throw new Error('devtools bloqueado')
+  }
+  assert.equal(await screen.openDevtools('whatsapp'), false)
+  assert.equal(screen.getState().status, 'devtools bloqueado')
+  screen.destroy()
+})
+
+test('destroy: cancela rAF, limpa observers/viewport, unsubscribe com erro e set_visible síncrono', async () => {
+  const visualViewportListeners = new Map()
+  const visualViewportRemoved = []
+  let observerCallback = null
+  let observerDisconnected = 0
+  const observed = []
+  let rafQueue = []
+  let rafId = 0
+  const canceled = []
+  const ctx = createFixture({
+    winSetup: (win) => {
+      win.visualViewport = {
+        addEventListener: (type, handler) => {
+          visualViewportListeners.set(type, handler)
+        },
+        removeEventListener: (type, handler) => {
+          visualViewportRemoved.push([type, handler === visualViewportListeners.get(type)])
+        }
+      }
+      win.ResizeObserver = class {
+        constructor(callback) {
+          observerCallback = callback
+        }
+        observe(target) {
+          observed.push(target)
+        }
+        disconnect() {
+          observerDisconnected += 1
+        }
+      }
+      win.requestAnimationFrame = (callback) => {
+        rafId += 1
+        rafQueue.push({ id: rafId, callback })
+        return rafId
+      }
+      win.cancelAnimationFrame = (id) => {
+        canceled.push(id)
+      }
+    }
+  })
+  await ctx.screen.start()
+  assert.equal(observed.length, 1)
+  assert.equal(typeof observerCallback, 'function')
+  assert.equal(typeof visualViewportListeners.get('resize'), 'function')
+
+  // resize agenda um rAF; segundo resize não duplica; callback sincroniza bounds.
+  emitWin(ctx.win, 'resize')
+  assert.equal(rafQueue.length, 1)
+  emitWin(ctx.win, 'resize')
+  assert.equal(rafQueue.length, 1)
+  ctx.win.visualViewport && visualViewportListeners.get('resize')()
+  assert.equal(rafQueue.length, 1)
+  const first = rafQueue.shift()
+  first.callback(0)
+  await flushPromises()
+  const boundsAfter = callCount(ctx.calls, CHAT_COMMANDS.setBounds)
+  assert.equal(boundsAfter >= 2, true)
+
+  // Observers/viewport/ResizeObserver Disconnect ao destruir.
+  observerCallback()
+  assert.equal(rafQueue.length, 1)
+
+  // Destroy com rAF pendente: cancelAnimationFrame é chamado.
+  ctx.screen.destroy()
+  assert.deepEqual(canceled, [rafQueue[0]?.id ?? 1])
+  assert.equal(observerDisconnected, 1)
+  assert.equal(visualViewportRemoved.length, 1)
+  assert.equal(visualViewportRemoved[0][0], 'resize')
+  assert.equal(visualViewportRemoved[0][1], true)
+  assert.equal((ctx.win.listeners.get('resize') ?? []).length, 0)
+  assert.equal((ctx.win.listeners.get('offline') ?? []).length, 0)
+  assert.equal((ctx.win.listeners.get('online') ?? []).length, 0)
+
+  // Pós-destroy: métodos retornam valores seguros e eventos são ignorados.
+  const destroyed = ctx.screen.getState()
+  assert.equal(destroyed.destroyed, true)
+  assert.equal(await ctx.screen.start(), false)
+  assert.equal(ctx.screen.handleLoadError({ partition: 'persist:golive', kind: 'load' }), null)
+  assert.equal(ctx.screen.handleLoadState({ partition: 'persist:golive', state: 'loaded' }), null)
+  assert.equal(await ctx.screen.activateTab('whatsapp'), false)
+  assert.equal(await ctx.screen.retryLoad('golive'), false)
+  assert.equal(await ctx.screen.restartChat('golive'), false)
+  assert.equal(await ctx.screen.openInBrowser('golive'), false)
+  assert.equal(await ctx.screen.openDevtools('golive'), false)
+  assert.doesNotThrow(() => ctx.screen.destroy())
+
+  // Destroy com unsubscribe lançando e invoke síncrono lançando em set_visible.
+  let throwOnSetVisible = false
+  const throwingListen = (name, handler) => {
+    void name
+    void handler
+    return () => {
+      throw new Error('unsubscribe falhou')
+    }
+  }
+  const custom = createFixture({
+    listenEvent: throwingListen,
+    overrides: {
+      [CHAT_COMMANDS.setVisible]: (args) => {
+        if (throwOnSetVisible) throw new Error('set_visible sync')
+        return ok(null)
+      }
+    }
+  })
+  await custom.screen.start()
+  throwOnSetVisible = true
+  assert.doesNotThrow(() => custom.screen.destroy())
+})
+
+test('setInert tolera propriedade DOM que lança ao ler/gravar', async (t) => {
+  const { FakeNode } = await import('../../test/fakeDom.mjs')
+  let throwsInert = true
+  const descriptor = Object.getOwnPropertyDescriptor(FakeNode.prototype, 'inert')
+  Object.defineProperty(FakeNode.prototype, 'inert', {
+    configurable: true,
+    get() {
+      return false
+    },
+    set() {
+      if (throwsInert) throw new Error('inert bloqueado')
+    }
+  })
+  t.after(() => {
+    if (descriptor) Object.defineProperty(FakeNode.prototype, 'inert', descriptor)
+    else delete FakeNode.prototype.inert
+  })
+  const ctx = createFixture()
+  const started = await ctx.screen.start()
+  assert.equal(started, true)
+  ctx.screen.setPageActive(false)
+  throwsInert = false
+  ctx.screen.setPageActive(true)
+  ctx.screen.destroy()
+})
+
+test('listenEvent com erro na assinatura e opções da tela sem callback', async () => {
+  const ctx = createFixture({
+    listenEvent: () => {
+      throw new Error('evento indisponível')
+    }
+  })
+  const started = await ctx.screen.start()
+  assert.equal(started, true)
+  // Sem onUnreadChange/onError definidos nos defaults do teste, mas a tela inicia.
+  ctx.screen.destroy()
+
+  const doc = createFakeDocument()
+  const win = createFakeWindow(doc)
+  const container = doc.createElement('div')
+  doc.body.append(container)
+  const bus = createFakeEventBus()
+  attachFakeTauri(win, {
+    invoke: () => ok(null),
+    bus
+  })
+  const screen = createChatScreen({
+    doc,
+    win,
+    container,
+    invoke: () => ok(null),
+    initialTab: 'whatsapp'
+  })
+  await screen.start()
+  assert.equal(screen.getState().activeTabId, 'whatsapp')
+  // Erro sem onError não lança.
+  screen.destroy()
+})

@@ -5,9 +5,9 @@ import { buildSessionSystemInstruction } from './session'
 import { PROMPT_VERSION, buildSystemPrompt } from './prompts'
 
 describe('prompt de sistema', () => {
-  it('versão 1.8.0', () => {
-    expect(PROMPT_VERSION).toBe('1.8.0')
-    expect(buildSystemPrompt()).toContain('promptVersion: 1.8.0')
+  it('versão 1.11.0', () => {
+    expect(PROMPT_VERSION).toBe('1.11.0')
+    expect(buildSystemPrompt()).toContain('promptVersion: 1.11.0')
   })
 
   it('responde sempre em português do Brasil, salvo pedido explícito', () => {
@@ -65,10 +65,23 @@ describe('prompt de sistema', () => {
 
     expect(prompt).toContain(buildHubOverview())
     expect(prompt).toContain('hub_help')
+    expect(prompt).toContain('hub_control')
+    expect(prompt).toContain('hub_control_destructive')
+    expect(prompt).toContain('Chat nunca é controlado')
     expect(prompt).toContain('nomes exatos das telas')
     expect(prompt).toContain('não está documentado')
     expect(prompt).toContain('Não abra telas')
     expect(prompt).toContain('pedido e confirmação')
+    expect(prompt).toContain('organizer_*')
+    expect(prompt).toContain('versao atual da tarefa')
+    expect(prompt).toContain('updates.check')
+    expect(prompt).toContain('Ver atualizações')
+    expect(prompt).toContain('Meu PC > Atualizações')
+    expect(prompt).toContain('o que você pode fazer no Kolnd Hub')
+    expect(prompt).toContain('não consigo fazer')
+    expect(prompt).toContain('criar tarefa no backlog')
+    expect(prompt).toContain('nunca invente frenteId')
+    expect(prompt).toContain('primeira frente ativa')
     expect(prompt).toContain('%APPDATA%\\kolnd-hub')
     expect(prompt).toContain('%APPDATA%\\absolem')
   })

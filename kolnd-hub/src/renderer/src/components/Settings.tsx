@@ -30,7 +30,8 @@ import {
   Upload,
   Info,
   History,
-  Cpu
+  Cpu,
+  Send
 } from 'lucide-react'
 import { AppConfig } from '../types'
 import { BigPictureSettingsCard } from './bigPicture/BigPictureSettingsCard'
@@ -47,6 +48,7 @@ import {
 } from '../../../shared/usage'
 import { Badge, Button, Card, IconButton, Input, SectionTitle, Select, Switch, AppIcon } from './ui'
 import type { AppSection } from '../../../shared/sections'
+import type { SettingsSectionId } from '../../../shared/hubControl'
 
 interface SettingsProps {
   apps: AppConfig[]
@@ -56,6 +58,13 @@ interface SettingsProps {
   sections?: AppSection[]
   /** Abre o Big Picture (repasse do App); o card usa no rodapé. */
   onEnterBigPicture?: () => void
+  /**
+   * Pedido do controle local para abrir uma seção (task v1.4.5/03).
+   * `seq` distingue dois pedidos para a mesma seção; o App limpa depois de
+   * consumido para um remount não reabrir a seção sozinho.
+   */
+  openSection?: { section: SettingsSectionId; seq: number } | null
+  onOpenSectionConsumed?: () => void
 }
 
 /** Rótulos curtos dos grupos fixos (mesmo vocabulário da página Ferramentas). */
@@ -81,7 +90,9 @@ export function Settings({
   onSave,
   onToast,
   sections = [],
-  onEnterBigPicture
+  onEnterBigPicture,
+  openSection,
+  onOpenSectionConsumed
 }: SettingsProps): JSX.Element {
   // Entradas decorativas das seções (incl. cascata dos cards de apps) viram fade curto com reduce.
   const reduced = useReducedMotion()
@@ -146,6 +157,17 @@ export function Settings({
   const [usageFeedback, setUsageFeedback] = useState<'saved' | 'error' | null>(null)
   const usageFeedbackTimer = useRef<number | null>(null)
   const [usageModalOpen, setUsageModalOpen] = useState(false)
+  // Telemetria remota (envio para endpoint externo): consentimento explícito,
+  // default LIGADO quando não há preferência salva. A apiKey nunca é exposta
+  // ao renderer — apenas enabled e endpoint (se houver).
+  const [telemetryPrefs, setTelemetryPrefs] = useState<{
+    enabled: boolean
+    endpoint: string
+    installationId: string
+  } | null>(null)
+  const [telemetryFeedback, setTelemetryFeedback] = useState<'saved' | 'error' | null>(null)
+  const telemetryFeedbackTimer = useRef<number | null>(null)
+  const [telemetrySaving, setTelemetrySaving] = useState(false)
   // Nome exibido no card do app: grupo fixo, tabela personalizada ou genérico.
   const categoryLabel = (category: string): string =>
     BUILTIN_CATEGORY_LABELS[category] ??
@@ -160,6 +182,19 @@ export function Settings({
   const commandCache = useRef<CommandValidationCache>({})
   // Sequência para descartar respostas fora de ordem do debounce.
   const validateSeq = useRef(0)
+
+  // Controle local: rola até a seção pedida. A âncora fica no próprio título
+  // (`SectionTitle id`) e nos blocos de Acesso remoto/Zona de perigo. O pedido
+  // é consumido uma vez; o App limpa o estado para um remount não reabrir.
+  useEffect(() => {
+    if (!openSection) return
+    const target = document.getElementById(`settings-${openSection.section}`)
+    target?.scrollIntoView({
+      block: 'start',
+      behavior: reduced ? 'auto' : 'smooth'
+    })
+    onOpenSectionConsumed?.()
+  }, [openSection, reduced, onOpenSectionConsumed])
 
   useEffect(() => {
     let mounted = true
@@ -222,6 +257,27 @@ export function Settings({
       .catch(() => {
         // Falha na leitura → assume o padrão do store (ligado, 30 dias).
         if (mounted) setUsagePrefs({ enabled: true, retentionDays: 30 })
+      })
+    return (): void => {
+      mounted = false
+    }
+  }, [])
+
+  // Carrega o consentimento de telemetria remota. Sem preferência salva →
+  // enabled = true (padrão ligado nesta UI); o main ainda valida endpoint e
+  // chave antes de enviar qualquer evento para fora do PC.
+  useEffect(() => {
+    let mounted = true
+    window.api
+      .getTelemetryPreferences()
+      .then((value) => {
+        if (!mounted) return
+        setTelemetryPrefs(value ?? { enabled: true, endpoint: '', installationId: '' })
+      })
+      .catch(() => {
+        // Falha na leitura → assume desligado (não envia sem confirmação).
+        if (!mounted) return
+        setTelemetryPrefs({ enabled: false, endpoint: '', installationId: '' })
       })
     return (): void => {
       mounted = false
@@ -387,6 +443,43 @@ export function Settings({
   const handleUsageRetentionChange = (days: number): void => {
     if (!usagePrefs || !USAGE_RETENTION_OPTIONS.includes(days as never)) return
     void saveUsagePrefs({ ...usagePrefs, retentionDays: days })
+  }
+
+  // Salva a preferência de consentimento de telemetria remota, revertendo a UI
+  // em caso de erro. Quando desligado, chama clearTelemetryLocal (limpa fila
+  // local) para garantir que nada seja enviado. A apiKey nunca é tocada aqui.
+  const saveTelemetryPrefs = async (next: {
+    enabled: boolean
+    endpoint: string
+    installationId: string
+  }): Promise<void> => {
+    const previous = telemetryPrefs
+    setTelemetryPrefs(next)
+    setTelemetryFeedback(null)
+    setTelemetrySaving(true)
+    try {
+      if (next.enabled) {
+        const result = await window.api.setTelemetryPreferences({ enabled: true })
+        if (!result.success) throw new Error(result.error ?? 'erro desconhecido')
+      } else {
+        const result = await window.api.clearTelemetryLocal()
+        if (!result.success) throw new Error(result.error ?? 'erro desconhecido')
+      }
+      setTelemetryFeedback('saved')
+    } catch (err) {
+      console.error('[settings] Falha ao salvar a preferência de telemetria:', err)
+      if (previous) setTelemetryPrefs(previous)
+      setTelemetryFeedback('error')
+    } finally {
+      if (telemetryFeedbackTimer.current) window.clearTimeout(telemetryFeedbackTimer.current)
+      telemetryFeedbackTimer.current = window.setTimeout(() => setTelemetryFeedback(null), 2500)
+      setTelemetrySaving(false)
+    }
+  }
+
+  const handleToggleTelemetry = (): void => {
+    if (!telemetryPrefs) return
+    void saveTelemetryPrefs({ ...telemetryPrefs, enabled: !telemetryPrefs.enabled })
   }
 
   // Exportar diagnóstico sanitizado para a área de transferência (task 06-6.3).
@@ -652,7 +745,7 @@ export function Settings({
       </motion.div>
 
       {/* ── Ao abrir o Hub ─────────────────────────── */}
-      <SectionTitle>Ao abrir o Hub</SectionTitle>
+      <SectionTitle id="settings-abertura">Ao abrir o Hub</SectionTitle>
 
       <div className="space-y-4">
         <motion.div {...entranceProps(reduced, { y: 20 })}>
@@ -739,14 +832,14 @@ export function Settings({
       </div>
 
       {/* ── Desempenho ───────────────────────────────── */}
-      <SectionTitle>Desempenho</SectionTitle>
+      <SectionTitle id="settings-desempenho">Desempenho</SectionTitle>
 
       <motion.div {...entranceProps(reduced, { y: 20 })}>
         <GameSuspensionSettingsCard />
       </motion.div>
 
       {/* ── Notificações ─────────────────────────────── */}
-      <SectionTitle>Notificações</SectionTitle>
+      <SectionTitle id="settings-notificacoes">Notificações</SectionTitle>
 
       <motion.div {...entranceProps(reduced, { y: 20 })}>
         <Card className="p-6">
@@ -788,10 +881,12 @@ export function Settings({
       </motion.div>
 
       {/* ── Acesso remoto (ZeroTier) ─────────────────── */}
-      <RemoteAccessSettings onToast={onToast} />
+      <div id="settings-acesso-remoto">
+        <RemoteAccessSettings onToast={onToast} />
+      </div>
 
       {/* ── Big Picture (monitor, HUD, sons) ─────────── */}
-      <SectionTitle>Big Picture</SectionTitle>
+      <SectionTitle id="settings-big-picture">Big Picture</SectionTitle>
 
       <motion.div {...entranceProps(reduced, { y: 20 })}>
         <BigPictureSettingsCard
@@ -800,11 +895,11 @@ export function Settings({
         />
       </motion.div>
 
-      <SectionTitle>Atalhos e modo foco</SectionTitle>
+      <SectionTitle id="settings-atalhos">Atalhos e modo foco</SectionTitle>
 
       <ShortcutsSettings onToast={onToast} />
 
-      <SectionTitle>Gerenciador de títulos</SectionTitle>
+      <SectionTitle id="settings-gerenciador">Gerenciador de títulos</SectionTitle>
 
       {/* ── Cards de configuração ────────────────────── */}
       <div className="space-y-4">
@@ -1085,7 +1180,7 @@ export function Settings({
       )}
 
       {/* ── Diagnóstico ─────────────────────────── */}
-      <SectionTitle>Diagnóstico</SectionTitle>
+      <SectionTitle id="settings-diagnostico">Diagnóstico</SectionTitle>
 
       <motion.div {...entranceProps(reduced, { y: 20 })}>
         <Card className="p-6">
@@ -1184,7 +1279,7 @@ export function Settings({
       </motion.div>
 
       {/* ── Registro de uso (local) ─────────────── */}
-      <SectionTitle>Registro de uso</SectionTitle>
+      <SectionTitle id="settings-registro">Registro de uso</SectionTitle>
 
       <motion.div {...entranceProps(reduced, { y: 20 })}>
         <Card className="p-6">
@@ -1263,8 +1358,80 @@ export function Settings({
         </Card>
       </motion.div>
 
+      {/* ── Telemetria remota (Google Sheets) ────────────── */}
+      <SectionTitle id="settings-telemetria">Telemetria remota</SectionTitle>
+
+      <motion.div {...entranceProps(reduced, { y: 20 })}>
+        <Card className="p-6">
+          <div className="flex items-start gap-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-accent-muted text-accent">
+              <Send size={20} aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-ink-primary">
+                Telemetria remota (Google Sheets)
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                Envia eventos de uso anônimos para um endpoint remoto (Google Sheets) para ajudar a
+                melhorar o Hub.{' '}
+                <strong className="text-ink-primary">
+                  Só é enviado com seu consentimento e nada de identificação pessoal é coletado.
+                </strong>{' '}
+                O envio só ocorre se o endpoint e a chave estiverem configurados pelo administrador.
+                Este registro é independente do histórico de uso local deste PC.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between gap-4 flex-wrap">
+            <span className="text-xs leading-relaxed text-ink-secondary">
+              <span className="font-semibold text-ink-primary">Enviar telemetria remota</span>
+              <span className="block text-[11px] text-ink-tertiary">
+                Desligado, nenhum evento é enviado para fora deste PC.
+              </span>
+            </span>
+            <Switch
+              aria-checked={telemetryPrefs?.enabled === true}
+              checked={telemetryPrefs?.enabled === true}
+              onCheckedChange={handleToggleTelemetry}
+              disabled={telemetryPrefs === null || telemetrySaving}
+              className="shrink-0"
+            />
+          </div>
+
+          <p className="mt-3 text-[11px] leading-relaxed text-ink-tertiary" role="status">
+            {telemetryFeedback === 'saved' && (
+              <>
+                <Check size={12} className="mt-0.5 shrink-0 mr-2 text-success" aria-hidden="true" />
+                Preferência de telemetria salva.
+              </>
+            )}
+            {telemetryFeedback === 'error' && (
+              <>
+                <AlertCircle
+                  size={12}
+                  className="mt-0.5 shrink-0 mr-2 text-danger"
+                  aria-hidden="true"
+                />
+                Não foi possível salvar a preferência de telemetria.
+              </>
+            )}
+            {telemetryFeedback === null && telemetryPrefs === null && (
+              <span>Carregando preferência de telemetria…</span>
+            )}
+            {telemetryFeedback === null && telemetryPrefs !== null && (
+              <>
+                {telemetryPrefs.enabled
+                  ? 'Telemetria remota ligada. O envio ocorre apenas se endpoint e chave estiverem configurados.'
+                  : 'Telemetria remota desligada. Nenhum evento é enviado para fora deste PC.'}
+              </>
+            )}
+          </p>
+        </Card>
+      </motion.div>
+
       {/* ── Backup e restauração (07-7.6) ────────────── */}
-      <SectionTitle>Backup e restauração</SectionTitle>
+      <SectionTitle id="settings-backup">Backup e restauração</SectionTitle>
 
       <motion.div {...entranceProps(reduced, { y: 20 })}>
         <Card className="p-6">
@@ -1403,7 +1570,9 @@ export function Settings({
       </motion.div>
 
       {/* ── Zona de perigo: desinstalação ──────────────── */}
-      <UninstallDangerZone onToast={onToast} />
+      <div id="settings-zona-de-perigo">
+        <UninstallDangerZone onToast={onToast} />
+      </div>
 
       {/* ── Nota informativa ─────────────────────────── */}
       <motion.div {...entranceProps(reduced, {}, { delay: 0.3 })}>
