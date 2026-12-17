@@ -70,12 +70,17 @@ fn coleta_amostra_real_com_campos_plausiveis() {
 #[cfg(windows)]
 #[test]
 fn stream_emite_e_para() {
+    // A primeira coleta inclui `detect_hardware()` (cached após a primeira
+    // chamada), que consulta o registro local via `reg query` e pode levar
+    // alguns segundos sob carga da suíte em paralelo; o timeout precisa
+    // comportar esse custo sem flakiness.
+    const FIRST_SAMPLE_TIMEOUT: Duration = Duration::from_secs(30);
     let stream = HwmonStream::new();
     let (tx, rx) = mpsc::channel();
     assert!(stream.start(100, move |snapshot| {
         let _ = tx.send(snapshot);
     }));
-    let first = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let first = rx.recv_timeout(FIRST_SAMPLE_TIMEOUT).unwrap();
     assert!(first.ram_total_bytes > 0);
     stream.stop();
     assert!(!stream.is_running());
