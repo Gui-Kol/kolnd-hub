@@ -3,11 +3,10 @@
 //! Espelha o `firstRunInstaller.ts` / `firstRun.ts` do Electron:
 //! - ausência de `%APPDATA%\kolnd-hub\first-run-complete.flag` define a primeira
 //!   execução (`is_first_run`);
-//! - etapas ordenadas `check → python → kloud-games → programs → finalize`, com
-//!   eventos de progresso/log/complete para o frontend;
-//! - falha do Kloud Games **não** bloqueia o Hub;
+//! - etapas ordenadas `check → python → programs → finalize`, com eventos de
+//!   progresso/log/complete para o frontend;
 //! - o marcador só é gravado no `finalize` depois que as etapas obrigatórias
-//!   terminam com sucesso, e a queda do Kloud Games não impede o `finalize`;
+//!   terminam com sucesso;
 //! - detecção de Python/pip roda processos (`--version`, `-m pip --version`) em
 //!   thread de fundo (`spawn_blocking`/thread própria), com timeout, sem travar o
 //!   event loop da janela;
@@ -421,25 +420,17 @@ pub fn ensure_python_install_with(
 pub enum FirstRunStep {
     Check,
     Python,
-    KloudGames,
     Programs,
     Finalize,
 }
 
 impl FirstRunStep {
-    pub const ALL: [Self; 5] = [
-        Self::Check,
-        Self::Python,
-        Self::KloudGames,
-        Self::Programs,
-        Self::Finalize,
-    ];
+    pub const ALL: [Self; 4] = [Self::Check, Self::Python, Self::Programs, Self::Finalize];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Check => "check",
             Self::Python => "python",
-            Self::KloudGames => "kloud-games",
             Self::Programs => "programs",
             Self::Finalize => "finalize",
         }
@@ -490,7 +481,6 @@ pub trait FirstRunBackend {
         check: &DependencyCheckResult,
         allow_install: bool,
     ) -> PythonInstallOutcome;
-    fn install_kloud_games(&mut self) -> StepOutcome;
     fn deploy_programs(&mut self) -> StepOutcome;
 }
 
@@ -501,9 +491,9 @@ pub trait FirstRunObserver {
     fn on_complete(&self, event: &FirstRunCompleteEvent);
 }
 
-/// Backend padrão: detecção real e instalação via winget sob aprovação. As
-/// integrações de Kloud Games e deploy de programas entram nas tasks próprias;
-/// por ora retornam `Skipped` (não bloqueiam).
+/// Backend padrão: detecção real e instalação via winget sob aprovação. O
+/// deploy de programas entra em task própria; por ora retorna `Skipped` (não
+/// bloqueia).
 pub struct SystemBackend {
     runner: Box<dyn ProcessRunner>,
 }
@@ -537,13 +527,6 @@ impl FirstRunBackend for SystemBackend {
         allow_install: bool,
     ) -> PythonInstallOutcome {
         ensure_python_install_with(self.runner.as_ref(), check, allow_install)
-    }
-
-    fn install_kloud_games(&mut self) -> StepOutcome {
-        StepOutcome::Skipped(
-            "Integração do Kloud Games ainda não disponível nesta build; seguir sem bloquear."
-                .to_owned(),
-        )
     }
 
     fn deploy_programs(&mut self) -> StepOutcome {
@@ -708,51 +691,6 @@ fn run_python_step(
     }
 }
 
-fn run_kloud_games_step(backend: &mut dyn FirstRunBackend, observer: &dyn FirstRunObserver) {
-    emit_progress(
-        observer,
-        FirstRunStep::KloudGames,
-        FirstRunStepStatus::Running,
-        0,
-        "Instalando Kloud Games…",
-    );
-    observer.on_log("[kloud-games] Verificando instalação do Kloud Games…");
-
-    // Falha do Kloud Games nunca bloqueia: loga, marca a etapa como erro e segue.
-    match backend.install_kloud_games() {
-        StepOutcome::Done(message) => {
-            observer.on_log(&format!("[kloud-games] {message}"));
-            emit_progress(
-                observer,
-                FirstRunStep::KloudGames,
-                FirstRunStepStatus::Done,
-                100,
-                "Kloud Games instalado",
-            );
-        }
-        StepOutcome::Skipped(message) => {
-            observer.on_log(&format!("[kloud-games] {message}"));
-            emit_progress(
-                observer,
-                FirstRunStep::KloudGames,
-                FirstRunStepStatus::Done,
-                100,
-                &message,
-            );
-        }
-        StepOutcome::Failed(error) => {
-            observer.on_log(&format!("[kloud-games] Falha (não fatal): {error}"));
-            emit_progress(
-                observer,
-                FirstRunStep::KloudGames,
-                FirstRunStepStatus::Error,
-                0,
-                &error,
-            );
-        }
-    }
-}
-
 fn run_programs_step(
     backend: &mut dyn FirstRunBackend,
     observer: &dyn FirstRunObserver,
@@ -848,11 +786,10 @@ fn run_finalize_step(observer: &dyn FirstRunObserver, flag_path: &Path) -> First
     }
 }
 
-/// Executa o fluxo completo `check → python → kloud-games → programs → finalize`.
+/// Executa o fluxo completo `check → python → programs → finalize`.
 ///
 /// O flag só é gravado no `finalize`, depois de todas as etapas obrigatórias
-/// darem certo. Falha em `kloud-games` é não fatal (segue para `programs` e
-/// `finalize`). Falha em `python` ou `programs` encerra sem gravar o flag.
+/// darem certo. Falha em `python` ou `programs` encerra sem gravar o flag.
 pub fn run_first_run_flow(
     backend: &mut dyn FirstRunBackend,
     observer: &dyn FirstRunObserver,
@@ -863,7 +800,6 @@ pub fn run_first_run_flow(
     if let Err(err) = run_python_step(backend, observer, &check, allow_python_install) {
         return finish_failure(observer, err);
     }
-    run_kloud_games_step(backend, observer);
     if let Err(err) = run_programs_step(backend, observer) {
         return finish_failure(observer, err);
     }

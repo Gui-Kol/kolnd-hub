@@ -3,7 +3,7 @@
 use super::*;
 use crate::uninstall::{ProgressSink, ProgressStatus, UninstallProgress, WipeProgressSpec};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -113,7 +113,7 @@ fn wipe_folder_apaga_itens_aninhados_somente_leitura_e_emite_progresso() {
 }
 
 #[test]
-fn wipe_kolnd_hub_e_absolem_e_kloud_orfao_usam_os_nomes_esperados() {
+fn wipe_kolnd_hub_e_absolem_usam_os_nomes_esperados() {
     let base = temp_dir("especificos");
     let hub = base.join("kolnd-hub");
     fs::create_dir_all(&hub).unwrap();
@@ -121,9 +121,6 @@ fn wipe_kolnd_hub_e_absolem_e_kloud_orfao_usam_os_nomes_esperados() {
     let absolem = base.join("absolem");
     fs::create_dir_all(&absolem).unwrap();
     fs::write(absolem.join("memory.sqlite"), "db").unwrap();
-    let kloud = base.join("KLOUD_GAMES");
-    fs::create_dir_all(&kloud).unwrap();
-    fs::write(kloud.join("KLOUD_GAMES.exe"), "exe").unwrap();
 
     let mut sink = RecordingSink::default();
     let hub_result = wipe_kolnd_hub_user_data(&hub, &mut sink, None);
@@ -132,57 +129,4 @@ fn wipe_kolnd_hub_e_absolem_e_kloud_orfao_usam_os_nomes_esperados() {
     let absolem_result = wipe_absolem_data(&absolem, &mut sink);
     assert!(absolem_result.errors.is_empty());
     assert!(!absolem.exists());
-    let kloud_result = delete_kloud_games_orphan_folder(&kloud, &mut sink);
-    assert!(kloud_result.errors.is_empty());
-    assert!(!kloud.exists());
-}
-
-#[test]
-fn is_program_files_kloud_games_dir_casa_somente_o_padrao_oficial() {
-    assert!(is_program_files_kloud_games_dir(Path::new(
-        "C:\\Program Files\\KLOUD_GAMES"
-    )));
-    assert!(is_program_files_kloud_games_dir(Path::new(
-        "c:/program files (x86)/kloud_games/"
-    )));
-    assert!(is_program_files_kloud_games_dir(Path::new(
-        "D:\\PROGRAM FILES\\KLOUD_GAMES"
-    )));
-    assert!(!is_program_files_kloud_games_dir(Path::new(
-        "C:\\Program Files\\KLOUD_GAMES\\config"
-    )));
-    assert!(!is_program_files_kloud_games_dir(Path::new(
-        "C:\\Users\\Exemplo\\KLOUD_GAMES"
-    )));
-    assert!(!is_program_files_kloud_games_dir(Path::new(
-        "Program Files\\KLOUD_GAMES"
-    )));
-    assert!(!is_program_files_kloud_games_dir(Path::new("")));
-}
-
-#[test]
-fn pastas_de_configuracao_do_kloud_sao_montadas_a_partir_dos_envs() {
-    let program_files = Path::new("C:\\Program Files");
-    let program_files_x86 = Path::new("C:\\Program Files (x86)");
-    let install =
-        get_kloud_games_install_config_dirs_in(Some(program_files), Some(program_files_x86));
-    assert_eq!(
-        install,
-        vec![
-            program_files.join("KLOUD_GAMES").join("config"),
-            program_files_x86.join("KLOUD_GAMES").join("config"),
-        ]
-    );
-    let local = Path::new("C:\\Users\\Exemplo\\AppData\\Local");
-    let program_data = Path::new("C:\\ProgramData");
-    let per_user = get_kloud_games_per_user_config_dirs_in(Some(local), Some(program_data));
-    assert_eq!(
-        per_user,
-        vec![
-            local.join("LizardByte").join("KLOUD_GAMES"),
-            program_data.join("KLOUD_GAMES"),
-        ]
-    );
-    assert!(get_kloud_games_install_config_dirs_in(None, None).is_empty());
-    assert!(get_kloud_games_per_user_config_dirs_in(None, None).is_empty());
 }

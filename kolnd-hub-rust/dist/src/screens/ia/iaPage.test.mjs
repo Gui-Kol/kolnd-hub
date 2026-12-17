@@ -168,7 +168,7 @@ test("buildAbsolemLaunchArgs valida limites e objeto estrito do backend", () => 
   });
 
   const wrongApp = buildAbsolemLaunchArgs({
-    appId: "kloud-games",
+    appId: "outro-app",
     command: "x.exe",
   });
   assert.equal(wrongApp.ok, false);
@@ -358,7 +358,7 @@ test("validateAndLaunchAbsolem bloqueia o lançamento em falha e não ecoa valor
 
   let invoked = false;
   const invalidArgs = await validateAndLaunchAbsolem({
-    app: { appId: "kloud-games", command: "x.exe" },
+    app: { appId: "outro-app", command: "x.exe" },
     invoke: async () => {
       invoked = true;
       return { success: true };

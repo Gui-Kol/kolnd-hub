@@ -14,8 +14,11 @@
 //!   defaults sem derrubar o app e o arquivo antigo fica intacto;
 //! - chaves não mapeadas nunca são silenciosas: loga só os NOMES das chaves
 //!   (nunca os valores, que podem conter segredo como `telemetry.apiKey`);
-//! - idempotente: um arquivo já no formato novo (exatamente as 13 chaves do
+//! - idempotente: um arquivo já no formato novo (exatamente as 11 chaves do
 //!   schema) é reconhecido e não é regravado;
+//! - chaves legadas de recursos removidos (`launchKloudOnStart` e `modoFoco`,
+//!   do Kloud Games e do modo foco) são descartadas com segurança na migração:
+//!   o valor antigo nunca impede a leitura nem quebra o `config.json`;
 //! - nenhum dado sai da máquina: tudo fica no disco local do usuário.
 
 // A API auxiliar é exercitada pelos testes co-localizados; o crate é binário,

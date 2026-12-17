@@ -4,7 +4,6 @@ mod absolem;
 mod big_picture;
 mod chat;
 mod first_run;
-mod focus_mode;
 mod games;
 mod hud;
 mod ipc;
@@ -53,8 +52,6 @@ fn main() {
     let config_store = store::ConfigStore::open_default();
     // Preferências gerais que não têm chave no schema da Task 03 (prefs.json).
     let prefs_store = ipc::config::GeneralPrefsStore::open_default();
-    // Estado do modo foco restaurado da chave `modoFoco` do store.
-    let focus_state = focus_mode::FocusModeState::new(config_store.snapshot().modo_foco);
     // Registro de uso local (JSONL diário) com as preferências persistidas.
     let usage_service = usage_log::UsageLogService::open_default(prefs_store.snapshot().usage_log);
     // `--bigpicture`: entra no modo automaticamente após a primeira carga da
@@ -69,7 +66,6 @@ fn main() {
         .manage(big_picture_state)
         .manage(config_store)
         .manage(prefs_store)
-        .manage(focus_state)
         .manage(usage_service)
         // Invariantes de fluxo do IPC (travamento durante desinstalação destrutiva).
         .manage(ipc::IpcFlowState::new())
@@ -115,8 +111,8 @@ fn main() {
             window::init(app)?;
             tray::create(app)?;
 
-            // Atalhos globais únicos (HUD, Big Picture e modo foco) restaurados
-            // da store; falha de registro (em uso) fica no status sem travar.
+            // Atalhos globais únicos (HUD e Big Picture) restaurados da store;
+            // falha de registro (em uso) fica no status sem travar.
             let handle = app.handle().clone();
             let shortcut_manager =
                 shortcuts::ShortcutManager::new_system(shortcuts::default_handlers(&handle));
@@ -193,13 +189,8 @@ fn main() {
             ipc::system::system_hud_hotkey_disable,
             ipc::config::config_general_get,
             ipc::config::config_general_set,
-            ipc::config::prefs_get,
-            ipc::config::prefs_set,
             ipc::config::prefs_get_usage_log,
             ipc::config::prefs_set_usage_log,
-            ipc::config::focus_get,
-            ipc::config::focus_set_active,
-            ipc::config::focus_set_auto_exit,
             ipc::config::shortcuts_get,
             ipc::config::shortcuts_set,
             ipc::config::usage_read,
@@ -210,8 +201,6 @@ fn main() {
             ipc::config::usage_record_app,
             ipc::config::config_flow_status,
             ipc::config::config_uninstall_confirm,
-            ipc::uninstall::uninstall_kloud_status,
-            ipc::uninstall::uninstall_kloud_games,
             ipc::uninstall::uninstall_hub_status,
             ipc::uninstall::uninstall_hub,
             ipc::uninstall::uninstall_backup_data,

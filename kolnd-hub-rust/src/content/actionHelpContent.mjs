@@ -204,18 +204,6 @@ const RAW_ENTRIES = [
     ],
     shortcut: null
   },
-  {
-    id: 'uninstall.kloud',
-    title: 'Desinstalar o Kloud Games',
-    category: 'button',
-    summary: 'Inicia a desinstalação do Kloud Games pelo desinstalador oficial.',
-    details: [
-      'Nada é apagado se o desinstalador não for encontrado.',
-      'Durante o processo, o Hub fica travado para evitar fechamento no meio da operação.'
-    ],
-    shortcut: null
-  },
-
   // ── Chat e IA ────────────────────────────────────────────────────────────
   {
     id: 'chat.share-screen',
@@ -275,18 +263,6 @@ const RAW_ENTRIES = [
     ],
     shortcut: null
   },
-  {
-    id: 'shortcut.focus-mode',
-    title: 'Atalho do modo foco',
-    category: 'shortcut',
-    summary: 'Liga ou desliga o modo foco do Hub a partir de qualquer janela.',
-    details: [
-      'Começa desativado; escolha a combinação em Configurações → Atalhos.',
-      'O modo foco continua ativo depois de reiniciar o Hub.'
-    ],
-    shortcut: null
-  },
-
   // ── Telas do Hub ─────────────────────────────────────────────────────────
   {
     id: 'screen.tools',
@@ -354,8 +330,8 @@ const RAW_ENTRIES = [
     category: 'screen',
     summary: 'Centraliza as preferências do Hub e as opções de manutenção.',
     details: [
-      'Inclui opções gerais, atalhos globais, modo foco, registro de uso local e diagnóstico.',
-      'A zona de perigo concentra a desinstalação do Hub e do Kloud Games, sempre com confirmação digitada.'
+      'Inclui opções gerais, atalhos globais, registro de uso local e diagnóstico.',
+      'A zona de perigo concentra a desinstalação do Hub, sempre com confirmação digitada.'
     ],
     shortcut: null
   },
@@ -390,9 +366,8 @@ const RAW_ENTRIES = [
     category: 'screen',
     summary: 'Guia a configuração inicial do Hub na primeira vez que ele é aberto.',
     details: [
-      'Verifica Python, Kloud Games e programas necessários, mostrando o progresso de cada etapa.',
-      'A instalação automática do Python só acontece com aprovação explícita.',
-      'Uma falha no Kloud Games não impede o Hub de abrir.'
+      'Verifica Python e programas necessários, mostrando o progresso de cada etapa.',
+      'A instalação automática do Python só acontece com aprovação explícita.'
     ],
     shortcut: null
   },
@@ -407,18 +382,6 @@ const RAW_ENTRIES = [
       'Clique, Enter ou Espaço no "?" abrem o popover; clique fora, Esc ou o botão Fechar encerram.',
       'Ao fechar, o foco volta para o "?" que abriu a ajuda.',
       'Tab e Shift+Tab percorrem os controles do popover, e as setas para cima/baixo alternam entre eles quando há mais de um.'
-    ],
-    shortcut: null
-  },
-  {
-    id: 'general.focus-mode',
-    title: 'Modo foco',
-    category: 'general',
-    summary:
-      'Liga o modo foco do Hub, que reduz distrações e suprime notificações nativas enquanto estiver ativo.',
-    details: [
-      'Pode ser alternado nas Configurações ou por um atalho global configurável.',
-      'A opção "Sair do modo foco quando o jogo terminar" desliga o foco automaticamente após o último jogo fechado.'
     ],
     shortcut: null
   },

@@ -1,14 +1,14 @@
 //! Atalhos globais do Kolnd Hub (Task 14).
 //!
-//! Espelha `kolnd-hub/src/shared/shortcuts.ts` + `main/hud/index.ts`: três ações
-//! (`hud`, `bigPicture`, `focus`) com accelerator validado no formato canônico
+//! Espelha `kolnd-hub/src/shared/shortcuts.ts` + `main/hud/index.ts`: duas ações
+//! (`hud`, `bigPicture`) com accelerator validado no formato canônico
 //! (`Control+Alt+K`). O HUD continua sendo a fonte do `hud.shortcut`; Big
-//! Picture e modo foco vivem na chave `atalhos` do store.
+//! Picture vive na chave `atalhos` do store.
 //!
 //! Regras:
 //! - `null` ou string vazia **desativam** sem erro;
 //! - entrada de tipo/formato inválido é recusada sem alterar o estado;
-//! - conflito entre as três ações é detectado pela forma canônica;
+//! - conflito entre as duas ações é detectado pela forma canônica;
 //! - um único `ShortcutManager` registra/desregistra os atalhos (`HotkeyManager`
 //!   por ação), com **rollback** do atalho anterior quando o registro novo ou a
 //!   gravação na store falha;
@@ -19,7 +19,6 @@
 
 #![allow(dead_code)]
 
-use crate::focus_mode::{self, FocusModeState};
 use crate::hud::hotkey::HotkeyManager;
 use crate::ipc::validation::{ValidationError, ValidationFailure, ValidatorRule, Whitelist};
 use crate::logger;
@@ -29,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 pub const INVALID_SHORTCUT_ERROR: &str = "Atalho inválido. Use combinações como Ctrl+Alt+K.";
 pub const SHORTCUT_IN_USE_ERROR: &str =
@@ -44,18 +43,16 @@ pub const SHORTCUT_TRIGGERED_EVENT: &str = "shortcuts:triggered";
 pub enum ShortcutAction {
     Hud,
     BigPicture,
-    Focus,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 3] = [Self::Hud, Self::BigPicture, Self::Focus];
-    pub const NAMES: [&'static str; 3] = ["hud", "bigPicture", "focus"];
+    pub const ALL: [Self; 2] = [Self::Hud, Self::BigPicture];
+    pub const NAMES: [&'static str; 2] = ["hud", "bigPicture"];
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "hud" => Some(Self::Hud),
             "bigPicture" => Some(Self::BigPicture),
-            "focus" => Some(Self::Focus),
             _ => None,
         }
     }
@@ -64,7 +61,6 @@ impl ShortcutAction {
         match self {
             Self::Hud => "hud",
             Self::BigPicture => "bigPicture",
-            Self::Focus => "focus",
         }
     }
 
@@ -73,7 +69,6 @@ impl ShortcutAction {
         match self {
             Self::Hud => "HUD",
             Self::BigPicture => "Big Picture",
-            Self::Focus => "modo foco",
         }
     }
 
@@ -82,7 +77,6 @@ impl ShortcutAction {
         match self {
             Self::Hud => None,
             Self::BigPicture => Some("bigPicture"),
-            Self::Focus => Some("modoFoco"),
         }
     }
 }
@@ -98,13 +92,12 @@ pub struct ShortcutBindingStatus {
     pub error: Option<String>,
 }
 
-/// Estado das três ações (`shortcuts:get`).
+/// Estado das duas ações (`shortcuts:get`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShortcutsStatus {
     pub hud: ShortcutBindingStatus,
     pub big_picture: ShortcutBindingStatus,
-    pub focus: ShortcutBindingStatus,
 }
 
 /// Resultado do IPC `shortcuts:set`.
@@ -122,16 +115,14 @@ pub struct ShortcutSetResult {
 pub struct ShortcutAccelerators {
     pub hud: Option<String>,
     pub big_picture: Option<String>,
-    pub focus: Option<String>,
 }
 
 impl ShortcutAccelerators {
-    /// Extrai os três accelerators do snapshot do `config.json`.
+    /// Extrai os dois accelerators do snapshot do `config.json`.
     pub fn from_config(config: &Config) -> Self {
         Self {
             hud: config.hud.shortcut.clone(),
             big_picture: config.atalhos.big_picture.clone(),
-            focus: config.atalhos.modo_foco.clone(),
         }
     }
 
@@ -139,7 +130,6 @@ impl ShortcutAccelerators {
         match action {
             ShortcutAction::Hud => self.hud.as_deref(),
             ShortcutAction::BigPicture => self.big_picture.as_deref(),
-            ShortcutAction::Focus => self.focus.as_deref(),
         }
     }
 
@@ -147,14 +137,13 @@ impl ShortcutAccelerators {
         match action {
             ShortcutAction::Hud => self.hud = value,
             ShortcutAction::BigPicture => self.big_picture = value,
-            ShortcutAction::Focus => self.focus = value,
         }
     }
 }
 
 // ── Validação e conflito (lógica pura, testada) ───────────────────────────
 
-/// Valida o nome de uma ação pela allowlist (`hud`, `bigPicture`, `focus`).
+/// Valida o nome de uma ação pela allowlist (`hud`, `bigPicture`).
 pub fn validate_action_value(value: &Value) -> Result<ShortcutAction, ValidationError> {
     let raw = Whitelist {
         field: "action",
@@ -235,11 +224,6 @@ pub fn save_binding(
         ShortcutAction::BigPicture => {
             let mut prefs: ShortcutPrefs = snapshot.atalhos;
             prefs.big_picture = accelerator.map(str::to_owned);
-            serde_json::to_value(&prefs).map_err(|_| SAVE_SHORTCUT_ERROR.to_owned())?
-        }
-        ShortcutAction::Focus => {
-            let mut prefs: ShortcutPrefs = snapshot.atalhos;
-            prefs.modo_foco = accelerator.map(str::to_owned);
             serde_json::to_value(&prefs).map_err(|_| SAVE_SHORTCUT_ERROR.to_owned())?
         }
     };
@@ -326,7 +310,6 @@ struct Binding {
 struct ShortcutInner {
     hud: Binding,
     big_picture: Binding,
-    focus: Binding,
 }
 
 impl ShortcutInner {
@@ -334,7 +317,6 @@ impl ShortcutInner {
         match action {
             ShortcutAction::Hud => &self.hud,
             ShortcutAction::BigPicture => &self.big_picture,
-            ShortcutAction::Focus => &self.focus,
         }
     }
 
@@ -342,7 +324,6 @@ impl ShortcutInner {
         match action {
             ShortcutAction::Hud => self.hud = binding,
             ShortcutAction::BigPicture => self.big_picture = binding,
-            ShortcutAction::Focus => self.focus = binding,
         }
     }
 
@@ -350,7 +331,6 @@ impl ShortcutInner {
         ShortcutAccelerators {
             hud: self.hud.accelerator.clone(),
             big_picture: self.big_picture.accelerator.clone(),
-            focus: self.focus.accelerator.clone(),
         }
     }
 
@@ -363,7 +343,6 @@ impl ShortcutInner {
         ShortcutsStatus {
             hud: to_status(&self.hud),
             big_picture: to_status(&self.big_picture),
-            focus: to_status(&self.focus),
         }
     }
 }
@@ -372,7 +351,7 @@ fn noop_handler() -> ShortcutPressHandler {
     Arc::new(|| {})
 }
 
-/// Único dono do registro de atalhos globais do Hub (HUD, Big Picture e foco).
+/// Único dono do registro de atalhos globais do Hub (HUD e Big Picture).
 pub struct ShortcutManager {
     registrar: Box<dyn ShortcutRegistrar>,
     handlers: HashMap<ShortcutAction, ShortcutPressHandler>,
@@ -391,7 +370,7 @@ impl ShortcutManager {
         }
     }
 
-    /// Backend real (Win32) com os callbacks das três ações.
+    /// Backend real (Win32) com os callbacks das duas ações.
     pub fn new_system(handlers: HashMap<ShortcutAction, ShortcutPressHandler>) -> Self {
         Self::new(Box::new(SystemShortcutRegistrar::new()), handlers)
     }
@@ -671,15 +650,10 @@ pub fn dispatch_shortcut(app: &AppHandle, action: ShortcutAction) {
             let _ = app.emit("big-picture:toggle", ());
             crate::big_picture::toggle_from_shortcut(app);
         }
-        ShortcutAction::Focus => {
-            let focus = app.state::<FocusModeState>();
-            let store = app.state::<ConfigStore>();
-            focus_mode::toggle(&focus, &store, app);
-        }
     }
 }
 
-/// Callbacks padrão das três ações (chamam `dispatch_shortcut`).
+/// Callbacks padrão das duas ações (chamam `dispatch_shortcut`).
 pub fn default_handlers(app: &AppHandle) -> HashMap<ShortcutAction, ShortcutPressHandler> {
     let mut handlers: HashMap<ShortcutAction, ShortcutPressHandler> = HashMap::new();
     for action in ShortcutAction::ALL {

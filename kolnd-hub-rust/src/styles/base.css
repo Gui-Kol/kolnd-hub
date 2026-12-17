@@ -188,12 +188,4 @@ body {
   }
 }
 
-/* Modo foco do Hub: desliga só as animações decorativas conhecidas, sem
-   mexer na preferência `prefers-reduced-motion` do Windows. Spinners e
-   progressos funcionais continuam. */
-html[data-focus-mode='true'] .animate-pulse,
-html[data-focus-mode='true'] .animate-skew,
-html[data-focus-mode='true'] .skeleton,
-html[data-focus-mode='true'] .skeleton-shimmer {
-  animation: none !important;
-}
+

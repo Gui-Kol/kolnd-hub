@@ -68,6 +68,8 @@ static NULL_VALUE: Value = Value::Null;
 // ── Schema raiz ──────────────────────────────────────────────────────────
 
 /// Conteúdo completo do `config.json` (chaves adaptadas do `HubStoreSchema` do Electron).
+/// Chaves legadas de recursos removidos (`launchKloudOnStart`, `modoFoco`)
+/// são ignoradas na leitura e descartadas na próxima gravação/migração.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
@@ -75,10 +77,8 @@ pub struct Config {
     pub sections: Vec<AppSection>,
     pub startup_importance: BTreeMap<String, ImportanceLevel>,
     pub games: Vec<StoredGame>,
-    pub launch_kloud_on_start: bool,
     pub hud: HudConfig,
     pub atalhos: ShortcutPrefs,
-    pub modo_foco: FocusModeConfig,
     pub chat_prefs: ChatPrefs,
     pub big_picture: BigPicturePrefs,
     pub game_suspension: GameSuspensionPrefs,
@@ -104,18 +104,10 @@ impl Config {
                 .map(normalize_startup_importance)
                 .unwrap_or_default(),
             games: raw.get("games").map(normalize_games).unwrap_or_default(),
-            launch_kloud_on_start: raw
-                .get("launchKloudOnStart")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
             hud: raw.get("hud").map(normalize_hud_config).unwrap_or_default(),
             atalhos: raw
                 .get("atalhos")
                 .map(normalize_shortcut_prefs)
-                .unwrap_or_default(),
-            modo_foco: raw
-                .get("modoFoco")
-                .map(normalize_focus_mode_config)
                 .unwrap_or_default(),
             chat_prefs: raw
                 .get("chatPrefs")
@@ -1045,7 +1037,6 @@ pub fn normalize_hud_config(input: &Value) -> HudConfig {
 #[serde(default, rename_all = "camelCase")]
 pub struct ShortcutPrefs {
     pub big_picture: Option<String>,
-    pub modo_foco: Option<String>,
 }
 
 fn normalize_binding(value: Option<&Value>) -> Option<String> {
@@ -1062,37 +1053,6 @@ pub fn normalize_shortcut_prefs(input: &Value) -> ShortcutPrefs {
     };
     ShortcutPrefs {
         big_picture: normalize_binding(raw.get("bigPicture")),
-        modo_foco: normalize_binding(raw.get("modoFoco")),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct FocusModeConfig {
-    pub ativo: bool,
-    pub sair_no_fim_do_jogo: bool,
-}
-
-impl Default for FocusModeConfig {
-    fn default() -> Self {
-        Self {
-            ativo: false,
-            sair_no_fim_do_jogo: true,
-        }
-    }
-}
-
-pub fn normalize_focus_mode_config(input: &Value) -> FocusModeConfig {
-    let raw = input.as_object();
-    FocusModeConfig {
-        ativo: raw
-            .and_then(|obj| obj.get("ativo"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        sair_no_fim_do_jogo: raw
-            .and_then(|obj| obj.get("sairNoFimDoJogo"))
-            .and_then(Value::as_bool)
-            .unwrap_or(true),
     }
 }
 

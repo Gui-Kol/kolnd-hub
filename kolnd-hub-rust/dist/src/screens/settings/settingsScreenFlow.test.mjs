@@ -1,6 +1,6 @@
 // Testes de fluxo da tela Configurações (fake DOM + invoke fake, sem DOM real):
 // carregamento imediato/acessível, abas, formulários, atalhos (captura e
-// conflitos), modo foco, registro de uso (resumo/filtros/exportação/limpeza),
+// conflitos), registro de uso (resumo/filtros/exportação/limpeza),
 // zona de perigo (status/gate/modais via uninstallFlow), eventos Tauri,
 // bloqueio destrutivo e destroy.
 
@@ -31,7 +31,6 @@ function fixtureGeneral(overrides = {}) {
     language: 'pt-BR',
     notifyOnCrash: true,
     startWithWindows: false,
-    launchKloudOnStart: false,
     usageLog: { enabled: true, retentionDays: 30 },
     autostartSupported: true,
     ...overrides
@@ -41,8 +40,7 @@ function fixtureGeneral(overrides = {}) {
 function fixtureShortcuts() {
   return {
     hud: { accelerator: 'Shift+Insert', registered: true },
-    bigPicture: { accelerator: null, registered: false },
-    focus: { accelerator: 'Control+Alt+M', registered: false, error: 'Em uso por outro app.' }
+    bigPicture: { accelerator: 'Control+Alt+M', registered: false, error: 'Em uso por outro app.' }
   }
 }
 
@@ -71,23 +69,6 @@ function fixtureEvents() {
   ]
 }
 
-function fixtureKloud(overrides = {}) {
-  return {
-    status: 'installed',
-    exePath: 'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe',
-    service: 'running',
-    entry: {
-      productCode: '{12345678-1234-1234-1234-1234567890AB}',
-      uninstallString: 'MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}',
-      displayName: 'KLOUD_GAMES',
-      displayVersion: '2.1.0',
-      installLocation: 'C:\\Program Files\\KLOUD_GAMES',
-      scope: 'machine'
-    },
-    ...overrides
-  }
-}
-
 function fixtureHub(overrides = {}) {
   return {
     available: true,
@@ -103,11 +84,9 @@ function createSettingsFixture(options = {}) {
     locked: false,
     general: fixtureGeneral(),
     shortcuts: fixtureShortcuts(),
-    focus: { ativo: false, sairNoFimDoJogo: true },
     usagePrefs: { enabled: true, retentionDays: 30 },
     usageSummary: fixtureSummary(),
     usageEvents: fixtureEvents(),
-    kloud: fixtureKloud(),
     hub: fixtureHub(),
     ...(options.data ?? {})
   }
@@ -135,14 +114,6 @@ function createSettingsFixture(options = {}) {
         }
         return ok({ success: true, status: data.shortcuts })
       }
-      case 'focus_get':
-        return ok(data.focus)
-      case 'focus_set_active':
-        data.focus = { ...data.focus, ativo: Boolean(args?.value) }
-        return ok(data.focus)
-      case 'focus_set_auto_exit':
-        data.focus = { ...data.focus, sairNoFimDoJogo: Boolean(args?.value) }
-        return ok(data.focus)
       case 'prefs_get_usage_log':
         return ok(data.usagePrefs)
       case 'usage_summary':
@@ -156,12 +127,8 @@ function createSettingsFixture(options = {}) {
         return ok({ success: true, path: 'C:\\logs\\usage.json' })
       case 'usage_clear':
         return ok({ success: true, removed: 2 })
-      case 'uninstall_kloud_status':
-        return ok(data.kloud)
       case 'uninstall_hub_status':
         return ok(data.hub)
-      case 'uninstall_kloud_games':
-        return ok({ success: true, report: null })
       case 'uninstall_hub':
         return ok({ success: true, spawned: true })
       case 'uninstall_backup_data':
@@ -283,10 +250,10 @@ test('navegação por clique e teclado cobre setas/Home/End e aba inválida', as
   let event = shortcutsTab.dispatch('keydown', { key: 'ArrowRight' })
   await flushPromises()
   assert.equal(event.defaultPrevented, true)
-  assert.equal(screen.getActiveTab(), 'focus')
-  assert.equal(doc.activeElement, tabButton(fixture, 'focus'))
+  assert.equal(screen.getActiveTab(), 'usage')
+  assert.equal(doc.activeElement, tabButton(fixture, 'usage'))
 
-  event = tabButton(fixture, 'focus').dispatch('keydown', { key: 'ArrowLeft' })
+  event = tabButton(fixture, 'usage').dispatch('keydown', { key: 'ArrowLeft' })
   await flushPromises()
   assert.equal(screen.getActiveTab(), 'shortcuts')
   assert.equal(doc.activeElement, shortcutsTab)
@@ -334,7 +301,6 @@ test('Geral salva, valida e mostra erros; autostart indisponível fica desabilit
   assert.match(panel.textContent, /Disponível apenas no app instalado/)
 
   container.querySelector('#kolnd-settings-notify-crash').checked = false
-  container.querySelector('#kolnd-settings-launch-kloud').checked = true
   container.querySelector('#kolnd-settings-autostart').checked = false
   buttonByText(panel, 'Salvar preferências').dispatch('click')
   await flushPromises()
@@ -343,8 +309,7 @@ test('Geral salva, valida e mostra erros; autostart indisponível fica desabilit
     theme: 'dark',
     language: 'pt-BR',
     notifyOnCrash: false,
-    startWithWindows: false,
-    launchKloudOnStart: true
+    startWithWindows: false
   })
   assert.equal(lastToast(fixture), 'Preferências salvas.')
   assert.equal(screen.getState().general.notifyOnCrash, false)
@@ -378,13 +343,11 @@ test('Atalhos: status, captura por teclado, validação, conflito, gravar/desati
   const panel = panelOf(fixture, 'shortcuts')
 
   const cards = panel.querySelectorAll('.kolnd-settings__card')
-  assert.equal(cards.length, 3)
+  assert.equal(cards.length, 2)
   assert.match(cards[0].textContent, /Registrado/)
   assert.match(cards[0].textContent, /Atalho atual: Shift \+ Insert/)
-  assert.match(cards[1].textContent, /Desativado/)
-  assert.match(cards[1].textContent, /Atalho atual: desativado/)
-  assert.match(cards[2].textContent, /Falha no registro/)
-  assert.match(cards[2].textContent, /Em uso por outro app\./)
+  assert.match(cards[1].textContent, /Falha no registro/)
+  assert.match(cards[1].textContent, /Em uso por outro app\./)
 
   const hudCard = cards[0]
   const hudInput = panel.querySelector('#kolnd-shortcut-hud')
@@ -425,13 +388,10 @@ test('Atalhos: status, captura por teclado, validação, conflito, gravar/desati
   assert.equal(hudInput.getAttribute('aria-invalid'), 'true')
   assert.equal(fixture.calls.filter((call) => call.command === 'shortcuts_set').length, 0)
 
-  // Conflito com outro atalho (focus usa Control+Alt+M).
+  // Conflito com outro atalho (Big Picture usa Control+Alt+M).
   hudInput.value = 'Control+Alt+M'
   buttonByText(hudCard, 'Gravar atalho').dispatch('click')
-  assert.match(
-    hudCard.querySelector('.kolnd-settings__field-error').textContent,
-    /Big Picture|modo foco/
-  )
+  assert.match(hudCard.querySelector('.kolnd-settings__field-error').textContent, /Big Picture/)
   assert.equal(fixture.calls.filter((call) => call.command === 'shortcuts_set').length, 0)
 
   // Gravação válida atualiza estado e mostra toast.
@@ -486,83 +446,6 @@ test('Atalhos: status, captura por teclado, validação, conflito, gravar/desati
   assert.deepEqual(lastSet.args, { action: 'bigPicture', accelerator: null })
   assert.equal(lastToast(fixture), 'Atalho atualizado.')
   assert.equal(panelOf(fixture, 'shortcuts').querySelector('#kolnd-shortcut-bigPicture').value, '')
-})
-
-test('Modo foco: toggles, data-focus-mode, erros e evento focus:changed', async () => {
-  const fixture = createSettingsFixture()
-  await startScreen(fixture)
-  clickTab(fixture, 'focus')
-  await flushPromises()
-  const { container, doc, bus, data, screen } = fixture
-  let panel = panelOf(fixture, 'focus')
-  assert.match(panel.textContent, /Inativo: notificações nativas do Hub permitidas/)
-  assert.match(panel.textContent, /Saída automática/)
-  assert.equal(container.querySelector('#kolnd-settings-focus-active').checked, false)
-  assert.equal(container.querySelector('#kolnd-settings-focus-auto-exit').checked, true)
-  assert.equal(doc.documentElement.dataset.focusMode, undefined)
-
-  const active = container.querySelector('#kolnd-settings-focus-active')
-  active.checked = true
-  active.dispatch('change')
-  await flushPromises()
-  assert.equal(
-    fixture.calls.filter((call) => call.command === 'focus_set_active').at(-1).args.value,
-    true
-  )
-  assert.equal(screen.getState().focus.ativo, true)
-  assert.equal(doc.documentElement.dataset.focusMode, 'true')
-  assert.equal(lastToast(fixture), 'Modo foco atualizado.')
-  panel = panelOf(fixture, 'focus')
-  assert.match(panel.textContent, /Ativo: notificações nativas do Hub suprimidas/)
-
-  const autoExit = container.querySelector('#kolnd-settings-focus-auto-exit')
-  autoExit.checked = false
-  autoExit.dispatch('change')
-  await flushPromises()
-  assert.equal(
-    fixture.calls.filter((call) => call.command === 'focus_set_auto_exit').at(-1).args.value,
-    false
-  )
-  assert.equal(screen.getState().focus.sairNoFimDoJogo, false)
-  assert.match(panelOf(fixture, 'focus').textContent, /Desligada/)
-
-  // Falha no set: toast de erro, tenta recarregar focus_get e re-renderiza.
-  fixture.overrides.focus_set_active = () => Promise.resolve(fail('Não foi possível ativar.'))
-  const activeAgain = container.querySelector('#kolnd-settings-focus-active')
-  activeAgain.checked = false
-  activeAgain.dispatch('change')
-  await flushPromises()
-  assert.equal(lastToast(fixture), 'Não foi possível ativar.')
-  assert.equal(fixture.calls.filter((call) => call.command === 'focus_get').length, 2)
-
-  // Falha também no focus_get de recuperação: mantém estado anterior.
-  fixture.overrides.focus_get = () => Promise.reject(new Error('leitura falhou'))
-  const activeThird = container.querySelector('#kolnd-settings-focus-active')
-  activeThird.checked = true
-  activeThird.dispatch('change')
-  await flushPromises()
-  assert.equal(lastToast(fixture), 'Não foi possível ativar.')
-  assert.equal(screen.getState().focus.ativo, true)
-
-  // Evento focus:changed atualiza estado/DOM; payload inválido é ignorado.
-  delete fixture.overrides.focus_set_active
-  delete fixture.overrides.focus_get
-  bus.emit('focus:changed', { ativo: false, sairNoFimDoJogo: true })
-  assert.equal(screen.getState().focus.ativo, false)
-  assert.equal(doc.documentElement.dataset.focusMode, undefined)
-  bus.emit('focus:changed', null)
-  assert.equal(screen.getState().focus.sairNoFimDoJogo, true)
-
-  // Com outra aba ativa o evento ainda atualiza estado, mas não renderiza o painel.
-  clickTab(fixture, 'general')
-  await flushPromises()
-  const focusPanel = panelOf(fixture, 'focus')
-  const beforeChildren = focusPanel.children.length
-  bus.emit('focus:changed', { ativo: true })
-  assert.equal(screen.getState().focus.ativo, true)
-  assert.equal(doc.documentElement.dataset.focusMode, 'true')
-  assert.equal(focusPanel.children.length, beforeChildren)
-  assert.equal(data.focus.ativo, true)
 })
 
 test('Registro de uso: resumo, eventos, filtros, preferências, exportação e limpeza', async () => {
@@ -759,7 +642,7 @@ test('Registro de uso: resumo, eventos, filtros, preferências, exportação e l
   assert.match(panel.textContent, /Mostrando os 300 eventos mais recentes\./)
 })
 
-test('Zona de perigo: status, badges/gates, atualizar e abrir modais do fluxo', async () => {
+test('Zona de perigo: status, gates, atualizar e abrir modal do fluxo', async () => {
   const fixture = createSettingsFixture()
   await startScreen(fixture)
   clickTab(fixture, 'danger')
@@ -767,73 +650,61 @@ test('Zona de perigo: status, badges/gates, atualizar e abrir modais do fluxo', 
   const { container, doc, screen } = fixture
   let panel = panelOf(fixture, 'danger')
 
-  assert.match(panel.textContent, /Instalado em C:\\Program Files\\KLOUD_GAMES/)
   assert.match(panel.textContent, /Disponível no app instalado/)
-  const kloudButton = buttonByText(panel, 'Desinstalar Kloud Games')
+  assert.equal(panel.textContent.includes('Kloud'), false)
+  assert.equal(buttonByText(panel, 'Desinstalar Kloud Games'), null)
   const hubButton = buttonByText(panel, 'Desinstalar Kolnd Hub')
-  assert.equal(kloudButton.disabled, false)
+  assert.ok(hubButton)
   assert.equal(hubButton.disabled, false)
 
-  // Botão de atualizar status reconsulta os dois comandos.
+  // Botão de atualizar status reconsulta o status do Hub.
   const statusCallsBefore = fixture.calls.filter(
-    (call) => call.command.startsWith('uninstall_') && call.command.endsWith('_status')
+    (call) => call.command === 'uninstall_hub_status'
   ).length
   buttonByText(panel, 'Atualizar status').dispatch('click')
   await flushPromises()
   const statusCallsAfter = fixture.calls.filter(
-    (call) => call.command.startsWith('uninstall_') && call.command.endsWith('_status')
+    (call) => call.command === 'uninstall_hub_status'
   ).length
-  assert.equal(statusCallsAfter, statusCallsBefore + 2)
+  assert.equal(statusCallsAfter, statusCallsBefore + 1)
 
-  // Kloud Games ausente: badge "Não instalado" e botão desabilitado.
-  fixture.overrides.uninstall_kloud_status = () =>
-    Promise.resolve(ok({ status: 'missing', exePath: null, service: 'missing', entry: null }))
+  // App não empacotado: gate e botão desabilitado.
   fixture.overrides.uninstall_hub_status = () =>
     Promise.resolve(ok({ available: false, uninstallerPath: null, isPackaged: false }))
   await screen.loadTab('danger')
   await flushPromises()
   panel = panelOf(fixture, 'danger')
-  assert.match(panel.textContent, /Não instalado/)
   assert.match(panel.textContent, /Disponível apenas no app instalado/)
   assert.match(panel.textContent, /Disponível apenas no app instalado — a desinstalação/)
-  assert.equal(buttonByText(panel, 'Desinstalar Kloud Games').disabled, true)
   assert.equal(buttonByText(panel, 'Desinstalar Kolnd Hub').disabled, true)
 
-  // Kloud Games parcial e Hub sem desinstalador.
-  fixture.overrides.uninstall_kloud_status = () =>
-    Promise.resolve(
-      ok({ status: 'partial', exePath: 'C:\\x\\KLOUD_GAMES.exe', service: 'missing', entry: null })
-    )
+  // Hub sem desinstalador.
   fixture.overrides.uninstall_hub_status = () =>
     Promise.resolve(ok({ available: false, uninstallerPath: null, isPackaged: true }))
   await screen.loadTab('danger')
   await flushPromises()
   panel = panelOf(fixture, 'danger')
-  assert.match(panel.textContent, /Instalação quebrada/)
   assert.match(panel.textContent, /Desinstalador não encontrado/)
-  assert.equal(buttonByText(panel, 'Desinstalar Kloud Games').disabled, false)
   assert.equal(buttonByText(panel, 'Desinstalar Kolnd Hub').disabled, true)
 
-  // Status indisponível (erros): textos e botões bloqueados.
-  fixture.overrides.uninstall_kloud_status = () => Promise.resolve(fail('sem kloud'))
+  // Status indisponível (erro): texto e botão bloqueados.
   fixture.overrides.uninstall_hub_status = () => Promise.resolve(fail('sem hub'))
   await screen.loadTab('danger')
   await flushPromises()
   panel = panelOf(fixture, 'danger')
   assert.match(panel.textContent, /Status indisponível\./)
-  assert.equal(buttonByText(panel, 'Desinstalar Kloud Games').disabled, true)
   assert.equal(buttonByText(panel, 'Desinstalar Kolnd Hub').disabled, true)
 
-  // Volta status instalado/disponível e abre o modal do Kloud Games.
-  fixture.overrides.uninstall_kloud_status = () => Promise.resolve(ok(fixtureKloud()))
+  // Volta status disponível e abre o modal do Hub.
   fixture.overrides.uninstall_hub_status = () => Promise.resolve(ok(fixtureHub()))
   await screen.loadTab('danger')
   await flushPromises()
   panel = panelOf(fixture, 'danger')
-  buttonByText(panel, 'Desinstalar Kloud Games').dispatch('click')
-  let modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(panel, 'Desinstalar Kolnd Hub').dispatch('click')
+  const modal = doc.body.querySelector('.kolnd-modal')
   assert.ok(modal)
-  assert.match(modal.textContent, /Desinstalar Kloud Games/)
+  assert.match(modal.textContent, /Desinstalar o Kolnd Hub\?/)
+  assert.equal(modal.textContent.includes('Kloud'), false)
   buttonByText(modal, 'Cancelar').dispatch('click')
   await flushPromises()
   assert.equal(doc.body.querySelector('.kolnd-modal'), null)
@@ -842,16 +713,6 @@ test('Zona de perigo: status, badges/gates, atualizar e abrir modais do fluxo', 
     panelOf(fixture, 'danger').querySelector('.kolnd-settings__danger-card') !== null,
     true
   )
-
-  // Abre modal do Hub e cancela.
-  panel = panelOf(fixture, 'danger')
-  buttonByText(panel, 'Desinstalar Kolnd Hub').dispatch('click')
-  modal = doc.body.querySelector('.kolnd-modal')
-  assert.ok(modal)
-  assert.match(modal.textContent, /Desinstalar o Kolnd Hub\?/)
-  buttonByText(modal, 'Cancelar').dispatch('click')
-  await flushPromises()
-  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
 })
 
 test('Bloqueio destrutivo via applyLocked/eventos e estado acessível', async () => {
@@ -956,10 +817,6 @@ test('applyLocked em cada aba cobre renderActiveTab; guards de locked bloqueiam 
   const usagePanel = panelOf(fixture, 'usage')
   const usageButtons = findAll(usagePanel, (node) => node.tagName === 'BUTTON')
   for (const button of usageButtons) button.dispatch('click')
-  const focusPanel = panelOf(fixture, 'focus')
-  for (const toggle of findAll(focusPanel, (node) => node.tagName === 'INPUT')) {
-    toggle.dispatch('change')
-  }
   const dangerPanel = panelOf(fixture, 'danger')
   for (const button of findAll(dangerPanel, (node) => node.tagName === 'BUTTON')) {
     button.dispatch('click')
@@ -973,8 +830,6 @@ test('applyLocked em cada aba cobre renderActiveTab; guards de locked bloqueiam 
         'prefs_set_usage_log',
         'usage_export',
         'usage_clear',
-        'focus_set_active',
-        'focus_set_auto_exit',
         'shortcuts_set'
       ].includes(call.command)
     )
@@ -1027,8 +882,8 @@ test('erro de carga mostra ErrorState com retry e destroy limpa DOM/modais/liste
   assert.ok(doc.body.querySelector('.kolnd-modal'))
 
   // Cria erro pendente em outra aba para destroy do activeErrorState.
-  fixture.overrides.focus_get = () => Promise.reject(new Error('focus quebrado'))
-  await screen.loadTab('focus')
+  fixture.overrides.prefs_get_usage_log = () => Promise.reject(new Error('usage quebrado'))
+  await screen.loadTab('usage')
   await flushPromises()
 
   screen.destroy()
@@ -1037,7 +892,6 @@ test('erro de carga mostra ErrorState com retry e destroy limpa DOM/modais/liste
   assert.equal(doc.body.querySelector('.kolnd-modal'), null)
   assert.equal(fixture.toastRegion.parentNode, doc.body)
   await flushPromises()
-  assert.equal(bus.count('focus:changed'), 0)
   assert.equal(bus.count('shortcuts:changed'), 0)
   assert.equal(bus.count('config:flow'), 0)
   assert.equal(bus.count('uninstall:state'), 0)
@@ -1163,8 +1017,8 @@ test('screen sem invoke/win mostra erro de integração; doc sem documentElement
   const alert = panel.querySelector('[role="alert"]')
   assert.ok(alert)
   assert.match(alert.textContent, /Integração com o aplicativo indisponível\./)
-  await screen.loadTab('focus')
+  await screen.loadTab('shortcuts')
   await flushPromises()
-  assert.ok(panelOf({ container }, 'focus').querySelector('[role="alert"]'))
+  assert.ok(panelOf({ container }, 'shortcuts').querySelector('[role="alert"]'))
   screen.destroy()
 })

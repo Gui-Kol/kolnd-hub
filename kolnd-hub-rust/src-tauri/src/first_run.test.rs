@@ -78,7 +78,6 @@ impl ProcessRunner for MockRunner {
 struct FakeBackend {
     check: DependencyCheckResult,
     python_outcome: PythonInstallOutcome,
-    kloud_outcome: StepOutcome,
     programs_outcome: StepOutcome,
     python_calls: Vec<bool>,
     order: Vec<&'static str>,
@@ -89,7 +88,6 @@ impl FakeBackend {
         Self {
             check: DependencyCheckResult::from_parts(Some("3.12.1".to_owned()), true),
             python_outcome: PythonInstallOutcome::AlreadyInstalled,
-            kloud_outcome: StepOutcome::Done("Kloud Games instalado.".to_owned()),
             programs_outcome: StepOutcome::Done("Programas configurados.".to_owned()),
             python_calls: Vec::new(),
             order: Vec::new(),
@@ -117,11 +115,6 @@ impl FirstRunBackend for FakeBackend {
         self.order.push("python");
         self.python_calls.push(allow_install);
         self.python_outcome.clone()
-    }
-
-    fn install_kloud_games(&mut self) -> StepOutcome {
-        self.order.push("kloud-games");
-        self.kloud_outcome.clone()
     }
 
     fn deploy_programs(&mut self) -> StepOutcome {
@@ -493,7 +486,7 @@ fn fluxo_completo_grava_flag_e_emite_etapas_em_ordem() {
 
     assert_eq!(
         backend.order,
-        vec!["check", "kloud-games", "programs"],
+        vec!["check", "programs"],
         "python já instalado não chama install_python"
     );
     assert!(backend.python_calls.is_empty());
@@ -508,8 +501,6 @@ fn fluxo_completo_grava_flag_e_emite_etapas_em_ordem() {
             FirstRunStep::Check,
             FirstRunStep::Python,
             FirstRunStep::Python,
-            FirstRunStep::KloudGames,
-            FirstRunStep::KloudGames,
             FirstRunStep::Programs,
             FirstRunStep::Programs,
             FirstRunStep::Finalize,
@@ -574,7 +565,7 @@ fn python_faltando_sem_aprovacao_falha_e_nao_grava_flag() {
     assert!(error.contains("aprovação"), "erro: {error}");
     assert!(is_first_run_at(&flag), "flag não pode existir após falha");
     assert_eq!(backend.python_calls, vec![false]);
-    // Não avança para kloud-games/programs/finalize.
+    // Não avança para programs/finalize.
     assert_eq!(backend.order, vec!["check", "python"]);
     assert!(observer.has_progress(FirstRunStep::Python, FirstRunStepStatus::Error));
     assert_eq!(observer.complete_events().len(), 1);
@@ -592,10 +583,7 @@ fn python_faltando_com_aprovacao_instala_e_conclui() {
 
     assert!(result.success, "{result:?}");
     assert_eq!(backend.python_calls, vec![true]);
-    assert_eq!(
-        backend.order,
-        vec!["check", "python", "kloud-games", "programs"]
-    );
+    assert_eq!(backend.order, vec!["check", "python", "programs"]);
     assert!(!is_first_run_at(&flag));
     assert!(observer.has_progress(FirstRunStep::Python, FirstRunStepStatus::Done));
 }
@@ -618,46 +606,20 @@ fn python_faltando_instalacao_falha_nao_grava_flag() {
 }
 
 #[test]
-fn falha_do_kloud_games_nao_bloqueia_o_hub() {
-    let dir = temp_dir("fluxo-kloud-falha");
+fn backend_padrao_pula_programs_sem_bloquear() {
+    let mut system_backend = SystemBackend::with_runner(Box::new(MockRunner::new()));
+    let outcome = system_backend.deploy_programs();
+    assert!(matches!(outcome, StepOutcome::Skipped(_)));
+
+    let dir = temp_dir("fluxo-programs-skip");
     let flag = flag_path_in(&dir);
-    let mut backend = FakeBackend::ready();
-    backend.kloud_outcome = StepOutcome::Failed("MSI do Kloud Games indisponível".to_owned());
     let observer = RecordingObserver::default();
-
-    let result = run_first_run_flow(&mut backend, &observer, &flag, false);
-
-    assert!(result.success, "falha do Kloud Games não deve bloquear");
-    assert!(!is_first_run_at(&flag), "flag deve ser gravado no finalize");
-    assert_eq!(
-        backend.order,
-        vec!["check", "kloud-games", "programs"],
-        "segue para programs/finalize após falha do Kloud Games"
-    );
-    assert!(observer.has_progress(FirstRunStep::KloudGames, FirstRunStepStatus::Error));
-    assert!(observer.has_progress(FirstRunStep::Programs, FirstRunStepStatus::Done));
-    assert!(observer.has_progress(FirstRunStep::Finalize, FirstRunStepStatus::Done));
-    assert!(observer
-        .logs()
-        .iter()
-        .any(|l| l.contains("[kloud-games] Falha (não fatal)")));
-    let completes = observer.complete_events();
-    assert_eq!(completes.len(), 1);
-    assert!(completes[0].success);
-}
-
-#[test]
-fn kloud_games_pulado_nao_impede_conclusao() {
-    let dir = temp_dir("fluxo-kloud-skip");
-    let flag = flag_path_in(&dir);
     let mut backend = FakeBackend::ready();
-    backend.kloud_outcome = StepOutcome::Skipped("não disponível nesta build".to_owned());
-    let observer = RecordingObserver::default();
-
+    backend.programs_outcome = StepOutcome::Skipped("não disponível nesta build".to_owned());
     let result = run_first_run_flow(&mut backend, &observer, &flag, false);
     assert!(result.success);
     assert!(!is_first_run_at(&flag));
-    assert!(observer.has_progress(FirstRunStep::KloudGames, FirstRunStepStatus::Done));
+    assert!(observer.has_progress(FirstRunStep::Programs, FirstRunStepStatus::Done));
 }
 
 #[test]
@@ -673,7 +635,7 @@ fn falha_em_programs_bloqueia_e_nao_grava_flag() {
     assert!(!result.success);
     assert_eq!(result.error.as_deref(), Some("falha no deploy"));
     assert!(is_first_run_at(&flag));
-    assert_eq!(backend.order, vec!["check", "kloud-games", "programs"]);
+    assert_eq!(backend.order, vec!["check", "programs"]);
     assert!(observer.has_progress(FirstRunStep::Programs, FirstRunStepStatus::Error));
     assert!(!observer.has_progress(FirstRunStep::Finalize, FirstRunStepStatus::Done));
     let completes = observer.complete_events();
@@ -722,8 +684,5 @@ fn estado_impede_execucoes_simultaneas_e_libera_no_fim() {
 #[test]
 fn etapas_ordenadas_cobrem_o_fluxo_do_electron() {
     let ids: Vec<&str> = FirstRunStep::ALL.iter().map(|step| step.as_str()).collect();
-    assert_eq!(
-        ids,
-        vec!["check", "python", "kloud-games", "programs", "finalize"]
-    );
+    assert_eq!(ids, vec!["check", "python", "programs", "finalize"]);
 }

@@ -6,29 +6,6 @@ use serde_json::json;
 use std::path::PathBuf;
 
 #[test]
-fn validate_kloud_confirmation_aceita_kolud_games_case_insensitive() {
-    for phrase in ["KLOUD_GAMES", "kloud_games", "  KlOuD_GaMeS  "] {
-        assert!(
-            validate_kloud_confirmation(&json!(phrase)).is_ok(),
-            "{phrase}"
-        );
-    }
-    let error = validate_kloud_confirmation(&json!("segredo-123")).unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::InvalidArgument);
-    assert!(error.message.contains("KLOUD_GAMES"));
-    assert!(!error.message.contains("segredo-123"));
-
-    let type_error = validate_kloud_confirmation(&json!(true)).unwrap_err();
-    assert_eq!(type_error.code, IpcErrorCode::InvalidArgument);
-    assert_eq!(
-        validate_kloud_confirmation(&json!(null)).unwrap_err().code,
-        IpcErrorCode::InvalidArgument
-    );
-    // Frase do Hub não vale para o Kloud Games.
-    assert!(validate_kloud_confirmation(&json!("Kolnd Hub")).is_err());
-}
-
-#[test]
 fn is_absolute_windows_path_aceita_unidade_e_unc() {
     assert!(is_absolute_windows_path("C:\\Backups"));
     assert!(is_absolute_windows_path("c:/backups/hub"));

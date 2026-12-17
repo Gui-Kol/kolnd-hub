@@ -163,6 +163,8 @@ fn migra_chaves_antigas_para_o_formato_novo_sem_perda() {
             "__internal__",
             "benchmarkHistory",
             "gameCollections",
+            "launchKloudOnStart",
+            "modoFoco",
             "notifyOnCrash",
             "remoteAccess",
             "telemetry"
@@ -214,7 +216,10 @@ fn migra_chaves_antigas_para_o_formato_novo_sem_perda() {
         written["games"][0]["coverPath"],
         json!("C:\\covers\\game.jpg")
     );
-    assert_eq!(written["launchKloudOnStart"], json!(true));
+    // Chaves legadas de Kloud Games/modo foco são descartadas com segurança.
+    assert!(!obj.contains_key("launchKloudOnStart"));
+    assert!(!obj.contains_key("modoFoco"));
+    assert!(written["atalhos"].get("modoFoco").is_none());
     assert_eq!(written["hud"]["shortcut"], json!("Control+Shift+K"));
     assert_eq!(written["hud"]["visible"], json!(true));
     assert_eq!(written["hud"]["width"], json!(420));
@@ -224,9 +229,6 @@ fn migra_chaves_antigas_para_o_formato_novo_sem_perda() {
     assert_eq!(written["hud"]["items"]["cpu.temp"], json!(false));
     assert_eq!(written["hud"]["items"]["ram.percent"], json!(true));
     assert_eq!(written["atalhos"]["bigPicture"], json!("Control+Shift+B"));
-    assert_eq!(written["atalhos"]["modoFoco"], json!("Control+Alt+F"));
-    assert_eq!(written["modoFoco"]["ativo"], json!(true));
-    assert_eq!(written["modoFoco"]["sairNoFimDoJogo"], json!(false));
     assert_eq!(written["chatPrefs"]["lastPath"], json!("/sala/abc"));
     assert_eq!(written["chatPrefs"]["adBlock"], json!(false));
     assert_eq!(written["chatPrefs"]["whatsapp"]["enabled"], json!(true));
@@ -322,8 +324,7 @@ fn objeto_parcial_com_apenas_chaves_conhecidas_recebe_formato_completo() {
     fs::write(
         &path,
         serde_json::to_vec(&json!({
-            "launchKloudOnStart": true,
-            "modoFoco": { "ativo": true, "sairNoFimDoJogo": false }
+            "hud": { "shortcut": "Control+Alt+H" }
         }))
         .unwrap(),
     )
@@ -338,10 +339,37 @@ fn objeto_parcial_com_apenas_chaves_conhecidas_recebe_formato_completo() {
     let written: Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).expect("JSON novo válido");
     assert_eq!(written.as_object().unwrap().len(), ConfigKey::ALL.len());
-    assert_eq!(written["launchKloudOnStart"], json!(true));
-    assert_eq!(written["modoFoco"]["ativo"], json!(true));
-    assert_eq!(written["modoFoco"]["sairNoFimDoJogo"], json!(false));
-    assert_eq!(written["hud"]["shortcut"], json!("Shift+Insert"));
+    assert_eq!(written["hud"]["shortcut"], json!("Control+Alt+H"));
+    assert_eq!(written["atalhos"]["bigPicture"], Value::Null);
+}
+
+#[test]
+fn config_legado_do_rust_com_kloud_e_modo_foco_migra_sem_quebrar() {
+    let dir = temp_dir("legacy-rust");
+    let path = dir.join("config.json");
+    let mut legacy = serde_json::to_value(Config::default()).unwrap();
+    legacy["launchKloudOnStart"] = json!(true);
+    legacy["modoFoco"] = json!({ "ativo": true, "sairNoFimDoJogo": false });
+    legacy["atalhos"]["modoFoco"] = json!("Control+Alt+F");
+    legacy["hud"]["shortcut"] = json!("Control+Alt+H");
+    fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+    let outcome = migrate_at(&path);
+    let MigrationOutcome::Migrated { legacy_keys, .. } = outcome else {
+        panic!("esperado Migrated, veio {outcome:?}");
+    };
+    assert_eq!(legacy_keys, vec!["launchKloudOnStart", "modoFoco"]);
+
+    let written: Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).expect("JSON novo válido");
+    assert_eq!(written.as_object().unwrap().len(), ConfigKey::ALL.len());
+    assert_eq!(written["hud"]["shortcut"], json!("Control+Alt+H"));
+    assert!(!written
+        .as_object()
+        .unwrap()
+        .contains_key("launchKloudOnStart"));
+    assert!(!written.as_object().unwrap().contains_key("modoFoco"));
+    assert_eq!(migrate_at(&path), MigrationOutcome::AlreadyMigrated);
 }
 
 #[test]
@@ -357,12 +385,12 @@ fn mapeamento_puro_preserva_validos_e_cai_no_default_por_lixo() {
 
     assert!(mapped.config.apps.is_empty());
     assert_eq!(mapped.config.hud, crate::store_schema::HudConfig::default());
-    assert!(!mapped.config.launch_kloud_on_start);
-    assert!(mapped.config.modo_foco.ativo);
-    assert!(mapped.config.modo_foco.sair_no_fim_do_jogo);
     // Query string é descartada pelo normalizador do Chat (sem perda de path).
     assert_eq!(mapped.config.chat_prefs.last_path, "/sala/xyz");
-    assert_eq!(mapped.legacy_keys, vec!["chave-antiga"]);
+    assert_eq!(
+        mapped.legacy_keys,
+        vec!["chave-antiga", "launchKloudOnStart", "modoFoco"]
+    );
 }
 
 #[test]

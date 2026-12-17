@@ -22,25 +22,19 @@ fn temp_dir(name: &str) -> PathBuf {
 
 #[test]
 fn confirmacao_ignora_caixa_e_espacos_nas_pontas() {
-    assert!(matches_confirmation_phrase("KLOUD_GAMES", "KLOUD_GAMES"));
-    assert!(matches_confirmation_phrase("kloud_games", "KLOUD_GAMES"));
-    assert!(matches_confirmation_phrase(
-        "  KlOuD_GaMeS  ",
-        "KLOUD_GAMES"
-    ));
     assert!(matches_confirmation_phrase("kolnd hub", "Kolnd Hub"));
     assert!(matches_confirmation_phrase("  KOLND HUB ", "Kolnd Hub"));
     assert!(!matches_confirmation_phrase("Kolnd", "Kolnd Hub"));
-    assert!(!matches_confirmation_phrase("KLOUD_GAMES", "Kolnd Hub"));
+    assert!(!matches_confirmation_phrase("Outro App", "Kolnd Hub"));
     assert!(!matches_confirmation_phrase("", "Kolnd Hub"));
 }
 
 #[test]
 fn validate_confirmation_phrase_nao_ecoa_valor_cru() {
     assert!(validate_confirmation_phrase(
-        &json!("KLOUD_GAMES"),
+        &json!("Kolnd Hub"),
         "confirmation",
-        KLOUD_CONFIRMATION_PHRASE
+        HUB_CONFIRMATION_PHRASE
     )
     .is_ok());
     let error = validate_confirmation_phrase(
@@ -68,7 +62,7 @@ fn validate_confirmation_phrase_nao_ecoa_valor_cru() {
 #[test]
 fn progresso_serializa_no_contrato_camel_case_e_limita_100() {
     let event = UninstallProgress::new(
-        "kloud",
+        "spawn",
         ProgressStatus::Running,
         140,
         Some("Desinstalando…"),
@@ -77,7 +71,7 @@ fn progresso_serializa_no_contrato_camel_case_e_limita_100() {
     assert_eq!(
         serde_json::to_value(&event).unwrap(),
         json!({
-            "stepId": "kloud",
+            "stepId": "spawn",
             "status": "running",
             "progress": 100,
             "message": "Desinstalando…"
@@ -141,21 +135,18 @@ fn caminhos_de_dados_e_logs_ficam_em_appdata() {
         appdata.join("kolnd-hub").join("logs")
     );
     assert_eq!(
-        kloud_uninstall_log_path_in(appdata),
+        uninstall_log_path_in(appdata),
         appdata
             .join("kolnd-hub")
             .join("logs")
-            .join(KLOUD_UNINSTALL_LOG_FILE)
+            .join(UNINSTALL_LOG_FILE)
     );
 }
 
 #[test]
 fn append_uninstall_log_cria_pasta_e_acrescenta_linhas() {
     let dir = temp_dir("log");
-    let path = dir
-        .join("kolnd-hub")
-        .join("logs")
-        .join("kloud-games-uninstall.log");
+    let path = dir.join("kolnd-hub").join("logs").join("uninstall.log");
     assert!(!path.exists());
     assert!(append_uninstall_log_in(&path, "primeira linha"));
     assert!(append_uninstall_log_in(&path, "segunda linha"));

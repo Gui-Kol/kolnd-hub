@@ -38,7 +38,7 @@ fn validate_absolem_launch_aceita_objeto_estrito_e_normaliza_app_id() {
 #[test]
 fn validate_absolem_launch_rejeita_outro_app_sem_ecoa_valor() {
     for value in [
-        json!({ "appId": "kloud-games", "command": "KLOUD_GAMES.exe" }),
+        json!({ "appId": "outro-app", "command": "OUTRO.exe" }),
         json!({ "appId": "outro", "command": "x.exe", "cwd": "" }),
         json!({ "appId": "   ", "command": "x.exe" }),
         json!({ "appId": "absolem", "command": "x.exe", "extra": "SEGREDO" }),
@@ -51,7 +51,7 @@ fn validate_absolem_launch_rejeita_outro_app_sem_ecoa_valor() {
         let error = validate_absolem_launch(&value).unwrap_err();
         let message = error.to_string();
         assert!(!message.is_empty());
-        assert!(!message.contains("kloud-games"));
+        assert!(!message.contains("outro-app"));
         assert!(!message.contains("SEGREDO"));
     }
 
@@ -78,7 +78,7 @@ fn validate_managed_app_id_aceita_somente_absolem() {
         "absolem"
     );
     for value in [
-        json!("kloud-games"),
+        json!("outro-app"),
         json!("Absolem"),
         json!(" absolem "),
         json!(""),
@@ -88,7 +88,7 @@ fn validate_managed_app_id_aceita_somente_absolem() {
     ] {
         let error = validate_managed_app_id(&value).unwrap_err();
         let text = error.to_string();
-        assert!(!text.contains("kloud-games"));
+        assert!(!text.contains("outro-app"));
         if let Some(raw) = value.as_str() {
             if !raw.is_empty() {
                 assert!(!text.contains(raw), "não deve ecoar {raw}");

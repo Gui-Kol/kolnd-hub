@@ -162,7 +162,7 @@ O Hub Rust cobre o fluxo principal do Electron: navegação, titlebar custom,
 busca/ajuda, Biblioteca (cards, importação Steam/Epic/Minecraft, edição,
 `I CAN RUN?` com base local), Chat (Go Live/WhatsApp em WebViews isolados,
 não lidas/badge/som, erros/offline/recarga/limpar sessão, zoom/mudo), Meu PC
-(11 abas), Configurações (5 abas), IA (Absolem via `app_launch` com UAC e
+(11 abas), Configurações (4 abas), IA (Absolem via `app_launch` com UAC e
 terminal OpenCode em PTY real), atualizações, Big Picture e desinstalação. As
 pendências de paridade, em ordem de prioridade, são:
 
@@ -171,10 +171,10 @@ pendências de paridade, em ordem de prioridade, são:
 | Absolem / Organizador | Aba Kanban/Tarefas (`organizador_*`, frentes, milestones, revisões) não existe; `organizador`/`absolem` abrem a página IA. |
 | Controle local / Absolem externo | Sem servidor local/pipe com token, comandos de UI remotamente (`hubUiCommand`/`page.open`) nem detecção do Absolem aberto fora do Hub (só o processo lançado pelo Hub é monitorado). |
 | Chat | `chatMedia.mjs` (mic/câmera permissões/seletor de fontes) tem backend e testes mas não está montado na tela; faltam Voltar/Avançar, copiar link da sala, confirmação ao recarregar/sair de sala, toggle/contador do bloqueador de anúncios e prefs do WhatsApp (habilitar/som/mudo específicos). O wry não liga automaticamente o `getDisplayMedia` do guest ao seletor. |
-| Primeira execução | Backend `first_run_check/start` existe, mas não há tela `?first-run=1`; Kloud Games/Programas ainda são `Skipped` (o instalador Rust só embute o Absolem, não o `KLOUD_GAMES.msi`) e não há cancelar/retry/marcar concluído pela UI. |
+| Primeira execução | Backend `first_run_check/start` existe, mas não há tela `?first-run=1`; o deploy de Programas ainda é `Skipped` e não há cancelar/retry/marcar concluído pela UI. |
 | HUD / Monitor | A sobreposição do HUD é local na tela Meu PC (não é janela transparente always-on-top/click-through); faltam `hud.items` por grupo, toggle pelo Big Picture e métricas de temperatura/voltagem/clocks/VRAM/potência (monitor leve só de CPU/RAM/disco, sem driver opcional). PresentMon e PawnIO (disponíveis em `kolnd-hub/resources/{fps,pawnio}`) ainda não são staged/embutidos em `resources/`/`bundle.resources` do Rust → FPS e sensores avançados indisponíveis na build atual. |
 | Configurações | Faltam seções Desempenho (suspender durante jogo), Notificações nativas de crash, Gerenciador de títulos, Diagnóstico/relatório de hardware, Acesso remoto e Backup/restauração de configuração. Telemetria remota é ausência intencional (sem coleta remota). |
-| Modo foco / games | `sairNoFimDoJogo` é persistido, mas não há auto-saída no fim do jogo; `gameSuspension` só existe no schema/migração (sem backend/UI). |
+| Suspensão de jogos | `gameSuspension` só existe no schema/migração (sem backend/UI). |
 | Novidades | Sem modal/botão "Novidades" nem registro da última versão vista (o banner de atualização existe). |
 | Big Picture | Transição CSS fade/zoom sem WebGL/partículas/captura, SFX WebAudio sintetizados, sem banners do jogo; menu sem toggle do HUD, desligar PC, fechar Hub ou definir/remover banner. |
 | Biblioteca | Faltam Saúde da biblioteca, seleção/remoção em lote, selo/filtro de `.exe` ausente, filtros por origem/ordenação, cancelar importação com progresso, benchmark como desempate no `I CAN RUN?` e extração/busca automática de ícone/capa (hoje há ícone SVG gerado e mídia manual). |

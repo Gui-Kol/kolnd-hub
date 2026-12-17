@@ -2,7 +2,7 @@
 //
 // Vanilla ESM sem dependências (mesma decisão das Tasks 08–13), consumindo os
 // componentes base (Button, Modal, Toast, ErrorState) e os tokens do tema.
-// Seções: Geral, Atalhos, Modo foco, Registro de uso e Zona de perigo.
+// Seções: Geral, Atalhos, Registro de uso e Zona de perigo.
 //
 // Todo comando IPC devolve `{ success, data?, error? }`; o renderer valida o
 // formato antes de usar. Nenhum uso de `innerHTML`, nenhuma requisição externa
@@ -12,13 +12,7 @@ import { createButton } from '../../components/button.mjs'
 import { createModal } from '../../components/modal.mjs'
 import { createToast, createToastRegion } from '../../components/toast.mjs'
 import { createErrorState } from '../../components/errorState.mjs'
-import {
-  canUninstallHub,
-  canUninstallKloud,
-  createUninstallFlow,
-  describeKloudDetection,
-  getHubGateMessage
-} from './uninstallFlow.mjs'
+import { canUninstallHub, createUninstallFlow, getHubGateMessage } from './uninstallFlow.mjs'
 
 export const SETTINGS_CLASS = 'kolnd-settings'
 export const UNINSTALL_PHRASE = 'Kolnd Hub'
@@ -72,23 +66,15 @@ export const SHORTCUT_ACTIONS = Object.freeze([
     label: 'Big Picture',
     description: 'Abrir ou fechar o modo Big Picture.',
     helpId: 'shortcut.big-picture'
-  }),
-  Object.freeze({
-    id: 'focus',
-    label: 'Modo foco',
-    description: 'Ligar ou desligar o modo foco.',
-    helpId: 'shortcut.focus-mode'
   })
 ])
 export const SHORTCUT_ACTION_LABELS = Object.freeze({
   hud: 'HUD',
-  bigPicture: 'Big Picture',
-  focus: 'modo foco'
+  bigPicture: 'Big Picture'
 })
 export const TABS = Object.freeze([
   Object.freeze({ id: 'general', label: 'Geral' }),
   Object.freeze({ id: 'shortcuts', label: 'Atalhos' }),
-  Object.freeze({ id: 'focus', label: 'Modo foco' }),
   Object.freeze({ id: 'usage', label: 'Registro de uso' }),
   Object.freeze({ id: 'danger', label: 'Zona de perigo' })
 ])
@@ -304,7 +290,7 @@ export function validateGeneralPreferences(input = {}) {
   const language = typeof input.language === 'string' ? input.language : ''
   if (!LANGUAGES.includes(language)) errors.language = 'Idioma inválido.'
   const values = { theme, language }
-  for (const key of ['notifyOnCrash', 'startWithWindows', 'launchKloudOnStart']) {
+  for (const key of ['notifyOnCrash', 'startWithWindows']) {
     if (typeof input[key] !== 'boolean') errors[key] = 'Valor inválido.'
     else values[key] = input[key]
   }
@@ -557,13 +543,10 @@ export function createSettingsScreen(options = {}) {
     locked: false,
     general: null,
     shortcuts: null,
-    focus: null,
     usagePrefs: null,
     usageSummary: null,
     usageEvents: [],
     usageFilters: { from: '', to: '', type: '', page: '' },
-    kloudDetection: null,
-    kloudStatusOk: false,
     hubStatus: null,
     hubStatusOk: false
   }
@@ -656,15 +639,6 @@ export function createSettingsScreen(options = {}) {
     isLocked: () => state.locked
   })
 
-  function applyFocusModeDom() {
-    if (!doc.documentElement) return
-    if (state.focus?.ativo === true) {
-      doc.documentElement.dataset.focusMode = 'true'
-    } else {
-      delete doc.documentElement.dataset.focusMode
-    }
-  }
-
   // ── Estrutura base ─────────────────────────────────────────────────────
 
   const root = createEl(doc, 'section', SETTINGS_CLASS)
@@ -678,7 +652,7 @@ export function createSettingsScreen(options = {}) {
     doc,
     'p',
     'kolnd-settings__subtitle',
-    'Preferências do Hub, atalhos globais, modo foco, registro de uso local e zona de perigo. Tudo fica na sua máquina.'
+    'Preferências do Hub, atalhos globais, registro de uso local e zona de perigo. Tudo fica na sua máquina.'
   )
   headingWrap.append(titleEl, subtitle)
   const headerActions = createEl(doc, 'div', 'kolnd-settings__header-actions')
@@ -778,12 +752,7 @@ export function createSettingsScreen(options = {}) {
   }
 
   async function loadDangerStatuses() {
-    const [kloudResult, hubResult] = await Promise.allSettled([
-      call('uninstall_kloud_status'),
-      call('uninstall_hub_status')
-    ])
-    state.kloudStatusOk = kloudResult.status === 'fulfilled'
-    state.kloudDetection = state.kloudStatusOk ? kloudResult.value : null
+    const [hubResult] = await Promise.allSettled([call('uninstall_hub_status')])
     state.hubStatusOk = hubResult.status === 'fulfilled'
     state.hubStatus = state.hubStatusOk ? hubResult.value : null
   }
@@ -800,10 +769,6 @@ export function createSettingsScreen(options = {}) {
       } else if (tabId === 'shortcuts') {
         state.shortcuts = await call('shortcuts_get')
         renderShortcuts(panel)
-      } else if (tabId === 'focus') {
-        state.focus = await call('focus_get')
-        applyFocusModeDom()
-        renderFocus(panel)
       } else if (tabId === 'usage') {
         const filters = buildUsageFilters(state.usageFilters)
         const payload = filters.ok ? filters.payload : {}
@@ -838,7 +803,6 @@ export function createSettingsScreen(options = {}) {
     setPanelBusy(panel, false)
     if (active === 'general' && state.general) renderGeneral(panel)
     else if (active === 'shortcuts' && state.shortcuts) renderShortcuts(panel)
-    else if (active === 'focus' && state.focus) renderFocus(panel)
     else if (active === 'usage' && state.usagePrefs) renderUsage(panel)
     else if (active === 'danger') renderDanger(panel)
   }
@@ -902,13 +866,6 @@ export function createSettingsScreen(options = {}) {
       checked: settings.notifyOnCrash !== false,
       disabled: state.locked
     })
-    const launchKloudToggle = createToggle(doc, {
-      id: 'kolnd-settings-launch-kloud',
-      label: 'Iniciar Kloud Games junto com o Hub',
-      description: 'Abre o Kloud Games quando o Hub iniciar.',
-      checked: settings.launchKloudOnStart === true,
-      disabled: state.locked
-    })
     const autostartSupported = settings.autostartSupported !== false
     const autostartToggle = createToggle(doc, {
       id: 'kolnd-settings-autostart',
@@ -919,7 +876,7 @@ export function createSettingsScreen(options = {}) {
       checked: settings.startWithWindows === true,
       disabled: state.locked || !autostartSupported
     })
-    form.append(notifyToggle.wrap, launchKloudToggle.wrap, autostartToggle.wrap)
+    form.append(notifyToggle.wrap, autostartToggle.wrap)
 
     const saveGroup = createButton({
       doc,
@@ -932,8 +889,7 @@ export function createSettingsScreen(options = {}) {
           theme: themeField.select.value,
           language: languageField.select.value,
           notifyOnCrash: notifyToggle.input.checked,
-          startWithWindows: autostartToggle.input.checked,
-          launchKloudOnStart: launchKloudToggle.input.checked
+          startWithWindows: autostartToggle.input.checked
         })
         if (!validation.ok) {
           showToast('error', 'Revise as preferências destacadas.')
@@ -1100,88 +1056,6 @@ export function createSettingsScreen(options = {}) {
       card.append(toolbar)
       panel.append(card)
     }
-  }
-
-  // ── Seção Modo foco ────────────────────────────────────────────────────
-
-  async function updateFocus(field, active) {
-    if (state.locked) return
-    try {
-      const next =
-        field === 'active'
-          ? await call('focus_set_active', { value: active })
-          : await call('focus_set_auto_exit', { value: active })
-      if (next && typeof next === 'object') {
-        state.focus = {
-          ativo: next.ativo === true,
-          sairNoFimDoJogo: next.sairNoFimDoJogo !== false
-        }
-      }
-      applyFocusModeDom()
-      showToast('success', 'Modo foco atualizado.')
-      renderFocus(panelOf('focus'))
-    } catch (err) {
-      showToast('error', errorMessage(err))
-      try {
-        state.focus = await call('focus_get')
-      } catch {
-        // mantém o estado anterior
-      }
-      applyFocusModeDom()
-      renderFocus(panelOf('focus'))
-    }
-  }
-
-  function renderFocus(panel) {
-    clearNode(panel)
-    const focus = state.focus || { ativo: false, sairNoFimDoJogo: true }
-    const card = createEl(doc, 'div', 'kolnd-settings__card surface-card')
-    card.append(createEl(doc, 'h2', 'kolnd-settings__section-title', 'Modo foco'))
-    card.append(
-      createEl(
-        doc,
-        'p',
-        'kolnd-settings__note',
-        'Enquanto o modo foco está ativo, o Hub suprime suas notificações nativas. O estado é persistido no config.json e publicado pelo evento focus:changed.'
-      )
-    )
-    const activeToggle = createToggle(doc, {
-      id: 'kolnd-settings-focus-active',
-      label: 'Modo foco ativo',
-      description: focus.ativo
-        ? 'Ativo: notificações nativas do Hub suprimidas.'
-        : 'Inativo: notificações nativas do Hub permitidas.',
-      checked: focus.ativo === true,
-      disabled: state.locked,
-      onChange: (checked) => updateFocus('active', checked)
-    })
-    const autoExitToggle = createToggle(doc, {
-      id: 'kolnd-settings-focus-auto-exit',
-      label: 'Sair do modo foco ao terminar o jogo',
-      description: 'Encerra o modo foco após o último jogo em execução terminar.',
-      checked: focus.sairNoFimDoJogo !== false,
-      disabled: state.locked,
-      onChange: (checked) => updateFocus('auto-exit', checked)
-    })
-    card.append(activeToggle.wrap, autoExitToggle.wrap)
-    panel.append(card)
-
-    const stats = createEl(doc, 'div', 'kolnd-settings__stats')
-    stats.append(
-      createInfoCard(
-        doc,
-        'Estado atual',
-        focus.ativo ? 'Ativo' : 'Inativo',
-        focus.ativo ? 'Notificações nativas suprimidas' : 'Notificações nativas permitidas'
-      ),
-      createInfoCard(
-        doc,
-        'Saída automática',
-        focus.sairNoFimDoJogo !== false ? 'Ligada' : 'Desligada',
-        'Ao terminar o último jogo'
-      )
-    )
-    panel.append(stats)
   }
 
   // ── Seção Registro de uso ──────────────────────────────────────────────
@@ -1599,7 +1473,7 @@ export function createSettingsScreen(options = {}) {
         doc,
         'p',
         'kolnd-settings__warning',
-        'As ações desta seção são destrutivas. Elas exigem confirmação digitada (KLOUD_GAMES / Kolnd Hub) e travam a interface durante o fluxo.'
+        'As ações desta seção são destrutivas. Elas exigem confirmação digitada (Kolnd Hub) e travam a interface durante o fluxo.'
       )
     )
     const refreshGroup = createButton({
@@ -1616,50 +1490,6 @@ export function createSettingsScreen(options = {}) {
     refreshBar.append(refreshGroup)
     card.append(refreshBar)
 
-    // ── Kloud Games ──────────────────────────────────────────────────
-    const kloudCard = createEl(
-      doc,
-      'div',
-      'kolnd-settings__subcard surface-card kolnd-settings__danger-card'
-    )
-    kloudCard.append(createEl(doc, 'h3', 'kolnd-settings__subtitle', 'Desinstalar Kloud Games'))
-    kloudCard.append(
-      createEl(
-        doc,
-        'p',
-        'kolnd-settings__note',
-        'Remove o Kloud Games (programa, configurações, serviço, regras de firewall, PATH e atalhos). Suas preferências do Hub continuam salvas.'
-      )
-    )
-    const kloudStatusRow = createEl(doc, 'div', 'kolnd-settings__toolbar')
-    const kloudStatusText = state.kloudStatusOk
-      ? describeKloudDetection(state.kloudDetection)
-      : 'Status indisponível.'
-    kloudStatusRow.append(createEl(doc, 'p', 'kolnd-settings__meta', kloudStatusText))
-    if (state.kloudStatusOk && state.kloudDetection?.status === 'missing') {
-      kloudStatusRow.append(createBadge(doc, 'Não instalado', 'neutral'))
-    }
-    if (state.kloudStatusOk && state.kloudDetection?.status === 'partial') {
-      kloudStatusRow.append(createBadge(doc, 'Instalação quebrada', 'warning'))
-    }
-    kloudCard.append(kloudStatusRow)
-    const kloudEnabled =
-      !state.locked && state.kloudStatusOk && canUninstallKloud(state.kloudDetection)
-    const kloudGroup = createButton({
-      doc,
-      label: 'Desinstalar Kloud Games',
-      variant: 'danger',
-      helpId: 'uninstall.kloud',
-      helpTitle: 'Desinstalar Kloud Games',
-      onClick: () => {
-        if (kloudEnabled) uninstallFlow.openKloud(state.kloudDetection)
-      }
-    })
-    applyButtonDisabled(kloudGroup, !kloudEnabled)
-    const kloudToolbar = createEl(doc, 'div', 'kolnd-settings__toolbar')
-    kloudToolbar.append(kloudGroup)
-    kloudCard.append(kloudToolbar)
-
     // ── Kolnd Hub ────────────────────────────────────────────────────
     const hubCard = createEl(
       doc,
@@ -1672,7 +1502,7 @@ export function createSettingsScreen(options = {}) {
         doc,
         'p',
         'kolnd-settings__note',
-        'Remove o Kolnd Hub e também desinstala o Kloud Games durante o processo (perguntaremos a cada passo). As configurações do Absolem seguem a sua escolha de dados.'
+        'Remove o Kolnd Hub do PC; as configurações do Absolem e seus dados seguem a sua escolha de dados.'
       )
     )
     const hubStatusText = !state.hubStatusOk
@@ -1712,23 +1542,11 @@ export function createSettingsScreen(options = {}) {
         ? 'Interface travada: desinstalação em andamento.'
         : 'Interface liberada: nenhum fluxo destrutivo em andamento.'
     )
-    card.append(kloudCard, hubCard, status)
+    card.append(hubCard, status)
     panel.append(card)
   }
 
   // ── Eventos IPC ────────────────────────────────────────────────────────
-
-  const focusListener = listenTauriEvent(win, 'focus:changed', (event) => {
-    const payload = event?.payload
-    if (!payload || typeof payload !== 'object') return
-    state.focus = {
-      ativo: payload.ativo === true,
-      sairNoFimDoJogo: payload.sairNoFimDoJogo !== false
-    }
-    applyFocusModeDom()
-    if (state.activeTab === 'focus') renderFocus(panelOf('focus'))
-  })
-  if (typeof focusListener === 'function') destroyHandlers.push(focusListener)
 
   const shortcutsListener = listenTauriEvent(win, 'shortcuts:changed', (event) => {
     const payload = event?.payload

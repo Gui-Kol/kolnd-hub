@@ -30,7 +30,7 @@ import {
 test('constantes da tela seguem as allowlists do backend', () => {
   assert.deepEqual(
     TABS.map((tab) => tab.id),
-    ['general', 'shortcuts', 'focus', 'usage', 'danger']
+    ['general', 'shortcuts', 'usage', 'danger']
   )
   assert.deepEqual(THEMES, ['dark'])
   assert.deepEqual(LANGUAGES, ['pt-BR'])
@@ -79,14 +79,16 @@ test('parseShortcutInput separa desativar de entrada inválida', () => {
 test('findShortcutConflict compara forma canônica e ignora a própria ação', () => {
   const status = {
     hud: { accelerator: 'Control+Alt+H', registered: true },
-    bigPicture: { accelerator: 'Control+Alt+B', registered: true },
-    focus: { accelerator: null, registered: false }
+    bigPicture: { accelerator: 'Control+Alt+B', registered: true }
   }
   assert.equal(findShortcutConflict('ctrl+alt+b', status, 'hud'), 'bigPicture')
+  assert.equal(findShortcutConflict('ctrl+alt+h', status, 'bigPicture'), 'hud')
   assert.equal(findShortcutConflict('Control+Alt+H', status, 'hud'), null)
-  assert.equal(findShortcutConflict('Shift+Super+F9', status, 'focus'), null)
+  assert.equal(findShortcutConflict('Shift+Super+F9', status, 'bigPicture'), null)
   assert.equal(findShortcutConflict('lixo', status, 'hud'), null)
   assert.equal(conflictMessage('bigPicture'), 'Este atalho já está em uso por Big Picture.')
+  assert.equal(conflictMessage('hud'), 'Este atalho já está em uso por HUD.')
+  assert.equal(conflictMessage('desconhecida'), 'Este atalho já está em uso por desconhecida.')
 })
 
 test('shortcutStatusBadge cobre desativado, erro, registrado e inativo', () => {
@@ -119,6 +121,7 @@ test('validateGeneralPreferences espelha allowlists e booleanos estritos', () =>
     language: 'pt-BR',
     notifyOnCrash: true,
     startWithWindows: false,
+    // Chave legada do Kloud Games não é exposta nem validada.
     launchKloudOnStart: true
   })
   assert.equal(ok.ok, true)
@@ -126,23 +129,22 @@ test('validateGeneralPreferences espelha allowlists e booleanos estritos', () =>
     theme: 'dark',
     language: 'pt-BR',
     notifyOnCrash: true,
-    startWithWindows: false,
-    launchKloudOnStart: true
+    startWithWindows: false
   })
 
   const bad = validateGeneralPreferences({
     theme: 'claro',
     language: 'en-US',
     notifyOnCrash: 'sim',
-    startWithWindows: 1,
-    launchKloudOnStart: null
+    startWithWindows: 1
   })
   assert.equal(bad.ok, false)
   assert.ok(bad.errors.theme)
   assert.ok(bad.errors.language)
   assert.ok(bad.errors.notifyOnCrash)
   assert.ok(bad.errors.startWithWindows)
-  assert.ok(bad.errors.launchKloudOnStart)
+  assert.equal(bad.errors.launchKloudOnStart, undefined)
+  assert.equal(bad.errors.focus, undefined)
 })
 
 test('validateUsageLogForm aceita só retenção 7, 30 ou 90', () => {
@@ -167,7 +169,7 @@ test('confirmação da zona de perigo é Kolnd Hub case-insensitive', () => {
   assert.equal(matchesUninstallPhrase('KOLND HUB'), true)
   assert.equal(matchesUninstallPhrase('  KoLnD hUb  '), true)
   assert.equal(matchesUninstallPhrase('Kolnd'), false)
-  assert.equal(matchesUninstallPhrase('KLOUD_GAMES'), false)
+  assert.equal(matchesUninstallPhrase('Outro App'), false)
   assert.equal(matchesUninstallPhrase(null), false)
 
   assert.equal(isUninstallActionEnabled({ phrase: 'Kolnd Hub' }), true)
@@ -290,6 +292,6 @@ test('createTauriInvoke encontra os dois formatos do Tauri 2', async () => {
   const invokeB = createTauriInvoke({
     __TAURI_INTERNALS__: { invoke: async () => 'interno' }
   })
-  assert.equal(await invokeB('focus_get'), 'interno')
+  assert.equal(await invokeB('config_general_get'), 'interno')
   assert.equal(createTauriInvoke({}), null)
 })

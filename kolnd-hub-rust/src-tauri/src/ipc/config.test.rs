@@ -86,16 +86,21 @@ fn validate_general_patch_aceita_parcial_e_rejeita_invalido() {
         "theme": "dark",
         "language": "pt-BR",
         "notifyOnCrash": false,
-        "startWithWindows": true,
-        "launchKloudOnStart": true
+        "startWithWindows": true
     }))
     .unwrap();
     assert_eq!(full.notify_on_crash, Some(false));
     assert_eq!(full.start_with_windows, Some(true));
-    assert_eq!(full.launch_kloud_on_start, Some(true));
+    assert!(full.touches_store_prefs());
+    assert!(!GeneralPrefsPatch::default().touches_store_prefs());
 
-    let only_launch = validate_general_patch(&json!({ "launchKloudOnStart": true })).unwrap();
-    assert!(!only_launch.touches_store_prefs());
+    // Campo legado do Kloud Games não é mais aceito no patch.
+    assert_eq!(
+        validate_general_patch(&json!({ "launchKloudOnStart": true }))
+            .unwrap_err()
+            .failure,
+        ValidationFailure::UnknownField
+    );
 
     assert_eq!(
         validate_general_patch(&json!({})).unwrap_err().failure,
@@ -341,7 +346,7 @@ fn validate_uninstall_confirmation_aceita_frase_case_insensitive() {
         ValidationFailure::InvalidFormat
     );
     assert_eq!(
-        validate_uninstall_confirmation(&json!("KLOUD_GAMES"))
+        validate_uninstall_confirmation(&json!("Outro App"))
             .unwrap_err()
             .failure,
         ValidationFailure::InvalidFormat

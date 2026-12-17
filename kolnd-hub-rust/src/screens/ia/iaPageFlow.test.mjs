@@ -571,7 +571,7 @@ test("falha no gancho de lançamento exibe mensagem e reabilita o botão", async
 
 test("validação local bloqueia app errado sem chamar IPC nem gancho", async () => {
   const { page, root, calls, fixture } = setupPage({
-    absolemApp: { appId: "kloud-games", command: "x.exe", cwd: "" },
+    absolemApp: { appId: "outro-app", command: "x.exe", cwd: "" },
   });
   assert.equal(await page.launchAbsolem(), false);
   assert.equal(calls.length, 0);

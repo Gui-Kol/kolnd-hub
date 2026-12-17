@@ -1,30 +1,25 @@
-//! Desinstalação do Kloud Games e do Kolnd Hub (Task 16).
+//! Desinstalação do Kolnd Hub.
 //!
-//! Mesmo desenho do Electron (`kolnd-hub/src/main/uninstall/*`):
-//! - `detection`: leitura tolerante do registro/serviço/executável e tabela
-//!   pura de códigos do msiexec — nada aqui apaga arquivo nem eleva;
-//! - `kloud`: MSI per-machine (`msiexec /x {ProductCode} /qn /norestart`)
-//!   elevado por um único UAC via PowerShell `-Verb RunAs` + `-EncodedCommand`
-//!   (nunca um `.ps1` em pasta gravável pelo usuário), encerramento do
-//!   `KLOUD_GAMES.exe` em duas tentativas, limpeza de `config\` e das pastas
-//!   por usuário e laudo pós-desinstalação;
+//! Mesmo desenho do Electron (`kolnd-hub/src/main/uninstall/*`), sem o fluxo
+//! de terceiros que existia antes:
+//! - `detection`: leitura tolerante do registro e resolução do desinstalador
+//!   do Hub — nada aqui apaga arquivo nem eleva;
 //! - `hub`: resolve o desinstalador (NSIS/MSI) ANTES de qualquer destruição,
-//!   roda o fluxo do Kloud Games, inicia o desinstalador desanexado e só
-//!   então apaga (wipe opcional) `%APPDATA%\kolnd-hub` e `%APPDATA%\absolem`;
+//!   inicia o desinstalador desanexado e só então apaga (wipe opcional)
+//!   `%APPDATA%\kolnd-hub` e `%APPDATA%\absolem`;
 //! - `backup`: cópia opcional de `%APPDATA%\kolnd-hub` antes do wipe;
 //! - `wipe`: apagamento item a item, tolerante a falhas individuais e com
 //!   trava de nome de pasta (nunca apaga fora dos nomes esperados).
 //!
-//! Toda ação destrutiva exige confirmação digitada (`KLOUD_GAMES` ou
-//! `Kolnd Hub`, case-insensitive) e roda sob o `IpcFlowState` (bandeja, X da
-//! janela e `app:shutdown` inertes). Nenhum dado sai da máquina.
+//! Toda ação destrutiva exige confirmação digitada (`Kolnd Hub`,
+//! case-insensitive) e roda sob o `IpcFlowState` (bandeja, X da janela e
+//! `app:shutdown` inertes). Nenhum dado sai da máquina.
 
 #![allow(dead_code)]
 
 pub mod backup;
 pub mod detection;
 pub mod hub;
-pub mod kloud;
 pub mod wipe;
 
 use crate::ipc::validation::{ValidationError, ValidationFailure};
@@ -34,18 +29,10 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Nome da imagem do processo do Kloud Games.
-pub const KLOUD_PROCESS_NAME: &str = "KLOUD_GAMES.exe";
-/// Nome do serviço per-machine do Kloud Games.
-pub const KLOUD_SERVICE_NAME: &str = "KLOUD_GAMESsvc";
-/// Pasta temporária do Kloud Games em `%TEMP%`.
-pub const KLOUD_TEMP_DIR_NAME: &str = "KLOUD_GAMES";
-/// Frase de confirmação digitada para desinstalar o Kloud Games.
-pub const KLOUD_CONFIRMATION_PHRASE: &str = "KLOUD_GAMES";
 /// Frase de confirmação digitada para desinstalar o Kolnd Hub.
 pub const HUB_CONFIRMATION_PHRASE: &str = "Kolnd Hub";
-/// Nome do log de desinstalação do Kloud Games (dentro de `logs\`).
-pub const KLOUD_UNINSTALL_LOG_FILE: &str = "kloud-games-uninstall.log";
+/// Nome do log local do fluxo de desinstalação (dentro de `logs\`).
+pub const UNINSTALL_LOG_FILE: &str = "uninstall.log";
 
 /// Status de um evento de progresso (mesmo contrato do Electron).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,58 +106,6 @@ pub struct HubWipeResult {
     pub errors: Vec<HubWipeItemError>,
 }
 
-/// Laudo pós-desinstalação do Kloud Games (`uninstallVerify.ts`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KloudGamesUninstallReport {
-    pub exe_gone: bool,
-    pub service_gone: bool,
-    pub registry_gone: bool,
-    pub shortcuts_gone: bool,
-    pub temp_cleaned: bool,
-    pub config_gone: bool,
-    pub remaining: Vec<String>,
-    pub log_path: String,
-}
-
-/// Relatório completo de uma desinstalação (Kloud Games ou etapa do Hub).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UninstallReport {
-    pub success: bool,
-    pub cancelled: bool,
-    pub needs_reboot: bool,
-    pub remaining: Vec<String>,
-    pub log_path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub report: Option<KloudGamesUninstallReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stage: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub msiexec_kind: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub orphan_manual: Option<bool>,
-}
-
-impl UninstallReport {
-    pub fn new(log_path: String) -> Self {
-        Self {
-            success: false,
-            cancelled: false,
-            needs_reboot: false,
-            remaining: Vec::new(),
-            log_path,
-            report: None,
-            error: None,
-            stage: None,
-            msiexec_kind: None,
-            orphan_manual: None,
-        }
-    }
-}
-
 // ── Confirmação digitada ──────────────────────────────────────────────────
 
 /// `true` quando o texto digitado confere com a frase (case-insensitive,
@@ -226,14 +161,14 @@ pub fn hub_logs_dir_in(appdata: &Path) -> PathBuf {
     kolnd_hub_data_dir_in(appdata).join("logs")
 }
 
-/// Log de desinstalação do Kloud Games (`...\logs\kloud-games-uninstall.log`).
-pub fn kloud_uninstall_log_path_in(appdata: &Path) -> PathBuf {
-    hub_logs_dir_in(appdata).join(KLOUD_UNINSTALL_LOG_FILE)
+/// Log da desinstalação (`...\logs\uninstall.log`).
+pub fn uninstall_log_path_in(appdata: &Path) -> PathBuf {
+    hub_logs_dir_in(appdata).join(UNINSTALL_LOG_FILE)
 }
 
 /// Caminho padrão do log de desinstalação (best-effort).
-pub fn default_kloud_uninstall_log_path() -> Option<PathBuf> {
-    default_appdata_dir().map(|appdata| kloud_uninstall_log_path_in(&appdata))
+pub fn default_uninstall_log_path() -> Option<PathBuf> {
+    default_appdata_dir().map(|appdata| uninstall_log_path_in(&appdata))
 }
 
 /// Acrescenta uma entrada carimbada ao log de desinstalação. Best-effort:
@@ -255,7 +190,7 @@ pub fn append_uninstall_log_in(path: &Path, entry: &str) -> bool {
 /// Acrescenta ao log padrão de desinstalação (best-effort; sem `%APPDATA%`,
 /// apenas registra no logger local).
 pub fn append_uninstall_log(entry: &str) {
-    match default_kloud_uninstall_log_path() {
+    match default_uninstall_log_path() {
         Some(path) => {
             if !append_uninstall_log_in(&path, entry) {
                 crate::logger::warn("uninstall", "falha ao gravar o log de desinstalação");

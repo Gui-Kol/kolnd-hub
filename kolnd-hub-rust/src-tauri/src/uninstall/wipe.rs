@@ -2,22 +2,18 @@
 //!
 //! Sempre item a item, tolerando falhas individuais (listadas no resultado) e
 //! com trava de nome: a pasta-alvo precisa terminar com um dos `basename`
-//! esperados (`kolnd-hub`, `absolem`, `KLOUD_GAMES`). Nunca apaga nada fora de
-//! `%APPDATA%\kolnd-hub`, `%APPDATA%\absolem`, `%LOCALAPPDATA%\LizardByte\
-//! KLOUD_GAMES`, `%ProgramData%\KLOUD_GAMES` ou
-//! `<Program Files>\KLOUD_GAMES`. Nada aqui eleva privilégios.
+//! esperados (`kolnd-hub`, `absolem`). Nunca apaga nada fora de
+//! `%APPDATA%\kolnd-hub` ou `%APPDATA%\absolem`. Nada aqui eleva privilégios.
 
 use crate::uninstall::{
     emit_progress, HubWipeItemError, HubWipeResult, ProgressSink, ProgressStatus, WipeProgressSpec,
 };
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Nome esperado da pasta de dados do Absolem.
 pub const ABSOLEM_DATA_BASENAME: &str = "absolem";
-/// Nome esperado da pasta de dados/configuração do Kloud Games.
-pub const KLOUD_GAMES_DATA_BASENAME: &str = "KLOUD_GAMES";
 /// Nome esperado da pasta de dados do Hub.
 pub const KOLND_HUB_DATA_BASENAME: &str = "kolnd-hub";
 
@@ -217,120 +213,6 @@ pub fn wipe_absolem_data(absolem_dir: &Path, sink: &mut dyn ProgressSink) -> Hub
         "[absolem]",
         None,
     )
-}
-
-/// Wipe de uma pasta de configuração do Kloud Games (por usuário).
-pub fn wipe_kloud_config_folder(dir: &Path, sink: &mut dyn ProgressSink) -> HubWipeResult {
-    wipe_folder(
-        dir,
-        &[KLOUD_GAMES_DATA_BASENAME],
-        sink,
-        "[kloud-config]",
-        None,
-    )
-}
-
-/// Wipe manual da pasta de instalação órfã (`C:\Program Files\KLOUD_GAMES`).
-pub fn delete_kloud_games_orphan_folder(
-    target_dir: &Path,
-    sink: &mut dyn ProgressSink,
-) -> HubWipeResult {
-    wipe_folder(
-        target_dir,
-        &[KLOUD_GAMES_DATA_BASENAME],
-        sink,
-        "[orphan]",
-        None,
-    )
-}
-
-/// `true` somente para `<drive>:\Program Files\KLOUD_GAMES` ou
-/// `<drive>:\Program Files (x86)\KLOUD_GAMES` (case-insensitive).
-pub fn is_program_files_kloud_games_dir(target: &Path) -> bool {
-    let raw = target.to_string_lossy().replace('/', "\\");
-    let trimmed = raw.trim_end_matches('\\').to_ascii_lowercase();
-    let bytes = trimmed.as_bytes();
-    if bytes.len() < 4 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || bytes[2] != b'\\' {
-        return false;
-    }
-    let rest = &bytes[3..];
-    rest == b"program files\\kloud_games" || rest == b"program files (x86)\\kloud_games"
-}
-
-/// Pastas de configuração DENTRO da instalação per-machine
-/// (`<Program Files>\KLOUD_GAMES\config`).
-pub fn get_kloud_games_install_config_dirs_in(
-    program_files: Option<&Path>,
-    program_files_x86: Option<&Path>,
-) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(root) = program_files {
-        dirs.push(root.join(KLOUD_GAMES_DATA_BASENAME).join("config"));
-    }
-    if let Some(root) = program_files_x86 {
-        dirs.push(root.join(KLOUD_GAMES_DATA_BASENAME).join("config"));
-    }
-    dirs
-}
-
-/// Pastas de configuração por usuário do Kloud Games:
-/// `%LOCALAPPDATA%\LizardByte\KLOUD_GAMES` e `%ProgramData%\KLOUD_GAMES`.
-pub fn get_kloud_games_per_user_config_dirs_in(
-    local_appdata: Option<&Path>,
-    program_data: Option<&Path>,
-) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(root) = local_appdata {
-        dirs.push(root.join("LizardByte").join(KLOUD_GAMES_DATA_BASENAME));
-    }
-    if let Some(root) = program_data {
-        dirs.push(root.join(KLOUD_GAMES_DATA_BASENAME));
-    }
-    dirs
-}
-
-fn env_path(name: &str) -> Option<PathBuf> {
-    let value = std::env::var_os(name)?;
-    if value.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(value))
-}
-
-/// Pastas de configuração do Kloud Games no ambiente real (instalação +
-/// usuário).
-pub fn get_kloud_games_config_dirs() -> Vec<PathBuf> {
-    let program_files = env_path("ProgramFiles");
-    let program_files_x86 = env_path("ProgramFiles(x86)");
-    let local_appdata = env_path("LOCALAPPDATA");
-    let program_data = env_path("ProgramData").or_else(|| env_path("PROGRAMDATA"));
-    let mut dirs = get_kloud_games_install_config_dirs_in(
-        program_files.as_deref(),
-        program_files_x86.as_deref(),
-    );
-    dirs.extend(get_kloud_games_per_user_config_dirs_in(
-        local_appdata.as_deref(),
-        program_data.as_deref(),
-    ));
-    dirs
-}
-
-/// Apaga as pastas de configuração por usuário do Kloud Games que o MSI não
-/// conhece (`%LOCALAPPDATA%\LizardByte\KLOUD_GAMES` e `%ProgramData%\
-/// KLOUD_GAMES`).
-pub fn remove_kloud_games_per_user_configs(sink: &mut dyn ProgressSink) -> HubWipeResult {
-    let local_appdata = env_path("LOCALAPPDATA");
-    let program_data = env_path("ProgramData").or_else(|| env_path("PROGRAMDATA"));
-    let dirs =
-        get_kloud_games_per_user_config_dirs_in(local_appdata.as_deref(), program_data.as_deref());
-    let mut combined = HubWipeResult::default();
-    for dir in dirs {
-        let wipe = wipe_kloud_config_folder(&dir, sink);
-        combined.inventory.extend(wipe.inventory);
-        combined.deleted.extend(wipe.deleted);
-        combined.errors.extend(wipe.errors);
-    }
-    combined
 }
 
 #[cfg(test)]

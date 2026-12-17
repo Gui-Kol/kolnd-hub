@@ -12,18 +12,15 @@ fn validate_args_exige_confirmacao_e_aceita_defaults_seguros() {
     let minimal = validate_hub_uninstall_args(&json!({ "confirmation": "kolnd hub" })).unwrap();
     assert_eq!(minimal, HubUninstallArgs::default());
     assert!(!minimal.wipe_user_data);
-    assert!(!minimal.skip_kloud);
     assert_eq!(minimal.backup_path, None);
 
     let full = validate_hub_uninstall_args(&json!({
         "confirmation": "  KOLND HUB  ",
         "wipeUserData": true,
-        "skipKloud": true,
         "backupPath": "  C:\\Backups\\Kolnd  "
     }))
     .unwrap();
     assert!(full.wipe_user_data);
-    assert!(full.skip_kloud);
     assert_eq!(full.backup_path.as_deref(), Some("C:\\Backups\\Kolnd"));
 
     let empty_backup = validate_hub_uninstall_args(&json!({
@@ -77,14 +74,15 @@ fn validate_args_rejeita_invalidos_sem_ecoa_valor_cru() {
         .failure,
         ValidationFailure::InvalidType
     );
+    // Campo legado de outro fluxo (Kloud) não é mais aceito.
     assert_eq!(
         validate_hub_uninstall_args(&json!({
             "confirmation": "Kolnd Hub",
-            "skipKloud": 1
+            "skipKloud": true
         }))
         .unwrap_err()
         .failure,
-        ValidationFailure::InvalidType
+        ValidationFailure::UnknownField
     );
     assert_eq!(
         validate_hub_uninstall_args(&json!({
@@ -123,19 +121,13 @@ fn validate_args_rejeita_invalidos_sem_ecoa_valor_cru() {
 }
 
 #[test]
-fn subtipos_do_kloud_sao_filtrados_do_fluxo_do_hub() {
-    for step in [
-        "check", "kill", "msiexec", "verify", "cleanup", "done", "orphan",
-    ] {
-        assert!(is_kloud_substep_event(step), "{step}");
-    }
-    for step in ["kloud", "backup", "spawn", "wipe"] {
-        assert!(!is_kloud_substep_event(step), "{step}");
-    }
+fn passos_do_fluxo_do_hub_nao_incluem_etapa_de_terceiros() {
+    assert_eq!(HUB_UNINSTALL_STEPS, ["backup", "spawn", "wipe", "done"]);
     assert_eq!(
-        HUB_UNINSTALL_STEPS,
-        ["kloud", "backup", "spawn", "wipe", "done"]
+        HUB_UNINSTALL_ALLOWED_KEYS,
+        ["confirmation", "wipeUserData", "backupPath"]
     );
+    assert_eq!(HUB_UNINSTALL_REQUIRED_KEYS, ["confirmation"]);
 }
 
 #[test]
@@ -148,6 +140,19 @@ fn comando_msi_do_hub_usa_runas_e_instalacao_silenciosa() {
     assert!(command.contains("'/qn'"));
     assert!(command.contains("'/norestart'"));
     assert!(command.contains("exit $p.ExitCode"));
+}
+
+#[test]
+fn spawn_hub_uninstaller_valida_alvo_antes_de_executar() {
+    let missing = spawn_hub_uninstaller(&HubUninstallTarget::Exe(
+        "C:\\pasta-que-nao-existe\\Uninstall.exe".to_owned(),
+    ))
+    .unwrap_err();
+    assert!(missing.contains("não encontrado"));
+
+    let invalid_msi =
+        spawn_hub_uninstaller(&HubUninstallTarget::Msi("{curto}".to_owned())).unwrap_err();
+    assert!(invalid_msi.contains("inválido"));
 }
 
 #[test]
@@ -172,20 +177,20 @@ fn outcome_serializa_campos_opcionais_e_omite_falsos() {
         })
     );
 
-    let paused = HubUninstallOutcome {
+    let failure = HubUninstallOutcome {
         success: false,
-        paused: true,
-        kloud_error: Some("UAC recusado".to_owned()),
-        stage: Some("kloud".to_owned()),
+        error: Some("Desinstalador não encontrado".to_owned()),
+        stage: Some("spawn".to_owned()),
+        log_path: Some("C:\\logs\\uninstall.log".to_owned()),
         ..HubUninstallOutcome::default()
     };
     assert_eq!(
-        serde_json::to_value(&paused).unwrap(),
+        serde_json::to_value(&failure).unwrap(),
         json!({
             "success": false,
-            "paused": true,
-            "kloudError": "UAC recusado",
-            "stage": "kloud"
+            "error": "Desinstalador não encontrado",
+            "stage": "spawn",
+            "logPath": "C:\\logs\\uninstall.log"
         })
     );
 }

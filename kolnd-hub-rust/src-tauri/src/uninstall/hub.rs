@@ -1,35 +1,26 @@
-//! Fluxo de desinstalação do Kolnd Hub (Kloud Games → backup → spawn →
-//! wipe → saída).
+//! Fluxo de desinstalação do Kolnd Hub (backup → spawn → wipe → saída).
 //!
 //! Ordem obrigatória (não inverter):
 //! 0. resolver o desinstalador do Hub ANTES de qualquer destruição — se não
 //!    estiver disponível, nada é apagado e o erro aparece;
-//! 1. Kloud Games (reusa o fluxo de `kloud.rs`) — falha ⇒ pausa com
-//!    `paused: true` para a UI perguntar "Desinstalar só o Hub?" ou "Cancelar";
-//! 2. backup — apenas registra no log que o backup voluntário já foi feito;
-//! 3. spawn — inicia o desinstalador (NSIS/MSI) desanexado; falha ⇒ para sem
+//! 1. backup — apenas registra no log que o backup voluntário já foi feito;
+//! 2. spawn — inicia o desinstalador (NSIS/MSI) desanexado; falha ⇒ para sem
 //!    apagar nada;
-//! 4. wipe — só com `wipe_user_data`; apaga `%APPDATA%\kolnd-hub` e
+//! 3. wipe — só com `wipe_user_data`; apaga `%APPDATA%\kolnd-hub` e
 //!    `%APPDATA%\absolem` item a item, tolerando falhas individuais;
-//! 5. o chamador encerra o Hub (killAll + destruir janela + quit).
+//! 4. o chamador encerra o Hub (killAll + destruir janela + quit).
 
 use crate::ipc::validation::{
     validate_bool, validate_strict_object, BoundedString, ValidationError, ValidatorRule,
 };
 use crate::logger;
 use crate::system::encode_powershell_script;
-use crate::uninstall::detection::{
-    detect_kloud_games, find_hub_uninstaller, valid_product_code, HubUninstallTarget,
-    KloudGamesStatus,
-};
-use crate::uninstall::kloud::run_kloud_uninstall;
-use crate::uninstall::wipe::{
-    remove_kloud_games_per_user_configs, wipe_absolem_data, wipe_kolnd_hub_user_data,
-};
+use crate::uninstall::detection::{find_hub_uninstaller, valid_product_code, HubUninstallTarget};
+use crate::uninstall::wipe::{wipe_absolem_data, wipe_kolnd_hub_user_data};
 use crate::uninstall::{
-    absolem_data_dir_in, append_uninstall_log, append_uninstall_log_in, default_appdata_dir,
-    default_kloud_uninstall_log_path, emit_progress, kolnd_hub_data_dir_in, ProgressSink,
-    ProgressStatus, UninstallProgress, WipeProgressSpec, HUB_CONFIRMATION_PHRASE,
+    absolem_data_dir_in, append_uninstall_log_in, default_appdata_dir, default_uninstall_log_path,
+    emit_progress, kolnd_hub_data_dir_in, ProgressSink, ProgressStatus, WipeProgressSpec,
+    HUB_CONFIRMATION_PHRASE,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,26 +28,20 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// Steps do fluxo do Hub reemitidos em `uninstall:progress`.
-pub const HUB_UNINSTALL_STEPS: [&str; 5] = ["kloud", "backup", "spawn", "wipe", "done"];
+pub const HUB_UNINSTALL_STEPS: [&str; 4] = ["backup", "spawn", "wipe", "done"];
 
 /// Mensagem quando o desinstalador do Hub não é encontrado.
 pub const HUB_UNINSTALLER_NOT_FOUND: &str = "Desinstalador não encontrado — desinstale pelo aplicativo Configurações do Windows → Aplicativos → Kolnd Hub";
 
-const KLOUD_SUBSTEP_IDS: [&str; 7] = [
-    "check", "kill", "msiexec", "verify", "cleanup", "done", "orphan",
-];
-
 /// Chaves aceitas em `uninstall_hub` (objeto estrito; `confirmation` é
 /// obrigatória e confere com `Kolnd Hub`, case-insensitive).
-pub const HUB_UNINSTALL_ALLOWED_KEYS: [&str; 4] =
-    ["confirmation", "wipeUserData", "skipKloud", "backupPath"];
+pub const HUB_UNINSTALL_ALLOWED_KEYS: [&str; 3] = ["confirmation", "wipeUserData", "backupPath"];
 pub const HUB_UNINSTALL_REQUIRED_KEYS: [&str; 1] = ["confirmation"];
 
 /// Argumentos já validados de `uninstall:hub`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HubUninstallArgs {
     pub wipe_user_data: bool,
-    pub skip_kloud: bool,
     pub backup_path: Option<String>,
 }
 
@@ -67,12 +52,8 @@ pub struct HubUninstallOutcome {
     pub success: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub spawned: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kloud_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,12 +64,6 @@ pub struct HubUninstallOutcome {
 
 fn is_false(value: &bool) -> bool {
     !*value
-}
-
-/// `true` para stepIds internos do subfluxo do Kloud Games (não devem chegar
-/// crus à UI do Hub).
-pub fn is_kloud_substep_event(step_id: &str) -> bool {
-    KLOUD_SUBSTEP_IDS.contains(&step_id)
 }
 
 /// Valida o payload cru de `uninstall:hub` (objeto estrito + confirmação
@@ -107,10 +82,6 @@ pub fn validate_hub_uninstall_args(value: &Value) -> Result<HubUninstallArgs, Va
     )?;
     let wipe_user_data = match map.get("wipeUserData") {
         Some(raw) => validate_bool(raw, "wipeUserData")?,
-        None => false,
-    };
-    let skip_kloud = match map.get("skipKloud") {
-        Some(raw) => validate_bool(raw, "skipKloud")?,
         None => false,
     };
     let backup_path = match map.get("backupPath") {
@@ -135,31 +106,8 @@ pub fn validate_hub_uninstall_args(value: &Value) -> Result<HubUninstallArgs, Va
     };
     Ok(HubUninstallArgs {
         wipe_user_data,
-        skip_kloud,
         backup_path,
     })
-}
-
-/// Adaptador que mapeia o progresso 0–100 do Kloud Games para a faixa 0–70
-/// do step `kloud` do fluxo do Hub (mesma regra do Electron).
-struct KloudProgressAdapter<'a> {
-    inner: &'a mut dyn ProgressSink,
-}
-
-impl ProgressSink for KloudProgressAdapter<'_> {
-    fn progress(&mut self, event: UninstallProgress) {
-        let mapped = (u32::from(event.progress) * 70 / 100).min(100);
-        self.inner.progress(UninstallProgress {
-            step_id: "kloud".to_owned(),
-            status: event.status,
-            progress: u8::try_from(mapped).unwrap_or(70),
-            message: event.message,
-        });
-    }
-
-    fn log(&mut self, line: &str) {
-        self.inner.log(line);
-    }
 }
 
 /// Comando elevado (via PowerShell) para desinstalar o Hub por MSI quando o
@@ -240,7 +188,7 @@ pub fn run_hub_uninstall_steps(
     sink: &mut dyn ProgressSink,
     stop_apps: &mut dyn FnMut() -> Result<(), String>,
 ) -> HubUninstallOutcome {
-    let log_path = default_kloud_uninstall_log_path()
+    let log_path = default_uninstall_log_path()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
     let outcome_with_log = |outcome: HubUninstallOutcome| -> HubUninstallOutcome {
@@ -286,73 +234,6 @@ pub fn run_hub_uninstall_steps(
             detection.source.as_deref().unwrap_or("desconhecida")
         ),
     );
-
-    // ── Etapa kloud ────────────────────────────────────────────────────────
-    let mut kloud_was_missing = false;
-    if args.skip_kloud {
-        log(
-            sink,
-            "[kloud] Pulando o Kloud Games (você escolheu desinstalar só o Hub).",
-        );
-        emit_progress(
-            sink,
-            "kloud",
-            ProgressStatus::Done,
-            70,
-            Some("Kloud Games pulado"),
-        );
-    } else {
-        emit_progress(
-            sink,
-            "kloud",
-            ProgressStatus::Running,
-            5,
-            Some("Verificando o Kloud Games…"),
-        );
-        let detection = detect_kloud_games();
-        if detection.status == KloudGamesStatus::Missing {
-            kloud_was_missing = true;
-            log(sink, "[kloud] Kloud Games não instalado — pulando.");
-            emit_progress(
-                sink,
-                "kloud",
-                ProgressStatus::Done,
-                70,
-                Some("Kloud Games não instalado — pulando"),
-            );
-        } else {
-            let report = {
-                let mut adapter = KloudProgressAdapter { inner: sink };
-                run_kloud_uninstall(&mut adapter)
-            };
-            if !report.success {
-                let kloud_error = report.error.unwrap_or_else(|| {
-                    "Falha desconhecida ao desinstalar o Kloud Games.".to_owned()
-                });
-                log(
-                    sink,
-                    &format!("[kloud] Falha ao desinstalar o Kloud Games: {kloud_error}"),
-                );
-                append_uninstall_log(&format!(
-                    "Desinstalação do Kolnd Hub pausada na etapa kloud: {kloud_error}"
-                ));
-                return outcome_with_log(HubUninstallOutcome {
-                    success: false,
-                    paused: true,
-                    kloud_error: Some(kloud_error),
-                    stage: Some("kloud".to_owned()),
-                    ..HubUninstallOutcome::default()
-                });
-            }
-            emit_progress(
-                sink,
-                "kloud",
-                ProgressStatus::Done,
-                70,
-                Some("Kloud Games desinstalado"),
-            );
-        }
-    }
 
     // ── Etapa backup — só loga (o backup é voluntário e feito pela UI antes) ──
     if let Some(backup_path) = &args.backup_path {
@@ -475,18 +356,6 @@ pub fn run_hub_uninstall_steps(
             }
         }
 
-        if !args.skip_kloud && kloud_was_missing {
-            emit_progress(
-                sink,
-                "wipe",
-                ProgressStatus::Running,
-                98,
-                Some("Apagando as configurações do Kloud Games…"),
-            );
-            let kloud_config_wipe = remove_kloud_games_per_user_configs(sink);
-            all_errors.extend(kloud_config_wipe.errors);
-        }
-
         if all_errors.is_empty() {
             emit_progress(
                 sink,
@@ -538,7 +407,7 @@ pub fn run_hub_uninstall_steps(
         sink,
         "[done] Kolnd Hub sendo encerrado — o desinstalador do Windows conclui o resto.",
     );
-    if let Some(path) = default_kloud_uninstall_log_path() {
+    if let Some(path) = default_uninstall_log_path() {
         let _ = append_uninstall_log_in(
             &path,
             &format!(

@@ -47,19 +47,6 @@
 
       const state = {
         locked: false,
-        kloudDetection: {
-          status: 'installed',
-          exePath: 'C:\\Program Files\\KLOUD_GAMES\\KLOUD_GAMES.exe',
-          service: 'running',
-          entry: {
-            productCode: '{12345678-1234-1234-1234-1234567890AB}',
-            uninstallString: 'MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}',
-            displayName: 'KLOUD_GAMES',
-            displayVersion: '2.1.0',
-            installLocation: 'C:\\Program Files\\KLOUD_GAMES',
-            scope: 'machine'
-          }
-        },
         hubStatus: {
           available: true,
           uninstallerPath:
@@ -71,16 +58,13 @@
           language: 'pt-BR',
           notifyOnCrash: true,
           startWithWindows: false,
-          launchKloudOnStart: false,
           usageLog: { enabled: true, retentionDays: 30 },
           autostartSupported: true
         },
         shortcuts: {
           hud: { accelerator: 'Shift+Insert', registered: true },
-          bigPicture: { accelerator: null, registered: false },
-          focus: { accelerator: 'Control+Alt+M', registered: true }
+          bigPicture: { accelerator: null, registered: false }
         },
-        focus: { ativo: false, sairNoFimDoJogo: true },
         events: [
           {
             ts: '2026-12-16T12:00:00.000Z',
@@ -193,12 +177,6 @@
             }
             return ok(state.general)
           }
-          case 'prefs_get':
-            return ok(state.general.launchKloudOnStart)
-          case 'prefs_set':
-            if (typeof args?.value !== 'boolean') return fail('valor: tipo inválido')
-            state.general.launchKloudOnStart = args.value
-            return ok(args.value)
           case 'prefs_get_usage_log':
             return ok(state.general.usageLog)
           case 'prefs_set_usage_log': {
@@ -221,7 +199,7 @@
           case 'shortcuts_set': {
             const action = args?.action
             const input = args?.accelerator
-            if (!['hud', 'bigPicture', 'focus'].includes(action)) {
+            if (!['hud', 'bigPicture'].includes(action)) {
               return fail('action: valor fora da allowlist')
             }
             let next = null
@@ -232,7 +210,7 @@
                 if (!next) return fail('accelerator: formato inválido')
               }
             }
-            for (const other of ['hud', 'bigPicture', 'focus']) {
+            for (const other of ['hud', 'bigPicture']) {
               if (other === action) continue
               const current = state.shortcuts[other].accelerator
               if (next && current && normalizeMockAccelerator(current) === next) {
@@ -249,16 +227,6 @@
             }
             return ok({ success: true, status: state.shortcuts })
           }
-          case 'focus_get':
-            return ok(state.focus)
-          case 'focus_set_active':
-            if (typeof args?.value !== 'boolean') return fail('value: tipo inválido')
-            state.focus = { ...state.focus, ativo: args.value }
-            return ok(state.focus)
-          case 'focus_set_auto_exit':
-            if (typeof args?.value !== 'boolean') return fail('value: tipo inválido')
-            state.focus = { ...state.focus, sairNoFimDoJogo: args.value }
-            return ok(state.focus)
           case 'usage_read':
             return ok(filterEvents(args?.payload ?? {}))
           case 'usage_summary':
@@ -304,8 +272,6 @@
               return ok({ confirmed: true })
             }
             return fail('confirmation: digite Kolnd Hub para confirmar')
-          case 'uninstall_kloud_status':
-            return ok(state.kloudDetection)
           case 'uninstall_hub_status':
             return ok(state.hubStatus)
           case 'uninstall_backup_data': {
@@ -319,57 +285,6 @@
           }
           case 'uninstall_open_logs':
             return ok(null)
-          case 'uninstall_kloud_games': {
-            const phrase = args?.confirmation
-            if (typeof phrase !== 'string' || phrase.trim().toLowerCase() !== 'kloud_games') {
-              return fail('confirmation: digite KLOUD_GAMES para confirmar')
-            }
-            const steps = [
-              ['check', 'running', 5, 'Verificando instalação…'],
-              ['check', 'done', 100, 'Instalação verificada.'],
-              ['kill', 'running', 15, 'Encerrando Kloud Games…'],
-              ['kill', 'done', 100, 'Kloud Games encerrado.'],
-              ['msiexec', 'running', 25, 'Desinstalando o Kloud Games…'],
-              ['msiexec', 'done', 80, 'Remoção do MSI concluída.'],
-              ['verify', 'running', 85, 'Verificando a remoção…'],
-              ['verify', 'done', 100, 'Verificação concluída.'],
-              ['cleanup', 'running', 95, 'Limpando configurações e dados temporários…'],
-              ['cleanup', 'done', 100, 'Limpeza concluída.'],
-              ['done', 'done', 100, 'Concluído']
-            ]
-            emitEvent('uninstall:log', '[check] Verificando instalação do Kloud Games…')
-            for (const [stepId, status, progress, message] of steps) {
-              emitEvent('uninstall:progress', { stepId, status, progress, message })
-            }
-            emitEvent('uninstall:log', '[done] Desinstalação do Kloud Games finalizada.')
-            const report = {
-              success: true,
-              cancelled: false,
-              needsReboot: false,
-              remaining: [],
-              logPath:
-                'C:\\Users\\Exemplo\\AppData\\Roaming\\kolnd-hub\\logs\\kloud-games-uninstall.log',
-              report: {
-                exeGone: true,
-                serviceGone: true,
-                registryGone: true,
-                shortcutsGone: true,
-                tempCleaned: true,
-                configGone: true,
-                remaining: [],
-                logPath:
-                  'C:\\Users\\Exemplo\\AppData\\Roaming\\kolnd-hub\\logs\\kloud-games-uninstall.log'
-              }
-            }
-            state.kloudDetection = {
-              status: 'missing',
-              exePath: null,
-              service: 'missing',
-              entry: null
-            }
-            emitEvent('uninstall:complete', report)
-            return ok(report)
-          }
           case 'uninstall_hub': {
             const payload = args?.args ?? {}
             const phrase = payload.confirmation
@@ -380,14 +295,6 @@
               'uninstall:log',
               '[spawn] Resolvendo o caminho do desinstalador do Kolnd Hub…'
             )
-            emitEvent('uninstall:progress', {
-              stepId: 'kloud',
-              status: 'done',
-              progress: 70,
-              message: payload.skipKloud
-                ? 'Kloud Games pulado'
-                : 'Kloud Games não instalado — pulando'
-            })
             emitEvent('uninstall:progress', {
               stepId: 'backup',
               status: 'done',
@@ -443,7 +350,7 @@
               stage: 'spawn',
               wipeErrors,
               logPath:
-                'C:\\Users\\Exemplo\\AppData\\Roaming\\kolnd-hub\\logs\\kloud-games-uninstall.log'
+                'C:\\Users\\Exemplo\\AppData\\Roaming\\kolnd-hub\\logs\\uninstall.log'
             }
             emitEvent('uninstall:complete', outcome)
             return ok(outcome)

@@ -2,28 +2,16 @@
 // Configurações, modais de confirmação digitada, progresso/log ao vivo e laudo.
 //
 // Vanilla ESM sem dependências, mesmo padrão das Tasks 08–15. Nenhuma ação
-// destrutiva acontece aqui sem confirmação digitada (`KLOUD_GAMES` /
-// `Kolnd Hub`, case-insensitive); toda execução real é do backend Rust, que
-// valida os argumentos (Task 04) e trava a UI/saída via `IpcFlowState`
+// destrutiva acontece aqui sem confirmação digitada (`Kolnd Hub`,
+// case-insensitive); toda execução real é do backend Rust, que valida os
+// argumentos (Task 04) e trava a UI/saída via `IpcFlowState`
 // (`config:flow`/`uninstall:state`). Nenhum `innerHTML` e nenhuma telemetria.
 
 import { createButton } from '../../components/button.mjs'
 
-export const KLOUD_UNINSTALL_PHRASE = 'KLOUD_GAMES'
 export const HUB_UNINSTALL_PHRASE = 'Kolnd Hub'
 
-export const KLOUD_STEP_LABELS = Object.freeze({
-  check: 'Verificando instalação…',
-  kill: 'Encerrando o Kloud Games…',
-  msiexec: 'Desinstalando o Kloud Games…',
-  verify: 'Verificando a remoção…',
-  cleanup: 'Limpando arquivos temporários…',
-  done: 'Concluído'
-})
-export const KLOUD_STEP_ORDER = Object.freeze(Object.keys(KLOUD_STEP_LABELS))
-
 export const HUB_STEP_LABELS = Object.freeze({
-  kloud: 'Desinstalando o Kloud Games…',
   backup: 'Verificando o backup dos seus dados…',
   spawn: 'Iniciando o desinstalador do Kolnd Hub…',
   wipe: 'Apagando seus dados e as configurações do Absolem…',
@@ -37,62 +25,6 @@ export const HUB_STEP_ORDER = Object.freeze(Object.keys(HUB_STEP_LABELS))
 export function matchesConfirmationPhrase(value, phrase) {
   if (typeof value !== 'string' || typeof phrase !== 'string') return false
   return value.trim().toLowerCase() === phrase.trim().toLowerCase()
-}
-
-/** Classifica detecção `partial` do Kloud Games como no contrato do backend. */
-export function getKloudPartialKind(detection) {
-  if (!detection || typeof detection !== 'object' || detection.status !== 'partial') return null
-  if (detection.exePath) return 'exe-orphan'
-  if (detection.entry) return 'registry-orphan'
-  if (detection.service && detection.service !== 'missing') return 'service-orphan'
-  return null
-}
-
-/** Texto amigável do estado do Kloud Games (instalado/parcial/ausente). */
-export function describeKloudDetection(detection) {
-  if (!detection || typeof detection !== 'object') return 'Status indisponível.'
-  if (detection.status === 'installed') {
-    const entry = detection.entry && typeof detection.entry === 'object' ? detection.entry : {}
-    const location =
-      typeof entry.installLocation === 'string' && entry.installLocation.trim()
-        ? entry.installLocation.trim()
-        : 'C:\\Program Files\\KLOUD_GAMES'
-    const version =
-      typeof entry.displayVersion === 'string' && entry.displayVersion.trim()
-        ? entry.displayVersion.trim()
-        : '—'
-    const service =
-      detection.service === 'running'
-        ? 'rodando'
-        : detection.service === 'stopped'
-          ? 'parado'
-          : 'não encontrado'
-    return `Instalado em ${location} (versão ${version}) · serviço KLOUD_GAMESsvc: ${service}`
-  }
-  if (detection.status === 'partial')
-    return describeKloudPartialKind(getKloudPartialKind(detection))
-  if (detection.status === 'missing') return 'Não instalado.'
-  return 'Status indisponível.'
-}
-
-/** Texto de uma instalação parcial do Kloud Games. */
-export function describeKloudPartialKind(kind) {
-  switch (kind) {
-    case 'exe-orphan':
-      return 'Instalação quebrada detectada (arquivos sem registro) — a remoção dos arquivos restantes é oferecida.'
-    case 'registry-orphan':
-      return 'Instalação quebrada detectada (registro sem o programa) — a desinstalação pelo registro será tentada.'
-    case 'service-orphan':
-      return 'Instalação quebrada detectada (só o serviço KLOUD_GAMESsvc restou) — remova o serviço.'
-    default:
-      return 'Instalação parcial detectada — a desinstalação tentará limpar o que for possível.'
-  }
-}
-
-/** `true` quando o botão de desinstalar o Kloud Games pode habilitar. */
-export function canUninstallKloud(detection) {
-  if (!detection || typeof detection !== 'object') return false
-  return detection.status === 'installed' || detection.status === 'partial'
 }
 
 /** `true` quando o desinstalador do Hub está disponível no app empacotado. */
@@ -117,14 +49,12 @@ export function getHubGateMessage(status, loading = false) {
 export function buildHubUninstallArgs({
   confirmation = '',
   wipeUserData = false,
-  skipKloud = false,
   backupPath = null
 } = {}) {
   const backup = typeof backupPath === 'string' && backupPath.trim() ? backupPath.trim() : null
   return {
     confirmation: typeof confirmation === 'string' ? confirmation.trim() : '',
     wipeUserData: wipeUserData === true,
-    skipKloud: skipKloud === true,
     backupPath: backup
   }
 }
@@ -152,65 +82,13 @@ export function normalizeHubOutcome(payload) {
   return {
     success: data.success === true,
     spawned: data.spawned === true,
-    paused: data.paused === true,
     error: typeof data.error === 'string' ? data.error : null,
-    kloudError: typeof data.kloudError === 'string' ? data.kloudError : null,
     stage: typeof data.stage === 'string' ? data.stage : null,
     wipeErrors: Array.isArray(data.wipeErrors)
       ? data.wipeErrors.filter((item) => typeof item === 'string')
       : [],
     logPath: typeof data.logPath === 'string' ? data.logPath : null
   }
-}
-
-/** Normaliza o relatório do fluxo do Kloud Games. */
-export function normalizeKloudReport(payload) {
-  const data = payload && typeof payload === 'object' ? payload : {}
-  const rawReport = data.report && typeof data.report === 'object' ? data.report : null
-  const report = rawReport
-    ? {
-        exeGone: rawReport.exeGone === true,
-        serviceGone: rawReport.serviceGone === true,
-        registryGone: rawReport.registryGone === true,
-        shortcutsGone: rawReport.shortcutsGone === true,
-        tempCleaned: rawReport.tempCleaned === true,
-        configGone: rawReport.configGone === true,
-        remaining: Array.isArray(rawReport.remaining)
-          ? rawReport.remaining.filter((item) => typeof item === 'string')
-          : [],
-        logPath: typeof rawReport.logPath === 'string' ? rawReport.logPath : ''
-      }
-    : null
-  return {
-    success: data.success === true,
-    cancelled: data.cancelled === true,
-    needsReboot: data.needsReboot === true,
-    remaining: Array.isArray(data.remaining)
-      ? data.remaining.filter((item) => typeof item === 'string')
-      : [],
-    logPath: typeof data.logPath === 'string' ? data.logPath : '',
-    error: typeof data.error === 'string' ? data.error : null,
-    stage: typeof data.stage === 'string' ? data.stage : null,
-    msiexecKind: typeof data.msiexecKind === 'string' ? data.msiexecKind : null,
-    report
-  }
-}
-
-/** Lista de verificações do laudo pós-desinstalação do Kloud Games. */
-export function kloudReportChecks(report) {
-  const data = report && typeof report === 'object' ? report : {}
-  return [
-    { label: 'Executável KLOUD_GAMES.exe', ok: data.exeGone === true },
-    { label: 'Serviço KLOUD_GAMESsvc', ok: data.serviceGone === true },
-    { label: 'Registro de desinstalação', ok: data.registryGone === true },
-    { label: 'Atalhos do Menu Iniciar', ok: data.shortcutsGone === true },
-    { label: 'Arquivos temporários (%TEMP%\\KLOUD_GAMES)', ok: data.tempCleaned === true },
-    {
-      label:
-        'Configurações (usuário, senha e dispositivos pareados) — config\\, %LOCALAPPDATA%\\LizardByte\\KLOUD_GAMES e %ProgramData%\\KLOUD_GAMES',
-      ok: data.configGone === true
-    }
-  ]
 }
 
 // ── Helpers de DOM (sem innerHTML) ───────────────────────────────────────
@@ -261,7 +139,7 @@ function setButtonDisabled(groupOrButton, disabled) {
   if ('disabled' in button) button.disabled = Boolean(disabled)
 }
 
-/** Painel de progresso/log ao vivo reutilizado pelos dois fluxos. */
+/** Painel de progresso/log ao vivo do fluxo do Hub. */
 function createRunningPanel({ doc, labels, order }) {
   const wrap = createEl(doc, 'div', 'kolnd-settings__uninstall-running')
   const statusText = createEl(doc, 'p', 'kolnd-settings__uninstall-status', 'Iniciando…')
@@ -352,7 +230,7 @@ function createRunningPanel({ doc, labels, order }) {
 // ── Controlador dos modais ───────────────────────────────────────────────
 
 /**
- * Cria o fluxo de modais de desinstalação.
+ * Cria o fluxo de modais de desinstalação do Hub.
  *
  * @param {{
  *   doc?: Document,
@@ -491,323 +369,6 @@ export function createUninstallFlow(options = {}) {
     return modal
   }
 
-  // ── Fluxo do Kloud Games ───────────────────────────────────────────────
-
-  function openKloudModal(detection) {
-    if (destroyed) return
-    const session = createSession()
-
-    function showConfirm(report = null) {
-      let field = null
-      let confirmBinding = null
-      let busy = false
-      const updateConfirm = () => {
-        if (!field || !confirmBinding) return
-        const ok =
-          !busy &&
-          matchesConfirmationPhrase(field.input.value, KLOUD_UNINSTALL_PHRASE) &&
-          !isLocked()
-        setButtonDisabled(confirmBinding, !ok)
-        if (ok) setFieldError(field, '')
-      }
-
-      const content = []
-      const statusText = createEl(
-        doc,
-        'p',
-        'kolnd-settings__meta',
-        describeKloudDetection(detection)
-      )
-      content.push(statusText)
-      const intro = createEl(
-        doc,
-        'p',
-        'kolnd-settings__note',
-        'Serão removidos pelo desinstalador do Kloud Games:'
-      )
-      content.push(intro)
-      const removals = createEl(doc, 'ul', 'kolnd-settings__uninstall-checks')
-      for (const item of [
-        'Programa e dados em C:\\Program Files\\KLOUD_GAMES — incluindo config\\ e credenciais (usuário, senha e dispositivos pareados)',
-        'Configurações do serviço em %LOCALAPPDATA%\\LizardByte\\KLOUD_GAMES e %ProgramData%\\KLOUD_GAMES',
-        'Serviço KLOUD_GAMESsvc, regras de firewall do Kloud Games, entrada do PATH e atalhos do Menu Iniciar'
-      ]) {
-        removals.append(createEl(doc, 'li', null, item))
-      }
-      content.push(removals)
-      if (report && report.error) {
-        content.push(createEl(doc, 'p', 'kolnd-settings__warning', `⚠ ${report.error}`))
-      }
-      field = createTextField(doc, {
-        id: 'kolnd-uninstall-kloud-phrase',
-        label: `Digite "${KLOUD_UNINSTALL_PHRASE}" para confirmar`,
-        placeholder: KLOUD_UNINSTALL_PHRASE,
-        maxLength: 40
-      })
-      field.input.addEventListener('input', () => {
-        setFieldError(field, '')
-        updateConfirm()
-      })
-      content.push(field.wrap)
-      content.push(
-        createEl(
-          doc,
-          'p',
-          'kolnd-settings__meta',
-          'Não diferencia maiúsculas/minúsculas. O MSI per-machine pede permissão (UAC).'
-        )
-      )
-
-      const modal = setModal(session, {
-        title: 'Desinstalar Kloud Games',
-        description:
-          'Digite KLOUD_GAMES para confirmar. A desinstalação é destrutiva e não pode ser desfeita.',
-        destructive: true,
-        content,
-        actions: [
-          { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
-          {
-            key: 'confirm',
-            label: 'Desinstalar Kloud Games',
-            variant: 'danger',
-            primary: true,
-            closeOnClick: false,
-            disabled: true,
-            onClick: () => {
-              if (!field || busy) return false
-              if (!matchesConfirmationPhrase(field.input.value, KLOUD_UNINSTALL_PHRASE)) {
-                setFieldError(field, `Digite ${KLOUD_UNINSTALL_PHRASE} para confirmar.`)
-                return false
-              }
-              busy = true
-              updateConfirm()
-              startRun(field.input.value)
-              return false
-            }
-          }
-        ]
-      })
-      confirmBinding = modal?.getAction?.('confirm') ?? null
-      updateConfirm()
-      if (field.input && typeof field.input.focus === 'function') field.input.focus()
-    }
-
-    function startRun(confirmation) {
-      const state = { settled: false }
-      const running = createRunningPanel({
-        doc,
-        labels: KLOUD_STEP_LABELS,
-        order: KLOUD_STEP_ORDER
-      })
-      setModal(session, {
-        title: 'Desinstalação em andamento',
-        description: 'Desinstalação do Kloud Games',
-        destructive: true,
-        disableClose: true,
-        content: [running.element]
-      })
-      clearListeners(session)
-      subscribe(session, 'uninstall:progress', (event) => {
-        running.update(normalizeProgressEvent(event?.payload))
-      })
-      subscribe(session, 'uninstall:log', (event) => {
-        const line = typeof event?.payload === 'string' ? event.payload : ''
-        if (line) running.appendLog(line)
-      })
-      subscribe(session, 'uninstall:complete', (event) => {
-        if (state.settled) return
-        finish(normalizeKloudReport(event?.payload))
-      })
-
-      safeApplyLocked(true)
-      let promise
-      try {
-        promise = call('uninstall_kloud_games', { confirmation })
-      } catch (err) {
-        finish({
-          success: false,
-          cancelled: false,
-          needsReboot: false,
-          remaining: [],
-          logPath: '',
-          error: errorText(err),
-          stage: null,
-          msiexecKind: null,
-          report: null
-        })
-        return
-      }
-      Promise.resolve(promise).then(
-        (result) => {
-          if (!state.settled) finish(normalizeKloudReport(result))
-        },
-        (err) => {
-          if (!state.settled) {
-            finish({
-              success: false,
-              cancelled: false,
-              needsReboot: false,
-              remaining: [],
-              logPath: '',
-              error: errorText(err),
-              stage: null,
-              msiexecKind: null,
-              report: null
-            })
-          }
-        }
-      )
-
-      function finish(report) {
-        if (state.settled) return
-        state.settled = true
-        clearListeners(session)
-        refreshLock()
-        if (report.success) showDone(report)
-        else showError(report)
-      }
-    }
-
-    function showDone(report) {
-      const content = []
-      const remaining = report.remaining || []
-      if (remaining.length > 0) {
-        content.push(
-          createEl(
-            doc,
-            'p',
-            'kolnd-settings__note',
-            'Alguns itens não puderam ser removidos automaticamente:'
-          )
-        )
-        const list = createEl(doc, 'ul', 'kolnd-settings__uninstall-remaining')
-        for (const item of remaining) list.append(createEl(doc, 'li', null, `⚠ ${item}`))
-        content.push(list)
-      } else {
-        const list = createEl(doc, 'ul', 'kolnd-settings__uninstall-checks')
-        for (const check of kloudReportChecks(report.report)) {
-          const li = createEl(
-            doc,
-            'li',
-            check.ok
-              ? 'kolnd-settings__uninstall-check--ok'
-              : 'kolnd-settings__uninstall-check--fail',
-            `${check.ok ? '✓' : '⚠'} ${check.label}`
-          )
-          list.append(li)
-        }
-        content.push(list)
-      }
-      if (report.needsReboot) {
-        content.push(
-          createEl(doc, 'p', 'kolnd-settings__warning', '⚠ Reinicie o PC para concluir a remoção.')
-        )
-      }
-      setModal(session, {
-        title:
-          remaining.length > 0
-            ? 'Desinstalação concluída parcialmente'
-            : 'Kloud Games desinstalado',
-        description: 'Laudo da remoção',
-        destructive: false,
-        content,
-        actions: [
-          {
-            key: 'logs',
-            label: 'Abrir pasta de logs',
-            variant: 'ghost',
-            closeOnClick: false,
-            onClick: () => {
-              openLogs()
-              return false
-            }
-          },
-          {
-            key: 'close',
-            label: 'Concluir',
-            variant: 'secondary',
-            primary: true,
-            closeOnClick: true
-          }
-        ]
-      })
-      showToast(
-        remaining.length > 0 ? 'info' : 'success',
-        remaining.length > 0
-          ? 'Kloud Games desinstalado parcialmente. Alguns itens permaneceram.'
-          : 'Kloud Games desinstalado.'
-      )
-    }
-
-    function showError(report) {
-      const neutral = report.msiexecKind === 'cancelled'
-      const content = []
-      content.push(
-        createEl(
-          doc,
-          'p',
-          'kolnd-settings__note',
-          neutral
-            ? 'Cancelado por você.'
-            : report.error || 'Não foi possível desinstalar o Kloud Games.'
-        )
-      )
-      if (report.stage === 'kill') {
-        content.push(
-          createEl(
-            doc,
-            'p',
-            'kolnd-settings__warning',
-            '⚠ Não foi possível encerrar o processo KLOUD_GAMES.exe automaticamente (as duas tentativas de taskkill falharam). Por isso o MSI não foi iniciado — nada foi removido. Feche-o pelo Gerenciador de Tarefas (Ctrl + Shift + Esc → Detalhes → KLOUD_GAMES.exe → Finalizar tarefa) e tente de novo.'
-          )
-        )
-      }
-      setModal(session, {
-        title: neutral ? 'Cancelado por você.' : 'Falha ao desinstalar',
-        description: 'Desinstalação do Kloud Games',
-        destructive: false,
-        content,
-        actions: [
-          {
-            key: 'retry',
-            label: 'Tentar novamente',
-            variant: neutral ? 'secondary' : 'danger',
-            primary: true,
-            closeOnClick: false,
-            onClick: () => {
-              showConfirm(report)
-              return false
-            }
-          },
-          {
-            key: 'logs',
-            label: 'Abrir pasta de logs',
-            variant: 'ghost',
-            closeOnClick: false,
-            onClick: () => {
-              openLogs()
-              return false
-            }
-          },
-          {
-            key: 'close',
-            label: 'Fechar',
-            variant: 'secondary',
-            closeOnClick: true
-          }
-        ]
-      })
-      showToast(
-        neutral ? 'info' : 'error',
-        neutral
-          ? 'Desinstalação cancelada.'
-          : `Falha ao desinstalar o Kloud Games: ${report.error || 'erro desconhecido'}`
-      )
-    }
-
-    showConfirm()
-  }
-
   // ── Fluxo do Kolnd Hub ─────────────────────────────────────────────────
 
   function openHubModal(hubStatus) {
@@ -816,7 +377,6 @@ export function createUninstallFlow(options = {}) {
     let flowParams = {
       confirmation: '',
       wipeUserData: false,
-      skipKloud: false,
       backupPath: null
     }
 
@@ -846,7 +406,6 @@ export function createUninstallFlow(options = {}) {
       const content = []
       const steps = createEl(doc, 'ol', 'kolnd-settings__uninstall-steps')
       for (const item of [
-        'Kloud Games será desinstalado primeiro (se estiver instalado) — configurações e serviço são removidos. Se algo falhar, você decide se desinstala só o Hub.',
         'O desinstalador do Kolnd Hub remove a pasta de instalação, os atalhos e a entrada em Aplicativos (NSIS per-user, sem exigir administrador).',
         'Só se você escolher "apagar meus dados": %APPDATA%\\kolnd-hub e %APPDATA%\\absolem são apagados item a item (irreversível).'
       ]) {
@@ -860,7 +419,7 @@ export function createUninstallFlow(options = {}) {
         )
       }
 
-      if (outcome && !outcome.success && !outcome.paused) {
+      if (outcome && !outcome.success) {
         content.push(
           createEl(
             doc,
@@ -1066,7 +625,6 @@ export function createUninstallFlow(options = {}) {
               flowParams = {
                 confirmation: field.input.value,
                 wipeUserData: wipe,
-                skipKloud: false,
                 backupPath
               }
               startHubRun(flowParams)
@@ -1127,9 +685,7 @@ export function createUninstallFlow(options = {}) {
             finish({
               success: false,
               spawned: false,
-              paused: false,
               error: errorText(err),
-              kloudError: null,
               stage: null,
               wipeErrors: [],
               logPath: null
@@ -1144,9 +700,7 @@ export function createUninstallFlow(options = {}) {
         clearListeners(session)
         refreshLock()
         const outcome = normalizeHubOutcome(rawOutcome)
-        if (outcome.paused) {
-          showChoice(outcome)
-        } else if (!outcome.success) {
+        if (!outcome.success) {
           showToast(
             'error',
             `Falha ao desinstalar o Kolnd Hub: ${
@@ -1158,51 +712,6 @@ export function createUninstallFlow(options = {}) {
           showHubDone(outcome)
         }
       }
-    }
-
-    function showChoice(outcome) {
-      const content = []
-      content.push(
-        createEl(
-          doc,
-          'p',
-          'kolnd-settings__note',
-          `Não foi possível desinstalar o Kloud Games (motivo: ${
-            outcome.kloudError || outcome.error || 'desconhecido'
-          }). Deseja desinstalar apenas o Kolnd Hub mesmo assim?`
-        )
-      )
-      content.push(
-        createEl(
-          doc,
-          'p',
-          'kolnd-settings__meta',
-          `Sua escolha de dados (${
-            flowParams.wipeUserData ? 'apagar tudo' : 'manter meus dados'
-          }${flowParams.backupPath ? ', backup feito' : ''}) será mantida.`
-        )
-      )
-      setModal(session, {
-        title: 'Não foi possível desinstalar o Kloud Games',
-        description: 'Escolha como continuar a desinstalação do Kolnd Hub',
-        destructive: true,
-        content,
-        actions: [
-          {
-            key: 'hub-only',
-            label: 'Desinstalar só o Hub',
-            variant: 'danger',
-            primary: true,
-            closeOnClick: false,
-            onClick: () => {
-              flowParams = { ...flowParams, skipKloud: true }
-              startHubRun(flowParams)
-              return false
-            }
-          },
-          { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true }
-        ]
-      })
     }
 
     function showHubDone(outcome) {
@@ -1262,7 +771,6 @@ export function createUninstallFlow(options = {}) {
   }
 
   return {
-    openKloud: (detection) => openKloudModal(detection),
     openHub: (hubStatus) => openHubModal(hubStatus),
     destroy: () => {
       if (destroyed) return

@@ -64,7 +64,7 @@ test("parseAbsolemSnapshot aceita apenas estados conhecidos e appId absolem", ()
     "running",
     [],
     { status: "starting" },
-    { status: "running", appId: "kloud-games" },
+    { status: "running", appId: "outro-app" },
     { appId: "absolem" },
   ]) {
     assert.equal(parseAbsolemSnapshot(invalid), null);

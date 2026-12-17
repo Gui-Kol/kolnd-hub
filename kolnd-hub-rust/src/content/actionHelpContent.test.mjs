@@ -74,7 +74,6 @@ test('ids referenciados pelos botões e ações conhecidas existem no catálogo'
     'shortcut.global-search',
     'shortcut.hud',
     'shortcut.big-picture',
-    'shortcut.focus-mode',
     'screen.tools',
     'screen.library',
     'screen.chat',
@@ -85,7 +84,6 @@ test('ids referenciados pelos botões e ações conhecidas existem no catálogo'
     'screen.updates',
     'screen.first-run',
     'general.action-help',
-    'general.focus-mode',
     'general.usage-log',
     'general.privacy'
   ]

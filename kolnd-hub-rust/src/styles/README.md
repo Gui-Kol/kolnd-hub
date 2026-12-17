@@ -119,8 +119,6 @@ Z-index: `--z-rail` 30 · `--z-chrome` 40 · `--z-dropdown` 50 · `--z-toast` 60
   animações/transições CSS a `0.01ms` (iteração 1) e desliga `.animate-pulse`,
   `.animate-skew`, `.skeleton` e `.skeleton-shimmer`. Componentes não devem
   depender de movimento para transmitir estado.
-- `html[data-focus-mode="true"]` também desliga as animações decorativas
-  conhecidas (skeleton/pulse/skew), preservando spinners/progressos funcionais.
 
 ## Utilitários em `base.css`
 

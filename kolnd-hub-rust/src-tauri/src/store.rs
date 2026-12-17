@@ -25,9 +25,9 @@
 use crate::logger;
 use crate::store_schema::{
     normalize_app_sections, normalize_apps, normalize_big_picture_prefs, normalize_chat_prefs,
-    normalize_focus_mode_config, normalize_game_suspension_prefs, normalize_games,
-    normalize_hud_config, normalize_saude_alertas, normalize_saude_history,
-    normalize_shortcut_prefs, normalize_startup_importance, now_ms, Config,
+    normalize_game_suspension_prefs, normalize_games, normalize_hud_config,
+    normalize_saude_alertas, normalize_saude_history, normalize_shortcut_prefs,
+    normalize_startup_importance, now_ms, Config,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -47,10 +47,8 @@ pub enum ConfigKey {
     Sections,
     StartupImportance,
     Games,
-    LaunchKloudOnStart,
     Hud,
     Atalhos,
-    ModoFoco,
     ChatPrefs,
     BigPicture,
     GameSuspension,
@@ -59,15 +57,13 @@ pub enum ConfigKey {
 }
 
 impl ConfigKey {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 11] = [
         Self::Apps,
         Self::Sections,
         Self::StartupImportance,
         Self::Games,
-        Self::LaunchKloudOnStart,
         Self::Hud,
         Self::Atalhos,
-        Self::ModoFoco,
         Self::ChatPrefs,
         Self::BigPicture,
         Self::GameSuspension,
@@ -81,10 +77,8 @@ impl ConfigKey {
             "sections" => Some(Self::Sections),
             "startupImportance" => Some(Self::StartupImportance),
             "games" => Some(Self::Games),
-            "launchKloudOnStart" => Some(Self::LaunchKloudOnStart),
             "hud" => Some(Self::Hud),
             "atalhos" => Some(Self::Atalhos),
-            "modoFoco" => Some(Self::ModoFoco),
             "chatPrefs" => Some(Self::ChatPrefs),
             "bigPicture" => Some(Self::BigPicture),
             "gameSuspension" => Some(Self::GameSuspension),
@@ -100,10 +94,8 @@ impl ConfigKey {
             Self::Sections => "sections",
             Self::StartupImportance => "startupImportance",
             Self::Games => "games",
-            Self::LaunchKloudOnStart => "launchKloudOnStart",
             Self::Hud => "hud",
             Self::Atalhos => "atalhos",
-            Self::ModoFoco => "modoFoco",
             Self::ChatPrefs => "chatPrefs",
             Self::BigPicture => "bigPicture",
             Self::GameSuspension => "gameSuspension",
@@ -251,11 +243,6 @@ pub fn apply_key(config: &mut Config, key: ConfigKey, value: &Value) -> Result<(
             require_array(value, "games")?;
             config.games = normalize_games(value);
         }
-        ConfigKey::LaunchKloudOnStart => {
-            config.launch_kloud_on_start = value
-                .as_bool()
-                .ok_or(StoreError::InvalidValue("launchKloudOnStart"))?;
-        }
         ConfigKey::Hud => {
             require_object(value, "hud")?;
             config.hud = normalize_hud_config(value);
@@ -263,10 +250,6 @@ pub fn apply_key(config: &mut Config, key: ConfigKey, value: &Value) -> Result<(
         ConfigKey::Atalhos => {
             require_object(value, "atalhos")?;
             config.atalhos = normalize_shortcut_prefs(value);
-        }
-        ConfigKey::ModoFoco => {
-            require_object(value, "modoFoco")?;
-            config.modo_foco = normalize_focus_mode_config(value);
         }
         ConfigKey::ChatPrefs => {
             require_object(value, "chatPrefs")?;

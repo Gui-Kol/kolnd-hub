@@ -4,7 +4,6 @@
 //! - `config_general_get` / `config_general_set` (`prefs:get`/`prefs:set`,
 //!   `prefs:get-usage-log`/`prefs:set-usage-log` e preferências gerais);
 //! - `shortcuts_get` / `shortcuts_set` (`shortcuts:get`/`shortcuts:set`);
-//! - `focus_get` / `focus_set_active` / `focus_set_auto_exit` (`focus:*`);
 //! - `usage_read` / `usage_summary` / `usage_export` / `usage_clear` /
 //!   `usage_page_view` / `usage_record_app` (`usage:*`);
 //! - `config_flow_status` / `config_uninstall_confirm` (zona de perigo: a
@@ -16,8 +15,8 @@
 //! nunca ecoam o valor cru recebido do renderer.
 //!
 //! Persistência:
-//! - `launchKloudOnStart`, `atalhos`, `modoFoco` e `hud.shortcut` continuam na
-//!   store principal (`config.json`, Task 03);
+//! - `atalhos` e `hud.shortcut` continuam na store principal (`config.json`,
+//!   Task 03);
 //! - preferências que não têm chave no schema da Task 03 (tema, idioma, aviso
 //!   de crash, início com o Windows e `usageLog`) vivem em
 //!   `%APPDATA%\kolnd-hub\prefs.json`, com escrita atômica e os mesmos
@@ -29,7 +28,6 @@
 
 #![allow(dead_code)]
 
-use crate::focus_mode::{self, FocusModeState};
 use crate::ipc::validation::{
     validate_bool, validate_strict_object, BoundedString, ValidationError, ValidationFailure,
     ValidatorRule, Whitelist,
@@ -37,8 +35,7 @@ use crate::ipc::validation::{
 use crate::ipc::{IpcError, IpcErrorCode, IpcFlowState, IpcResponse};
 use crate::logger;
 use crate::shortcuts::{self, ShortcutManager, ShortcutSetResult, ShortcutsStatus};
-use crate::store::{ConfigKey, ConfigStore};
-use crate::store_schema::FocusModeConfig;
+use crate::store::ConfigStore;
 use crate::usage_log::{
     self, default_export_name, is_date_key, ClearUsageResult, LocalDateTime, UsageEvent,
     UsageEventInput, UsageEventType, UsageExportFormat, UsageLogPrefs, UsageLogService, UsagePage,
@@ -55,13 +52,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const GENERAL_THEMES: [&str; 1] = ["dark"];
 pub const GENERAL_LANGUAGES: [&str; 1] = ["pt-BR"];
-pub const GENERAL_PATCH_KEYS: [&str; 5] = [
-    "theme",
-    "language",
-    "notifyOnCrash",
-    "startWithWindows",
-    "launchKloudOnStart",
-];
+pub const GENERAL_PATCH_KEYS: [&str; 4] =
+    ["theme", "language", "notifyOnCrash", "startWithWindows"];
 pub const USAGE_LOG_KEYS: [&str; 2] = ["enabled", "retentionDays"];
 pub const USAGE_FILTER_KEYS: [&str; 5] = ["from", "to", "type", "page", "limit"];
 pub const USAGE_EXPORT_KEYS: [&str; 1] = ["format"];
@@ -100,8 +92,8 @@ impl Default for GeneralPrefs {
     }
 }
 
-/// Resposta de `config_general_get`/`config_general_set` (inclui a chave
-/// `launchKloudOnStart` da store principal e o suporte do SO).
+/// Resposta de `config_general_get`/`config_general_set` (inclui o suporte do
+/// SO para o início com o Windows).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneralSettings {
@@ -109,7 +101,6 @@ pub struct GeneralSettings {
     pub language: String,
     pub notify_on_crash: bool,
     pub start_with_windows: bool,
-    pub launch_kloud_on_start: bool,
     pub usage_log: UsageLogPrefs,
     pub autostart_supported: bool,
 }
@@ -121,7 +112,6 @@ pub struct GeneralPrefsPatch {
     pub language: Option<String>,
     pub notify_on_crash: Option<bool>,
     pub start_with_windows: Option<bool>,
-    pub launch_kloud_on_start: Option<bool>,
 }
 
 impl GeneralPrefsPatch {
@@ -321,7 +311,7 @@ impl GeneralPrefsStore {
         Ok(snapshot)
     }
 
-    /// Aplica um patch já validado (ignora `launchKloudOnStart`, que vive no store).
+    /// Aplica um patch já validado de preferências gerais.
     pub fn apply_patch(&self, patch: &GeneralPrefsPatch) -> Result<GeneralPrefs, String> {
         if !patch.touches_store_prefs() {
             return Ok(self.snapshot());
@@ -394,9 +384,6 @@ pub fn validate_general_patch(value: &Value) -> Result<GeneralPrefsPatch, Valida
     }
     if let Some(raw) = map.get("startWithWindows") {
         patch.start_with_windows = Some(validate_bool(raw, "startWithWindows")?);
-    }
-    if let Some(raw) = map.get("launchKloudOnStart") {
-        patch.launch_kloud_on_start = Some(validate_bool(raw, "launchKloudOnStart")?);
     }
     Ok(patch)
 }
@@ -922,13 +909,11 @@ fn flow_error(app: &AppHandle) -> Option<IpcError> {
 
 fn read_general_settings(app: &AppHandle) -> GeneralSettings {
     let prefs = app.state::<GeneralPrefsStore>().snapshot();
-    let launch_kloud_on_start = app.state::<ConfigStore>().snapshot().launch_kloud_on_start;
     GeneralSettings {
         theme: prefs.theme,
         language: prefs.language,
         notify_on_crash: prefs.notify_on_crash,
         start_with_windows: autostart_enabled(),
-        launch_kloud_on_start,
         usage_log: prefs.usage_log,
         autostart_supported: autostart_supported(),
     }
@@ -939,7 +924,6 @@ fn apply_general_patch(
     patch: &GeneralPrefsPatch,
 ) -> Result<GeneralSettings, IpcError> {
     let prefs_store = app.state::<GeneralPrefsStore>();
-    let config_store = app.state::<ConfigStore>();
 
     let previous_autostart = autostart_enabled();
     let mut autostart_changed = false;
@@ -954,33 +938,7 @@ fn apply_general_patch(
         }
     }
 
-    let previous_launch = config_store.snapshot().launch_kloud_on_start;
-    let mut launch_changed = false;
-    if let Some(next) = patch.launch_kloud_on_start {
-        if next != previous_launch {
-            if let Err(err) =
-                config_store.set_key(ConfigKey::LaunchKloudOnStart, &Value::Bool(next))
-            {
-                if autostart_changed {
-                    let _ = set_autostart_enabled(previous_autostart);
-                }
-                logger::warn(
-                    "config",
-                    &format!("config:general-set falhou na store: {err}"),
-                );
-                let error = IpcError::new(IpcErrorCode::InvalidArgument, SAVE_PREFS_ERROR);
-                rejected("config:general-set", &error);
-                return Err(error);
-            }
-            launch_changed = true;
-        }
-    }
-
     if let Err(message) = prefs_store.apply_patch(patch) {
-        if launch_changed {
-            let _ =
-                config_store.set_key(ConfigKey::LaunchKloudOnStart, &Value::Bool(previous_launch));
-        }
         if autostart_changed {
             let _ = set_autostart_enabled(previous_autostart);
         }
@@ -1020,40 +978,6 @@ pub fn config_general_set(app: AppHandle, patch: Value) -> IpcResponse<GeneralSe
     }
 }
 
-/// Equivalente ao `prefs:get` do Electron (`launchKloudOnStart`).
-#[tauri::command]
-pub fn prefs_get(app: AppHandle) -> IpcResponse<bool> {
-    if let Some(error) = flow_error(&app) {
-        return IpcResponse::fail(error);
-    }
-    let value = app.state::<ConfigStore>().snapshot().launch_kloud_on_start;
-    IpcResponse::ok(value)
-}
-
-/// Equivalente ao `prefs:set` do Electron (`launchKloudOnStart`).
-#[tauri::command]
-pub fn prefs_set(app: AppHandle, value: Value) -> IpcResponse<bool> {
-    if let Some(error) = flow_error(&app) {
-        return IpcResponse::fail(error);
-    }
-    let flag = match map_validation("prefs:set", validate_bool(&value, "value")) {
-        Ok(flag) => flag,
-        Err(error) => return IpcResponse::fail(error),
-    };
-    match app
-        .state::<ConfigStore>()
-        .set_key(ConfigKey::LaunchKloudOnStart, &Value::Bool(flag))
-    {
-        Ok(_) => IpcResponse::ok(flag),
-        Err(err) => {
-            logger::warn("config", &format!("prefs:set falhou na store: {err}"));
-            let error = IpcError::new(IpcErrorCode::InvalidArgument, SAVE_PREFS_ERROR);
-            rejected("prefs:set", &error);
-            IpcResponse::fail(error)
-        }
-    }
-}
-
 #[tauri::command]
 pub fn prefs_get_usage_log(app: AppHandle) -> IpcResponse<UsageLogPrefs> {
     if let Some(error) = flow_error(&app) {
@@ -1084,48 +1008,6 @@ pub fn prefs_set_usage_log(app: AppHandle, value: Value) -> IpcResponse<UsageLog
             IpcResponse::fail(error)
         }
     }
-}
-
-#[tauri::command]
-pub fn focus_get(app: AppHandle) -> IpcResponse<FocusModeConfig> {
-    if let Some(error) = flow_error(&app) {
-        return IpcResponse::fail(error);
-    }
-    IpcResponse::ok(app.state::<FocusModeState>().status())
-}
-
-#[tauri::command]
-pub fn focus_set_active(app: AppHandle, value: Value) -> IpcResponse<FocusModeConfig> {
-    if let Some(error) = flow_error(&app) {
-        return IpcResponse::fail(error);
-    }
-    let active = match map_validation("focus:set-active", validate_bool(&value, "value")) {
-        Ok(active) => active,
-        Err(error) => return IpcResponse::fail(error),
-    };
-    let state = app.state::<FocusModeState>();
-    let store = app.state::<ConfigStore>();
-    IpcResponse::ok(focus_mode::apply_active(&state, &store, &app, active))
-}
-
-#[tauri::command]
-pub fn focus_set_auto_exit(app: AppHandle, value: Value) -> IpcResponse<FocusModeConfig> {
-    if let Some(error) = flow_error(&app) {
-        return IpcResponse::fail(error);
-    }
-    let exit_on_game_end =
-        match map_validation("focus:set-auto-exit", validate_bool(&value, "value")) {
-            Ok(flag) => flag,
-            Err(error) => return IpcResponse::fail(error),
-        };
-    let state = app.state::<FocusModeState>();
-    let store = app.state::<ConfigStore>();
-    IpcResponse::ok(focus_mode::apply_auto_exit(
-        &state,
-        &store,
-        &app,
-        exit_on_game_end,
-    ))
 }
 
 #[tauri::command]

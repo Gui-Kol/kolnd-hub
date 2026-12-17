@@ -39,7 +39,6 @@ fn defaults_seguros_para_config_vazia() {
     assert!(config.sections.is_empty());
     assert!(config.startup_importance.is_empty());
     assert!(config.games.is_empty());
-    assert!(!config.launch_kloud_on_start);
 
     assert_eq!(config.hud.shortcut.as_deref(), Some("Shift+Insert"));
     assert!(!config.hud.visible);
@@ -48,20 +47,7 @@ fn defaults_seguros_para_config_vazia() {
     assert_eq!(config.hud.background_opacity, 60);
     assert_eq!(config.hud.items, HudItems::default());
 
-    assert_eq!(
-        config.atalhos,
-        ShortcutPrefs {
-            big_picture: None,
-            modo_foco: None
-        }
-    );
-    assert_eq!(
-        config.modo_foco,
-        FocusModeConfig {
-            ativo: false,
-            sair_no_fim_do_jogo: true
-        }
-    );
+    assert_eq!(config.atalhos, ShortcutPrefs { big_picture: None });
     assert_eq!(
         config.chat_prefs,
         ChatPrefs {
@@ -97,10 +83,8 @@ fn defaults_seguros_para_config_vazia() {
         "sections",
         "startupImportance",
         "games",
-        "launchKloudOnStart",
         "hud",
         "atalhos",
-        "modoFoco",
         "chatPrefs",
         "bigPicture",
         "gameSuspension",
@@ -109,6 +93,9 @@ fn defaults_seguros_para_config_vazia() {
     ] {
         assert!(obj.contains_key(key), "chave ausente: {key}");
     }
+    assert_eq!(obj.len(), ConfigKey::ALL.len());
+    assert!(!obj.contains_key("launchKloudOnStart"));
+    assert!(!obj.contains_key("modoFoco"));
     assert_eq!(obj["hud"]["backgroundOpacity"], json!(60));
     assert_eq!(obj["hud"]["items"]["cpu.model"], json!(true));
     assert_eq!(obj["hud"]["items"]["ram.percent"], json!(false));
@@ -258,8 +245,6 @@ fn leitura_tolerante_a_lixo_por_chave() {
     assert_eq!(game.icon_sha.as_ref().map(String::len), Some(64));
     assert_eq!(game.playtime_seconds, Some(12));
 
-    assert!(!config.launch_kloud_on_start);
-
     assert_eq!(config.hud.shortcut.as_deref(), Some("Control+Alt+K"));
     assert!(!config.hud.visible);
     assert_eq!(config.hud.width, 560);
@@ -270,9 +255,13 @@ fn leitura_tolerante_a_lixo_por_chave() {
     assert!(config.hud.items.cpu_model);
 
     assert_eq!(config.atalhos.big_picture.as_deref(), Some("Control+Alt+K"));
-    assert_eq!(config.atalhos.modo_foco, None);
-    assert!(!config.modo_foco.ativo);
-    assert!(!config.modo_foco.sair_no_fim_do_jogo);
+
+    // Chaves legadas (Kloud Games/modo foco) são ignoradas na leitura e somem
+    // da serialização sem quebrar o restante do config.
+    let serialized = serde_json::to_value(&config).unwrap();
+    assert!(serialized.get("launchKloudOnStart").is_none());
+    assert!(serialized.get("modoFoco").is_none());
+    assert!(serialized["atalhos"].get("modoFoco").is_none());
 
     assert_eq!(config.chat_prefs.last_path, "/groups/room-1");
     assert!(config.chat_prefs.ad_block);
@@ -564,7 +553,7 @@ fn escrita_atomica_cria_pasta_grava_json_valido_e_nao_deixa_temporario() {
 
     let updated = store
         .set_patch(&json!({
-            "launchKloudOnStart": true,
+            "hud": { "shortcut": "Control+Alt+H" },
             "games": [
                 {
                     "id": "g1",
@@ -576,15 +565,17 @@ fn escrita_atomica_cria_pasta_grava_json_valido_e_nao_deixa_temporario() {
             ]
         }))
         .unwrap();
-    assert!(updated.launch_kloud_on_start);
+    assert_eq!(updated.hud.shortcut.as_deref(), Some("Control+Alt+H"));
     assert_eq!(updated.games.len(), 1);
     assert!(path.exists());
 
     let raw = fs::read_to_string(&path).unwrap();
     assert!(raw.ends_with('\n'));
     let parsed: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(parsed["launchKloudOnStart"], json!(true));
+    assert_eq!(parsed["hud"]["shortcut"], json!("Control+Alt+H"));
     assert_eq!(parsed["games"][0]["id"], json!("g1"));
+    assert!(parsed.get("launchKloudOnStart").is_none());
+    assert!(parsed.get("modoFoco").is_none());
     assert!(temp_files_in(path.parent().unwrap()).is_empty());
 
     // Nova instância relê do disco o mesmo estado.
@@ -593,12 +584,12 @@ fn escrita_atomica_cria_pasta_grava_json_valido_e_nao_deixa_temporario() {
 
     // Segunda escrita substitui o conteúdo de forma atômica.
     let updated2 = store
-        .set_patch(&json!({ "launchKloudOnStart": false }))
+        .set_patch(&json!({ "hud": { "shortcut": null } }))
         .unwrap();
-    assert!(!updated2.launch_kloud_on_start);
+    assert_eq!(updated2.hud.shortcut, None);
     assert_eq!(updated2.games.len(), 1);
     let parsed2: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(parsed2["launchKloudOnStart"], json!(false));
+    assert_eq!(parsed2["hud"]["shortcut"], Value::Null);
     assert_eq!(ConfigStore::at(&path).snapshot(), updated2);
     assert!(temp_files_in(path.parent().unwrap()).is_empty());
 
@@ -618,22 +609,26 @@ fn config_set_valida_patch_inteiro_antes_de_gravar() {
     assert!(matches!(err, StoreError::UnknownKey(ref key) if key == "chaveDesconhecida"));
     assert!(!path.exists());
 
-    // Tipo inválido rejeita.
-    let err = store
-        .set_patch(&json!({ "launchKloudOnStart": "sim" }))
+    // Chave legada removida é desconhecida e rejeitada sem gravar.
+    let legacy = store
+        .set_patch(&json!({ "launchKloudOnStart": true }))
         .unwrap_err();
-    assert!(matches!(
-        err,
-        StoreError::InvalidValue("launchKloudOnStart")
-    ));
+    assert!(matches!(legacy, StoreError::UnknownKey(ref key) if key == "launchKloudOnStart"));
+    let legacy = store.set_patch(&json!({ "modoFoco": {} })).unwrap_err();
+    assert!(matches!(legacy, StoreError::UnknownKey(ref key) if key == "modoFoco"));
+    assert!(!path.exists());
+
+    // Tipo inválido rejeita.
+    let err = store.set_patch(&json!({ "hud": "lixo" })).unwrap_err();
+    assert!(matches!(err, StoreError::InvalidValue("hud")));
     assert!(!path.exists());
 
     // Patch com uma chave boa e uma ruim não aplica nem a boa (nem em memória).
     let err = store
-        .set_patch(&json!({ "launchKloudOnStart": true, "hud": "lixo" }))
+        .set_patch(&json!({ "games": [], "hud": "lixo" }))
         .unwrap_err();
     assert!(matches!(err, StoreError::InvalidValue("hud")));
-    assert!(!store.snapshot().launch_kloud_on_start);
+    assert!(store.snapshot().games.is_empty());
     assert!(!path.exists());
 
     // Patch vazio ou não-objeto é inválido.
@@ -659,17 +654,15 @@ fn config_set_valida_patch_inteiro_antes_de_gravar() {
 
     // `set_key` direto valida e grava.
     let updated = store
-        .set_key(ConfigKey::LaunchKloudOnStart, &json!(true))
+        .set_key(ConfigKey::Hud, &json!({ "shortcut": "Ctrl+Alt+K" }))
         .unwrap();
-    assert!(updated.launch_kloud_on_start);
-    let err = store
-        .set_key(ConfigKey::LaunchKloudOnStart, &json!(1))
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        StoreError::InvalidValue("launchKloudOnStart")
-    ));
-    assert!(store.snapshot().launch_kloud_on_start);
+    assert_eq!(updated.hud.shortcut.as_deref(), Some("Control+Alt+K"));
+    let err = store.set_key(ConfigKey::Hud, &json!(1)).unwrap_err();
+    assert!(matches!(err, StoreError::InvalidValue("hud")));
+    assert_eq!(
+        store.snapshot().hud.shortcut.as_deref(),
+        Some("Control+Alt+K")
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -679,11 +672,9 @@ fn store_em_memoria_le_defaults_e_recusa_escrita() {
     let store = ConfigStore::in_memory();
     assert_eq!(store.snapshot(), Config::default());
     assert_eq!(store.path(), None);
-    let err = store
-        .set_patch(&json!({ "launchKloudOnStart": true }))
-        .unwrap_err();
+    let err = store.set_patch(&json!({ "hud": {} })).unwrap_err();
     assert!(matches!(err, StoreError::Unavailable));
-    assert!(!store.snapshot().launch_kloud_on_start);
+    assert_eq!(store.snapshot(), Config::default());
 }
 
 #[test]
@@ -696,11 +687,9 @@ fn falha_de_escrita_retorna_erro_e_mantem_estado_anterior() {
     let store = ConfigStore::at(&path);
     assert_eq!(store.snapshot(), Config::default());
 
-    let err = store
-        .set_patch(&json!({ "launchKloudOnStart": true }))
-        .unwrap_err();
+    let err = store.set_patch(&json!({ "hud": {} })).unwrap_err();
     assert!(matches!(err, StoreError::Io(_)));
-    assert!(!store.snapshot().launch_kloud_on_start);
+    assert_eq!(store.snapshot(), Config::default());
     assert!(!path.exists());
 
     let _ = fs::remove_dir_all(&dir);
@@ -753,6 +742,10 @@ fn config_serializa_e_rele_sem_perda() {
     });
     let config = Config::from_value(&value);
     let serialized = serde_json::to_value(&config).unwrap();
+    // Chaves legadas presentes no arquivo antigo são descartadas.
+    assert!(serialized.get("launchKloudOnStart").is_none());
+    assert!(serialized.get("modoFoco").is_none());
+    assert!(serialized["atalhos"].get("modoFoco").is_none());
     let reloaded = Config::from_value(&serialized);
     assert_eq!(reloaded, config);
 

@@ -87,9 +87,15 @@ fn validate_action_value_usa_allowlist() {
         validate_action_value(&json!("bigPicture")).unwrap(),
         ShortcutAction::BigPicture
     );
+    assert_eq!(ShortcutAction::ALL.len(), 2);
+    assert_eq!(ShortcutAction::NAMES, ["hud", "bigPicture"]);
+    assert_eq!(ShortcutAction::Hud.as_str(), "hud");
+    assert_eq!(ShortcutAction::BigPicture.as_str(), "bigPicture");
+    assert_eq!(ShortcutAction::Hud.label(), "HUD");
+    assert_eq!(ShortcutAction::BigPicture.label(), "Big Picture");
     assert_eq!(
-        validate_action_value(&json!("focus")).unwrap(),
-        ShortcutAction::Focus
+        validate_action_value(&json!("focus")).unwrap_err().failure,
+        ValidationFailure::NotAllowed
     );
     assert_eq!(
         validate_action_value(&json!("busca")).unwrap_err().failure,
@@ -153,19 +159,18 @@ fn conflito_compara_pela_forma_canonica_e_ignora_a_propria_acao() {
     let current = ShortcutAccelerators {
         hud: Some("Control+Alt+H".to_owned()),
         big_picture: Some("Control+Alt+B".to_owned()),
-        focus: Some("Shift+Super+F9".to_owned()),
     };
     assert_eq!(
         find_shortcut_conflict("ctrl+alt+b", &current, ShortcutAction::Hud),
         Some(ShortcutAction::BigPicture)
     );
     assert_eq!(
-        find_shortcut_conflict("shift+meta+f9", &current, ShortcutAction::Focus),
-        None
+        find_shortcut_conflict("ctrl+alt+h", &current, ShortcutAction::BigPicture),
+        Some(ShortcutAction::Hud)
     );
     assert_eq!(
-        find_shortcut_conflict("Shift+Super+F9", &current, ShortcutAction::BigPicture),
-        Some(ShortcutAction::Focus)
+        find_shortcut_conflict("Control+Alt+H", &current, ShortcutAction::Hud),
+        None
     );
     assert_eq!(
         find_shortcut_conflict("Control+Alt+Z", &current, ShortcutAction::Hud),
@@ -174,6 +179,10 @@ fn conflito_compara_pela_forma_canonica_e_ignora_a_propria_acao() {
     assert_eq!(
         conflict_error(ShortcutAction::BigPicture),
         "Este atalho já está em uso por Big Picture."
+    );
+    assert_eq!(
+        conflict_error(ShortcutAction::Hud),
+        "Este atalho já está em uso por HUD."
     );
 }
 
@@ -184,27 +193,40 @@ fn restore_registra_salvos_e_guarda_erro_quando_em_uso() {
     let manager = manager_with_mock(&mock);
     manager.restore(ShortcutAccelerators {
         hud: Some("Control+Alt+H".to_owned()),
-        big_picture: None,
-        focus: Some("Control+Alt+X".to_owned()),
+        big_picture: Some("Control+Alt+X".to_owned()),
     });
     let status = manager.status();
     assert_eq!(status.hud.accelerator.as_deref(), Some("Control+Alt+H"));
     assert!(status.hud.registered);
     assert_eq!(status.hud.error, None);
-    assert_eq!(status.big_picture.accelerator, None);
+    assert_eq!(
+        status.big_picture.accelerator.as_deref(),
+        Some("Control+Alt+X")
+    );
     assert!(!status.big_picture.registered);
-    assert_eq!(status.focus.accelerator.as_deref(), Some("Control+Alt+X"));
-    assert!(!status.focus.registered);
-    assert_eq!(status.focus.error.as_deref(), Some(SHORTCUT_IN_USE_ERROR));
+    assert_eq!(
+        status.big_picture.error.as_deref(),
+        Some(SHORTCUT_IN_USE_ERROR)
+    );
     assert_eq!(
         mock.registered(ShortcutAction::Hud).as_deref(),
         Some("Control+Alt+H")
     );
-    assert_eq!(mock.registered(ShortcutAction::Focus), None);
+    assert_eq!(mock.registered(ShortcutAction::BigPicture), None);
+
+    // Restaurar vazio desregistra tudo e limpa o status.
+    manager.restore(ShortcutAccelerators::default());
+    let cleared = manager.status();
+    assert_eq!(cleared.hud.accelerator, None);
+    assert!(!cleared.hud.registered);
+    assert_eq!(cleared.big_picture.accelerator, None);
+    assert!(!cleared.big_picture.registered);
+    assert_eq!(mock.registered(ShortcutAction::Hud), None);
 
     // Serialização camelCase das chaves das ações.
     let value = serde_json::to_value(&status).unwrap();
     assert!(value.get("bigPicture").is_some());
+    assert!(value.get("focus").is_none());
     assert_eq!(value["hud"]["accelerator"], json!("Control+Alt+H"));
 }
 
@@ -271,11 +293,17 @@ fn aplicar_registra_persiste_e_desativar_nao_e_erro() {
     assert_eq!(mock.registered(ShortcutAction::BigPicture), None);
     assert_eq!(persisted.lock().unwrap().last().cloned(), Some(None));
 
-    // String vazia também desativa sem erro.
-    let empty = manager.apply_with(ShortcutAction::Focus, &json!("  "), |_| Ok(()));
+    // String vazia também desativa sem erro e não persiste.
+    let empty = manager.apply_with(ShortcutAction::BigPicture, &json!("  "), |_| {
+        panic!("não deveria persistir quando já desativado")
+    });
     assert!(empty.success);
-    assert_eq!(empty.status.focus.accelerator, None);
-    assert!(!empty.status.focus.registered);
+    assert_eq!(empty.status.big_picture.accelerator, None);
+    assert!(!empty.status.big_picture.registered);
+
+    // Desativar de novo pelo mesmo caminho não persiste nem falha.
+    let empty_again = manager.apply_with(ShortcutAction::BigPicture, &json!("  "), |_| Ok(()));
+    assert!(empty_again.success);
 }
 
 #[test]
@@ -285,26 +313,29 @@ fn entrada_invalida_e_conflito_nao_alteram_estado() {
     manager.restore(ShortcutAccelerators {
         hud: Some("Control+Alt+H".to_owned()),
         big_picture: None,
-        focus: None,
     });
 
-    let invalid = manager.apply_with(ShortcutAction::Focus, &json!("sem-modificador"), |_| Ok(()));
+    let invalid = manager.apply_with(
+        ShortcutAction::BigPicture,
+        &json!("sem-modificador"),
+        |_| Ok(()),
+    );
     assert!(!invalid.success);
     assert_eq!(invalid.error.as_deref(), Some(INVALID_SHORTCUT_ERROR));
-    assert_eq!(invalid.status.focus.accelerator, None);
+    assert_eq!(invalid.status.big_picture.accelerator, None);
     assert_eq!(
         invalid.status.hud.accelerator.as_deref(),
         Some("Control+Alt+H")
     );
 
-    let conflict = manager.apply_with(ShortcutAction::Focus, &json!("ctrl+alt+h"), |_| Ok(()));
+    let conflict = manager.apply_with(ShortcutAction::BigPicture, &json!("ctrl+alt+h"), |_| Ok(()));
     assert!(!conflict.success);
     assert_eq!(
         conflict.error.as_deref(),
         Some("Este atalho já está em uso por HUD.")
     );
-    assert_eq!(conflict.status.focus.accelerator, None);
-    assert_eq!(mock.registered(ShortcutAction::Focus), None);
+    assert_eq!(conflict.status.big_picture.accelerator, None);
+    assert_eq!(mock.registered(ShortcutAction::BigPicture), None);
 }
 
 #[test]
@@ -314,7 +345,6 @@ fn falha_de_registro_faz_rollback_do_atalho_anterior() {
     manager.restore(ShortcutAccelerators {
         hud: None,
         big_picture: Some("Control+Alt+B".to_owned()),
-        focus: None,
     });
     mock.fail_for("Control+Alt+C");
 
@@ -345,7 +375,6 @@ fn falha_ao_persistir_desfaz_registro_novo_e_restaura_anterior() {
     manager.restore(ShortcutAccelerators {
         hud: Some("Control+Alt+H".to_owned()),
         big_picture: None,
-        focus: None,
     });
 
     let result = manager.apply_with(ShortcutAction::Hud, &json!("Control+Alt+J"), |_| {
@@ -385,12 +414,14 @@ fn sem_atalho_anterior_falha_deixa_status_inativo_com_erro() {
     let mock = MockRegistrar::default();
     let manager = manager_with_mock(&mock);
     mock.fail_for("Control+Alt+C");
-    let result = manager.apply_with(ShortcutAction::Focus, &json!("Control+Alt+C"), |_| Ok(()));
+    let result = manager.apply_with(ShortcutAction::BigPicture, &json!("Control+Alt+C"), |_| {
+        Ok(())
+    });
     assert!(!result.success);
-    assert_eq!(result.status.focus.accelerator, None);
-    assert!(!result.status.focus.registered);
+    assert_eq!(result.status.big_picture.accelerator, None);
+    assert!(!result.status.big_picture.registered);
     assert_eq!(
-        result.status.focus.error.as_deref(),
+        result.status.big_picture.error.as_deref(),
         Some(SHORTCUT_IN_USE_ERROR)
     );
 }
@@ -413,19 +444,11 @@ fn save_binding_grava_hud_atalhos_e_desativa_na_store() {
         Some("Control+Alt+B")
     );
 
-    save_binding(&store, ShortcutAction::Focus, Some("Control+Alt+M")).unwrap();
-    assert_eq!(
-        store.snapshot().atalhos.modo_foco.as_deref(),
-        Some("Control+Alt+M")
-    );
-
     // Desativar persiste null/ausente sem erro.
     save_binding(&store, ShortcutAction::Hud, None).unwrap();
     save_binding(&store, ShortcutAction::BigPicture, None).unwrap();
-    save_binding(&store, ShortcutAction::Focus, None).unwrap();
     assert_eq!(store.snapshot().hud.shortcut, None);
     assert_eq!(store.snapshot().atalhos.big_picture, None);
-    assert_eq!(store.snapshot().atalhos.modo_foco, None);
 
     // Recarrega do disco e confirma o formato JSON.
     let reloaded = ConfigStore::at(&path);
@@ -434,19 +457,21 @@ fn save_binding_grava_hud_atalhos_e_desativa_na_store() {
     let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(raw["hud"]["shortcut"], serde_json::Value::Null);
     assert_eq!(raw["atalhos"]["bigPicture"], serde_json::Value::Null);
-    assert_eq!(raw["atalhos"]["modoFoco"], serde_json::Value::Null);
+    assert!(raw["atalhos"].get("modoFoco").is_none());
 }
 
 #[test]
-fn from_config_extrai_os_tres_accelerators() {
+fn from_config_extrai_os_dois_accelerators() {
     let mut config = Config::default();
     config.hud.shortcut = Some("Control+Alt+H".to_owned());
     config.atalhos.big_picture = Some("Control+Alt+B".to_owned());
-    config.atalhos.modo_foco = Some("Control+Alt+M".to_owned());
     let accelerators = ShortcutAccelerators::from_config(&config);
     assert_eq!(accelerators.hud.as_deref(), Some("Control+Alt+H"));
     assert_eq!(accelerators.big_picture.as_deref(), Some("Control+Alt+B"));
-    assert_eq!(accelerators.focus.as_deref(), Some("Control+Alt+M"));
+    assert_eq!(accelerators.get(ShortcutAction::Hud), Some("Control+Alt+H"));
+    let mut changed = accelerators.clone();
+    changed.set(ShortcutAction::BigPicture, Some("Control+Alt+X".to_owned()));
+    assert_eq!(changed.big_picture.as_deref(), Some("Control+Alt+X"));
     assert_eq!(ShortcutAction::BigPicture.pref_key(), Some("bigPicture"));
     assert_eq!(ShortcutAction::Hud.pref_key(), None);
 }

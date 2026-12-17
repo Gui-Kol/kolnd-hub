@@ -1,20 +1,17 @@
 //! Comandos IPC de desinstalação (Task 16).
 //!
 //! Nomes Tauri equivalentes aos canais do Electron (o Tauri não aceita `:`):
-//! - `uninstall_kloud_status` ↔ `uninstall:kloud-status` (somente leitura);
-//! - `uninstall_kloud_games` ↔ `uninstall:kloud-games` (evento
-//!   `uninstall:progress`/`uninstall:log`/`uninstall:complete`);
 //! - `uninstall_hub_status` ↔ `uninstall:hub-status` (somente leitura);
-//! - `uninstall_hub` ↔ `uninstall:hub` (Kloud → backup → spawn → wipe);
+//! - `uninstall_hub` ↔ `uninstall:hub` (backup → spawn → wipe);
 //! - `uninstall_backup_data` ↔ `uninstall:backup-data` (cópia opcional antes
 //!   do wipe, com pasta escolhida pelo usuário ou Documentos);
 //! - `uninstall_open_logs` ↔ `uninstall:open-logs` (abre a pasta de logs).
 //!
-//! Toda ação destrutiva exige confirmação digitada (`KLOUD_GAMES` /
-//! `Kolnd Hub`, case-insensitive), trava a UI/bandeja/X/`app:shutdown` via
-//! `IpcFlowState` durante todo o fluxo e publica `config:flow` +
-//! `uninstall:state`. Nada é apagado se o desinstalador/MSI não for
-//! encontrado. Nenhuma telemetria: log e backup ficam no disco do usuário.
+//! Toda ação destrutiva exige confirmação digitada (`Kolnd Hub`,
+//! case-insensitive), trava a UI/bandeja/X/`app:shutdown` via `IpcFlowState`
+//! durante todo o fluxo e publica `config:flow` + `uninstall:state`. Nada é
+//! apagado se o desinstalador/MSI não for encontrado. Nenhuma telemetria:
+//! log e backup ficam no disco do usuário.
 
 #![allow(dead_code)]
 
@@ -25,17 +22,11 @@ use crate::store::ConfigStore;
 use crate::uninstall::backup::{
     backup_kolnd_hub_data, backup_stamp, default_documents_dir, BackupResult,
 };
-use crate::uninstall::detection::{
-    detect_kloud_games, find_hub_uninstaller, HubUninstallStatus, KloudGamesDetection,
-};
+use crate::uninstall::detection::{find_hub_uninstaller, HubUninstallStatus};
 use crate::uninstall::hub::{
     run_hub_uninstall_steps, validate_hub_uninstall_args, HubUninstallOutcome,
 };
-use crate::uninstall::kloud::run_kloud_uninstall;
-use crate::uninstall::{
-    default_appdata_dir, hub_logs_dir_in, validate_confirmation_phrase, ProgressSink,
-    UninstallProgress, UninstallReport, KLOUD_CONFIRMATION_PHRASE,
-};
+use crate::uninstall::{default_appdata_dir, hub_logs_dir_in, ProgressSink, UninstallProgress};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -48,13 +39,6 @@ const BACKUP_KEYS: [&str; 1] = ["targetDir"];
 const BACKUP_PATH_MAX_LENGTH: usize = 1024;
 
 // ── Helpers puros (testados em `ipc/uninstall.test.rs`) ──────────────────
-
-/// Valida a confirmação digitada do Kloud Games (`KLOUD_GAMES`,
-/// case-insensitive).
-pub fn validate_kloud_confirmation(value: &Value) -> Result<(), IpcError> {
-    validate_confirmation_phrase(value, "confirmation", KLOUD_CONFIRMATION_PHRASE)
-        .map_err(IpcError::from)
-}
 
 /// `true` para caminho absoluto Windows (`X:\...`, `X:/...` ou `\\servidor\...`).
 pub fn is_absolute_windows_path(path: &str) -> bool {
@@ -249,21 +233,6 @@ fn open_folder(_path: &Path) -> Result<(), ()> {
 
 // ── Comandos Tauri registrados em main.rs ────────────────────────────────
 
-/// Status do Kloud Games (somente leitura; nunca apaga nem eleva).
-#[tauri::command]
-pub async fn uninstall_kloud_status(app: AppHandle) -> IpcResponse<KloudGamesDetection> {
-    if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
-        rejected("uninstall:kloud-status", &error);
-        return IpcResponse::fail(error);
-    }
-    match tauri::async_runtime::spawn_blocking(detect_kloud_games).await {
-        Ok(detection) => IpcResponse::ok(detection),
-        Err(_) => IpcResponse::fail(internal_error(
-            "Não foi possível consultar o status do Kloud Games.",
-        )),
-    }
-}
-
 /// Disponibilidade do desinstalador do Hub (somente leitura).
 #[tauri::command]
 pub async fn uninstall_hub_status(app: AppHandle) -> IpcResponse<HubUninstallStatus> {
@@ -280,69 +249,9 @@ pub async fn uninstall_hub_status(app: AppHandle) -> IpcResponse<HubUninstallSta
     }
 }
 
-/// Desinstala o Kloud Games (MSI elevado + limpeza + laudo). Exige a frase
-/// digitada `KLOUD_GAMES`; durante o fluxo a UI/saída ficam inertes.
-#[tauri::command]
-pub async fn uninstall_kloud_games(
-    app: AppHandle,
-    confirmation: Value,
-) -> IpcResponse<UninstallReport> {
-    if let Err(error) = validate_kloud_confirmation(&confirmation) {
-        rejected("uninstall:kloud-games", &error);
-        return IpcResponse::fail(error);
-    }
-    let handle = app.clone();
-    let joined =
-        tauri::async_runtime::spawn_blocking(move || -> Result<UninstallReport, IpcError> {
-            let flow = handle.state::<IpcFlowState>();
-            let guard = match flow.try_begin_destructive() {
-                Ok(guard) => guard,
-                Err(error) => return Err(error),
-            };
-            broadcast_lock(&handle, true);
-            logger::info("uninstall", "iniciando desinstalação do Kloud Games");
-            let mut sink = TauriSink {
-                app: handle.clone(),
-            };
-            let report = run_kloud_uninstall(&mut sink);
-            if let Err(err) = handle.emit("uninstall:complete", &report) {
-                logger::warn(
-                    "uninstall",
-                    &format!("falha ao emitir uninstall:complete: {err}"),
-                );
-            }
-            if report.success {
-                logger::info("uninstall", "desinstalação do Kloud Games concluída");
-            } else {
-                logger::warn(
-                    "uninstall",
-                    &format!(
-                        "desinstalação do Kloud Games sem sucesso (etapa: {})",
-                        report.stage.as_deref().unwrap_or("desconhecida")
-                    ),
-                );
-            }
-            drop(guard);
-            broadcast_lock(&handle, false);
-            Ok(report)
-        })
-        .await;
-    match joined {
-        Ok(Ok(report)) => IpcResponse::ok(report),
-        Ok(Err(error)) => {
-            rejected("uninstall:kloud-games", &error);
-            IpcResponse::fail(error)
-        }
-        Err(_) => IpcResponse::fail(internal_error(
-            "Não foi possível desinstalar o Kloud Games agora. Tente novamente.",
-        )),
-    }
-}
-
 /// Desinstala o Kolnd Hub: valida a frase `Kolnd Hub`, resolve o
-/// desinstalador, roda o fluxo do Kloud Games, inicia o desinstalador
-/// desanexado e faz o wipe opcional. Em sucesso com spawn confirmado o Hub
-/// encerra em seguida.
+/// desinstalador, inicia o desinstalador desanexado e faz o wipe opcional.
+/// Em sucesso com spawn confirmado o Hub encerra em seguida.
 #[tauri::command]
 pub async fn uninstall_hub(app: AppHandle, args: Value) -> IpcResponse<HubUninstallOutcome> {
     let parsed = match validate_hub_uninstall_args(&args) {
@@ -379,11 +288,6 @@ pub async fn uninstall_hub(app: AppHandle, args: Value) -> IpcResponse<HubUninst
                 logger::info(
                     "uninstall",
                     "desinstalador do Kolnd Hub iniciado; encerrando o Hub em seguida",
-                );
-            } else if outcome.paused {
-                logger::warn(
-                    "uninstall",
-                    "desinstalação do Kolnd Hub pausada na etapa do Kloud Games",
                 );
             } else {
                 logger::warn(
