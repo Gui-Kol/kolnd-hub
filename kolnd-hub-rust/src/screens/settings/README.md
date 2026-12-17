@@ -52,21 +52,21 @@ screen.destroy() // remove DOM, modais, região de toast própria e listeners
 
 A tela chama os comandos Tauri (equivalentes aos canais do Electron):
 
-| Comando Tauri                                            | Uso na tela                                                                         |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `config_general_get` / `config_general_set`              | preferências gerais (tema, idioma, aviso de crash, autostart)                       |
-| `prefs_get_usage_log` / `prefs_set_usage_log`            | `usageLog` (`{ enabled, retentionDays }`)                                           |
-| `shortcuts_get` / `shortcuts_set`                        | atalhos globais de HUD e Big Picture                                                |
-| `usage_read` / `usage_summary`                           | lista filtrada e resumo do registro de uso local                                    |
-| `usage_export`                                           | exportar JSON/CSV via diálogo nativo "salvar como"                                  |
-| `usage_clear`                                            | apagar só arquivos `usage-AAAA-MM-DD.jsonl`                                         |
-| `usage_page_view` / `usage_record_app`                   | eventos `page-view`, `app-launch` e `app-stop`                                      |
-| `config_flow_status`                                     | `{ locked }` (desinstalação destrutiva em andamento)                                |
-| `config_uninstall_confirm`                               | valida a frase digitada `Kolnd Hub` (case-insensitive; Task 14)                     |
-| `uninstall_hub_status`                                   | status somente leitura do desinstalador do Hub                                      |
-| `uninstall_hub`                                          | desinstala o Kolnd Hub (`Kolnd Hub`, wipe e backup opcionais)                       |
-| `uninstall_backup_data`                                  | backup opcional de `%APPDATA%\kolnd-hub` (Documentos ou pasta escolhida)            |
-| `uninstall_open_logs`                                    | abre `%APPDATA%\kolnd-hub\logs` no Explorador                                       |
+| Comando Tauri                                 | Uso na tela                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------------ |
+| `config_general_get` / `config_general_set`   | preferências gerais (tema, idioma, aviso de crash, autostart)            |
+| `prefs_get_usage_log` / `prefs_set_usage_log` | `usageLog` (`{ enabled, retentionDays }`)                                |
+| `shortcuts_get` / `shortcuts_set`             | atalhos globais de HUD e Big Picture                                     |
+| `usage_read` / `usage_summary`                | lista filtrada e resumo do registro de uso local                         |
+| `usage_export`                                | exportar JSON/CSV via diálogo nativo "salvar como"                       |
+| `usage_clear`                                 | apagar só arquivos `usage-AAAA-MM-DD.jsonl`                              |
+| `usage_page_view` / `usage_record_app`        | eventos `page-view`, `app-launch` e `app-stop`                           |
+| `config_flow_status`                          | `{ locked }` (desinstalação destrutiva em andamento)                     |
+| `config_uninstall_confirm`                    | valida a frase digitada `Kolnd Hub` (case-insensitive; Task 14)          |
+| `uninstall_hub_status`                        | status somente leitura do desinstalador do Hub                           |
+| `uninstall_hub`                               | desinstala o Kolnd Hub (`Kolnd Hub`, wipe e backup opcionais)            |
+| `uninstall_backup_data`                       | backup opcional de `%APPDATA%\kolnd-hub` (Documentos ou pasta escolhida) |
+| `uninstall_open_logs`                         | abre `%APPDATA%\kolnd-hub\logs` no Explorador                            |
 
 Eventos escutados pela tela: `uninstall:progress` (`{ stepId, status, progress, message? }`),
 `uninstall:log` (linha de texto), `uninstall:complete` (resultado do Hub),
@@ -74,6 +74,21 @@ Eventos escutados pela tela: `uninstall:progress` (`{ stepId, status, progress, 
 
 O `invoke` devolve `{ success, data?, error? }`; `unwrapIpcResponse` valida o
 formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
+
+## Visual
+
+- Cabeçalho **hero** com ícone, sobrancelha, título e subtítulo + ação
+  "Atualizar"; abas com ícones decorativos e indicador ativo em âmbar (a aba
+  **Zona de perigo** ativa usa tom de perigo com contraste AA).
+- Cards `surface-card` com cabeçalho (ícone + título + descrição), grids
+  responsivos de campos (1280/900 px), switches nativos estilizados
+  (`input[type=checkbox]` com `aria-describedby` apontando a descrição), selects
+  com chevron local (data URI, sem rede) e botões com variantes
+  primary/secondary/ghost/danger e estado ocupado ("Salvando…" + `aria-busy`).
+- Zona de perigo destacada com borda/realce `--danger-border`, ícone de alerta
+  e badge de disponibilidade, preservando o tom de perigo sem perder contraste.
+- `prefers-reduced-motion` desliga animações/transições; `pointer: coarse`
+  aumenta alvos; todos os valores usam tokens de `styles/tokens.css`.
 
 ## Seções
 

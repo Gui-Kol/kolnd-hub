@@ -5,11 +5,11 @@ Modo tela cheia para jogar do Kolnd Hub Rust, com paridade razoável frente ao
 
 ## Arquivos
 
-| Arquivo                 | Conteúdo                                                        |
-| ----------------------- | --------------------------------------------------------------- |
-| `bigPicture.mjs`        | Controlador do overlay, helpers puros, SFX WebAudio e eventos    |
-| `bigPicture.css`        | Overlay em tela cheia, carrossel, opções, dicas e reduced motion |
-| `bigPicture.test.mjs`   | Testes Node com fake DOM/invoke/eventos (sem Tauri real)         |
+| Arquivo               | Conteúdo                                                         |
+| --------------------- | ---------------------------------------------------------------- |
+| `bigPicture.mjs`      | Controlador do overlay, helpers puros, SFX WebAudio e eventos    |
+| `bigPicture.css`      | Overlay em tela cheia, carrossel, opções, dicas e reduced motion |
+| `bigPicture.test.mjs` | Testes Node com fake DOM/invoke/eventos (sem Tauri real)         |
 
 ## Entradas
 
@@ -27,14 +27,14 @@ Modo tela cheia para jogar do Kolnd Hub Rust, com paridade razoável frente ao
 Todos os comandos devolvem `IpcResponse` (`{ success, data?, error? }`), com
 mensagens de erro fixas em pt-BR e validação Task 04:
 
-| Comando                   | Uso                                                                 |
-| ------------------------- | ------------------------------------------------------------------- |
-| `big_picture_get_prefs`   | Preferências `bigPicture` (`monitorId`, `hudButton`, `sounds`)       |
-| `big_picture_set_prefs`   | Patch parcial estrito (`{ patch: { ... } }`) validado/normalizado    |
-| `big_picture_get_monitors`| Monitores reais do Windows (id estável, rótulo, tamanho, posição, primário, escala) |
-| `big_picture_enter`       | Entra em tela cheia no monitor resolvido (prefs → primário → 1º)     |
-| `big_picture_exit`        | Restaura a janela ao snapshot anterior (idempotente)                 |
-| `big_picture_status`      | `{ active, monitorId }`                                              |
+| Comando                    | Uso                                                                                 |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `big_picture_get_prefs`    | Preferências `bigPicture` (`monitorId`, `hudButton`, `sounds`)                      |
+| `big_picture_set_prefs`    | Patch parcial estrito (`{ patch: { ... } }`) validado/normalizado                   |
+| `big_picture_get_monitors` | Monitores reais do Windows (id estável, rótulo, tamanho, posição, primário, escala) |
+| `big_picture_enter`        | Entra em tela cheia no monitor resolvido (prefs → primário → 1º)                    |
+| `big_picture_exit`         | Restaura a janela ao snapshot anterior (idempotente)                                |
+| `big_picture_status`       | `{ active, monitorId }`                                                             |
 
 Eventos emitidos pelo backend (fora da thread do IPC): `big-picture:entered`
 (`{ active, monitorId, captureDataUrl: null, ... }`), `big-picture:exited`
@@ -49,13 +49,13 @@ novo contrato para jogos.
 
 ## Teclado e gamepad
 
-| Entrada                     | Ação                                                |
-| --------------------------- | --------------------------------------------------- |
-| `←` / `→` / `Home` / `End`  | Navega o carrossel (sem wrap-around)                |
-| `Enter` / `Espaço`          | Inicia o jogo focado ou encerra se estiver rodando  |
-| `M`                         | Abre/cancela as opções                              |
-| `Esc` / `B`                 | Fecha opções (volta um nível) ou sai do Big Picture |
-| `Tab` / `Shift+Tab`         | Foco preso no overlay / painel de opções            |
+| Entrada                    | Ação                                                |
+| -------------------------- | --------------------------------------------------- |
+| `←` / `→` / `Home` / `End` | Navega o carrossel (sem wrap-around)                |
+| `Enter` / `Espaço`         | Inicia o jogo focado ou encerra se estiver rodando  |
+| `M`                        | Abre/cancela as opções                              |
+| `Esc` / `B`                | Fecha opções (volta um nível) ou sai do Big Picture |
+| `Tab` / `Shift+Tab`        | Foco preso no overlay / painel de opções            |
 
 Gamepad via Gamepad API do WebView2 (polling em `requestAnimationFrame`, ou
 intervalo de 100 ms quando ausente): A confirma, B volta/sai, LB/RB movem ±5,
@@ -75,6 +75,31 @@ O painel de opções (diálogo local com backdrop) tem:
 Cada ajuste chama `big_picture_set_prefs` com patch parcial e mostra feedback
 `role=status` ("Ajuste salvo.") ou `role=alert` com o erro do backend; o
 renderer revalida a resposta com `normalizeBigPictureConfig`.
+
+## Fundo em tela cheia
+
+O fundo replica o `BigPictureCarousel.tsx` do Electron (classe do `<img>` e
+gradientes iguais) e é recalculado a cada troca de foco/arte:
+
+- **Prioridade da arte**: capa (`games_get_cover`) → ícone (`games_get_icon`) →
+  gradiente da superfície (`linear-gradient(160deg, var(--surface-3),
+var(--bg-base))`). Sem jogo focado, o fundo fica vazio (`kind="none"`) e os
+  scrims somem.
+- **Capa** (`.kolnd-bp__bg-art--cover`): `object-fit: cover`, `opacity: 0.85`,
+  `blur(2px)`, `transform: scale(1.02)`.
+- **Ícone** (`.kolnd-bp__bg-art--icon`): `object-fit: cover`, `opacity: 0.35`,
+  `blur(34px)`, `transform: scale(1.15)`.
+- **Leitura** (`.kolnd-bp__scrim--vertical` / `--radial`, `aria-hidden`):
+  escuro no topo/base (5%→transparente 60%→topo 100%) e vinheta radial
+  (transparente 15% → `--bg-base` 85%) usando os tokens `--bg-base`.
+- **Troca suave/determinística**: cada foco/arte gera uma camada
+  `.kolnd-bp__bg-layer--current`; a anterior vira `--leaving` e é removida após
+  o timeout de 400 ms (`data-bp-bg-kind`/`data-bp-bg-game` no contêiner e
+  `getState().background`). Re-renderizações com o mesmo foco/arte não
+  recriam a camada. `prefers-reduced-motion` desliga o fade.
+- **Privacidade/acessibilidade**: imagens com `alt=""`/`draggable="false"` e
+  contêiner/scrims `aria-hidden="true"`; sem requisições externas (data URLs do
+  backend).
 
 ## Acessibilidade
 

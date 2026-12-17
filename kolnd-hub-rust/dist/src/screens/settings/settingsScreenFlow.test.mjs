@@ -826,12 +826,7 @@ test('applyLocked em cada aba cobre renderActiveTab; guards de locked bloqueiam 
   const mutating = fixture.calls
     .slice(callsBefore)
     .filter((call) =>
-      [
-        'prefs_set_usage_log',
-        'usage_export',
-        'usage_clear',
-        'shortcuts_set'
-      ].includes(call.command)
+      ['prefs_set_usage_log', 'usage_export', 'usage_clear', 'shortcuts_set'].includes(call.command)
     )
   assert.deepEqual(mutating, [])
   screen.applyLocked(false)
@@ -1020,5 +1015,59 @@ test('screen sem invoke/win mostra erro de integração; doc sem documentElement
   await screen.loadTab('shortcuts')
   await flushPromises()
   assert.ok(panelOf({ container }, 'shortcuts').querySelector('[role="alert"]'))
+  screen.destroy()
+})
+
+test('polimento visual: hero, abas com ícones, switches acessíveis e estado Salvando…', async () => {
+  const pendingGeneral = deferred()
+  const fixture = createSettingsFixture({
+    overrides: {
+      config_general_set: () => pendingGeneral.promise
+    }
+  })
+  await startScreen(fixture)
+  const { container, screen } = fixture
+  const root = screen.getElement()
+
+  // Cabeçalho hero com ícone, sobrancelha e título acessível.
+  assert.ok(root.querySelector('.kolnd-settings__hero-icon'))
+  assert.ok(root.querySelector('.kolnd-settings__eyebrow'))
+  assert.equal(root.querySelector('#kolnd-settings-title').textContent, 'Configurações')
+
+  // Toda aba tem ícone decorativo + rótulo; a de perigo ganha tom próprio.
+  for (const tab of TABS) {
+    const button = tabButton(fixture, tab.id)
+    assert.ok(button.querySelector('.kolnd-settings__icon'))
+    assert.ok(button.querySelector('.kolnd-settings__tab-label'))
+  }
+  assert.ok(tabButton(fixture, 'danger').classList.contains('kolnd-settings__tab--danger'))
+  clickTab(fixture, 'danger')
+  await flushPromises()
+  assert.ok(tabButton(fixture, 'danger').classList.contains('kolnd-settings__tab--active'))
+  const danger = panelOf(fixture, 'danger')
+  assert.ok(danger.querySelector('.kolnd-settings__card-icon--danger'))
+  assert.ok(danger.querySelector('.kolnd-settings__badge'))
+
+  // Switch nativo (checkbox) descrito pela explicação; campo com erro associado.
+  clickTab(fixture, 'general')
+  await flushPromises()
+  const notify = container.querySelector('#kolnd-settings-notify-crash')
+  assert.equal(notify.getAttribute('aria-describedby'), 'kolnd-settings-notify-crash-desc')
+  assert.ok(container.querySelector('#kolnd-settings-notify-crash-desc'))
+  const shortcutIntro = panelOf(fixture, 'general')
+  assert.ok(shortcutIntro.querySelector('.kolnd-settings__field-grid'))
+
+  // Salvar: enquanto o IPC não responde, o botão fica ocupado com rótulo próprio.
+  const save = buttonByText(panelOf(fixture, 'general'), 'Salvar preferências')
+  save.dispatch('click')
+  await flushPromises()
+  const busyButton = buttonByText(panelOf(fixture, 'general'), 'Salvando…')
+  assert.ok(busyButton)
+  assert.equal(busyButton.disabled, true)
+  assert.equal(busyButton.getAttribute('aria-busy'), 'true')
+  pendingGeneral.resolve(ok(fixtureGeneral()))
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Preferências salvas.')
+  assert.equal(buttonByText(panelOf(fixture, 'general'), 'Salvar preferências').disabled, false)
   screen.destroy()
 })

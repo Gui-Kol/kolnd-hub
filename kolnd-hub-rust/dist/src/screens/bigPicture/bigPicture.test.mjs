@@ -132,7 +132,10 @@ class FakeNode {
         const has = list().includes(name)
         const next = force === undefined ? !has : force === true
         if (next && !has) node.className = [...list(), name].join(' ')
-        else if (!next && has) node.className = list().filter((item) => item !== name).join(' ')
+        else if (!next && has)
+          node.className = list()
+            .filter((item) => item !== name)
+            .join(' ')
         return next
       }
     }
@@ -203,7 +206,8 @@ class FakeNode {
     if (trimmed.includes('.')) {
       const classes = trimmed.split('.')
       const tagPart = classes.shift()
-      if (tagPart && tagPart !== '*' && this.tagName.toLowerCase() !== tagPart.toLowerCase()) return false
+      if (tagPart && tagPart !== '*' && this.tagName.toLowerCase() !== tagPart.toLowerCase())
+        return false
       const own = classListOf(this)
       return classes.every((cls) => own.includes(cls))
     }
@@ -452,8 +456,21 @@ const SAMPLE_GAMES = [
     lastPlayedAt: '2026-12-10T12:00:00.000Z'
   },
   { id: 'g2', name: 'Grand Theft Auto V', origin: 'epic', iconPath: null, coverPath: null },
-  { id: 'g3', name: 'Minecraft', origin: 'minecraft', iconPath: 'C:\\icons\\g3.png', coverPath: null, playtimeSeconds: 30 },
-  { id: 'g4', name: 'Celeste', origin: 'custom', iconPath: 'C:\\icons\\g4.png', coverPath: 'C:\\covers\\g4.png' }
+  {
+    id: 'g3',
+    name: 'Minecraft',
+    origin: 'minecraft',
+    iconPath: 'C:\\icons\\g3.png',
+    coverPath: null,
+    playtimeSeconds: 30
+  },
+  {
+    id: 'g4',
+    name: 'Celeste',
+    origin: 'custom',
+    iconPath: 'C:\\icons\\g4.png',
+    coverPath: 'C:\\covers\\g4.png'
+  }
 ]
 
 const SAMPLE_MONITORS = [
@@ -564,7 +581,10 @@ function queryAll(doc, selector) {
 
 async function setup(overrides = {}, options = {}) {
   const doc = createFakeDocument()
-  const win = createFakeWindow(doc, { timers: options.timers !== false, navigator: options.navigator })
+  const win = createFakeWindow(doc, {
+    timers: options.timers !== false,
+    navigator: options.navigator
+  })
   const { invoke, calls, setPrefs } = createFakeInvoke(overrides, options.invokeOptions)
   const bus = options.bus ?? createEventBus()
   const events = []
@@ -577,7 +597,12 @@ async function setup(overrides = {}, options = {}) {
     container: doc.body,
     invoke: options.noInvoke ? null : invoke,
     listenEvent: options.noListen ? null : (name, handler) => bus.listen(name, handler),
-    sound: options.sound ?? { play: (kind, enabled) => { events.push({ kind, enabled }); return enabled } },
+    sound: options.sound ?? {
+      play: (kind, enabled) => {
+        events.push({ kind, enabled })
+        return enabled
+      }
+    },
     onOpen: (info) => opened.push(info),
     onClose: () => closed.push(true),
     onError: (message) => errors.push(message)
@@ -654,14 +679,16 @@ test('normaliza prefs e valida botão do HUD', () => {
     normalizeBigPictureConfig({ monitorId: '-12345', hudButton: 0, sounds: false }),
     { monitorId: '-12345', hudButton: 0, sounds: false }
   )
-  assert.deepEqual(
-    normalizeBigPictureConfig({ monitorId: 'abc', hudButton: 99, sounds: 'x' }),
-    { monitorId: null, hudButton: 11, sounds: true }
-  )
-  assert.deepEqual(
-    normalizeBigPictureConfig({ monitorId: '123', hudButton: null, sounds: true }),
-    { monitorId: '123', hudButton: null, sounds: true }
-  )
+  assert.deepEqual(normalizeBigPictureConfig({ monitorId: 'abc', hudButton: 99, sounds: 'x' }), {
+    monitorId: null,
+    hudButton: 11,
+    sounds: true
+  })
+  assert.deepEqual(normalizeBigPictureConfig({ monitorId: '123', hudButton: null, sounds: true }), {
+    monitorId: '123',
+    hudButton: null,
+    sounds: true
+  })
   assert.equal(normalizeBigPictureConfig([]).hudButton, 11)
   assert.equal(isValidHudButton(0), true)
   assert.equal(isValidHudButton(15), true)
@@ -749,7 +776,10 @@ test('gamepad: snapshot puro e ações por borda de aperto/analógico', () => {
 
   const prev = readGamepadSnapshot({ buttons: [], axes: [0, 0] })
   const press = (index, extra = {}) =>
-    readGamepadSnapshot({ buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === index })), ...extra })
+    readGamepadSnapshot({
+      buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === index })),
+      ...extra
+    })
 
   assert.equal(resolveGamepadAction(prev, null).action, 'disconnected')
   assert.equal(resolveGamepadAction(prev, press(0)).action, 'confirm')
@@ -772,18 +802,38 @@ test('gamepad: snapshot puro e ações por borda de aperto/analógico', () => {
   assert.equal(resolveGamepadAction(prev, axisLeft).action, 'left')
   assert.equal(resolveGamepadAction(axisLeft, axisLeft).action, null)
   assert.equal(resolveGamepadAction(prev, axisUp).action, 'up')
-  assert.equal(resolveGamepadAction(prev, readGamepadSnapshot({ axes: [0.9, 0.9] })).action, 'right')
+  assert.equal(
+    resolveGamepadAction(prev, readGamepadSnapshot({ axes: [0.9, 0.9] })).action,
+    'right'
+  )
   assert.equal(resolveGamepadAction(prev, readGamepadSnapshot({ axes: [0, 0.9] })).action, 'down')
   assert.equal(resolveGamepadAction(null, { buttons: [], axisX: 0, axisY: 0 }).action, null)
 })
 
 test('listenTauriEvent, invoke e unwrap funcionam nas duas superfícies', async () => {
-  assert.equal(listenTauriEvent(null, 'x', () => {}), null)
-  assert.equal(listenTauriEvent({}, 'x', () => {}), null)
+  assert.equal(
+    listenTauriEvent(null, 'x', () => {}),
+    null
+  )
+  assert.equal(
+    listenTauriEvent({}, 'x', () => {}),
+    null
+  )
 
   let captured = null
   const offSync = listenTauriEvent(
-    { __TAURI__: { event: { listen: (name, handler) => { captured = { name, handler }; return () => { captured.un = true } } } } },
+    {
+      __TAURI__: {
+        event: {
+          listen: (name, handler) => {
+            captured = { name, handler }
+            return () => {
+              captured.un = true
+            }
+          }
+        }
+      }
+    },
     'evt',
     () => {}
   )
@@ -796,7 +846,10 @@ test('listenTauriEvent, invoke e unwrap funcionam nas duas superfícies', async 
     {
       __TAURI__: {
         event: {
-          listen: () => Promise.resolve(() => { asyncUnlisten = true })
+          listen: () =>
+            Promise.resolve(() => {
+              asyncUnlisten = true
+            })
         }
       }
     },
@@ -813,22 +866,45 @@ test('listenTauriEvent, invoke e unwrap funcionam nas duas superfícies', async 
   const offLate = listenTauriEvent(
     {
       __TAURI__: {
-        event: { listen: () => new Promise((res) => { resolvePending = res }) }
+        event: {
+          listen: () =>
+            new Promise((res) => {
+              resolvePending = res
+            })
+        }
       }
     },
     'evt',
     () => {}
   )
   offLate()
-  resolvePending(() => { lateUnlisten = true })
+  resolvePending(() => {
+    lateUnlisten = true
+  })
   await settle(2)
   assert.equal(lateUnlisten, true)
 
   // Promise que não devolve função e exceção no listen.
   listenTauriEvent({ __TAURI__: { event: { listen: () => Promise.resolve(null) } } }, 'e', () => {})
-  listenTauriEvent({ __TAURI__: { event: { listen: () => Promise.reject(new Error('x')) } } }, 'e', () => {})
+  listenTauriEvent(
+    { __TAURI__: { event: { listen: () => Promise.reject(new Error('x')) } } },
+    'e',
+    () => {}
+  )
   assert.equal(
-    listenTauriEvent({ __TAURI__: { event: { listen: () => { throw new Error('boom') } } } }, 'e', () => {}),
+    listenTauriEvent(
+      {
+        __TAURI__: {
+          event: {
+            listen: () => {
+              throw new Error('boom')
+            }
+          }
+        }
+      },
+      'e',
+      () => {}
+    ),
     null
   )
 
@@ -1233,7 +1309,10 @@ test('Enter inicia e encerra o jogo focado com anúncios e running', async () =>
   assert.deepEqual(ctx.controller.getState().running, ['g1'])
   assert.equal(query(ctx.doc, '.kolnd-bp__running').hidden, false)
   assert.equal(query(ctx.doc, '.kolnd-bp__toast').textContent, 'Iniciando Hades…')
-  assert.equal(query(ctx.doc, '[data-bp-action="primary"]').getAttribute('aria-label'), 'Encerrar Hades')
+  assert.equal(
+    query(ctx.doc, '[data-bp-action="primary"]').getAttribute('aria-label'),
+    'Encerrar Hades'
+  )
   assert.ok(queryAll(ctx.doc, '.kolnd-bp__card')[0].className.includes('kolnd-bp__card--running'))
 
   // Enter com foco no botão primário não dispara duas vezes (nativo cuida).
@@ -1248,7 +1327,10 @@ test('Enter inicia e encerra o jogo focado com anúncios e running', async () =>
   assert.equal(callsFor(ctx.calls, BIG_PICTURE_COMMANDS.gamesStop).length, 1)
   assert.deepEqual(ctx.controller.getState().running, [])
   assert.match(query(ctx.doc, '.kolnd-bp__toast').textContent, /Hades encerrado \(1 h 1 min\)/)
-  assert.equal(query(ctx.doc, '[data-bp-action="primary"]').getAttribute('aria-label'), 'Jogar Hades')
+  assert.equal(
+    query(ctx.doc, '[data-bp-action="primary"]').getAttribute('aria-label'),
+    'Jogar Hades'
+  )
   ctx.controller.destroy()
 })
 
@@ -1275,7 +1357,10 @@ test('erros ao iniciar/encerrar e jogo já em execução viram toast acessível'
   query(ctx.doc, '[data-bp-action="primary"]').click()
   await settle()
   assert.equal(query(ctx.doc, '.kolnd-bp__toast').getAttribute('role'), 'alert')
-  assert.match(query(ctx.doc, '.kolnd-bp__toast').textContent, /Não foi possível encerrar Hades: processo recusou/)
+  assert.match(
+    query(ctx.doc, '.kolnd-bp__toast').textContent,
+    /Não foi possível encerrar Hades: processo recusou/
+  )
   assert.equal(ctx.controller.getState().running.length, 1)
   ctx.controller.destroy()
 
@@ -1288,7 +1373,10 @@ test('erros ao iniciar/encerrar e jogo já em execução viram toast acessível'
   })
   ctx2.win.dispatch('keydown', { key: 'Enter' })
   await settle()
-  assert.match(query(ctx2.doc, '.kolnd-bp__toast').textContent, /Não foi possível iniciar Hades: exe ausente/)
+  assert.match(
+    query(ctx2.doc, '.kolnd-bp__toast').textContent,
+    /Não foi possível iniciar Hades: exe ausente/
+  )
   assert.equal(ctx2.controller.getState().running.length, 0)
   ctx2.controller.destroy()
 })
@@ -1344,7 +1432,9 @@ test('estado vazio e erro de carregamento com tentativa novamente', async () => 
   await ctx2.controller.enter()
   await settle()
   assert.match(ctx2.controller.getState().error, /disco falhou/)
-  const errorEl = queryAll(ctx2.doc, '.kolnd-bp__state').find((node) => node.getAttribute('role') === 'alert')
+  const errorEl = queryAll(ctx2.doc, '.kolnd-bp__state').find(
+    (node) => node.getAttribute('role') === 'alert'
+  )
   assert.equal(errorEl.hidden, false)
   mode = 'ok'
   ctx2.controller.destroy()
@@ -1360,7 +1450,10 @@ test('estado de erro e retry recarrega a biblioteca', async () => {
   })
   await ctx.controller.enter()
   await settle()
-  assert.match(ctx.controller.getState().error, /Não foi possível carregar a biblioteca\. disco falhou/)
+  assert.match(
+    ctx.controller.getState().error,
+    /Não foi possível carregar a biblioteca\. disco falhou/
+  )
   fail = false
   query(ctx.doc, '[data-bp-action="retry"]').click()
   await settle()
@@ -1397,14 +1490,20 @@ test('arte carrega sob demanda, tolera falha e atualiza capa/ícone', async () =
   // Navegar até G4 não repete chamadas já resolvidas.
   ctx.win.dispatch('keydown', { key: 'End' })
   await settle(4)
-  assert.ok(query(ctx.doc, '.kolnd-bp__bg').style.backgroundImage.includes('data:image') || true)
-  // G4 sem capa/ícone no backend: background none.
+  // G4 sem capa/ícone no backend: fallback com gradiente da superfície.
   const bg = query(ctx.doc, '.kolnd-bp__bg')
-  assert.equal(bg.style.backgroundImage, 'none')
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'fallback')
+  const current = query(ctx.doc, '.kolnd-bp__bg-layer--current')
+  assert.ok(current)
+  assert.ok(current.querySelector('.kolnd-bp__bg-fallback'))
+  assert.equal(current.querySelector('img'), null)
+  // Camadas antigas saem no timeout do crossfade.
+  ctx.win._flushTimeouts()
+  assert.equal(bg.children.length, 1)
   ctx.controller.destroy()
 })
 
-test('ícone disponível sem capa aparece no card e no fundo', async () => {
+test('ícone disponível sem capa aparece no card e no fundo (desfocado)', async () => {
   const ctx = await openedOverlay({
     [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
       success: true,
@@ -1424,12 +1523,141 @@ test('ícone disponível sem capa aparece no card e no fundo', async () => {
   const iconImg = cards[0].querySelector('.kolnd-bp__art-icon')
   assert.ok(iconImg)
   assert.equal(iconImg.src, 'data:image/png;base64,ICON')
-  // Sem capa: fundo usa o ícone do jogo em foco.
+  // Sem capa: fundo usa o ícone do jogo em foco (classe de ícone desfocado).
+  const bg = query(ctx.doc, '.kolnd-bp__bg')
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'icon')
+  assert.equal(bg.getAttribute('data-bp-bg-game'), 'a')
+  const current = query(ctx.doc, '.kolnd-bp__bg-layer--current')
+  const bgImg = current.querySelector('.kolnd-bp__bg-art--icon')
+  assert.ok(bgImg)
+  assert.match(bgImg.src, /ICON/)
+  assert.equal(bgImg.alt, '')
+  assert.equal(bgImg.getAttribute('draggable'), 'false')
   ctx.win.dispatch('keydown', { key: 'ArrowRight' })
   await settle(4)
-  const bg = query(ctx.doc, '.kolnd-bp__bg')
-  assert.match(bg.style.backgroundImage, /ICON/)
+  assert.equal(bg.getAttribute('data-bp-bg-game'), 'b')
+  const currentNext = query(ctx.doc, '.kolnd-bp__bg-layer--current')
+  const iconNext = currentNext.querySelector('.kolnd-bp__bg-art--icon')
+  assert.ok(iconNext)
+  assert.match(iconNext.src, /ICON/)
   ctx.controller.destroy()
+})
+
+test('fundo com capa tem prioridade sobre o ícone, usa blur leve e troca com crossfade', async () => {
+  const coverDeferred = deferred()
+  const ctx = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
+      success: true,
+      data: [
+        {
+          id: 'c1',
+          name: 'Com Capa',
+          origin: 'steam',
+          iconPath: 'C:\\c1.png',
+          coverPath: 'C:\\c1-cover.png'
+        },
+        { id: 'c2', name: 'Só Ícone', origin: 'steam', iconPath: 'C:\\c2.png', coverPath: null }
+      ]
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetIcon]: (args) => ({
+      success: true,
+      data: `data:image/png;base64,ICON-${args.id}`
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetCover]: (args) =>
+      args.id === 'c1' ? coverDeferred.promise : Promise.resolve({ success: true, data: null })
+  })
+  await settle(4)
+  // Ícone resolve primeiro → fundo de ícone com a classe correta. O fallback
+  // inicial (antes da arte) sai no timeout do crossfade.
+  const bg = query(ctx.doc, '.kolnd-bp__bg')
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'icon')
+  assert.equal(bg.getAttribute('aria-hidden'), 'true')
+  let current = query(ctx.doc, '.kolnd-bp__bg-layer--current')
+  assert.ok(current.querySelector('.kolnd-bp__bg-art--icon'))
+  ctx.win._flushTimeouts()
+  assert.equal(bg.children.length, 1)
+
+  // A capa chega depois: vira a camada atual com classe de capa; a de ícone
+  // permanece como saída do crossfade até o timeout.
+  coverDeferred.resolve({ success: true, data: 'data:image/png;base64,COVER-c1' })
+  await settle(4)
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'cover')
+  assert.equal(ctx.controller.getState().background.kind, 'cover')
+  assert.equal(ctx.controller.getState().background.gameId, 'c1')
+  current = query(ctx.doc, '.kolnd-bp__bg-layer--current')
+  const coverImg = current.querySelector('.kolnd-bp__bg-art--cover')
+  assert.ok(coverImg)
+  assert.equal(coverImg.src, 'data:image/png;base64,COVER-c1')
+  assert.equal(coverImg.alt, '')
+  assert.equal(bg.children.length, 2)
+  const leaving = queryAll(ctx.doc, '.kolnd-bp__bg-layer--leaving')
+  assert.equal(leaving.length, 1)
+  assert.ok(leaving[0].querySelector('.kolnd-bp__bg-art--icon'))
+  ctx.win._flushTimeouts()
+  assert.equal(bg.children.length, 1)
+
+  // Scrims de leitura (vertical + vinheta radial) visíveis e decorativos.
+  const scrims = queryAll(ctx.doc, '.kolnd-bp__scrim')
+  assert.equal(scrims.length, 2)
+  for (const scrim of scrims) {
+    assert.equal(scrim.getAttribute('aria-hidden'), 'true')
+    assert.equal(scrim.hidden, false)
+  }
+  assert.ok(query(ctx.doc, '.kolnd-bp__scrim--vertical'))
+  assert.ok(query(ctx.doc, '.kolnd-bp__scrim--radial'))
+
+  // Re-render com o mesmo foco/arte não duplica camadas.
+  ctx.win._flushIntervals()
+  await settle(2)
+  assert.equal(queryAll(ctx.doc, '.kolnd-bp__bg-layer--current').length, 1)
+  assert.equal(bg.children.length, 1)
+
+  // Trocar o foco para o jogo só com ícone troca a camada atual.
+  ctx.win.dispatch('keydown', { key: 'ArrowRight' })
+  await settle(4)
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'icon')
+  assert.equal(bg.getAttribute('data-bp-bg-game'), 'c2')
+  assert.equal(ctx.controller.getState().background.kind, 'icon')
+  const iconLayer = query(ctx.doc, '.kolnd-bp__bg-layer--current')
+  const iconImg = iconLayer.querySelector('.kolnd-bp__bg-art--icon')
+  assert.ok(iconImg)
+  assert.equal(iconImg.src, 'data:image/png;base64,ICON-c2')
+  ctx.win._flushTimeouts()
+  assert.equal(bg.children.length, 1)
+  ctx.controller.destroy()
+})
+
+test('sem jogo focado o fundo fica sem arte e os scrims somem; fallback usa gradiente', async () => {
+  const empty = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({ success: true, data: [] })
+  })
+  await settle(4)
+  const emptyBg = query(empty.doc, '.kolnd-bp__bg')
+  assert.equal(emptyBg.getAttribute('data-bp-bg-kind'), 'none')
+  assert.equal(emptyBg.children.length, 0)
+  for (const scrim of queryAll(empty.doc, '.kolnd-bp__scrim')) {
+    assert.equal(scrim.hidden, true)
+  }
+  assert.deepEqual(empty.controller.getState().background, { kind: 'none', gameId: null })
+  empty.controller.destroy()
+
+  const noArt = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
+      success: true,
+      data: [{ id: 'x', name: 'Sem Arte', origin: 'custom', iconPath: null, coverPath: null }]
+    })
+  })
+  await settle(4)
+  const bg = query(noArt.doc, '.kolnd-bp__bg')
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'fallback')
+  const layer = query(noArt.doc, '.kolnd-bp__bg-layer--current')
+  assert.ok(layer.querySelector('.kolnd-bp__bg-fallback'))
+  assert.equal(layer.querySelector('img'), null)
+  for (const scrim of queryAll(noArt.doc, '.kolnd-bp__scrim')) {
+    assert.equal(scrim.hidden, false)
+  }
+  assert.deepEqual(noArt.controller.getState().background, { kind: 'fallback', gameId: 'x' })
+  noArt.controller.destroy()
 })
 
 test('refreshRunning via polling atualiza jogos em execução e ignora falhas', async () => {
@@ -1442,7 +1670,10 @@ test('refreshRunning via polling atualiza jogos em execução e ignora falhas', 
   })
   // O primeiro carregamento retornou g2 em execução.
   assert.deepEqual(ctx.controller.getState().running, ['g2'])
-  running = [{ id: 'g2', pid: 1 }, { id: 'g1', pid: 2 }]
+  running = [
+    { id: 'g2', pid: 1 },
+    { id: 'g1', pid: 2 }
+  ]
   ctx.win._flushIntervals()
   await settle()
   assert.deepEqual(ctx.controller.getState().running.sort(), ['g1', 'g2'])
@@ -1457,7 +1688,9 @@ test('refreshRunning via polling atualiza jogos em execução e ignora falhas', 
 })
 
 test('botão primário/teclado ignoram quando não há jogo focado', async () => {
-  const ctx = await openedOverlay({ [BIG_PICTURE_COMMANDS.gamesGet]: () => ({ success: true, data: [] }) })
+  const ctx = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({ success: true, data: [] })
+  })
   await settle()
   ctx.win.dispatch('keydown', { key: 'Enter' })
   ctx.win.dispatch('keydown', { key: 'ArrowRight' })
@@ -1534,9 +1767,18 @@ test('opções: carrega prefs/monitores e salva monitor, botão do HUD e sons', 
   const items = () => queryAll(ctx.doc, '.kolnd-bp__option')
   const byId = (id) => items().find((node) => node.getAttribute('data-option-id') === id)
   assert.ok(byId('settings-monitor'))
-  assert.equal(byId('settings-monitor').querySelector('.kolnd-bp__option-value').textContent, 'Monitor principal (automático)')
-  assert.match(byId('settings-hud-button').querySelector('.kolnd-bp__option-value').textContent, /R3/)
-  assert.equal(byId('settings-sounds').querySelector('.kolnd-bp__option-value').textContent, 'Ligados')
+  assert.equal(
+    byId('settings-monitor').querySelector('.kolnd-bp__option-value').textContent,
+    'Monitor principal (automático)'
+  )
+  assert.match(
+    byId('settings-hud-button').querySelector('.kolnd-bp__option-value').textContent,
+    /R3/
+  )
+  assert.equal(
+    byId('settings-sounds').querySelector('.kolnd-bp__option-value').textContent,
+    'Ligados'
+  )
 
   // Cicla o monitor: automático → Monitor 2 (-456).
   byId('settings-monitor').click()
@@ -1585,7 +1827,8 @@ test('opções: erro ao salvar reverte/mantém prefs e mostra mensagem acessíve
   })
   ctx.controller.openOptions('settings')
   await settle(6)
-  const byId = (id) => queryAll(ctx.doc, '.kolnd-bp__option').find((n) => n.getAttribute('data-option-id') === id)
+  const byId = (id) =>
+    queryAll(ctx.doc, '.kolnd-bp__option').find((n) => n.getAttribute('data-option-id') === id)
   byId('settings-sounds').click()
   await settle(4)
   const state = ctx.controller.getState()
@@ -1617,7 +1860,9 @@ test('opções: falhas ao carregar prefs e monitores são tratadas', async () =>
   assert.match(ctx2.controller.getState().optionsMessage.text, /monitores/)
   assert.deepEqual(ctx2.controller.getState().monitors, [])
   // Ainda pode alternar sons sem monitores.
-  const sounds = queryAll(ctx2.doc, '.kolnd-bp__option').find((n) => n.getAttribute('data-option-id') === 'settings-sounds')
+  const sounds = queryAll(ctx2.doc, '.kolnd-bp__option').find(
+    (n) => n.getAttribute('data-option-id') === 'settings-sounds'
+  )
   sounds.click()
   await settle(4)
   assert.equal(ctx2.controller.getState().prefs.sounds, false)
@@ -1675,7 +1920,9 @@ test('opções: loading bloqueia ações, e listener de foco/clique nos itens fu
   assert.equal(ctx.controller.getState().prefs.hudButton, 12)
   // Teclas A/D também movem; Espaço ativa.
   ctx.win.dispatch('keydown', { key: 'd' })
-  assert.ok(queryAll(ctx.doc, '.kolnd-bp__option')[2].className.includes('kolnd-bp__option--active'))
+  assert.ok(
+    queryAll(ctx.doc, '.kolnd-bp__option')[2].className.includes('kolnd-bp__option--active')
+  )
   ctx.win.dispatch('keydown', { key: ' ' })
   await settle(4)
   assert.equal(ctx.controller.getState().prefs.sounds, false)
@@ -1703,7 +1950,10 @@ test('opções: guarda de concorrência ao salvar e fallback sem invoke', async 
   })
   ctx.controller.openOptions('settings')
   await settle(6)
-  const sounds = () => queryAll(ctx.doc, '.kolnd-bp__option').find((n) => n.getAttribute('data-option-id') === 'settings-sounds')
+  const sounds = () =>
+    queryAll(ctx.doc, '.kolnd-bp__option').find(
+      (n) => n.getAttribute('data-option-id') === 'settings-sounds'
+    )
   sounds().click()
   await settle(1)
   assert.equal(setCalls, 1)
@@ -1734,7 +1984,9 @@ test('opções: guarda de concorrência ao salvar e fallback sem invoke', async 
   invokeAvailable = false
   controller.openOptions('settings')
   await settle(4)
-  const soundsItem = queryAll(doc, '.kolnd-bp__option').find((n) => n.getAttribute('data-option-id') === 'settings-sounds')
+  const soundsItem = queryAll(doc, '.kolnd-bp__option').find(
+    (n) => n.getAttribute('data-option-id') === 'settings-sounds'
+  )
   if (soundsItem) {
     soundsItem.click()
     await settle(4)
@@ -1835,15 +2087,31 @@ test('gamepad: conecta via polling RAF, navega/lança, abre/fecha opções, HUD 
   win._flushIntervals()
   assert.equal(controller.getState().gamepadConnected, true)
   // Analógico: direita navega; botão view (8) é ignorado; menu (9) abre opções.
-  pads[0] = { id: 'Controle', buttons: Array.from({ length: 16 }, () => ({ pressed: false })), axes: [0.9, 0] }
+  pads[0] = {
+    id: 'Controle',
+    buttons: Array.from({ length: 16 }, () => ({ pressed: false })),
+    axes: [0.9, 0]
+  }
   win._flushIntervals()
   assert.equal(controller.getState().index, 1)
-  pads[0] = { id: 'Controle', buttons: Array.from({ length: 16 }, () => ({ pressed: false })), axes: [0, 0] }
+  pads[0] = {
+    id: 'Controle',
+    buttons: Array.from({ length: 16 }, () => ({ pressed: false })),
+    axes: [0, 0]
+  }
   win._flushIntervals()
-  pads[0] = { id: 'Controle', buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 8 })), axes: [0, 0] }
+  pads[0] = {
+    id: 'Controle',
+    buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 8 })),
+    axes: [0, 0]
+  }
   win._flushIntervals()
   assert.equal(controller.getState().optionsOpen, false)
-  pads[0] = { id: 'Controle', buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 9 })), axes: [0, 0] }
+  pads[0] = {
+    id: 'Controle',
+    buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 9 })),
+    axes: [0, 0]
+  }
   win._flushIntervals()
   assert.equal(controller.getState().optionsOpen, true)
   // Evento gamepadconnected/disconnected atualiza o estado/aviso.
@@ -1861,7 +2129,11 @@ test('gamepad: conecta via polling RAF, navega/lança, abre/fecha opções, HUD 
   win._flushIntervals()
   // HUD button configurado dispara toggle_hud (ignorado) e não quebra.
   win.navigator.getGamepads = () => [
-    { id: 'Controle', buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 11 })), axes: [0, 0] }
+    {
+      id: 'Controle',
+      buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 11 })),
+      axes: [0, 0]
+    }
   ]
   win._flushIntervals()
   controller.destroy()
@@ -1931,7 +2203,9 @@ test('trap de foco no overlay: Tab/Shift+Tab ciclam pelos botões e sem focávei
   assert.equal(tab.defaultPrevented, true)
   assert.ok(overlay.contains(ctx.doc.activeElement))
   // Shift+Tab do primeiro vai para o último.
-  const first = overlay.querySelectorAll('button').filter((b) => b.getAttribute('tabindex') !== '-1')[0]
+  const first = overlay
+    .querySelectorAll('button')
+    .filter((b) => b.getAttribute('tabindex') !== '-1')[0]
   ctx.doc.activeElement = first
   ctx.win.dispatch('keydown', { key: 'Tab', shiftKey: true, target: overlay })
   assert.ok(overlay.contains(ctx.doc.activeElement))
@@ -1971,7 +2245,9 @@ test('topbar mostra botão Big Picture acessível e dispara onEnterBigPicture', 
     onToggleMenu: () => {}
   })
   const root = topbar.getElement()
-  const button = root.querySelectorAll('button').find((b) => b.getAttribute('data-topbar-action') === 'big-picture')
+  const button = root
+    .querySelectorAll('button')
+    .find((b) => b.getAttribute('data-topbar-action') === 'big-picture')
   assert.ok(button)
   assert.equal(button.getAttribute('aria-label'), 'Abrir Big Picture')
   assert.equal(button.title, 'Abrir Big Picture')
@@ -1980,7 +2256,10 @@ test('topbar mostra botão Big Picture acessível e dispara onEnterBigPicture', 
   // Sem handler o botão não é criado (compatibilidade com chamadas antigas).
   const plain = createTopbar({ doc, container: doc.createElement('div'), onOpenSearch: () => {} })
   assert.equal(
-    plain.getElement().querySelectorAll('button').some((b) => b.getAttribute('data-topbar-action') === 'big-picture'),
+    plain
+      .getElement()
+      .querySelectorAll('button')
+      .some((b) => b.getAttribute('data-topbar-action') === 'big-picture'),
     false
   )
   topbar.destroy()

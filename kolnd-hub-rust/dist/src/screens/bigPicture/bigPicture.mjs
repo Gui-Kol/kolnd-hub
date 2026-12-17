@@ -80,6 +80,8 @@ const ORIGIN_LABELS = Object.freeze({
 
 const AUTOMATIC_MONITOR_LABEL = 'Monitor principal (automático)'
 const UNAVAILABLE_MONITOR_LABEL = 'Indisponível (monitor salvo não conectado)'
+// Duração do crossfade do fundo (alinhada à transição de 0,4 s do Electron).
+const BACKGROUND_FADE_MS = 400
 
 // Rótulos dos botões do gamepad no perfil padrão/Xbox (0–15).
 const HUD_BUTTON_LABELS = Object.freeze([
@@ -162,9 +164,7 @@ export function gameInitials(name) {
   if (tokens.length === 0) return '?'
   const symbols = tokens.map((token) => Array.from(token))
   const letters =
-    symbols.length === 1
-      ? symbols[0].slice(0, 2)
-      : [symbols[0][0], symbols[symbols.length - 1][0]]
+    symbols.length === 1 ? symbols[0].slice(0, 2) : [symbols[0][0], symbols[symbols.length - 1][0]]
   return letters.join('').toLocaleUpperCase('pt-BR')
 }
 
@@ -196,7 +196,9 @@ export function normalizeBigPictureConfig(input) {
   const raw = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
   const rawMonitorId = raw.monitorId
   const monitorId =
-    typeof rawMonitorId === 'string' && /^-?\d{1,20}$/.test(rawMonitorId) && rawMonitorId.length <= 32
+    typeof rawMonitorId === 'string' &&
+    /^-?\d{1,20}$/.test(rawMonitorId) &&
+    rawMonitorId.length <= 32
       ? rawMonitorId
       : null
   const rawHudButton = raw.hudButton
@@ -216,22 +218,25 @@ export function describeHudShortcut(hudButton) {
 }
 
 export function nextHudButton(current) {
-  return isValidHudButton(current)
-    ? (current + 1) % (BIG_PICTURE_MAX_HUD_BUTTON + 1)
-    : 0
+  return isValidHudButton(current) ? (current + 1) % (BIG_PICTURE_MAX_HUD_BUTTON + 1) : 0
 }
 
 export function monitorOptions(monitors, savedId) {
   const options = [
-    { value: '', label: AUTOMATIC_MONITOR_LABEL, automatic: true, primary: false, unavailable: false }
+    {
+      value: '',
+      label: AUTOMATIC_MONITOR_LABEL,
+      automatic: true,
+      primary: false,
+      unavailable: false
+    }
   ]
   const list = Array.isArray(monitors) ? monitors : []
   for (const monitor of list) {
     if (!monitor || typeof monitor.id !== 'string' || !monitor.id) continue
     const primary = monitor.primary === true ? ' (Principal)' : ''
-    const label = typeof monitor.label === 'string' && monitor.label.trim()
-      ? monitor.label.trim()
-      : 'Monitor'
+    const label =
+      typeof monitor.label === 'string' && monitor.label.trim() ? monitor.label.trim() : 'Monitor'
     options.push({
       value: monitor.id,
       label: `${label} — ${Number(monitor.width) || 0}×${Number(monitor.height) || 0}${primary}`,
@@ -300,9 +305,13 @@ export function actionToIntent(action, context = {}) {
 export function readGamepadSnapshot(pad) {
   if (!pad || typeof pad !== 'object') return null
   const buttons = Array.isArray(pad.buttons)
-    ? pad.buttons.map((button) => Boolean(button && (button.pressed === true || button.value > 0.5)))
+    ? pad.buttons.map((button) =>
+        Boolean(button && (button.pressed === true || button.value > 0.5))
+      )
     : []
-  const axes = Array.isArray(pad.axes) ? pad.axes.map((value) => (Number.isFinite(value) ? value : 0)) : []
+  const axes = Array.isArray(pad.axes)
+    ? pad.axes.map((value) => (Number.isFinite(value) ? value : 0))
+    : []
   const axisX = Math.abs(axes[0] ?? 0) > 0.5 ? Math.sign(axes[0]) : 0
   const axisY = Math.abs(axes[1] ?? 0) > 0.5 ? Math.sign(axes[1]) : 0
   return { id: typeof pad.id === 'string' ? pad.id : '', buttons, axisX, axisY }
@@ -489,8 +498,7 @@ export function createBigPicture(options = {}) {
   if (!doc) throw new TypeError('createBigPicture precisa de um document')
   const win = options.win ?? doc.defaultView ?? (typeof window !== 'undefined' ? window : null)
   const container = options.container ?? doc.body ?? doc.documentElement
-  const invoke =
-    typeof options.invoke === 'function' ? options.invoke : createTauriInvoke(win)
+  const invoke = typeof options.invoke === 'function' ? options.invoke : createTauriInvoke(win)
   const sfx = options.sound ?? createBigPictureSfx(win)
 
   const state = {
@@ -528,6 +536,10 @@ export function createBigPicture(options = {}) {
 
   let root = null
   let bgEl = null
+  let scrimVerticalEl = null
+  let scrimRadialEl = null
+  let bgCurrentKey = null
+  const bgTimers = new Set()
   let carouselEl = null
   let infoEl = null
   let infoNameEl = null
@@ -954,7 +966,10 @@ export function createBigPicture(options = {}) {
       return true
     } catch (err) {
       if (state.open) {
-        state.optionsMessage = { kind: 'error', text: errorMessage(err) || BIG_PICTURE_LABELS.saveError }
+        state.optionsMessage = {
+          kind: 'error',
+          text: errorMessage(err) || BIG_PICTURE_LABELS.saveError
+        }
       }
       return false
     } finally {
@@ -977,13 +992,29 @@ export function createBigPicture(options = {}) {
       if (typeof event.preventDefault === 'function') event.preventDefault()
     })
 
+    // Fundo em tela cheia: arte do jogo em foco (capa → ícone → gradiente)
+    // desfocada/ampliada + dois scrims de leitura (vertical e vinheta radial),
+    // igual ao BigPictureCarousel do Electron. Tudo decorativo (aria-hidden).
     bgEl = createElement('div', 'kolnd-bp__bg')
     bgEl.setAttribute('aria-hidden', 'true')
+    bgEl.setAttribute('data-bp-bg-kind', 'none')
+    bgEl.setAttribute('data-bp-bg-game', '')
     root.append(bgEl)
+
+    scrimVerticalEl = createElement('div', 'kolnd-bp__scrim kolnd-bp__scrim--vertical')
+    scrimVerticalEl.setAttribute('aria-hidden', 'true')
+    scrimVerticalEl.hidden = true
+    scrimRadialEl = createElement('div', 'kolnd-bp__scrim kolnd-bp__scrim--radial')
+    scrimRadialEl.setAttribute('aria-hidden', 'true')
+    scrimRadialEl.hidden = true
+    root.append(scrimVerticalEl, scrimRadialEl)
 
     const header = createElement('header', 'kolnd-bp__header')
     const brand = createElement('div', 'kolnd-bp__brand')
-    brand.append(createIcon('gamepad', 18), createElement('span', 'kolnd-bp__brand-text', 'Big Picture'))
+    brand.append(
+      createIcon('gamepad', 18),
+      createElement('span', 'kolnd-bp__brand-text', 'Big Picture')
+    )
     const corner = createElement('div', 'kolnd-bp__corner')
 
     const settingsButton = createElement('button', 'kolnd-bp__corner-btn')
@@ -1042,7 +1073,11 @@ export function createBigPicture(options = {}) {
     infoMetaEl = createElement('p', 'kolnd-bp__game-meta')
     infoRunningEl = createElement('p', 'kolnd-bp__running', BIG_PICTURE_LABELS.running)
     infoRunningEl.setAttribute('role', 'status')
-    primaryButton = createElement('button', 'kolnd-bp__btn kolnd-bp__btn--primary', BIG_PICTURE_LABELS.primaryPlay)
+    primaryButton = createElement(
+      'button',
+      'kolnd-bp__btn kolnd-bp__btn--primary',
+      BIG_PICTURE_LABELS.primaryPlay
+    )
     primaryButton.type = 'button'
     primaryButton.setAttribute('data-bp-action', 'primary')
     primaryButton.addEventListener('click', () => {
@@ -1074,12 +1109,97 @@ export function createBigPicture(options = {}) {
     if (container && typeof container.append === 'function') container.append(root)
   }
 
+  /** Decide a arte do fundo do jogo em foco: capa → ícone → gradiente → nada. */
+  function backgroundSpecFor(game) {
+    if (!game || typeof game.id !== 'string') {
+      return { kind: 'none', gameId: null, url: null }
+    }
+    const cover = state.covers.get(game.id) || null
+    if (cover) return { kind: 'cover', gameId: game.id, url: cover }
+    const icon = state.icons.get(game.id) || null
+    if (icon) return { kind: 'icon', gameId: game.id, url: icon }
+    return { kind: 'fallback', gameId: game.id, url: null }
+  }
+
+  function clearBackgroundTimers() {
+    for (const timer of bgTimers) {
+      try {
+        if (win && typeof win.clearTimeout === 'function') win.clearTimeout(timer)
+      } catch {
+        // best-effort
+      }
+    }
+    bgTimers.clear()
+  }
+
+  function removeNode(node) {
+    if (!node) return
+    if (typeof node.remove === 'function') {
+      node.remove()
+      return
+    }
+    if (node.parentNode && typeof node.parentNode.removeChild === 'function') {
+      node.parentNode.removeChild(node)
+    }
+  }
+
+  function createBackgroundLayer(spec) {
+    const layer = createElement('div', 'kolnd-bp__bg-layer kolnd-bp__bg-layer--current')
+    layer.setAttribute('data-bp-bg-layer', spec.gameId ?? '')
+    layer.setAttribute('data-bp-bg-kind', spec.kind)
+    if (spec.kind === 'cover' || spec.kind === 'icon') {
+      // Capa/banner são arte de tela cheia: blur leve (2 px), opacidade alta
+      // (85%) e escala 1.02. O ícone é arte pequena: blur forte (34 px),
+      // opacidade 35% e escala 1.15, como no Electron.
+      const img = createElement('img', `kolnd-bp__bg-art kolnd-bp__bg-art--${spec.kind}`)
+      img.src = spec.url
+      img.alt = ''
+      img.draggable = false
+      img.setAttribute('draggable', 'false')
+      img.setAttribute('loading', 'lazy')
+      img.setAttribute('decoding', 'async')
+      layer.append(img)
+    } else {
+      layer.append(createElement('div', 'kolnd-bp__bg-fallback'))
+    }
+    return layer
+  }
+
   function renderBackground() {
     if (!bgEl) return
     const game = focusedGame()
-    const url = game ? state.covers.get(game.id) || state.icons.get(game.id) || null : null
-    if (url) bgEl.style.backgroundImage = `url("${url}")`
-    else bgEl.style.backgroundImage = 'none'
+    const spec = backgroundSpecFor(game)
+    const hasGame = Boolean(game)
+    if (scrimVerticalEl) scrimVerticalEl.hidden = !hasGame
+    if (scrimRadialEl) scrimRadialEl.hidden = !hasGame
+    bgEl.setAttribute('data-bp-bg-kind', spec.kind)
+    bgEl.setAttribute('data-bp-bg-game', spec.gameId ?? '')
+    const key = spec.kind === 'none' ? 'none' : `${spec.gameId}|${spec.kind}|${spec.url ?? ''}`
+    // Re-renderizações com o mesmo foco/arte não recriam a camada (evita
+    // piscar a cada atualização de estado ou carregamento de vizinhos).
+    if (key === bgCurrentKey) return
+    bgCurrentKey = key
+
+    const previous = Array.from(bgEl.children ?? [])
+    if (spec.kind === 'none' || !hasGame) {
+      clearBackgroundTimers()
+      for (const layer of previous) removeNode(layer)
+      return
+    }
+
+    for (const layer of previous) {
+      layer.className = 'kolnd-bp__bg-layer kolnd-bp__bg-layer--leaving'
+      if (win && typeof win.setTimeout === 'function') {
+        const timer = win.setTimeout(() => {
+          bgTimers.delete(timer)
+          removeNode(layer)
+        }, BACKGROUND_FADE_MS)
+        bgTimers.add(timer)
+      } else {
+        removeNode(layer)
+      }
+    }
+    bgEl.append(createBackgroundLayer(spec))
   }
 
   function renderCardArtwork(art, game) {
@@ -1187,7 +1307,10 @@ export function createBigPicture(options = {}) {
     if (typeof hintsEl.replaceChildren === 'function') hintsEl.replaceChildren()
     const hint = (key, label) => {
       const item = createElement('span', 'kolnd-bp__hint')
-      item.append(createElement('kbd', 'kolnd-bp__kbd', key), createElement('span', '', ` ${label}`))
+      item.append(
+        createElement('kbd', 'kolnd-bp__kbd', key),
+        createElement('span', '', ` ${label}`)
+      )
       return item
     }
     hintsEl.append(
@@ -1202,7 +1325,9 @@ export function createBigPicture(options = {}) {
     }
     if (state.gamepadConnected) {
       const name = state.gamepadName ? `: ${state.gamepadName}` : ''
-      hintsEl.append(createElement('span', 'kolnd-bp__hint kolnd-bp__hint--pad', `Controle conectado${name}`))
+      hintsEl.append(
+        createElement('span', 'kolnd-bp__hint kolnd-bp__hint--pad', `Controle conectado${name}`)
+      )
     }
     hintsEl.setAttribute('data-bp-gamepad', state.gamepadConnected ? 'connected' : 'disconnected')
   }
@@ -1357,25 +1482,20 @@ export function createBigPicture(options = {}) {
     dialog.append(backdrop)
 
     const panel = createElement('div', 'kolnd-bp__options-panel surface-modal')
-    const headingText =
-      state.optionsScreen === 'settings' ? 'Configurações' : 'Opções'
+    const headingText = state.optionsScreen === 'settings' ? 'Configurações' : 'Opções'
     const subtitleText =
-      state.optionsScreen === 'settings'
-        ? 'Enter ou A aplica · Esc ou B volta'
-        : 'Esc ou B fecha'
+      state.optionsScreen === 'settings' ? 'Enter ou A aplica · Esc ou B volta' : 'Esc ou B fecha'
     panel.append(createElement('h2', 'kolnd-bp__options-heading', headingText))
     panel.append(createElement('p', 'kolnd-bp__options-subtitle', subtitleText))
 
     const statusText = state.optionsLoading
       ? 'Carregando configurações…'
-      : state.optionsMessage?.text ?? ''
+      : (state.optionsMessage?.text ?? '')
     const status = createElement('p', 'kolnd-bp__options-status', statusText)
-    status.setAttribute(
-      'role',
-      state.optionsMessage?.kind === 'error' ? 'alert' : 'status'
-    )
+    status.setAttribute('role', state.optionsMessage?.kind === 'error' ? 'alert' : 'status')
     status.setAttribute('aria-live', 'polite')
-    if (state.optionsMessage?.kind === 'error') status.className += ' kolnd-bp__options-status--error'
+    if (state.optionsMessage?.kind === 'error')
+      status.className += ' kolnd-bp__options-status--error'
     if (statusText) status.hidden = false
     else status.hidden = true
     panel.append(status)
@@ -1526,7 +1646,10 @@ export function createBigPicture(options = {}) {
     const backwards = event.shiftKey === true
     let nextIndex
     if (current < 0) nextIndex = backwards ? items.length - 1 : 0
-    else nextIndex = backwards ? (current - 1 + items.length) % items.length : (current + 1) % items.length
+    else
+      nextIndex = backwards
+        ? (current - 1 + items.length) % items.length
+        : (current + 1) % items.length
     if (typeof event.preventDefault === 'function') event.preventDefault()
     focusElement(items[nextIndex])
   }
@@ -1569,7 +1692,9 @@ export function createBigPicture(options = {}) {
 
     const target = event.target
     const isButtonTarget =
-      target && typeof target === 'object' && String(target.tagName ?? '').toUpperCase() === 'BUTTON'
+      target &&
+      typeof target === 'object' &&
+      String(target.tagName ?? '').toUpperCase() === 'BUTTON'
 
     switch (key) {
       case 'ArrowLeft':
@@ -1858,9 +1983,13 @@ export function createBigPicture(options = {}) {
       win.removeEventListener('gamepaddisconnected', onGamepadDisconnected)
     }
     keydownHandler = null
+    clearBackgroundTimers()
+    bgCurrentKey = null
     if (root && typeof root.remove === 'function') root.remove()
     root = null
     bgEl = null
+    scrimVerticalEl = null
+    scrimRadialEl = null
     carouselEl = null
     infoEl = null
     infoNameEl = null
@@ -1961,10 +2090,7 @@ export function createBigPicture(options = {}) {
         ? options.listenEvent
         : (name, handler) => listenTauriEvent(win, name, handler)
     const entries = [
-      [
-        BIG_PICTURE_EVENTS.entered,
-        (event) => handleEntered(eventPayload(event))
-      ],
+      [BIG_PICTURE_EVENTS.entered, (event) => handleEntered(eventPayload(event))],
       [BIG_PICTURE_EVENTS.exited, () => handleExited()],
       [
         BIG_PICTURE_EVENTS.fullscreenChanged,
@@ -2025,6 +2151,7 @@ export function createBigPicture(options = {}) {
   }
 
   function getState() {
+    const background = backgroundSpecFor(focusedGame())
     return {
       open: state.open,
       phase: state.open ? 'active' : 'hidden',
@@ -2032,6 +2159,7 @@ export function createBigPicture(options = {}) {
       index: state.index,
       gamesCount: state.games.length,
       focusedId: focusedGame()?.id ?? null,
+      background: { kind: background.kind, gameId: background.gameId },
       optionsOpen: state.optionsOpen,
       optionsScreen: state.optionsScreen,
       optionsMessage: state.optionsMessage ? { ...state.optionsMessage } : null,

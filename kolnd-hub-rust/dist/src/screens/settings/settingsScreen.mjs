@@ -438,6 +438,109 @@ function createBadge(doc, text, tone = 'neutral') {
   return createEl(doc, 'span', `kolnd-settings__badge kolnd-settings__badge--${tone}`, text)
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg'
+// Ícones decorativos (traço) da identidade visual das Configurações. São
+// criados via createElementNS (sem innerHTML) e sempre `aria-hidden`.
+const SETTINGS_ICON_SHAPES = Object.freeze({
+  general: [
+    ['path', { d: 'M2.5 4.25h11M2.5 8h11M2.5 11.75h11' }],
+    ['circle', { cx: '5.5', cy: '4.25', r: '1.5' }],
+    ['circle', { cx: '10.5', cy: '8', r: '1.5' }],
+    ['circle', { cx: '6.5', cy: '11.75', r: '1.5' }]
+  ],
+  shortcuts: [
+    ['rect', { x: '1.5', y: '4', width: '13', height: '8', rx: '2' }],
+    ['path', { d: 'M4.5 7h1M7.5 7h1M10.5 7h1M5.5 9.5h5' }]
+  ],
+  usage: [['path', { d: 'M2.5 13V7.5M6 13V3.5M9.5 13V6M13 13V4.5' }]],
+  danger: [
+    ['path', { d: 'M8 2.3 14.2 13H1.8L8 2.3Z' }],
+    ['path', { d: 'M8 6.1v3.3M8 11.4v.2' }]
+  ],
+  appearance: [
+    ['circle', { cx: '8', cy: '8', r: '5.5' }],
+    ['path', { d: 'M8 2.5v11M2.5 8h11' }]
+  ],
+  startup: [
+    ['path', { d: 'M8 2.2v4.4' }],
+    ['path', { d: 'M5.1 4.4a4.8 4.8 0 1 0 5.8 0' }]
+  ],
+  filter: [['path', { d: 'M2.5 4h11l-4.2 4.8v4.4l-2.6-1.3V8.8L2.5 4Z' }]],
+  events: [
+    ['rect', { x: '2.5', y: '3', width: '11', height: '10.5', rx: '2' }],
+    ['path', { d: 'M2.5 6.2h11M5.5 1.8v2.4M10.5 1.8v2.4' }]
+  ],
+  privacy: [
+    ['path', { d: 'M8 2.2 13 4v4.1c0 3-2.1 4.9-5 5.7-2.9-.8-5-2.7-5-5.7V4l5-1.8Z' }],
+    ['path', { d: 'M5.8 8.1 7.3 9.6l3-3.1' }]
+  ],
+  refresh: [
+    ['path', { d: 'M13 8a5 5 0 1 1-1.5-3.6' }],
+    ['path', { d: 'M13 2.8v2.8h-2.8' }]
+  ]
+})
+
+function createSettingsIcon(doc, kind, className = 'kolnd-settings__icon') {
+  const svg = doc.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('width', '16')
+  svg.setAttribute('height', '16')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.5')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+  const shapes = SETTINGS_ICON_SHAPES[kind] ?? SETTINGS_ICON_SHAPES.general
+  for (const [tag, attrs] of shapes) {
+    const shape = doc.createElementNS(SVG_NS, tag)
+    for (const [name, value] of Object.entries(attrs)) shape.setAttribute(name, value)
+    svg.append(shape)
+  }
+  return svg
+}
+
+function createSectionHead(doc, { icon, title, description, tone = 'accent', level = 'h2' }) {
+  const head = createEl(doc, 'div', 'kolnd-settings__card-head')
+  const iconTile = createEl(
+    doc,
+    'span',
+    `kolnd-settings__card-icon kolnd-settings__card-icon--${tone}`
+  )
+  iconTile.append(createSettingsIcon(doc, icon))
+  const text = createEl(doc, 'div', 'kolnd-settings__card-heading')
+  text.append(createEl(doc, level, 'kolnd-settings__section-title', title))
+  if (description) text.append(createEl(doc, 'p', 'kolnd-settings__note', description))
+  head.append(iconTile, text)
+  return head
+}
+
+function buttonLabelElement(group) {
+  const button = group?.button
+  if (!button || typeof button.querySelector !== 'function') return null
+  return button.querySelector('.kolnd-btn-label')
+}
+
+function setButtonBusy(group, busy, busyLabel = 'Salvando…') {
+  const button = group?.button
+  if (!button) return
+  button.disabled = Boolean(busy)
+  button.setAttribute('aria-busy', busy ? 'true' : 'false')
+  if (group.dataset) group.dataset.busy = busy ? 'true' : 'false'
+  const labelEl = buttonLabelElement(group)
+  if (labelEl) {
+    if (busy) {
+      if (!labelEl.dataset) labelEl.dataset = {}
+      if (!labelEl.dataset.idleLabel) labelEl.dataset.idleLabel = labelEl.textContent
+      labelEl.textContent = busyLabel
+    } else if (labelEl.dataset?.idleLabel) {
+      labelEl.textContent = labelEl.dataset.idleLabel
+    }
+  }
+}
+
 function createInfoCard(doc, label, value, detail) {
   const card = createEl(doc, 'div', 'kolnd-settings__stat surface-card')
   card.append(createEl(doc, 'span', 'kolnd-settings__stat-label', label))
@@ -460,6 +563,10 @@ function createTextField(doc, { id, label, value = '', type = 'text', placeholde
   const error = createEl(doc, 'p', 'kolnd-settings__field-error')
   error.setAttribute('role', 'alert')
   error.hidden = true
+  if (id) {
+    error.id = `${id}-error`
+    input.setAttribute('aria-describedby', error.id)
+  }
   wrap.append(labelEl, input, error)
   return { wrap, input, error }
 }
@@ -468,6 +575,7 @@ function createSelectField(doc, { id, label, options, value }) {
   const wrap = createEl(doc, 'div', 'kolnd-settings__field')
   const labelEl = createEl(doc, 'label', 'kolnd-settings__label', label)
   labelEl.htmlFor = id
+  const selectWrap = createEl(doc, 'div', 'kolnd-settings__select-wrap')
   const select = createEl(doc, 'select', 'kolnd-settings__select')
   select.id = id
   for (const option of options) {
@@ -476,7 +584,8 @@ function createSelectField(doc, { id, label, options, value }) {
     if (String(option.value) === String(value)) optionEl.selected = true
     select.append(optionEl)
   }
-  wrap.append(labelEl, select)
+  selectWrap.append(select)
+  wrap.append(labelEl, selectWrap)
   return { wrap, select }
 }
 
@@ -492,12 +601,16 @@ function createToggle(doc, { id, label, description, checked, disabled = false, 
   labelEl.htmlFor = id
   textWrap.append(labelEl)
   if (description) {
-    textWrap.append(createEl(doc, 'span', 'kolnd-settings__toggle-desc', description))
+    const desc = createEl(doc, 'span', 'kolnd-settings__toggle-desc', description)
+    desc.id = `${id}-desc`
+    input.setAttribute('aria-describedby', desc.id)
+    textWrap.append(desc)
   }
   if (typeof onChange === 'function') {
     input.addEventListener('change', () => onChange(input.checked))
   }
-  wrap.append(input, textWrap)
+  // Ordem visual: texto à esquerda, switch (checkbox nativo estilizado) à direita.
+  wrap.append(textWrap, input)
   return { wrap, input, setDisabled: (value) => (input.disabled = Boolean(value)) }
 }
 
@@ -645,7 +758,14 @@ export function createSettingsScreen(options = {}) {
   root.setAttribute('aria-labelledby', 'kolnd-settings-title')
 
   const header = createEl(doc, 'header', 'kolnd-settings__header')
+  const hero = createEl(doc, 'div', 'kolnd-settings__hero')
+  const heroIcon = createEl(doc, 'span', 'kolnd-settings__hero-icon')
+  heroIcon.setAttribute('aria-hidden', 'true')
+  heroIcon.append(
+    createSettingsIcon(doc, 'general', 'kolnd-settings__icon kolnd-settings__icon--lg')
+  )
   const headingWrap = createEl(doc, 'div', 'kolnd-settings__heading')
+  const eyebrow = createEl(doc, 'p', 'kolnd-settings__eyebrow', 'Kolnd Hub · Preferências')
   const titleEl = createEl(doc, 'h1', 'kolnd-settings__title', options.title ?? 'Configurações')
   titleEl.id = 'kolnd-settings-title'
   const subtitle = createEl(
@@ -654,18 +774,19 @@ export function createSettingsScreen(options = {}) {
     'kolnd-settings__subtitle',
     'Preferências do Hub, atalhos globais, registro de uso local e zona de perigo. Tudo fica na sua máquina.'
   )
-  headingWrap.append(titleEl, subtitle)
+  headingWrap.append(eyebrow, titleEl, subtitle)
+  hero.append(heroIcon, headingWrap)
   const headerActions = createEl(doc, 'div', 'kolnd-settings__header-actions')
   const refreshGroup = createButton({
     doc,
     label: 'Atualizar',
-    variant: 'ghost',
+    variant: 'secondary',
     helpId: 'screen.settings',
     helpTitle: 'Configurações',
     onClick: () => reloadActiveTab()
   })
   headerActions.append(refreshGroup)
-  header.append(headingWrap, headerActions)
+  header.append(hero, headerActions)
 
   const lockBanner = createEl(
     doc,
@@ -681,13 +802,21 @@ export function createSettingsScreen(options = {}) {
   tabList.setAttribute('aria-label', 'Seções de Configurações')
   const tabButtons = new Map()
   for (const tab of TABS) {
-    const button = createEl(doc, 'button', 'kolnd-settings__tab', tab.label)
+    const dangerTab = tab.id === 'danger'
+    const className = dangerTab
+      ? 'kolnd-settings__tab kolnd-settings__tab--danger'
+      : 'kolnd-settings__tab'
+    const button = createEl(doc, 'button', className)
     button.type = 'button'
     button.id = `kolnd-settings-tab-${tab.id}`
     button.setAttribute('role', 'tab')
     button.setAttribute('aria-controls', `kolnd-settings-panel-${tab.id}`)
     button.setAttribute('aria-selected', 'false')
     button.tabIndex = -1
+    button.append(
+      createSettingsIcon(doc, tab.id),
+      createEl(doc, 'span', 'kolnd-settings__tab-label', tab.label)
+    )
     button.addEventListener('click', () => selectTab(tab.id))
     button.addEventListener('keydown', (event) => handleTabKeydown(event, tab.id))
     tabList.append(button)
@@ -839,8 +968,15 @@ export function createSettingsScreen(options = {}) {
   function renderGeneral(panel) {
     clearNode(panel)
     const settings = state.general || {}
-    const form = createEl(doc, 'div', 'kolnd-settings__card surface-card')
-    form.append(createEl(doc, 'h2', 'kolnd-settings__section-title', 'Aparência e idioma'))
+
+    const appearanceCard = createEl(doc, 'div', 'kolnd-settings__card surface-card')
+    appearanceCard.append(
+      createSectionHead(doc, {
+        icon: 'appearance',
+        title: 'Aparência e idioma',
+        description: 'O tema escuro com acento âmbar e o português do Brasil são o padrão do Hub.'
+      })
+    )
     const themeField = createSelectField(doc, {
       id: 'kolnd-settings-theme',
       label: 'Tema',
@@ -855,9 +991,18 @@ export function createSettingsScreen(options = {}) {
     })
     themeField.select.disabled = state.locked
     languageField.select.disabled = state.locked
-    form.append(themeField.wrap, languageField.wrap)
+    const appearanceGrid = createEl(doc, 'div', 'kolnd-settings__field-grid')
+    appearanceGrid.append(themeField.wrap, languageField.wrap)
+    appearanceCard.append(appearanceGrid)
 
-    form.append(createEl(doc, 'h2', 'kolnd-settings__section-title', 'Inicialização e avisos'))
+    const startupCard = createEl(doc, 'div', 'kolnd-settings__card surface-card')
+    startupCard.append(
+      createSectionHead(doc, {
+        icon: 'startup',
+        title: 'Inicialização e avisos',
+        description: 'Controle como o Hub se comporta ao entrar no Windows e ao encontrar um erro.'
+      })
+    )
     const notifyToggle = createToggle(doc, {
       id: 'kolnd-settings-notify-crash',
       label: 'Avisar quando o Hub travar',
@@ -876,7 +1021,9 @@ export function createSettingsScreen(options = {}) {
       checked: settings.startWithWindows === true,
       disabled: state.locked || !autostartSupported
     })
-    form.append(notifyToggle.wrap, autostartToggle.wrap)
+    const toggleList = createEl(doc, 'div', 'kolnd-settings__toggle-list')
+    toggleList.append(notifyToggle.wrap, autostartToggle.wrap)
+    startupCard.append(toggleList)
 
     const saveGroup = createButton({
       doc,
@@ -895,6 +1042,7 @@ export function createSettingsScreen(options = {}) {
           showToast('error', 'Revise as preferências destacadas.')
           return
         }
+        setButtonBusy(saveGroup, true)
         try {
           state.general = await call('config_general_set', { patch: validation.values })
           if (state.general?.usageLog) state.usagePrefs = state.general.usageLog
@@ -902,14 +1050,33 @@ export function createSettingsScreen(options = {}) {
           renderGeneral(panel)
         } catch (err) {
           showToast('error', errorMessage(err))
+        } finally {
+          setButtonBusy(saveGroup, false)
+          applyButtonDisabled(saveGroup, state.locked)
         }
       }
     })
     applyButtonDisabled(saveGroup, state.locked)
+    const actionsCard = createEl(
+      doc,
+      'div',
+      'kolnd-settings__card kolnd-settings__card--actions surface-card'
+    )
+    const actionsRow = createEl(doc, 'div', 'kolnd-settings__actions-row')
+    actionsRow.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-settings__meta',
+        'As preferências valem só para este usuário e ficam salvas no disco local.'
+      )
+    )
     const actions = createEl(doc, 'div', 'kolnd-settings__toolbar')
     actions.append(saveGroup)
-    form.append(actions)
-    panel.append(form)
+    actionsRow.append(actions)
+    actionsCard.append(actionsRow)
+
+    panel.append(appearanceCard, startupCard, actionsCard)
   }
 
   // ── Seção Atalhos ──────────────────────────────────────────────────────
@@ -970,22 +1137,33 @@ export function createSettingsScreen(options = {}) {
 
   function renderShortcuts(panel) {
     clearNode(panel)
-    panel.append(
+    const intro = createEl(doc, 'p', 'kolnd-settings__intro', '')
+    intro.append(
       createEl(
         doc,
-        'p',
-        'kolnd-settings__note',
+        'span',
+        'kolnd-settings__intro-text',
         'Atalhos globais funcionam com o Hub em segundo plano. Deixe em branco ou use "Desativar" para desligar um atalho; combinações inválidas ou já usadas por outro programa são recusadas sem alterar o atalho atual.'
       )
     )
+    panel.append(intro)
     const status = state.shortcuts || {}
     for (const action of SHORTCUT_ACTIONS) {
       const binding = status[action.id] ?? { accelerator: null, registered: false }
       const card = createEl(doc, 'div', 'kolnd-settings__card surface-card')
       const head = createEl(doc, 'div', 'kolnd-settings__item-head')
       const titleWrap = createEl(doc, 'div', 'kolnd-settings__item-title-wrap')
-      titleWrap.append(createEl(doc, 'h2', 'kolnd-settings__section-title', action.label))
-      titleWrap.append(createEl(doc, 'p', 'kolnd-settings__meta', action.description))
+      const titleRow = createEl(doc, 'div', 'kolnd-settings__item-title-row')
+      const iconTile = createEl(
+        doc,
+        'span',
+        'kolnd-settings__card-icon kolnd-settings__card-icon--accent'
+      )
+      iconTile.setAttribute('aria-hidden', 'true')
+      iconTile.append(createSettingsIcon(doc, action.id === 'hud' ? 'usage' : 'shortcuts'))
+      titleRow.append(iconTile, createEl(doc, 'h2', 'kolnd-settings__section-title', action.label))
+      titleWrap.append(titleRow)
+      titleWrap.append(createEl(doc, 'p', 'kolnd-settings__note', action.description))
       head.append(titleWrap)
       const badgeInfo = shortcutStatusBadge(binding)
       head.append(createBadge(doc, badgeInfo.label, badgeInfo.tone))
@@ -994,7 +1172,19 @@ export function createSettingsScreen(options = {}) {
       const currentText = binding.accelerator
         ? `Atalho atual: ${formatAcceleratorLabel(binding.accelerator)}`
         : 'Atalho atual: desativado'
-      card.append(createEl(doc, 'p', 'kolnd-settings__meta', currentText))
+      const currentBox = createEl(doc, 'div', 'kolnd-settings__shortcut-current')
+      currentBox.append(createEl(doc, 'span', 'kolnd-settings__shortcut-value', currentText))
+      if (binding.accelerator) {
+        currentBox.append(
+          createEl(
+            doc,
+            'span',
+            'kolnd-settings__meta',
+            binding.registered ? 'Ativo neste Windows' : 'Não registrado no Windows'
+          )
+        )
+      }
+      card.append(currentBox)
       if (binding.error) {
         card.append(createEl(doc, 'p', 'kolnd-settings__warning', binding.error))
       }
@@ -1010,7 +1200,7 @@ export function createSettingsScreen(options = {}) {
       const captureGroup = createButton({
         doc,
         label: 'Capturar',
-        variant: 'ghost',
+        variant: 'secondary',
         size: 'sm',
         onClick: () => startShortcutCapture(field, action.label)
       })
@@ -1051,7 +1241,11 @@ export function createSettingsScreen(options = {}) {
       applyButtonDisabled(captureGroup, state.locked)
       applyButtonDisabled(recordGroup, state.locked)
       applyButtonDisabled(disableGroup, state.locked)
-      const toolbar = createEl(doc, 'div', 'kolnd-settings__toolbar')
+      const toolbar = createEl(
+        doc,
+        'div',
+        'kolnd-settings__toolbar kolnd-settings__toolbar--shortcut'
+      )
       toolbar.append(field.wrap, captureGroup, recordGroup, disableGroup)
       card.append(toolbar)
       panel.append(card)
@@ -1060,7 +1254,7 @@ export function createSettingsScreen(options = {}) {
 
   // ── Seção Registro de uso ──────────────────────────────────────────────
 
-  async function saveUsagePrefs(prefs, panel) {
+  async function saveUsagePrefs(prefs, panel, saveGroup = null) {
     if (state.locked) return
     const validation = validateUsageLogForm(prefs)
     if (!validation.ok) {
@@ -1070,12 +1264,18 @@ export function createSettingsScreen(options = {}) {
       )
       return
     }
+    if (saveGroup) setButtonBusy(saveGroup, true)
     try {
       state.usagePrefs = await call('prefs_set_usage_log', { value: validation.values })
       showToast('success', 'Preferências do registro de uso salvas.')
       renderUsage(panel)
     } catch (err) {
       showToast('error', errorMessage(err))
+    } finally {
+      if (saveGroup) {
+        setButtonBusy(saveGroup, false)
+        applyButtonDisabled(saveGroup, state.locked)
+      }
     }
   }
 
@@ -1146,15 +1346,12 @@ export function createSettingsScreen(options = {}) {
     // Preferências do registro
     const prefsCard = createEl(doc, 'div', 'kolnd-settings__card surface-card')
     prefsCard.append(
-      createEl(doc, 'h2', 'kolnd-settings__section-title', 'Preferências do registro')
-    )
-    prefsCard.append(
-      createEl(
-        doc,
-        'p',
-        'kolnd-settings__note',
-        'Registro local e opcional: só ids, nomes exibidos, página e duração ficam em %APPDATA%\\kolnd-hub\\logs. Nada sai da máquina.'
-      )
+      createSectionHead(doc, {
+        icon: 'privacy',
+        title: 'Preferências do registro',
+        description:
+          'Registro local e opcional: só ids, nomes exibidos, página e duração ficam em %APPDATA%\\kolnd-hub\\logs. Nada sai da máquina.'
+      })
     )
     const enabledToggle = createToggle(doc, {
       id: 'kolnd-settings-usage-enabled',
@@ -1186,18 +1383,33 @@ export function createSettingsScreen(options = {}) {
             enabled: enabledToggle.input.checked,
             retentionDays: Number(retentionField.select.value)
           },
-          panel
+          panel,
+          savePrefsGroup
         )
     })
     applyButtonDisabled(savePrefsGroup, state.locked)
-    const prefsToolbar = createEl(doc, 'div', 'kolnd-settings__toolbar')
+    const prefsToolbar = createEl(
+      doc,
+      'div',
+      'kolnd-settings__toolbar kolnd-settings__toolbar--prefs'
+    )
     prefsToolbar.append(enabledToggle.wrap, retentionField.wrap, savePrefsGroup)
     prefsCard.append(prefsToolbar)
     panel.append(prefsCard)
 
     // Resumo
     const summarySection = createEl(doc, 'div', 'kolnd-settings__section')
-    summarySection.append(createEl(doc, 'h2', 'kolnd-settings__section-title', 'Resumo'))
+    const summaryHead = createEl(doc, 'div', 'kolnd-settings__section-head')
+    summaryHead.append(
+      createEl(doc, 'h2', 'kolnd-settings__section-title', 'Resumo'),
+      createEl(
+        doc,
+        'p',
+        'kolnd-settings__note',
+        'Visão geral do período selecionado nos filtros abaixo.'
+      )
+    )
+    summarySection.append(summaryHead)
     if (!summary) {
       summarySection.append(createEl(doc, 'p', 'kolnd-settings__empty', 'Sem resumo disponível.'))
     } else {
@@ -1297,7 +1509,14 @@ export function createSettingsScreen(options = {}) {
 
     // Filtros e ações
     const filtersCard = createEl(doc, 'div', 'kolnd-settings__card surface-card')
-    filtersCard.append(createEl(doc, 'h2', 'kolnd-settings__section-title', 'Filtrar e exportar'))
+    filtersCard.append(
+      createSectionHead(doc, {
+        icon: 'filter',
+        title: 'Filtrar e exportar',
+        description:
+          'Refine por período, tipo de evento ou página e exporte o recorte em JSON ou CSV.'
+      })
+    )
     const fromField = createTextField(doc, {
       id: 'kolnd-settings-usage-from',
       label: 'De (AAAA-MM-DD)',
@@ -1372,16 +1591,15 @@ export function createSettingsScreen(options = {}) {
         loadTab('usage')
       }
     })
-    const filterToolbar = createEl(doc, 'div', 'kolnd-settings__toolbar')
-    filterToolbar.append(
-      fromField.wrap,
-      toField.wrap,
-      typeField.wrap,
-      pageField.wrap,
-      applyFilters,
-      clearFilters
+    const fieldGrid = createEl(
+      doc,
+      'div',
+      'kolnd-settings__field-grid kolnd-settings__field-grid--filters'
     )
-    filtersCard.append(filterToolbar)
+    fieldGrid.append(fromField.wrap, toField.wrap, typeField.wrap, pageField.wrap)
+    const filterToolbar = createEl(doc, 'div', 'kolnd-settings__toolbar')
+    filterToolbar.append(applyFilters, clearFilters)
+    filtersCard.append(fieldGrid, filterToolbar)
 
     const exportJson = createButton({
       doc,
@@ -1421,12 +1639,11 @@ export function createSettingsScreen(options = {}) {
     // Lista de eventos
     const eventsCard = createEl(doc, 'div', 'kolnd-settings__card surface-card')
     eventsCard.append(
-      createEl(
-        doc,
-        'h2',
-        'kolnd-settings__section-title',
-        `Eventos (${events.length}${events.length === 300 ? '+' : ''})`
-      )
+      createSectionHead(doc, {
+        icon: 'events',
+        title: `Eventos (${events.length}${events.length === 300 ? '+' : ''})`,
+        description: 'Eventos mais recentes do registro local, com data/hora e descrição.'
+      })
     )
     if (events.length === 0) {
       eventsCard.append(
@@ -1467,7 +1684,26 @@ export function createSettingsScreen(options = {}) {
       'div',
       'kolnd-settings__card kolnd-settings__danger-card surface-card'
     )
-    card.append(createEl(doc, 'h2', 'kolnd-settings__section-title', 'Zona de perigo'))
+    const dangerHead = createEl(doc, 'div', 'kolnd-settings__card-head')
+    const dangerIcon = createEl(
+      doc,
+      'span',
+      'kolnd-settings__card-icon kolnd-settings__card-icon--danger'
+    )
+    dangerIcon.setAttribute('aria-hidden', 'true')
+    dangerIcon.append(createSettingsIcon(doc, 'danger'))
+    const dangerHeading = createEl(doc, 'div', 'kolnd-settings__card-heading')
+    dangerHeading.append(
+      createEl(doc, 'h2', 'kolnd-settings__section-title', 'Zona de perigo'),
+      createEl(
+        doc,
+        'p',
+        'kolnd-settings__note',
+        'Ações irreversíveis de manutenção do aplicativo. Leia com atenção antes de continuar.'
+      )
+    )
+    dangerHead.append(dangerIcon, dangerHeading)
+    card.append(dangerHead)
     card.append(
       createEl(
         doc,
@@ -1494,10 +1730,12 @@ export function createSettingsScreen(options = {}) {
     const hubCard = createEl(
       doc,
       'div',
-      'kolnd-settings__subcard surface-card kolnd-settings__danger-card'
+      'kolnd-settings__subcard surface-card kolnd-settings__danger-card kolnd-settings__danger-item'
     )
-    hubCard.append(createEl(doc, 'h3', 'kolnd-settings__subtitle', 'Desinstalar Kolnd Hub'))
-    hubCard.append(
+    const hubHead = createEl(doc, 'div', 'kolnd-settings__item-head')
+    const hubTitleWrap = createEl(doc, 'div', 'kolnd-settings__item-title-wrap')
+    hubTitleWrap.append(
+      createEl(doc, 'h3', 'kolnd-settings__subtitle', 'Desinstalar Kolnd Hub'),
       createEl(
         doc,
         'p',
@@ -1512,13 +1750,21 @@ export function createSettingsScreen(options = {}) {
         : state.hubStatus?.available
           ? 'Disponível no app instalado'
           : 'Desinstalador não encontrado'
+    const hubAvailable = state.hubStatusOk && canUninstallHub(state.hubStatus)
+    const hubBadge = createBadge(
+      doc,
+      hubAvailable ? 'Disponível' : 'Indisponível',
+      hubAvailable ? 'danger' : 'neutral'
+    )
+    hubHead.append(hubTitleWrap, hubBadge)
+    hubCard.append(hubHead)
     hubCard.append(createEl(doc, 'p', 'kolnd-settings__meta', hubStatusText))
     if (state.hubStatusOk && !canUninstallHub(state.hubStatus)) {
       hubCard.append(
         createEl(doc, 'p', 'kolnd-settings__warning', `⚠ ${getHubGateMessage(state.hubStatus)}`)
       )
     }
-    const hubEnabled = !state.locked && state.hubStatusOk && canUninstallHub(state.hubStatus)
+    const hubEnabled = !state.locked && hubAvailable
     const hubGroup = createButton({
       doc,
       label: 'Desinstalar Kolnd Hub',
@@ -1537,7 +1783,7 @@ export function createSettingsScreen(options = {}) {
     const status = createEl(
       doc,
       'p',
-      'kolnd-settings__meta',
+      'kolnd-settings__meta kolnd-settings__danger-status',
       state.locked
         ? 'Interface travada: desinstalação em andamento.'
         : 'Interface liberada: nenhum fluxo destrutivo em andamento.'

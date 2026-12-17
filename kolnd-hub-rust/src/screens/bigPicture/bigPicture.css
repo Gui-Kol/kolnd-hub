@@ -11,7 +11,10 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-base);
+  /* Fundo de base do Electron (`bg-surface-base`) com um leve calor âmbar
+     ambiente para nunca ficar um preto liso quando não há jogo/arte. */
+  background:
+    radial-gradient(ellipse at 50% 30%, var(--accent-muted), transparent 58%), var(--bg-base);
   color: var(--text-primary);
   font-family: var(--font-sans);
   outline: none;
@@ -22,26 +25,98 @@
   animation: kolnd-bp-enter var(--motion-screen) var(--ease-out);
 }
 
-.kolnd-bp::before {
-  content: '';
+/* ── Fundo do jogo em foco (paridade com BigPictureCarousel.tsx) ────────────
+   Camada 1: arte do jogo (capa → ícone → gradiente da superfície) desfocada
+   e ampliada cobrindo a tela, com troca suave (fade) ao mudar o foco.
+   Camadas 2–3: scrim vertical + vinheta radial para leitura do texto. */
+.kolnd-bp__bg {
   position: absolute;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
   pointer-events: none;
-  background:
-    radial-gradient(circle at 50% 28%, var(--accent-muted), transparent 55%),
-    linear-gradient(180deg, rgba(9, 14, 19, 0.55), rgba(9, 14, 19, 0.94));
 }
 
-.kolnd-bp__bg {
+.kolnd-bp__bg-layer {
   position: absolute;
-  inset: -48px;
-  z-index: 0;
-  background-position: center;
-  background-size: cover;
-  filter: blur(28px) saturate(1.1) brightness(0.4);
-  opacity: 0.9;
-  transform: scale(1.08);
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  animation: kolnd-bp-bg-in var(--motion-screen) var(--ease-out) both;
+}
+
+.kolnd-bp__bg-layer--leaving {
+  animation: kolnd-bp-bg-out var(--motion-screen) var(--ease-out) forwards;
+}
+
+.kolnd-bp__bg-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Capa/banner: arte de tela cheia — blur leve e opacidade alta. */
+.kolnd-bp__bg-art--cover {
+  opacity: 0.85;
+  filter: blur(2px);
+  transform: scale(1.02);
+}
+
+/* Ícone: arte pequena — blur forte, opacidade baixa e ampliação 1.15×. */
+.kolnd-bp__bg-art--icon {
+  opacity: 0.35;
+  filter: blur(34px);
+  transform: scale(1.15);
+}
+
+/* Sem capa nem ícone: gradiente da superfície cobrindo a tela. */
+.kolnd-bp__bg-fallback {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(160deg, var(--surface-3), var(--bg-base));
+}
+
+.kolnd-bp__scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.kolnd-bp__scrim[hidden] {
+  display: none;
+}
+
+/* Escuro no topo/base, transparente no centro (leitura de carrossel/texto). */
+.kolnd-bp__scrim--vertical {
+  background: linear-gradient(to top, var(--bg-base) 5%, transparent 60%, var(--bg-base) 100%);
+}
+
+/* Vinheta radial: centro limpo (15%) → base nas bordas (85%). */
+.kolnd-bp__scrim--radial {
+  background: radial-gradient(ellipse at center, transparent 15%, var(--bg-base) 85%);
+}
+
+@keyframes kolnd-bp-bg-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kolnd-bp-bg-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 .kolnd-bp__header {
@@ -240,14 +315,12 @@
   overflow: hidden;
   border-radius: var(--radius-control);
   background:
-    radial-gradient(circle at 50% 30%, var(--accent-muted), transparent 70%),
-    var(--surface-1);
+    radial-gradient(circle at 50% 30%, var(--accent-muted), transparent 70%), var(--surface-1);
 }
 
 .kolnd-bp__card--focused .kolnd-bp__art {
   background:
-    radial-gradient(circle at 50% 30%, var(--accent-muted), transparent 70%),
-    var(--bg-sunken);
+    radial-gradient(circle at 50% 30%, var(--accent-muted), transparent 70%), var(--bg-sunken);
 }
 
 .kolnd-bp__art-cover,
@@ -658,7 +731,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .kolnd-bp--entering {
+  .kolnd-bp--entering,
+  .kolnd-bp__bg-layer,
+  .kolnd-bp__bg-layer--leaving {
     animation: none;
   }
 
