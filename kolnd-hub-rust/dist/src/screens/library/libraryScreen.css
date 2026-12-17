@@ -1,0 +1,494 @@
+/*
+ * Tela Dashboard / Biblioteca de jogos (Task 12).
+ * Consome os tokens de `styles/tokens.css` (Task 08) e os estilos dos
+ * componentes base (`button.css`, `modal.css`, `toast.css`, `searchInput.css`,
+ * `errorState.css`, `actionHelp.css`), carregados antes deste arquivo.
+ */
+
+.kolnd-library {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-library__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.kolnd-library__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kolnd-library__title {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+}
+
+.kolnd-library__subtitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-library__header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kolnd-library__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+}
+
+.kolnd-library__search {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
+.kolnd-library__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kolnd-library__collections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.kolnd-library__collections[hidden] {
+  display: none;
+}
+
+.kolnd-library__filters .kolnd-btn[aria-pressed='true'] {
+  border-color: var(--accent-border);
+}
+
+.kolnd-library__count {
+  margin: 0 0 0 auto;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  white-space: nowrap;
+}
+
+.kolnd-library__status[hidden] {
+  display: none;
+}
+
+.kolnd-library__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kolnd-library__grid:empty {
+  display: none;
+}
+
+.kolnd-library__placeholder,
+.kolnd-library__empty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 24px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  text-align: center;
+}
+
+.kolnd-library__empty strong {
+  color: var(--text-primary);
+  font-size: var(--font-size-title-sm);
+}
+
+.kolnd-library__card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.kolnd-library__card:hover,
+.kolnd-library__card:focus-within {
+  border-color: var(--border-strong);
+}
+
+.kolnd-library__media {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  background: var(--bg-sunken);
+  overflow: hidden;
+}
+
+.kolnd-library__cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.kolnd-library__icon {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+}
+
+.kolnd-library__icon--badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 36px;
+  height: 36px;
+  padding: 3px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.kolnd-library__initials {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius-control);
+  background: var(--accent-muted);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.02em;
+}
+
+.kolnd-library__card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.kolnd-library__game-title {
+  margin: 0;
+  font-size: var(--font-size-title-sm);
+  font-weight: var(--font-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kolnd-library__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-caption);
+  color: var(--text-secondary);
+}
+
+.kolnd-library__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.kolnd-library__badge--steam {
+  color: #8ecbff;
+  border-color: rgba(142, 203, 255, 0.3);
+  background: rgba(142, 203, 255, 0.1);
+}
+
+.kolnd-library__badge--epic {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
+.kolnd-library__badge--minecraft {
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-muted);
+}
+
+.kolnd-library__badge--custom {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-muted);
+}
+
+.kolnd-library__playtime {
+  white-space: nowrap;
+}
+
+.kolnd-library__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kolnd-library__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-library__card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.kolnd-library__card-actions .kolnd-btn {
+  padding-inline: 10px;
+}
+
+/* ── Formulário de cadastro/edição ─────────────────────────────────────── */
+
+.kolnd-library__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: min(420px, 100%);
+}
+
+.kolnd-library__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kolnd-library__label {
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-library__input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: var(--radius-input);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-sunken);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+}
+
+.kolnd-library__input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.kolnd-library__input[aria-invalid='true'] {
+  border-color: var(--danger-border);
+}
+
+.kolnd-library__field-error,
+.kolnd-library__form-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-library__form-error[hidden],
+.kolnd-library__field-error[hidden] {
+  display: none;
+}
+
+.kolnd-library__field-hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-library__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  cursor: pointer;
+}
+
+.kolnd-library__media-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.kolnd-library__file {
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+/* ── Modal I CAN RUN? ──────────────────────────────────────────────────── */
+
+.kolnd-library__canrun {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 560px;
+}
+
+.kolnd-library__verdict {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  font-weight: var(--font-weight-semibold);
+  background: var(--surface-2);
+}
+
+.kolnd-library__verdict--success {
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-muted);
+}
+
+.kolnd-library__verdict--warning {
+  color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-muted);
+}
+
+.kolnd-library__verdict--danger {
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-muted);
+}
+
+.kolnd-library__verdict--neutral {
+  color: var(--text-secondary);
+}
+
+.kolnd-library__summary {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.kolnd-library__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-library__canrun-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kolnd-library__section-title {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kolnd-library__hw-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-library__checks {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-library__checks th,
+.kolnd-library__checks td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.kolnd-library__checks th {
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kolnd-library__checks tr[data-status='pass'] td:last-child {
+  color: var(--success);
+}
+
+.kolnd-library__checks tr[data-status='fail'] td:last-child {
+  color: var(--danger);
+}
+
+.kolnd-library__checks tr[data-status='unknown'] td:last-child {
+  color: var(--text-tertiary);
+}
+
+@media (max-width: 640px) {
+  .kolnd-library {
+    padding: 16px;
+  }
+
+  .kolnd-library__count {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-library__card {
+    transition: none;
+  }
+}

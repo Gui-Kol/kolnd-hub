@@ -1,22 +1,24 @@
-// Entrypoint do frontend do Kolnd Hub (Tauri 2) servido a partir de dist/.
+// Entrypoint do frontend do Kolnd Hub (Tauri 2) empacotado em dist/.
 //
+// Em produção o Tauri embute todo o conteúdo de `dist/` (incluindo `src/`
+// copiado para cá), então os imports relativos `./src/...` e os links do
+// index.html usam apenas arquivos dentro de `dist/`, sem servidor externo.
 // Em desenvolvimento o servidor `scripts/serve-dev.ps1` expõe `dist/` na raiz
-// de http://localhost:1420/ (devUrl do tauri.conf.json) e `src/` em /src/, de
-// modo que os imports relativos `../src/...` carregam os módulos vanilla ESM
-// sem bundler nem dependências npm. O shell monta topbar, mega menu, busca
-// global, ajuda contextual, banner de atualização e as telas existentes.
+// de http://localhost:1420/ (devUrl do tauri.conf.json) com o mesmo layout.
+// O shell monta topbar, mega menu, busca global, ajuda contextual, banner de
+// atualização e as telas existentes.
 
-import { createActionHelp } from '../src/components/actionHelp.mjs'
-import { createTopbar } from '../src/navigation/topbar.mjs'
-import { createMegaMenu } from '../src/navigation/megaMenu.mjs'
-import { createGlobalSearch } from '../src/navigation/globalSearch.mjs'
-import { resolveNavigationTarget } from '../src/navigation/navigation.mjs'
-import { createLibraryScreen } from '../src/screens/library/libraryScreen.mjs'
-import { createMeuPcScreen } from '../src/screens/meuPc/meuPcScreen.mjs'
-import { createSettingsScreen } from '../src/screens/settings/settingsScreen.mjs'
-import { createIaPage } from '../src/screens/ia/iaPage.mjs'
-import { createChatScreen } from '../src/screens/chat/chatScreen.mjs'
-import { createUpdateBanner } from '../src/screens/updates/updateBanner.mjs'
+import { createActionHelp } from './src/components/actionHelp.mjs'
+import { createTopbar } from './src/navigation/topbar.mjs'
+import { createMegaMenu } from './src/navigation/megaMenu.mjs'
+import { createGlobalSearch } from './src/navigation/globalSearch.mjs'
+import { resolveNavigationTarget } from './src/navigation/navigation.mjs'
+import { createLibraryScreen } from './src/screens/library/libraryScreen.mjs'
+import { createMeuPcScreen } from './src/screens/meuPc/meuPcScreen.mjs'
+import { createSettingsScreen } from './src/screens/settings/settingsScreen.mjs'
+import { createIaPage } from './src/screens/ia/iaPage.mjs'
+import { createChatScreen } from './src/screens/chat/chatScreen.mjs'
+import { createUpdateBanner } from './src/screens/updates/updateBanner.mjs'
 
 const APP_VERSION = '1.5.0'
 const PAGE_IDS = ['biblioteca', 'chat', 'inicializacao', 'ia', 'settings', 'dashboard']

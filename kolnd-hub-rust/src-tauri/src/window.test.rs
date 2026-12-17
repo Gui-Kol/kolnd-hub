@@ -69,8 +69,9 @@ fn config_da_janela_principal_confere_com_a_task() {
     assert_eq!(window["minWidth"].as_u64(), Some(900));
     assert_eq!(window["minHeight"].as_u64(), Some(600));
     assert_eq!(window["resizable"].as_bool(), Some(true));
-    assert_eq!(window["visible"].as_bool(), Some(false));
+    // A janela precisa abrir visível já no bootstrap (sem depender de ready-to-show).
+    assert_eq!(window["visible"].as_bool(), Some(true));
     assert_eq!(window["decorations"].as_bool(), Some(false));
-    // Criada por `window::create_main_window` para anexar o ciclo de vida.
-    assert_eq!(window["create"].as_bool(), Some(false));
+    // O Tauri cria a janela no setup; `window::init` reutiliza e anexa o ciclo de vida.
+    assert_eq!(window["create"].as_bool(), Some(true));
 }

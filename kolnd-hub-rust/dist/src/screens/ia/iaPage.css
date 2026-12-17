@@ -1,0 +1,361 @@
+/*
+ * Página IA (Task 22) — sub-abas Absolem e OpenCode.
+ * Consome os tokens de `styles/tokens.css` (Task 08) e os estilos dos
+ * componentes base (`button.css`), carregados antes deste arquivo.
+ */
+
+.kolnd-ia {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 24px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-ia [hidden] {
+  display: none;
+}
+
+.kolnd-ia__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kolnd-ia__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kolnd-ia__title {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+}
+
+.kolnd-ia__title:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-ia__subtitle {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+/* ── Sub-abas (Absolem / OpenCode) ─────────────────────────────────────── */
+
+.kolnd-ia__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+}
+
+.kolnd-ia__tab {
+  min-height: 32px;
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
+}
+
+.kolnd-ia__tab:hover {
+  color: var(--text-primary);
+  background: var(--surface-2);
+}
+
+.kolnd-ia__tab[aria-selected='true'],
+.kolnd-ia__tab--active {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.kolnd-ia__tab:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-ia__panels {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kolnd-ia__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* ── Aba Absolem ───────────────────────────────────────────────────────── */
+
+.kolnd-ia__card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 820px;
+  padding: 20px;
+}
+
+.kolnd-ia__absolem-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.kolnd-ia__absolem-identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.kolnd-ia__emblem {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-card);
+  background: var(--accent-muted);
+  color: var(--accent);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.kolnd-ia__absolem-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kolnd-ia__absolem-title {
+  margin: 0;
+  font-size: var(--font-size-title-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+}
+
+.kolnd-ia__absolem-subtitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-ia__absolem-description {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-ia__absolem-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-ia__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption, 12px);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kolnd-ia__status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+}
+
+.kolnd-ia__status[data-status='running'] {
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-muted);
+}
+
+.kolnd-ia__status[data-status='running'] .kolnd-ia__status-dot {
+  background: var(--success);
+}
+
+.kolnd-ia__status[data-status='stopping'] {
+  color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-muted);
+}
+
+.kolnd-ia__status[data-status='stopping'] .kolnd-ia__status-dot {
+  background: var(--warning);
+}
+
+.kolnd-ia__status[data-status='error'] {
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-muted);
+}
+
+.kolnd-ia__status[data-status='error'] .kolnd-ia__status-dot {
+  background: var(--danger);
+}
+
+.kolnd-ia__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kolnd-ia__details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 16px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.kolnd-ia__detail {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-ia__detail-label {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-ia__state-error,
+.kolnd-ia__operation-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-muted);
+  color: var(--danger);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-ia__note {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption, 12px);
+}
+
+/* ── Placeholder OpenCode ──────────────────────────────────────────────── */
+
+.kolnd-ia__placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 640px;
+  padding: 28px;
+}
+
+.kolnd-ia__placeholder-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-bold);
+}
+
+.kolnd-ia__placeholder-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kolnd-ia__placeholder-title {
+  margin: 0;
+  font-size: var(--font-size-title-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+}
+
+.kolnd-ia__badge {
+  padding: 3px 9px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-muted);
+  color: var(--accent);
+  font-size: var(--font-size-caption, 12px);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kolnd-ia__placeholder-lead {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-ia__placeholder-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-ia__tab {
+    transition: none;
+  }
+}

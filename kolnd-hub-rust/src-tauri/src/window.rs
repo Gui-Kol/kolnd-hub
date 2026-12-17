@@ -1,15 +1,16 @@
 //! Janela principal e ciclo de vida do Kolnd Hub.
 //!
 //! A janela principal é configurada em `tauri.conf.json` (1280x800, mín. 900x600,
-//! sem decorações nativas, visível=false, create=false) e criada aqui para que o
-//! backend anexe o handler de fechamento e possa recriá-la a partir da bandeja.
+//! sem decorações nativas, visível=true, create=true). O Tauri cria a janela no
+//! bootstrap; `init` reutiliza essa janela para anexar o handler de fechamento,
+//! garantir exibição/foco e permitir recriá-la a partir da bandeja.
 //!
 //! Regras de ouro:
 //! - X/Alt+F4 ocultam para a bandeja (`prevent_close` + `hide`), sem diálogo e sem
 //!   encerrar o app; a saída só acontece por "Sair"/`app:shutdown` explícitos;
 //! - durante desinstalação destrutiva, X e `app:shutdown` ficam inertes;
-//! - a janela só aparece quando a primeira carga termina (equivalente ao
-//!   `ready-to-show` do Electron), evitando flash de conteúdo;
+//! - a janela aparece já no bootstrap (config `visible: true`); `handle_page_load`
+//!   só exibe uma janela criada oculta (fallback), uma única vez por sessão;
 //! - sessões do Windows (logoff/desligamento) não são bloqueadas (o Tao encerra o
 //!   processo em `WM_ENDSESSION`; não chamamos `prevent_exit` em `ExitRequested`).
 
@@ -96,13 +97,31 @@ impl WindowLifecycle {
     }
 }
 
-/// Cria a janela principal a partir do `tauri.conf.json`, oculta (`visible: false`),
-/// e anexa o handler de fechamento. A exibição inicial fica por conta de
-/// `handle_page_load` (ready-to-show); a bandeja exibe ao recriar.
+/// Inicializa a janela principal no `.setup()`.
+///
+/// Com `create: true` no `tauri.conf.json`, o Tauri já criou a janela antes do
+/// setup; nesse caso apenas anexamos o handler de fechamento e garantimos que
+/// ela esteja visível e focada (não podemos criar outra com o mesmo label).
+/// Se a janela não existir, cria como fallback e também exibe.
 pub fn init(app: &tauri::App) -> tauri::Result<WebviewWindow> {
-    create_main_window(app.handle())
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        attach_close_handler(&window, app.handle());
+        app.state::<WindowLifecycle>().cancel_initial_show();
+        show_and_focus(&window);
+        logger::info("window", "janela principal existente exibida no bootstrap");
+        return Ok(window);
+    }
+
+    let window = create_main_window(app.handle())?;
+    app.state::<WindowLifecycle>().cancel_initial_show();
+    show_and_focus(&window);
+    logger::info("window", "janela principal criada e exibida no bootstrap");
+    Ok(window)
 }
 
+/// Cria a janela principal a partir do `tauri.conf.json` e anexa o handler de
+/// fechamento. A janela criada aqui nasce oculta (`visible(false)`) e é exibida
+/// por quem chamou (bandeja ou `init`); usada para recriar a janela destruída.
 pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = app
         .config()
@@ -113,7 +132,7 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
 
-    // A janela nasce sempre oculta; quem decide exibir é o ready-to-show ou a bandeja.
+    // A janela criada sob demanda nasce oculta; quem decide exibir é a bandeja/init.
     let window = WebviewWindowBuilder::from_config(app, &config)?
         .visible(false)
         .build()?;

@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Biblioteca de jogos — smoke (Kolnd Hub)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="../../components/button.css" />
+    <link rel="stylesheet" href="../../components/modal.css" />
+    <link rel="stylesheet" href="../../components/toast.css" />
+    <link rel="stylesheet" href="../../components/searchInput.css" />
+    <link rel="stylesheet" href="../../components/errorState.css" />
+    <link rel="stylesheet" href="../../components/actionHelp.css" />
+    <link rel="stylesheet" href="./libraryScreen.css" />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createLibraryScreen } from './libraryScreen.mjs'
+      import { createActionHelp } from '../../components/actionHelp.mjs'
+
+      // Ajuda contextual global (normalmente criada pelo shell do app).
+      createActionHelp({ doc: document, win: window })
+
+      const svgUrl = (label, from, to) => {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><text x="160" y="100" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#ffffff">${label}</text></svg>`
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+      }
+
+      const icons = new Map([
+        ['steam-239140', svgUrl('DL', '#e2a33f', '#7a4b12')],
+        ['epic-rl', svgUrl('RL', '#4f8ef7', '#1e3a8a')],
+        ['minecraft-launcher', svgUrl('MC', '#34d399', '#065f46')]
+      ])
+      const covers = new Map([
+        ['steam-239140', svgUrl('Dying Light', '#22303f', '#0e141b')],
+        ['epic-rl', svgUrl('Rocket League', '#2b3f75', '#0e141b')]
+      ])
+
+      let games = [
+        {
+          id: 'steam-239140',
+          name: 'Dying Light',
+          exePath: 'C:\\Games\\Dying Light\\DyingLightGame.exe',
+          iconPath: 'C:\\Users\\Demo\\AppData\\Roaming\\kolnd-hub\\game-icons\\steam-239140.svg',
+          coverPath:
+            'C:\\Users\\Demo\\AppData\\Roaming\\kolnd-hub\\game-icons\\covers\\steam-239140.png',
+          origin: 'steam',
+          steamAppId: 239140,
+          favorite: true,
+          collections: ['Ação', 'Zumbi'],
+          playtimeSeconds: 14580,
+          lastPlayedAt: '2026-12-01T20:00:00.000Z'
+        },
+        {
+          id: 'epic-rl',
+          name: 'Rocket League',
+          exePath: 'D:\\Epic\\RocketLeague\\Binaries\\Win64\\RocketLeague.exe',
+          iconPath: 'C:\\Users\\Demo\\AppData\\Roaming\\kolnd-hub\\game-icons\\epic-rl.svg',
+          coverPath:
+            'C:\\Users\\Demo\\AppData\\Roaming\\kolnd-hub\\game-icons\\covers\\epic-rl.png',
+          origin: 'epic',
+          favorite: false,
+          collections: ['Esporte'],
+          playtimeSeconds: 300
+        },
+        {
+          id: 'minecraft-launcher',
+          name: 'Minecraft Launcher',
+          exePath: 'C:\\Program Files (x86)\\Minecraft Launcher\\MinecraftLauncher.exe',
+          iconPath:
+            'C:\\Users\\Demo\\AppData\\Roaming\\kolnd-hub\\game-icons\\minecraft-launcher.svg',
+          origin: 'minecraft',
+          favorite: false,
+          collections: ['Sandbox'],
+          playtimeSeconds: null
+        }
+      ]
+
+      let nextCustom = 1
+      const ok = (data) => ({ success: true, data })
+      const fail = (code, message) => ({ success: false, error: { code, message } })
+
+      async function invoke(command, args = {}) {
+        const find = (id) => games.find((game) => game.id === id)
+        switch (command) {
+          case 'games_get':
+            return ok(games.map((game) => ({ ...game })))
+          case 'games_running':
+            return ok([])
+          case 'games_get_icon':
+            return ok(icons.get(args.id) ?? null)
+          case 'games_get_cover':
+            return ok(covers.get(args.id) ?? null)
+          case 'games_update': {
+            const game = find(args.id)
+            if (!game) return fail('invalid_argument', 'Jogo não encontrado na biblioteca.')
+            const patch = args.patch ?? {}
+            if (typeof patch.name === 'string') game.name = patch.name
+            if (typeof patch.exePath === 'string') game.exePath = patch.exePath
+            if (typeof patch.favorite === 'boolean') game.favorite = patch.favorite
+            if (Array.isArray(patch.collections)) game.collections = patch.collections
+            return ok({ ...game })
+          }
+          case 'games_add': {
+            const input = args.input ?? {}
+            const id = `custom-mock-${nextCustom}`
+            nextCustom += 1
+            const game = {
+              id,
+              name: input.name,
+              exePath: input.exePath,
+              origin: 'custom',
+              favorite: Boolean(input.favorite),
+              collections: Array.isArray(input.collections) ? input.collections : [],
+              playtimeSeconds: null
+            }
+            icons.set(id, svgUrl('NJ', '#a78bfa', '#4c1d95'))
+            games.push(game)
+            return ok({ ...game })
+          }
+          case 'games_remove': {
+            const game = find(args.id)
+            if (!game) return fail('invalid_argument', 'Jogo não encontrado na biblioteca.')
+            games = games.filter((item) => item.id !== args.id)
+            icons.delete(args.id)
+            covers.delete(args.id)
+            return ok({ ...game })
+          }
+          case 'games_set_icon': {
+            const game = find(args.id)
+            if (!game) return fail('invalid_argument', 'Jogo não encontrado na biblioteca.')
+            icons.set(game.id, args.dataUrl)
+            return ok({ ...game })
+          }
+          case 'games_set_cover': {
+            const game = find(args.id)
+            if (!game) return fail('invalid_argument', 'Jogo não encontrado na biblioteca.')
+            covers.set(game.id, args.dataUrl)
+            return ok({ ...game })
+          }
+          case 'games_launch': {
+            const game = find(args.id)
+            if (!game) return fail('invalid_argument', 'Jogo não encontrado na biblioteca.')
+            return ok({
+              id: game.id,
+              pid: 4242,
+              alreadyRunning: false,
+              startedAt: new Date().toISOString()
+            })
+          }
+          case 'games_stop':
+            return ok({ id: args.id, stopped: true, killed: true, playtimeSeconds: 120 })
+          case 'games_import_source': {
+            if (args.source !== 'all') {
+              return fail('not_allowed', 'source: valor fora da allowlist')
+            }
+            if (!find('custom-importado')) {
+              const id = 'custom-importado'
+              games.push({
+                id,
+                name: 'Jogo Importado (smoke)',
+                exePath: 'C:\\Games\\Importado\\jogo.exe',
+                origin: 'custom',
+                favorite: false,
+                collections: ['Importados'],
+                playtimeSeconds: 42
+              })
+              icons.set(id, svgUrl('JI', '#38bdf8', '#0c4a6e'))
+            }
+            return ok({
+              ok: true,
+              cancelled: false,
+              imported: 1,
+              sources: [
+                {
+                  source: 'steam',
+                  label: 'Steam',
+                  detected: true,
+                  imported: 1,
+                  alreadyInLibrary: 2,
+                  ignored: 0,
+                  noExe: 0,
+                  errors: []
+                },
+                {
+                  source: 'epic',
+                  label: 'Epic Games',
+                  detected: false,
+                  imported: 0,
+                  alreadyInLibrary: 0,
+                  ignored: 0,
+                  noExe: 0,
+                  errors: [],
+                  message: 'Epic Games não detectado neste PC.'
+                }
+              ]
+            })
+          }
+          case 'games_can_run': {
+            const game = find(args.id)
+            if (!game) return fail('invalid_argument', 'Jogo não encontrado na biblioteca.')
+            return ok({
+              verdict: 'minimum',
+              source: 'catalog',
+              summary: 'Seu PC atende aos requisitos mínimos, mas não confirma os recomendados.',
+              requirements: {
+                minimum: {
+                  cpuCores: 4,
+                  cpuGhz: 2.4,
+                  ramMb: 4096,
+                  gpuVramMb: 2048
+                },
+                recommended: {
+                  cpuCores: 4,
+                  cpuGhz: 3.2,
+                  ramMb: 8192,
+                  gpuVramMb: 3072
+                },
+                notes: 'Requisitos aproximados do catálogo local.'
+              },
+              hardware: {
+                cpuName: 'CPU de demonstração',
+                cpuCores: 8,
+                cpuGhz: 4.2,
+                gpuName: 'GPU de demonstração',
+                gpuVramMb: 8192,
+                ramMb: 32768
+              },
+              minimumChecks: [
+                {
+                  field: 'cpuCores',
+                  label: 'Processador (núcleos)',
+                  required: '4 núcleos',
+                  detected: '8 núcleos',
+                  status: 'pass'
+                },
+                {
+                  field: 'ramMb',
+                  label: 'Memória RAM',
+                  required: '4096 MB',
+                  detected: '32768 MB',
+                  status: 'pass'
+                }
+              ],
+              recommendedChecks: [
+                {
+                  field: 'gpuVramMb',
+                  label: 'Placa de vídeo (VRAM)',
+                  required: '3072 MB',
+                  detected: '8192 MB',
+                  status: 'pass'
+                },
+                {
+                  field: 'gpuNameContains',
+                  label: 'Placa de vídeo (modelo)',
+                  required: 'contém: RTX',
+                  detected: 'GPU de demonstração',
+                  status: 'fail'
+                }
+              ]
+            })
+          }
+          default:
+            return fail('invalid_argument', `Comando desconhecido no smoke: ${command}`)
+        }
+      }
+
+      const screen = createLibraryScreen({
+        doc: document,
+        win: window,
+        invoke,
+        container: document.getElementById('app')
+      })
+      window.kolndLibraryScreen = screen
+    </script>
+  </body>
+</html>

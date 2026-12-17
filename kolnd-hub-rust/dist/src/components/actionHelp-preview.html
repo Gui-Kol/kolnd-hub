@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kolnd Hub — Preview do ActionHelp (Task 10)</title>
+    <link rel="stylesheet" href="../styles/index.css" />
+    <link rel="stylesheet" href="./button.css" />
+    <link rel="stylesheet" href="./actionHelp.css" />
+    <style>
+      /* Apenas para o smoke manual desta task; telas reais terão layout próprio. */
+      body {
+        overflow: auto;
+        padding: 32px;
+      }
+
+      main {
+        display: grid;
+        gap: 24px;
+        max-width: 980px;
+        margin: 0 auto;
+      }
+
+      header {
+        display: grid;
+        gap: 8px;
+      }
+
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-bold);
+      }
+
+      .preview-section {
+        display: grid;
+        gap: 16px;
+        padding: 20px;
+      }
+
+      .preview-row {
+        display: grid;
+        gap: 10px;
+      }
+
+      .preview-row h2 {
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption);
+        font-weight: var(--font-weight-bold);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+
+      .preview-samples {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .preview-log {
+        min-height: 44px;
+        padding: 12px 14px;
+        color: var(--text-secondary);
+        font-size: var(--font-size-body-sm);
+      }
+
+      .preview-hint {
+        color: var(--text-secondary);
+        font-size: var(--font-size-body-sm);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>ActionHelp — preview manual (Task 10)</h1>
+        <p class="preview-hint">
+          Clique, Enter ou Espaço no “?” abrem o popover; Escape, clique fora ou o botão Fechar
+          encerram e devolvem o foco ao “?” de origem. Dentro do popover, Tab/Shift+Tab percorrem os
+          controles com foco preso e as setas ↑/↓ alternam entre eles.
+        </p>
+      </header>
+
+      <section class="surface-card preview-section" aria-label="Exemplos de ajuda contextual">
+        <div id="botoes" class="preview-row"></div>
+        <div id="telas" class="preview-row"></div>
+        <div id="fallback" class="preview-row"></div>
+      </section>
+
+      <p id="log-ajuda" class="surface-card preview-log" role="status" aria-live="polite">
+        Nenhum popover aberto ainda.
+      </p>
+    </main>
+
+    <script type="module">
+      import { createButton } from './button.mjs'
+      import { createActionHelp } from './actionHelp.mjs'
+
+      const botoes = [
+        {
+          variant: 'primary',
+          label: 'Salvar',
+          helpId: 'common.save',
+          helpTitle: 'Salvar alterações'
+        },
+        {
+          variant: 'secondary',
+          label: 'Cancelar',
+          helpId: 'common.cancel',
+          helpTitle: 'Cancelar e fechar sem salvar'
+        },
+        {
+          variant: 'ghost',
+          label: 'Ver detalhes',
+          helpId: 'common.details',
+          helpTitle: 'Mostrar detalhes do item'
+        },
+        {
+          variant: 'danger',
+          label: 'Desinstalar',
+          helpId: 'uninstall.hub',
+          helpTitle: 'Desinstalar o Kolnd Hub'
+        },
+        {
+          variant: 'subtle-danger',
+          label: 'Remover da lista',
+          helpId: 'library.remove',
+          helpTitle: 'Remover jogo da biblioteca'
+        },
+        {
+          variant: 'secondary',
+          label: 'Compartilhar tela',
+          helpId: 'chat.share-screen',
+          helpTitle: 'Compartilhar tela no Chat'
+        }
+      ]
+
+      const telas = [
+        {
+          variant: 'ghost',
+          label: 'Biblioteca',
+          helpId: 'screen.library',
+          helpTitle: 'Biblioteca de jogos'
+        },
+        {
+          variant: 'ghost',
+          label: 'Meu PC',
+          helpId: 'screen.pc',
+          helpTitle: 'Tela Meu PC'
+        },
+        {
+          variant: 'ghost',
+          label: 'Chat',
+          helpId: 'screen.chat',
+          helpTitle: 'Tela Chat'
+        },
+        {
+          variant: 'ghost',
+          label: 'IA',
+          helpId: 'screen.ai',
+          helpTitle: 'Aba IA'
+        },
+        {
+          variant: 'ghost',
+          label: 'Busca global',
+          helpId: 'shortcut.global-search',
+          helpTitle: 'Busca global'
+        },
+        {
+          variant: 'ghost',
+          label: 'Ajuda contextual',
+          helpId: 'general.action-help',
+          helpTitle: 'Ajuda contextual'
+        }
+      ]
+
+      function criarLinha(container, titulo, itens) {
+        const heading = document.createElement('h2')
+        heading.textContent = titulo
+        const samples = document.createElement('div')
+        samples.className = 'preview-samples'
+        for (const item of itens) samples.append(createButton(item))
+        container.append(heading, samples)
+      }
+
+      criarLinha(document.querySelector('#botoes'), 'Botões', botoes)
+      criarLinha(document.querySelector('#telas'), 'Telas, atalhos e ajuda', telas)
+      criarLinha(document.querySelector('#fallback'), 'Fallback (id sem entrada no catálogo)', [
+        {
+          variant: 'secondary',
+          label: 'Ação nova',
+          helpId: 'exemplo.sem-catalogo',
+          helpTitle: 'Ação nova ainda sem catálogo'
+        }
+      ])
+
+      const log = document.querySelector('#log-ajuda')
+      createActionHelp({
+        onOpen({ actionId, title, trigger }) {
+          const origem = trigger?.getAttribute('aria-label') ?? title
+          log.textContent = `Popover aberto para "${title}" (${actionId}) a partir de "${origem}".`
+        },
+        onClose({ actionId, title, reason }) {
+          const motivo =
+            reason === 'escape'
+              ? 'Escape'
+              : reason === 'outside'
+                ? 'clique fora'
+                : reason === 'toggle'
+                  ? 'mesmo “?” acionado de novo'
+                  : reason === 'button'
+                    ? 'botão Fechar'
+                    : reason
+          log.textContent = `Popover fechado (${motivo}): "${title}" (${actionId}). Foco devolvido ao “?”.`
+        }
+      })
+    </script>
+  </body>
+</html>

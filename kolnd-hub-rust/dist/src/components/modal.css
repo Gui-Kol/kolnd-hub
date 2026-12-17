@@ -1,0 +1,189 @@
+/*
+ * Estilos do Modal (Task 11).
+ * Depende dos tokens/base da Task 08 (`../styles/index.css`, incluindo
+ * `.surface-modal`) e de `button.css` (ações usam `.kolnd-btn`).
+ * Cores/raios/sombras/foco/motion vêm exclusivamente de `styles/tokens.css`.
+ */
+
+.kolnd-modal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  font-family: var(--font-sans);
+}
+
+.kolnd-modal__backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--bg-sunken) 90%, transparent);
+  cursor: default;
+  animation: kolnd-modal-backdrop-in var(--motion-slow) var(--ease-out);
+}
+
+.kolnd-modal__backdrop--button {
+  /* Botão- backdrop sem aparência nativa; fica fora da ordem de tabulação */
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.kolnd-modal__backdrop--button:focus-visible {
+  outline: none;
+}
+
+.kolnd-modal__backdrop--static {
+  pointer-events: auto;
+}
+
+.kolnd-modal__panel {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 520px);
+  max-height: min(85vh, calc(100vh - 48px));
+  overflow: hidden;
+  color: var(--text-primary);
+  animation: kolnd-modal-panel-in var(--motion-slow) var(--ease-out);
+}
+
+.kolnd-modal__panel:focus {
+  outline: none;
+}
+
+.kolnd-modal__header {
+  display: grid;
+  gap: 4px;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kolnd-modal__title {
+  color: var(--text-primary);
+  font-size: var(--font-size-title-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.kolnd-modal__description {
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.kolnd-modal__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.kolnd-modal__close:hover {
+  background: var(--accent-muted);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.kolnd-modal__close:active {
+  color: var(--accent-hover);
+}
+
+.kolnd-modal__close:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-modal__close-icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+.kolnd-modal__body {
+  display: grid;
+  gap: 12px;
+  padding: 20px 24px;
+  overflow-y: auto;
+  color: var(--text-primary);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-modal__text {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.kolnd-modal__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@keyframes kolnd-modal-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kolnd-modal-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (pointer: coarse) {
+  .kolnd-modal__close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-modal__backdrop,
+  .kolnd-modal__panel {
+    animation: none;
+  }
+
+  .kolnd-modal__close {
+    transition: none;
+  }
+}
