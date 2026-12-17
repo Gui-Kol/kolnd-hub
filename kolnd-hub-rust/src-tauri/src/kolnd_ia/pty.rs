@@ -414,16 +414,22 @@ unsafe fn create_kill_on_close_job() -> Handle {
 }
 
 #[cfg(windows)]
+const WAIT_INFINITE: u32 = 0xFFFF_FFFF;
+
+/// Aguarda o processo terminar de verdade (sem timeout artificial).
+///
+/// O processo só sai quando encerra sozinho ou quando `Drop`/`shutdown`
+/// termina o Job Object/processo. Antes esta espera tinha um timeout fixo de
+/// 5 s que matava o PowerShell (e com ele a OpenCode) pouco depois de abrir —
+/// por isso o terminal "não iniciava" de forma utilizável.
+#[cfg(windows)]
 unsafe fn wait_process_exit(process: Handle) -> Option<i32> {
     if process.is_null() {
         return None;
     }
-    let signaled = unsafe { WaitForSingleObject(process, 5000) } == 0;
-    if !signaled {
-        unsafe {
-            TerminateProcess(process, 1);
-            let _ = WaitForSingleObject(process, 2000);
-        }
+    let wait = unsafe { WaitForSingleObject(process, WAIT_INFINITE) };
+    if wait != 0 {
+        return None;
     }
     let mut code: u32 = 0;
     if unsafe { GetExitCodeProcess(process, &mut code) } != 0 && code != STILL_ACTIVE {

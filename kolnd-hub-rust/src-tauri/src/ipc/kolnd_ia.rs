@@ -24,7 +24,7 @@
 #![allow(dead_code)]
 
 use crate::ipc::validation::{validate_strict_object, ValidationError, ValidationFailure};
-use crate::ipc::{run_normal_command, IpcError, IpcErrorCode, IpcFlowState, IpcResponse};
+use crate::ipc::{IpcError, IpcErrorCode, IpcFlowState, IpcResponse};
 use crate::kolnd_ia::bridge::{
     DEFAULT_COLS, DEFAULT_ROWS, INPUT_MAX_BYTES, MAX_COLS, MAX_ROWS, MIN_COLS, MIN_ROWS,
 };
@@ -124,86 +124,169 @@ pub fn validate_write_input(value: &Value) -> Result<String, ValidationError> {
     Ok(raw.to_owned())
 }
 
+/// Mensagem fixa da tarefa interrompida antes de terminar.
+pub const TASK_ABORTED_MESSAGE: &str =
+    "A operação do terminal foi interrompida antes de terminar. Tente novamente.";
+
+/// Executa trabalho do terminal fora da thread do handler IPC.
+///
+/// Comandos síncronos do Tauri rodam na thread principal (handler do
+/// WebView2): criar/derrubar o ConPTY, juntar threads e emitir eventos ali
+/// pode travar o event loop e congelar todo o IPC. `spawn_blocking` mantém o
+/// loop livre enquanto o gerenciador trabalha e emite os eventos.
+pub(crate) async fn run_kolnd_ia_task<T, F>(task: F) -> Result<T, IpcError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, IpcError> + Send + 'static,
+{
+    match tauri::async_runtime::spawn_blocking(task).await {
+        Ok(result) => result,
+        Err(_) => {
+            logger::warn(
+                "ipc",
+                "tarefa do terminal Kolnd-IA interrompida antes de terminar",
+            );
+            Err(IpcError::new(
+                IpcErrorCode::InvalidArgument,
+                TASK_ABORTED_MESSAGE,
+            ))
+        }
+    }
+}
+
+/// Confere o travamento de fluxo (desinstalação destrutiva) antes do despacho.
+fn check_flow(app: &AppHandle, command: &str) -> Result<(), IpcError> {
+    let flow = app.state::<IpcFlowState>();
+    match flow.ensure_unlocked() {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            rejected(command, &error);
+            Err(error)
+        }
+    }
+}
+
 /// Inicia (ou devolve a sessão viva de) o terminal PowerShell com ConPTY.
 #[tauri::command]
-pub fn kolnd_ia_start(app: AppHandle, args: Option<Value>) -> IpcResponse<KolndIaSnapshot> {
-    let flow = app.state::<IpcFlowState>();
-    run_normal_command(&flow, || {
-        let (cols, rows) = match handle_start_args(args.as_ref()) {
-            Ok(dimensions) => dimensions,
-            Err(error) => return IpcResponse::fail(map_validation_error("kolnd-ia:start", error)),
-        };
-        let manager = app.state::<KolndIaManager>();
-        match manager.start(&app, cols, rows) {
-            Ok(snapshot) => IpcResponse::ok(snapshot),
-            Err(error) => IpcResponse::fail(map_session_error("kolnd-ia:start", &error)),
-        }
+pub async fn kolnd_ia_start(app: AppHandle, args: Option<Value>) -> IpcResponse<KolndIaSnapshot> {
+    let command = "kolnd-ia:start";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let (cols, rows) = match handle_start_args(args.as_ref()) {
+        Ok(dimensions) => dimensions,
+        Err(error) => return IpcResponse::fail(map_validation_error(command, error)),
+    };
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let manager = app_task.state::<KolndIaManager>();
+        manager
+            .start(&app_task, cols, rows)
+            .map_err(|error| map_session_error(command, &error))
     })
+    .await
+    {
+        Ok(snapshot) => IpcResponse::ok(snapshot),
+        Err(error) => IpcResponse::fail(error),
+    }
 }
 
 /// Envia entrada do renderer para o stdin do PTY.
 #[tauri::command]
-pub fn kolnd_ia_write(app: AppHandle, data: Option<Value>) -> IpcResponse<()> {
-    handle_write(&app, data.unwrap_or(Value::Null), "kolnd-ia:write")
+pub async fn kolnd_ia_write(app: AppHandle, data: Option<Value>) -> IpcResponse<()> {
+    handle_write(app, data.unwrap_or(Value::Null), "kolnd-ia:write").await
 }
 
 /// Alias de `kolnd_ia_write` (nome `kolnd-ia:input` do contrato da Task 24).
 #[tauri::command]
-pub fn kolnd_ia_input(app: AppHandle, data: Option<Value>) -> IpcResponse<()> {
-    handle_write(&app, data.unwrap_or(Value::Null), "kolnd-ia:input")
+pub async fn kolnd_ia_input(app: AppHandle, data: Option<Value>) -> IpcResponse<()> {
+    handle_write(app, data.unwrap_or(Value::Null), "kolnd-ia:input").await
 }
 
-fn handle_write(app: &AppHandle, data: Value, command: &str) -> IpcResponse<()> {
-    let flow = app.state::<IpcFlowState>();
-    run_normal_command(&flow, || {
-        let text = match validate_write_input(&data) {
-            Ok(text) => text,
-            Err(error) => return IpcResponse::fail(map_validation_error(command, error)),
-        };
-        let manager = app.state::<KolndIaManager>();
-        match manager.write(&text) {
-            Ok(()) => IpcResponse::done(),
-            Err(error) => IpcResponse::fail(map_session_error(command, &error)),
-        }
+async fn handle_write(app: AppHandle, data: Value, command: &'static str) -> IpcResponse<()> {
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let text = match validate_write_input(&data) {
+        Ok(text) => text,
+        Err(error) => return IpcResponse::fail(map_validation_error(command, error)),
+    };
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let manager = app_task.state::<KolndIaManager>();
+        manager
+            .write(&text)
+            .map_err(|error| map_session_error(command, &error))
     })
+    .await
+    {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
+    }
 }
 
 /// Redimensiona o terminal (linhas/colunas) em faixa plausível.
 #[tauri::command]
-pub fn kolnd_ia_resize(app: AppHandle, args: Option<Value>) -> IpcResponse<()> {
-    let flow = app.state::<IpcFlowState>();
-    run_normal_command(&flow, || {
-        let args = args.unwrap_or(Value::Null);
-        let (cols, rows) = match handle_resize_args(&args) {
-            Ok(dimensions) => dimensions,
-            Err(error) => return IpcResponse::fail(map_validation_error("kolnd-ia:resize", error)),
-        };
-        let manager = app.state::<KolndIaManager>();
-        match manager.resize(cols, rows) {
-            Ok(()) => IpcResponse::done(),
-            Err(error) => IpcResponse::fail(map_session_error("kolnd-ia:resize", &error)),
-        }
+pub async fn kolnd_ia_resize(app: AppHandle, args: Option<Value>) -> IpcResponse<()> {
+    let command = "kolnd-ia:resize";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let args = args.unwrap_or(Value::Null);
+    let (cols, rows) = match handle_resize_args(&args) {
+        Ok(dimensions) => dimensions,
+        Err(error) => return IpcResponse::fail(map_validation_error(command, error)),
+    };
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let manager = app_task.state::<KolndIaManager>();
+        manager
+            .resize(cols, rows)
+            .map_err(|error| map_session_error(command, &error))
     })
+    .await
+    {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
+    }
 }
 
 /// Encerra a sessão do terminal e a árvore do processo.
 #[tauri::command]
-pub fn kolnd_ia_stop(app: AppHandle) -> IpcResponse<KolndIaSnapshot> {
-    let flow = app.state::<IpcFlowState>();
-    run_normal_command(&flow, || {
-        let manager = app.state::<KolndIaManager>();
-        IpcResponse::ok(manager.stop(&app))
+pub async fn kolnd_ia_stop(app: AppHandle) -> IpcResponse<KolndIaSnapshot> {
+    let command = "kolnd-ia:stop";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let manager = app_task.state::<KolndIaManager>();
+        Ok(manager.stop(&app_task))
     })
+    .await
+    {
+        Ok(snapshot) => IpcResponse::ok(snapshot),
+        Err(error) => IpcResponse::fail(error),
+    }
 }
 
 /// Snapshot atual para replay/reconexão da sub-aba (logs e saída recente).
 #[tauri::command]
-pub fn kolnd_ia_state_get(app: AppHandle) -> IpcResponse<KolndIaSnapshot> {
-    let flow = app.state::<IpcFlowState>();
-    run_normal_command(&flow, || {
-        let manager = app.state::<KolndIaManager>();
-        IpcResponse::ok(manager.snapshot())
+pub async fn kolnd_ia_state_get(app: AppHandle) -> IpcResponse<KolndIaSnapshot> {
+    let command = "kolnd-ia:state-get";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let manager = app_task.state::<KolndIaManager>();
+        Ok(manager.snapshot())
     })
+    .await
+    {
+        Ok(snapshot) => IpcResponse::ok(snapshot),
+        Err(error) => IpcResponse::fail(error),
+    }
 }
 
 #[cfg(test)]

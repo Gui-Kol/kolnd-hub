@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod absolem;
 mod chat;
 mod first_run;
 mod focus_mode;
@@ -91,6 +92,8 @@ fn main() {
         .manage(chat::load::ChatLoadState::new())
         // Terminal integrado da OpenCode/Kolnd-IA (PowerShell via ConPTY).
         .manage(kolnd_ia::KolndIaManager::new())
+        // Processo do Absolem gerenciado pelo Hub (lançar/parar/estado).
+        .manage(absolem::AbsolemManager::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -227,6 +230,9 @@ fn main() {
             ipc::kolnd_ia::kolnd_ia_resize,
             ipc::kolnd_ia::kolnd_ia_stop,
             ipc::kolnd_ia::kolnd_ia_state_get,
+            ipc::app::app_launch,
+            ipc::app::app_stop,
+            ipc::app::app_status,
             window::app_shutdown,
             window::window_minimize,
             window::window_toggle_maximize,
@@ -237,9 +243,10 @@ fn main() {
         .expect("erro ao executar a aplicação Tauri")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
-                // Encerra o terminal OpenCode (ConPTY/Job Object) antes de sair;
-                // nenhum processo filho fica órfão.
+                // Encerra o terminal OpenCode (ConPTY/Job Object) e o Absolem
+                // antes de sair; nenhum processo filho fica órfão.
                 app_handle.state::<kolnd_ia::KolndIaManager>().shutdown();
+                app_handle.state::<absolem::AbsolemManager>().shutdown();
                 let usage = app_handle.state::<usage_log::UsageLogService>();
                 app_handle.state::<usage_log::UsageSession>().end(&usage);
             }

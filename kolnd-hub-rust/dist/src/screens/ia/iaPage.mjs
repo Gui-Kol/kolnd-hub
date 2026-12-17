@@ -13,7 +13,10 @@
 // requisição externa: tudo é local.
 
 import { createButton, setButtonDisabled } from "../../components/button.mjs";
-import { createOpenCodeTerminal } from "./opencodeTerminal.mjs";
+import {
+  createOpenCodeTerminal,
+  listenTauriEvent,
+} from "./opencodeTerminal.mjs";
 
 export const IA_PAGE_CLASS = "kolnd-ia";
 export const IA_TAB_IDS = Object.freeze(["absolem", "opencode"]);
@@ -34,10 +37,16 @@ export const IA_TABS = Object.freeze([
 ]);
 
 // Nomes dos comandos Tauri (equivalentes aos canais `app:*` do Electron; o
-// Tauri não aceita `:` no nome do comando). Só a validação existe no backend
-// Rust por ora; a execução é delegada ao shell via `onLaunchAbsolem`.
+// Tauri não aceita `:` no nome do comando). A validação local + IPC
+// `app_validate_launch` precede o gancho do shell, que chama `app_launch` no
+// backend Rust (o backend resolve o executável seguro do Absolem).
 export const IA_COMMANDS = Object.freeze({
   validateLaunch: "app_validate_launch",
+});
+
+// Evento emitido pelo backend a cada transição de estado do Absolem.
+export const IA_ABSOLEM_EVENTS = Object.freeze({
+  status: "app:status",
 });
 
 export const IA_ABSOLEM_DEFAULTS = Object.freeze({
@@ -153,6 +162,31 @@ export function normalizeAbsolemState(input) {
     source,
     stopping: raw.stopping === true,
   };
+}
+
+/** Extrai o `payload` de um evento Tauri 2 ou devolve o valor direto. */
+export function extractIaEventPayload(event) {
+  if (isRecord(event) && "payload" in event) return event.payload;
+  return event;
+}
+
+/**
+ * Converte um snapshot/evento do backend em estado normalizado do Absolem, ou
+ * `null` quando o payload não é um estado conhecido (nunca reseta a UI por
+ * engano com resposta de outro formato).
+ */
+export function extractAbsolemState(value) {
+  if (!isRecord(value)) return null;
+  if (value.appId !== undefined && value.appId !== IA_ABSOLEM_APP_ID)
+    return null;
+  if (
+    value.status !== "running" &&
+    value.status !== "error" &&
+    value.status !== "stopped"
+  ) {
+    return null;
+  }
+  return normalizeAbsolemState(value);
 }
 
 /** Estado visual/ações da entrada Absolem a partir do estado do processo. */
@@ -341,8 +375,8 @@ export async function validateAndLaunchAbsolem(options = {}) {
     const validated = parseValidatedLaunchArgs(unwrapIpcResponse(response));
     if (!validated)
       return { ok: false, error: "Resposta inválida do aplicativo." };
-    await options.onLaunch(validated);
-    return { ok: true, args: validated };
+    const launchResult = await options.onLaunch(validated);
+    return { ok: true, args: validated, result: launchResult };
   } catch (error) {
     const message =
       error && typeof error.message === "string" && error.message.trim()
@@ -419,6 +453,7 @@ export function createIaPage(options = {}) {
   let absolemPanel = null;
   let opencodePanel = null;
   let opencodeTerminal = null;
+  let unsubscribeAbsolem = null;
 
   function createEl(tag, className, text) {
     const element = doc.createElement(tag);
@@ -469,6 +504,37 @@ export function createIaPage(options = {}) {
     }
   }
 
+  function subscribeAbsolemEvents() {
+    if (unsubscribeAbsolem || state.destroyed) return;
+    const listen =
+      typeof options.listenEvent === "function"
+        ? options.listenEvent
+        : win
+          ? (name, handler) => listenTauriEvent(win, name, handler)
+          : null;
+    if (typeof listen !== "function") return;
+    try {
+      const unsubscribe = listen(IA_ABSOLEM_EVENTS.status, (event) => {
+        if (state.destroyed) return;
+        const next = extractAbsolemState(extractIaEventPayload(event));
+        if (next) setAbsolemState(next);
+      });
+      if (typeof unsubscribe === "function") unsubscribeAbsolem = unsubscribe;
+    } catch {
+      unsubscribeAbsolem = null;
+    }
+  }
+
+  function unsubscribeAbsolemEvents() {
+    if (typeof unsubscribeAbsolem !== "function") return;
+    try {
+      unsubscribeAbsolem();
+    } catch {
+      // best-effort: nunca derruba a tela ao destruir
+    }
+    unsubscribeAbsolem = null;
+  }
+
   function syncAbsolem() {
     if (!root || state.destroyed) return;
     const status = resolveAbsolemStatus({
@@ -476,6 +542,10 @@ export function createIaPage(options = {}) {
       stopping: state.absolem.stopping || state.stopping,
     });
     root.dataset.absolemStatus = status.id;
+    root.setAttribute(
+      "aria-busy",
+      state.launching || state.stopping ? "true" : "false",
+    );
     if (statusBadge) statusBadge.dataset.status = status.id;
     if (statusLabel) statusLabel.textContent = status.label;
 
@@ -581,7 +651,12 @@ export function createIaPage(options = {}) {
         return false;
       }
       if (!state.destroyed) {
-        clearOperationError();
+        const next = extractAbsolemState(result.result);
+        if (next) {
+          setAbsolemState(next);
+        } else {
+          clearOperationError();
+        }
         announce("Absolem iniciado.");
       }
       return true;
@@ -605,9 +680,17 @@ export function createIaPage(options = {}) {
     syncAbsolem();
     announce("Parando Absolem…");
     try {
-      await options.onStopAbsolem(IA_ABSOLEM_APP_ID);
+      const stopped = await options.onStopAbsolem(IA_ABSOLEM_APP_ID);
       if (!state.destroyed) {
-        clearOperationError();
+        const next = extractAbsolemState(stopped);
+        setAbsolemState(
+          next ?? {
+            ...state.absolem,
+            status: "stopped",
+            startedAt: null,
+            source: null,
+          },
+        );
         announce("Absolem parado.");
       }
       return true;
@@ -817,6 +900,7 @@ export function createIaPage(options = {}) {
     root.append(header, tablist, liveRegion, panelsHost);
     syncTabs();
     syncAbsolem();
+    subscribeAbsolemEvents();
     if (options.container && typeof options.container.append === "function") {
       options.container.append(root);
     }
@@ -857,6 +941,7 @@ export function createIaPage(options = {}) {
   function destroy() {
     if (state.destroyed) return;
     state.destroyed = true;
+    unsubscribeAbsolemEvents();
     if (opencodeTerminal) {
       const terminal = opencodeTerminal;
       opencodeTerminal = null;

@@ -244,15 +244,19 @@ pub fn request_explicit_quit(app: &AppHandle) -> Result<(), IpcError> {
     }
     lifecycle.mark_quitting();
     logger::info("app", "Saída explícita solicitada");
-    terminate_child_processes();
+    terminate_child_processes(app);
     app.exit(0);
     Ok(())
 }
 
-/// Ponto único de encerramento dos processos filhos do Hub. Ainda não há
-/// processos gerenciados no backend Rust; as tasks de processos/desinstalação
-/// conectam aqui o equivalente ao `killAll()` do Electron.
-fn terminate_child_processes() {}
+/// Ponto único de encerramento dos processos filhos do Hub no quit explícito
+/// (equivalente ao `killAll()` do Electron): encerra o Absolem rastreado. O
+/// terminal Kolnd-IA é encerrado no `RunEvent::Exit`/Drop do gerenciador.
+fn terminate_child_processes(app: &AppHandle) {
+    if let Some(manager) = app.try_state::<crate::absolem::AbsolemManager>() {
+        manager.shutdown();
+    }
+}
 
 /// Comando IPC equivalente ao `app:shutdown` do Electron (o Tauri não aceita
 /// `:` no nome do comando). Fica inerte durante desinstalação destrutiva.

@@ -191,6 +191,60 @@ fn resize_e_start_invalidos_viram_resposta_estruturada_sem_eco() {
 }
 
 #[test]
+fn run_kolnd_ia_task_executa_fora_da_thread_chamadora() {
+    let caller = std::thread::current().id();
+    let worker =
+        tauri::async_runtime::block_on(run_kolnd_ia_task(|| Ok(std::thread::current().id())))
+            .unwrap();
+    assert_ne!(
+        worker, caller,
+        "o trabalho do terminal não pode rodar na thread do handler IPC"
+    );
+}
+
+#[test]
+fn run_kolnd_ia_task_mantem_o_executor_async_livre_durante_trabalho_bloqueante() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    tauri::async_runtime::block_on(async {
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let ticks_task = Arc::clone(&ticks);
+        let ticker = tauri::async_runtime::spawn(async move {
+            for _ in 0..20 {
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(Duration::from_millis(5))
+                })
+                .await;
+                ticks_task.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let _ = run_kolnd_ia_task(|| {
+            std::thread::sleep(Duration::from_millis(80));
+            Ok(())
+        })
+        .await;
+        assert!(
+            ticks.load(Ordering::SeqCst) > 0,
+            "o runtime async deve continuar despachando enquanto o terminal espera"
+        );
+        let _ = ticker.await;
+    });
+}
+
+#[test]
+fn run_kolnd_ia_task_propaga_erro_estruturado_e_tem_mensagem_fixa() {
+    let error: IpcError = tauri::async_runtime::block_on(run_kolnd_ia_task::<(), _>(|| {
+        Err(IpcError::new(IpcErrorCode::NotAllowed, "recusado"))
+    }))
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::NotAllowed);
+    assert_eq!(error.message, "recusado");
+    assert!(!TASK_ABORTED_MESSAGE.is_empty());
+}
+
+#[test]
 fn eventos_do_contrato_ipc_tem_nomes_estaveis() {
     assert_eq!(crate::kolnd_ia::EVENT_DATA, "kolnd-ia:data");
     assert_eq!(crate::kolnd_ia::EVENT_STATUS, "kolnd-ia:status");

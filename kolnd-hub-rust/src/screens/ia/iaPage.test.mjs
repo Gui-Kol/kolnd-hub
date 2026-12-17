@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import {
   IA_ABSOLEM_DEFAULTS,
+  IA_ABSOLEM_EVENTS,
   IA_ABSOLEM_TEXTS,
   IA_DEFAULT_TAB,
   IA_OPENCODE_TEXTS,
@@ -13,6 +14,8 @@ import {
   absolemOriginLabel,
   buildAbsolemLaunchArgs,
   createTauriInvoke,
+  extractAbsolemState,
+  extractIaEventPayload,
   firstErrorText,
   formatAbsolemStartedAt,
   getIaTab,
@@ -258,9 +261,11 @@ test("validateAndLaunchAbsolem valida no IPC antes de lançar", async () => {
     },
     onLaunch: async (args) => {
       launched.push(args);
+      return { status: "running", source: "hub" };
     },
   });
   assert.equal(result.ok, true);
+  assert.deepEqual(result.result, { status: "running", source: "hub" });
   assert.deepEqual(calls, [
     [
       "app_validate_launch",
@@ -280,6 +285,51 @@ test("validateAndLaunchAbsolem valida no IPC antes de lançar", async () => {
       cwd: "resources/programs/Absolem",
     },
   ]);
+});
+
+test("extractAbsolemState valida evento/snapshot do backend sem resetar por engano", () => {
+  assert.equal(IA_ABSOLEM_EVENTS.status, "app:status");
+  assert.deepEqual(
+    extractIaEventPayload({
+      event: "app:status",
+      id: 1,
+      payload: { appId: "absolem", status: "running" },
+    }),
+    { appId: "absolem", status: "running" },
+  );
+  assert.equal(extractIaEventPayload("direto"), "direto");
+
+  assert.deepEqual(
+    extractAbsolemState({
+      appId: "absolem",
+      status: "running",
+      startedAt: "2026-12-17T12:00:00.000Z",
+      source: "hub",
+      pid: 10,
+    }),
+    {
+      status: "running",
+      startedAt: "2026-12-17T12:00:00.000Z",
+      source: "hub",
+      stopping: false,
+    },
+  );
+  assert.deepEqual(extractAbsolemState({ status: "stopped" }), {
+    status: "stopped",
+    startedAt: null,
+    source: null,
+    stopping: false,
+  });
+  for (const invalid of [
+    null,
+    "running",
+    { status: "desconhecido" },
+    { appId: "outro", status: "running" },
+    { appId: "absolem" },
+    { success: true },
+  ]) {
+    assert.equal(extractAbsolemState(invalid), null);
+  }
 });
 
 test("validateAndLaunchAbsolem bloqueia o lançamento em falha e não ecoa valores", async () => {

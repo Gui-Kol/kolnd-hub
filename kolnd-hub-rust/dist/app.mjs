@@ -18,6 +18,7 @@ import { createLibraryScreen } from './src/screens/library/libraryScreen.mjs'
 import { createMeuPcScreen } from './src/screens/meuPc/meuPcScreen.mjs'
 import { createSettingsScreen } from './src/screens/settings/settingsScreen.mjs'
 import { createIaPage } from './src/screens/ia/iaPage.mjs'
+import { createAbsolemClient } from './src/screens/ia/absolemClient.mjs'
 import { createChatScreen } from './src/screens/chat/chatScreen.mjs'
 import { createUpdateBanner } from './src/screens/updates/updateBanner.mjs'
 
@@ -99,16 +100,43 @@ function boot() {
     }
   })
 
-  function invokeBackend(command) {
+  function invokeBackend(command, args) {
     const globalTauri = win.__TAURI__
     if (globalTauri && typeof globalTauri.core?.invoke === 'function') {
-      return Promise.resolve(globalTauri.core.invoke(command))
+      return args === undefined
+        ? Promise.resolve(globalTauri.core.invoke(command))
+        : Promise.resolve(globalTauri.core.invoke(command, args))
     }
     const internals = win.__TAURI_INTERNALS__
     if (internals && typeof internals.invoke === 'function') {
-      return Promise.resolve(internals.invoke(command))
+      return args === undefined
+        ? Promise.resolve(internals.invoke(command))
+        : Promise.resolve(internals.invoke(command, args))
     }
     return Promise.resolve(null)
+  }
+
+  // Lançamento/parada/estado do Absolem no backend Rust (`app_launch`,
+  // `app_stop`, `app_status`), com o caminho resolvido pelo próprio backend.
+  const absolem = createAbsolemClient({ invoke: invokeBackend })
+
+  function syncAbsolemStatus(ia = state.ia) {
+    const target = ia ?? null
+    if (!target) return
+    Promise.resolve(absolem.status())
+      .then((snapshot) => {
+        if (state.ia !== target) return
+        const current = target.getState()
+        if (current.launching || current.stopping) return
+        if (
+          current.absolem.status === 'running' &&
+          snapshot?.status === 'stopped'
+        ) {
+          return
+        }
+        target.setAbsolemState(snapshot)
+      })
+      .catch(() => {})
   }
 
   function setMegaOpen(open) {
@@ -200,17 +228,20 @@ function boot() {
       }
       case 'ia': {
         if (!state.ia) {
-          // Os ganchos de lançamento/parada do Absolem ficam sem efeito real
-          // enquanto o backend não expõe um comando de execução de apps
-          // (`app_launch`): a página mostra o erro acessível de integração
-          // indisponível em vez de simular um processo iniciado.
-          state.ia = createIaPage({
+          // A sub-aba Absolem usa os comandos Rust `app_launch`/`app_stop`
+          // (o backend resolve o executável seguro e monitora o processo) e
+          // ouve `app:status` para refletir o estado real.
+          const ia = createIaPage({
             doc,
             win,
             container: pageHosts.get('ia'),
             initialTab: target?.iaTab ?? 'absolem',
-            absolemState: { status: 'stopped' }
+            absolemState: { status: 'stopped' },
+            onLaunchAbsolem: (args) => absolem.launch(args),
+            onStopAbsolem: (appId) => absolem.stop(appId)
           })
+          state.ia = ia
+          syncAbsolemStatus(ia)
         }
         return state.ia
       }
@@ -277,6 +308,11 @@ function boot() {
 
     if (nextPage === 'ia' && target.iaTab && state.ia) {
       state.ia.selectTab(target.iaTab, { focus: false, source: details?.source ?? 'ui' })
+    }
+
+    if (nextPage === 'ia' && state.ia) {
+      // Reconcilia o estado do Absolem ao reabrir a aba (além do evento).
+      syncAbsolemStatus(state.ia)
     }
 
     if (nextPage === 'chat' && state.chat) {

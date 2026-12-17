@@ -44,13 +44,14 @@ Mantenha esse terminal aberto enquanto testa o app.
 Em outro terminal, também em `kolnd-hub-rust/`:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-dev.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-dev.ps1
 ```
 
-O script prepara a toolchain Rust GNU/MSYS2 e o staging do Absolem e executa
+O script sobe o servidor dev em segundo plano (reutilizando um já ativo), prepara
+a toolchain Rust GNU/MSYS2 e o staging do Absolem e executa
 `cargo run --package kolnd-hub --locked`; a janela do Tauri abre carregando
-`http://localhost:1420/` (UI real do frontend). Se preferir rodar o cargo
-diretamente com o ambiente já configurado:
+`http://localhost:1420/` (UI real do frontend) e o servidor é encerrado ao sair.
+Se preferir rodar separadamente com o ambiente já configurado:
 
 ```powershell
 cargo run --package kolnd-hub --locked
@@ -82,9 +83,19 @@ retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
   `setPageActive(false)` e oculta o WebView nativo ao sair).
 - A entrada **Ferramentas** do mega menu (`dashboard`) ainda não tem tela
   própria no frontend web; exibe um aviso dentro do shell.
-- O Absolem é iniciado por um backend futuro (`app_launch`); enquanto isso, o
-  gancho `onLaunchAbsolem` não é ligado e a página IA exibe o erro acessível de
-  integração indisponível ao tentar iniciar.
+- A sub-aba **Absolem** usa o backend Rust (`app_launch`, `app_stop`,
+  `app_status`, evento `app:status`): o executável é resolvido em
+  `programs/Absolem/Absolem.exe` a partir dos recursos/instalação do Hub (ou
+  staging de desenvolvimento), sem aceitar caminho arbitrário do renderer. O
+  Absolem empacotado pede elevação (`requireAdministrator`): o backend aciona o
+  UAC via `ShellExecuteEx runas` e cancelamento vira erro amigável. Pendências
+  de paridade: aba Kanban/Organizador, servidor local de controle
+  (pipe/token) e detecção de instância aberta fora do Hub.
+- A sub-aba **OpenCode** usa o terminal integrado (PowerShell em ConPTY/Job
+  Object) com comandos `kolnd_ia_*` assíncronos (`spawn_blocking`), eventos
+  `kolnd-ia:data/status/exit/log`, digitação, colagem, redimensionamento e
+  logs em tempo real; o processo não é encerrado por timeout e é finalizado no
+  `Parar`/shutdown do Hub.
 - A janela usa titlebar custom de 40 px (`src/components/titlebar.mjs`), pois
   abre sem decorações nativas (`decorations: false`): marca, região arrastável e
   controles Minimizar, Maximizar/Restaurar e Fechar via comandos Tauri
