@@ -20,6 +20,7 @@
 
 pub mod chat;
 pub mod chat_media;
+pub mod chat_prefs;
 pub mod config;
 pub mod games;
 pub mod system;

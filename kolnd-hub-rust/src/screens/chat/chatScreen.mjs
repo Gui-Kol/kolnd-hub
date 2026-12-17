@@ -10,6 +10,18 @@
 // apenas esconde o guest inativo (`chat_webview_set_visible`) e reposiciona o
 // ativo (`chat_webview_set_bounds`). Assim cookies/localStorage de cada
 // partição continuam isolados e a sessão permanece montada entre as abas.
+//
+// Task 19: não lidas vêm do título do site (calculadas no backend, nunca o
+// título), viram badge na aba (`•`/número/`9+`) e som local quando aumentam;
+// o `lastPath` da última sala é lido do backend ao iniciar a tela.
+
+import {
+  CHAT_NOTIFICATION_SOUND_SRC,
+  applyChatUnreadAriaLabel,
+  createChatUnreadBadge,
+  createChatUnreadController,
+  normalizeChatLastPath
+} from './chatNotifications.mjs'
 
 export const CHAT_PARTITION_GOLIVE = 'persist:golive'
 export const CHAT_PARTITION_WHATSAPP = 'persist:whatsapp'
@@ -39,7 +51,9 @@ export const CHAT_COMMANDS = Object.freeze({
   setBounds: 'chat_webview_set_bounds',
   setVisible: 'chat_webview_set_visible',
   inspectAllowed: 'chat_inspect_allowed',
-  openDevtools: 'chat_open_devtools'
+  openDevtools: 'chat_open_devtools',
+  prefsGet: 'chat_prefs_get',
+  unreadGet: 'chat_unread_get'
 })
 
 // Mesmo limite do backend (`CHAT_BOUNDS_LIMIT` em `ipc/chat.rs`).
@@ -163,8 +177,12 @@ export function createChatScreen({
   win,
   container,
   invoke: providedInvoke,
+  listenEvent: providedListenEvent,
+  soundSrc = CHAT_NOTIFICATION_SOUND_SRC,
+  soundEnabled = true,
   initialTab = 'golive',
-  onError
+  onError,
+  onUnreadChange
 } = {}) {
   if (!doc || !win || !container) {
     throw new Error('createChatScreen requer doc, win e container')
@@ -177,17 +195,49 @@ export function createChatScreen({
     created: new Set(),
     lastBounds: new Map(),
     destroyed: false,
-    status: ''
+    status: '',
+    lastPath: ''
   }
 
   let root = null
   let tablist = null
   const tabButtons = new Map()
+  const tabBadges = new Map()
   const panels = new Map()
   const hosts = new Map()
   let statusEl = null
   let resizeObserver = null
   let rafId = 0
+
+  const unread = createChatUnreadController({
+    win,
+    doc,
+    invoke,
+    listenEvent: providedListenEvent,
+    soundSrc,
+    soundEnabled,
+    activePartition: initial.id,
+    onUnreadChange: (snapshot, meta) => {
+      syncUnreadBadges()
+      if (typeof onUnreadChange === 'function') {
+        try {
+          onUnreadChange(snapshot, meta)
+        } catch {
+          // callback do shell nunca derruba a tela
+        }
+      }
+    }
+  })
+
+  function syncUnreadBadges() {
+    for (const tab of CHAT_TABS) {
+      const button = tabButtons.get(tab.id)
+      const badge = tabBadges.get(tab.id)
+      const unreadState = unread.getUnread(tab.partition)
+      if (badge) badge.update(unreadState)
+      if (button) applyChatUnreadAriaLabel(button, unreadState, tab.label)
+    }
+  }
 
   function reportError(message) {
     state.status = typeof message === 'string' ? message : 'Não foi possível carregar o Chat.'
@@ -295,6 +345,7 @@ export function createChatScreen({
     if (!tab || state.destroyed) return false
     const previous = getChatTab(state.activeTabId)
     state.activeTabId = tab.id
+    unread.setActivePartition(tab.id)
 
     for (const [tabId, button] of tabButtons) {
       const selected = tabId === tab.id
@@ -357,16 +408,23 @@ export function createChatScreen({
     statusEl.hidden = true
 
     for (const tab of CHAT_TABS) {
-      const button = createElement('button', 'kolnd-chat-tab', tab.label)
+      const button = createElement('button', 'kolnd-chat-tab')
       button.type = 'button'
       button.id = `kolnd-chat-tab-${screenId}-${tab.id}`
       button.dataset.chatTab = tab.id
       button.setAttribute('role', 'tab')
       button.setAttribute('aria-controls', `kolnd-chat-panel-${screenId}-${tab.id}`)
+      button.setAttribute('aria-label', tab.label)
       const selected = tab.id === state.activeTabId
       button.setAttribute('aria-selected', selected ? 'true' : 'false')
       button.tabIndex = selected ? 0 : -1
+      const labelEl = createElement('span', 'kolnd-chat-tab-label', tab.label)
+      button.appendChild(labelEl)
+      const badge = createChatUnreadBadge({ doc, className: 'kolnd-chat-tab-badge' })
+      button.appendChild(badge.element)
+      tabBadges.set(tab.id, badge)
       button.addEventListener('click', () => {
+        unread.primeSound()
         void activateTab(tab.id)
       })
       tabButtons.set(tab.id, button)
@@ -399,9 +457,25 @@ export function createChatScreen({
     if (typeof container.appendChild === 'function') container.appendChild(root)
   }
 
+  async function refreshPreferences() {
+    if (typeof invoke !== 'function') return null
+    try {
+      const response = await resolveInvoke(CHAT_COMMANDS.prefsGet)
+      const data = unwrapIpcResponse(response)
+      state.lastPath = normalizeChatLastPath(data?.lastPath)
+      return state.lastPath
+    } catch {
+      // Preferência acessória: o backend já decide a URL inicial do guest.
+      return null
+    }
+  }
+
   async function start() {
     if (state.destroyed) return false
     if (!root) buildDom()
+    syncUnreadBadges()
+    await unread.start()
+    await refreshPreferences()
     win.addEventListener('resize', scheduleSync)
     if (win.visualViewport && typeof win.visualViewport.addEventListener === 'function') {
       win.visualViewport.addEventListener('resize', scheduleSync)
@@ -446,6 +520,7 @@ export function createChatScreen({
   function destroy() {
     if (state.destroyed) return
     state.destroyed = true
+    unread.destroy()
     if (rafId && typeof win.cancelAnimationFrame === 'function') {
       win.cancelAnimationFrame(rafId)
     }
@@ -475,8 +550,31 @@ export function createChatScreen({
     tablist = null
     statusEl = null
     tabButtons.clear()
+    tabBadges.clear()
     panels.clear()
     hosts.clear()
+  }
+
+  function setPageActive(active) {
+    const changed = unread.setPageActive(active)
+    syncUnreadBadges()
+    return changed
+  }
+
+  function setSoundEnabled(enabled) {
+    return unread.setSoundEnabled(enabled)
+  }
+
+  function getUnreadState() {
+    return unread.getSnapshot()
+  }
+
+  function getChatTabBadge() {
+    return unread.getChatTabBadge()
+  }
+
+  function getChatTabAriaLabel() {
+    return unread.getChatTabAriaLabel()
   }
 
   function getState() {
@@ -484,6 +582,8 @@ export function createChatScreen({
       activeTabId: state.activeTabId,
       created: [...state.created],
       lastBounds: Object.fromEntries(state.lastBounds),
+      lastPath: state.lastPath,
+      unread: unread.getSnapshot(),
       status: state.status,
       destroyed: state.destroyed
     }
@@ -497,6 +597,12 @@ export function createChatScreen({
     hidePartition,
     isInspectAllowed,
     openDevtools,
+    setPageActive,
+    setSoundEnabled,
+    primeNotificationSound: () => unread.primeSound(),
+    getUnreadState,
+    getChatTabBadge,
+    getChatTabAriaLabel,
     getActiveTab: () => getChatTab(state.activeTabId),
     getState,
     getElement: () => root,

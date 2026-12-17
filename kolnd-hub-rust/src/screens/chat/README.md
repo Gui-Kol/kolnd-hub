@@ -1,25 +1,28 @@
-# Tela Chat / WebView2 (Task 17) + Mídia do Chat (Task 18)
+# Tela Chat / WebView2 (Task 17) + Mídia (Task 18) + Não lidas (Task 19)
 
 Tela do novo Hub em vanilla ESM sem dependências (mesma decisão das Tasks
 08–16), consumindo os tokens do tema. O backend Rust fica em
-`src-tauri/src/chat/` (`origin.rs`, `webview.rs`) e `src-tauri/src/ipc/chat.rs`.
+`src-tauri/src/chat/` (`origin.rs`, `webview.rs`, `media.rs`, `sources.rs`,
+`unread.rs`, `prefs.rs`) e `src-tauri/src/ipc/{chat,chat_media,chat_prefs}.rs`.
 
 ## Arquivos
 
-| Arquivo                     | Conteúdo                                                     |
-| --------------------------- | ------------------------------------------------------------ |
-| `chatScreen.mjs`            | Helpers puros + `createChatScreen` (controlador da tela)     |
-| `chatScreen.css`            | Estilos com tokens da Task 08                                |
-| `chatScreen.test.mjs`       | Testes de lógica pura (`node --test`, sem DOM)               |
-| `chatScreen-preview.html`   | Smoke manual com `invoke` mockado (sem Tauri/WebView2 real)  |
-| `chatMedia.mjs`             | Controles de mídia + integração do seletor de fontes         |
-| `chatMedia.css`             | Estilos dos controles de mídia                               |
-| `chatMedia.test.mjs`        | Testes de lógica pura da mídia (`node --test`)               |
-| `chatMedia-preview.html`    | Smoke manual dos controles/seletor com `invoke` mockado      |
-| `shareSourceModal.mjs`      | Modal seletor de fontes (Telas × Janelas) reutilizando Modal |
-| `shareSourceModal.css`      | Estilos do seletor de fontes                                 |
-| `shareSourceModal.test.mjs` | Testes de lógica pura do seletor (`node --test`)             |
-| `README.md`                 | Este documento                                               |
+| Arquivo                      | Conteúdo                                                     |
+| ---------------------------- | ------------------------------------------------------------ |
+| `chatScreen.mjs`             | Helpers puros + `createChatScreen` (controlador da tela)     |
+| `chatScreen.css`             | Estilos com tokens da Task 08                                |
+| `chatScreen.test.mjs`        | Testes de lógica pura (`node --test`, sem DOM)               |
+| `chatScreen-preview.html`    | Smoke manual com `invoke` mockado (sem Tauri/WebView2 real)  |
+| `chatMedia.mjs`              | Controles de mídia + integração do seletor de fontes         |
+| `chatMedia.css`              | Estilos dos controles de mídia                               |
+| `chatMedia.test.mjs`         | Testes de lógica pura da mídia (`node --test`)               |
+| `chatMedia-preview.html`     | Smoke manual dos controles/seletor com `invoke` mockado      |
+| `shareSourceModal.mjs`       | Modal seletor de fontes (Telas × Janelas) reutilizando Modal |
+| `shareSourceModal.css`       | Estilos do seletor de fontes                                 |
+| `shareSourceModal.test.mjs`  | Testes de lógica pura do seletor (`node --test`)             |
+| `chatNotifications.mjs`      | Não lidas, badge, som local e `lastPath` (Task 19)           |
+| `chatNotifications.test.mjs` | Testes de lógica pura de não lidas/badge/som/`lastPath`      |
+| `README.md`                  | Este documento                                               |
 
 Dependência de estilo: `../../styles/index.css` antes de `chatScreen.css`.
 
@@ -91,6 +94,8 @@ formato com `unwrapIpcResponse`.
 | `chat_webview_set_visible(args)` | Objeto estrito `{ partition, visible }`; oculta/mostra sem destruir a sessão  |
 | `chat_inspect_allowed()`         | `boolean`: se inspeção é permitida neste build                                |
 | `chat_open_devtools(partition)`  | Abre o inspetor do guest (só build não empacotado + log debug)                |
+| `chat_prefs_get()`               | `{ lastPath }` já normalizado (só pathname, ≤ 300, sem query/hash)            |
+| `chat_unread_get()`              | Snapshot `{ golive, whatsapp }` de `{ count, hasUnread }` (só sessão)         |
 
 ## Geometria do WebView
 
@@ -143,3 +148,44 @@ alternar microfone/câmera, clicar **Compartilhar tela**, escolher tela/janela e
 confirmar (log registra `sourceId` escolhido) e repetir cancelando com Esc
 (log registra `sourceId: null`). Para o backend real, o smoke manual no app
 depende do shell que monta `createChatMediaController`.
+
+## Não lidas, badge, som e último caminho (Task 19)
+
+Backend: `src-tauri/src/chat/unread.rs` (equivalente ao `parseChatUnread`:
+`(N) …`, `[N] …`, `•`/`*`/bullets, `N mensagens`, “nova mensagem”; máximo 99;
+estado só de sessão em `ChatUnreadState`), `chat/prefs.rs`
+(`normalize_chat_last_path` espelhando `normalizeChatLastPath`: só pathname do
+host exato `golive.nemtudo.me`, sem query/hash/credenciais/porta alternativa,
+≤ 300 caracteres, nunca `login`/`oauth`/`auth`/`callback`/`logout`/`invite`) e
+`ipc/chat_prefs.rs` (`chat_prefs_get`/`chat_unread_get`).
+
+- O título do site NUNCA sai do backend: `on_document_title_changed` do guest
+  chama `handle_chat_title`, que publica só `{ count, hasUnread }` nos eventos
+  `chat:unread` (Go Live) e `chat:whatsapp-unread` (WhatsApp) e somente quando
+  o valor muda. O título não vai para evento, IPC nem log.
+- O `lastPath` é capturado na navegação/página do Go Live (host exato), ignorando
+  login/OAuth/convite sem apagar um valor válido, e persistido em arquivo de
+  sessão próprio `%APPDATA%\kolnd-hub\chat-session.json` — FORA do
+  `ConfigStore`/`config.json` (estado de sessão). Ao criar o guest Go Live,
+  `src` = `https://golive.nemtudo.me<lastPath>` ou `CHAT_URL` (`/groups`,
+  Início); o renderer nunca informa URL. `ChatPrefsState::clear()` zera a sessão.
+- Frontend (`chatNotifications.mjs`):
+  - `parseChatUnread`, `normalizeChatLastPath`, `goliveStartUrl` e `isChatUrl`
+    espelham o Electron para revalidar o que chega/parte (defesa em
+    profundidade).
+  - Badge (`createChatUnreadBadge`/`formatChatUnreadBadge`): ponto `•` sem
+    contagem, número até 9 e `9+` acima de 9; `shouldShowChatUnreadBadge` ignora
+    enquanto a página Chat está ativa; `setPageActive(true)` zera o contador
+    (equivalente a navegar para o Chat). `getChatTabBadge()` devolve o badge do
+    item Chat do shell (Go Live, oculto com a página ativa).
+  - As abas internas Go Live/WhatsApp ganham badge próprio no `chatScreen.mjs`
+    (`getUnreadState()` expõe o estado por partição).
+  - Som local `src/assets/sounds/chat-notification.wav` (WAV curto de duas
+    notas, sem rede/telemetria): `createChatNotificationSound` toca quando a não
+    lida aumenta, nunca quando a página está ativa naquela aba; falha de áudio é
+    silenciosa. `primeNotificationSound()` pode ser chamado num gesto do
+    usuário para liberar autoplay.
+- Smoke manual: abrir `chatScreen-preview.html`, clicar em **Simular Go Live
+  (3)** (badge `3` + som), **Simular Go Live (•)** (ponto), **Simular WhatsApp
+  (12)** (badge `9+` na aba WhatsApp), **Zerar eventos**; o log mostra
+  `chat_prefs_get` retornando `/rooms/42` e os eventos simulados.

@@ -41,6 +41,24 @@
   </head>
   <body>
     <div id="app">
+      <div
+        id="preview-tools"
+        style="
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          padding: 8px 12px;
+          border-bottom: 1px solid var(--border-subtle);
+          background: var(--surface-1);
+        "
+      >
+        <button type="button" data-sim="golive-3">Simular Go Live (3)</button>
+        <button type="button" data-sim="golive-dot">Simular Go Live (•)</button>
+        <button type="button" data-sim="whatsapp-12">Simular WhatsApp (12)</button>
+        <button type="button" data-sim="clear">Zerar eventos</button>
+        <button type="button" data-sim="sound-off">Som: desligado</button>
+        <button type="button" data-sim="sound-on">Som: ligado</button>
+      </div>
       <div id="preview-shell">
         <div id="chat-root" style="display: flex; flex: 1; min-height: 0"></div>
       </div>
@@ -98,10 +116,36 @@
         if (command === CHAT_COMMANDS.openDevtools) {
           return { success: true }
         }
+        if (command === 'chat_prefs_get') {
+          return { success: true, data: { lastPath: '/rooms/42' } }
+        }
+        if (command === 'chat_unread_get') {
+          return {
+            success: true,
+            data: {
+              golive: { count: 0, hasUnread: false },
+              whatsapp: { count: 0, hasUnread: false }
+            }
+          }
+        }
         return {
           success: false,
           error: { code: 'invalid_argument', message: 'Comando desconhecido.' }
         }
+      }
+
+      // Barramento de eventos simulado para o smoke manual (badge/som).
+      const listeners = new Map()
+      const listenEvent = (name, handler) => {
+        if (!listeners.has(name)) listeners.set(name, new Set())
+        listeners.get(name).add(handler)
+        return () => {
+          listeners.get(name)?.delete(handler)
+        }
+      }
+      const emitEvent = (name, payload) => {
+        log(`evento ${name} ${JSON.stringify(payload)}`)
+        for (const handler of listeners.get(name) ?? []) handler({ payload })
       }
 
       const screen = createChatScreen({
@@ -109,12 +153,30 @@
         win: window,
         container: document.getElementById('chat-root'),
         invoke,
-        onError: (message) => log(`erro: ${message}`)
+        listenEvent,
+        onError: (message) => log(`erro: ${message}`),
+        onUnreadChange: (snapshot) => log(`não lidas ${JSON.stringify(snapshot)}`)
       })
 
       window.kolndChatPreview = screen
       await screen.start()
-      log(`aba ativa: ${screen.getActiveTab()?.id} — inspeção: ${await screen.isInspectAllowed()}`)
+      log(
+        `aba ativa: ${screen.getActiveTab()?.id} — inspeção: ${await screen.isInspectAllowed()} — lastPath: ${screen.getState().lastPath}`
+      )
+
+      document.getElementById('preview-tools').addEventListener('click', (event) => {
+        const sim = event.target?.dataset?.sim
+        if (!sim) return
+        if (sim === 'golive-3') emitEvent('chat:unread', { count: 3, hasUnread: true })
+        else if (sim === 'golive-dot') emitEvent('chat:unread', { count: 0, hasUnread: true })
+        else if (sim === 'whatsapp-12')
+          emitEvent('chat:whatsapp-unread', { count: 12, hasUnread: true })
+        else if (sim === 'clear') {
+          emitEvent('chat:unread', { count: 0, hasUnread: false })
+          emitEvent('chat:whatsapp-unread', { count: 0, hasUnread: false })
+        } else if (sim === 'sound-off') screen.setSoundEnabled(false)
+        else if (sim === 'sound-on') screen.setSoundEnabled(true)
+      })
     </script>
   </body>
 </html>

@@ -17,9 +17,11 @@ use super::media::{
     ChatMediaState, MediaPermissionStates, CHAT_MEDIA_PERMISSION_EVENT,
 };
 use super::origin::{
-    classify_navigation, classify_popup, inspect_element_allowed, redact_chat_url,
+    classify_navigation, classify_popup, inspect_element_allowed, is_golive_url, redact_chat_url,
     ChatNavigationDecision, ChatPartition, PopupDecision,
 };
+use super::prefs::{golive_start_url, ChatPrefsState};
+use super::unread::{handle_chat_title, reset_chat_unread};
 use crate::ipc::validation::is_allowed_external_url;
 use crate::logger;
 use serde::{Deserialize, Serialize};
@@ -379,6 +381,46 @@ fn handle_permission_request(
     decision.response
 }
 
+/// Lembra a última sala do Go Live a partir de uma URL (só host exato do site;
+/// login/OAuth/convite e hosts externos são ignorados sem apagar o valor atual).
+fn remember_chat_path_from_url(app: &AppHandle, raw_url: &str) {
+    if !is_golive_url(raw_url) {
+        return;
+    }
+    let Some(prefs) = app.try_state::<ChatPrefsState>() else {
+        return;
+    };
+    let _ = prefs.remember_url(raw_url);
+}
+
+/// Título novo do guest: calcula só `{ count, hasUnread }` e publica se mudar.
+/// O título do site nunca é logado nem atravessa o IPC. Aproveita para lembrar
+/// a última sala (SPA pode mudar o caminho sem novo `on_navigation`).
+fn handle_document_title_changed(webview: &Webview, partition: ChatPartition, title: &str) {
+    let app = webview.app_handle();
+    handle_chat_title(app, partition, title);
+    if partition == ChatPartition::GoLive {
+        if let Ok(url) = webview.url() {
+            remember_chat_path_from_url(app, url.as_str());
+        }
+    }
+}
+
+/// URL inicial da partição: Go Live restaura a última sala válida ou cai em
+/// `/groups` (Início); WhatsApp usa a URL fixa da partição.
+fn start_url_for_partition(app: &AppHandle, partition: ChatPartition) -> String {
+    match partition {
+        ChatPartition::GoLive => {
+            let last_path = app
+                .try_state::<ChatPrefsState>()
+                .map(|prefs| prefs.last_path())
+                .unwrap_or_default();
+            golive_start_url(&last_path)
+        }
+        ChatPartition::WhatsApp => ChatPartition::WhatsApp.initial_url().to_owned(),
+    }
+}
+
 /// Garante o WebView filho da partição na janela principal. Idempotente: se já
 /// existe, devolve a mesma configuração sem recriar (sessão preservada).
 pub fn ensure_chat_webview(
@@ -404,11 +446,14 @@ pub fn ensure_chat_webview(
     if std::fs::create_dir_all(&data_dir).is_err() {
         return Err(ChatWebviewError::DataDirCreateFailed);
     }
-    let initial_url = Url::parse(config.url).map_err(|_| ChatWebviewError::WindowUnavailable)?;
+    // Go Live restaura a última sala válida (só pathname) ou Início (`/groups`).
+    let start_url = start_url_for_partition(app, partition);
+    let initial_url = Url::parse(&start_url).map_err(|_| ChatWebviewError::WindowUnavailable)?;
     let inspect = inspect_element_allowed();
 
     let label_for_popup = config.label.to_owned();
     let app_for_popup = app.clone();
+    let app_for_nav = app.clone();
     let media_state = app
         .try_state::<Arc<ChatMediaState>>()
         .map(|state| Arc::clone(state.inner()));
@@ -418,11 +463,25 @@ pub fn ensure_chat_webview(
         .data_directory(data_dir)
         .devtools(inspect)
         .focused(false)
-        .on_navigation(move |url| handle_navigation(partition, url.as_str()))
+        .on_navigation(move |url| {
+            let allowed = handle_navigation(partition, url.as_str());
+            if allowed && partition == ChatPartition::GoLive {
+                remember_chat_path_from_url(&app_for_nav, url.as_str());
+            }
+            allowed
+        })
         .on_new_window(move |url, _features| {
             handle_new_window(partition, &app_for_popup, &label_for_popup, url.as_str());
             // Nenhuma janela nova é criada no Hub, em nenhum caminho.
             NewWindowResponse::Deny
+        })
+        .on_page_load(move |webview, payload| {
+            if partition == ChatPartition::GoLive {
+                remember_chat_path_from_url(webview.app_handle(), payload.url().as_str());
+            }
+        })
+        .on_document_title_changed(move |webview, title| {
+            handle_document_title_changed(&webview, partition, &title);
         })
         .on_permission_request(move |webview, kind| {
             handle_permission_request(&webview, partition, kind, media_state.as_deref())
@@ -443,6 +502,8 @@ pub fn ensure_chat_webview(
         })?;
     let _ = webview.hide();
     state.mark_created(partition);
+    // Guest novo/recreado começa sem não lidas: zera o badge se havia algo.
+    reset_chat_unread(app, partition);
     logger::info(
         "chat",
         &format!(

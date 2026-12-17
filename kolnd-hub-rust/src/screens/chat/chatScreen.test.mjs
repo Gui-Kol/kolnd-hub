@@ -37,7 +37,9 @@ test('partições e abas seguem o contrato do backend', () => {
       setBounds: 'chat_webview_set_bounds',
       setVisible: 'chat_webview_set_visible',
       inspectAllowed: 'chat_inspect_allowed',
-      openDevtools: 'chat_open_devtools'
+      openDevtools: 'chat_open_devtools',
+      prefsGet: 'chat_prefs_get',
+      unreadGet: 'chat_unread_get'
     }
   )
   assert.equal(CHAT_BOUNDS_LIMIT, 100000)

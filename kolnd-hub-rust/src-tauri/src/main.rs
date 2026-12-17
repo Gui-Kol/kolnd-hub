@@ -82,6 +82,10 @@ fn main() {
         .manage(chat::webview::ChatWebviewState::new())
         // Mídia do Chat: permissões mic/câmera, seletor de fontes e loopback.
         .manage(Arc::new(chat::media::ChatMediaState::new()))
+        // Sessão do Chat: última sala (arquivo próprio, fora do ConfigStore).
+        .manage(chat::prefs::ChatPrefsState::open_default())
+        // Não lidas do Chat: estado só de sessão (memória do processo).
+        .manage(chat::unread::ChatUnreadState::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -204,6 +208,8 @@ fn main() {
             ipc::chat_media::chat_media_permission_set,
             ipc::chat_media::chat_media_list_sources,
             ipc::chat_media::chat_media_respond_display,
+            ipc::chat_prefs::chat_prefs_get,
+            ipc::chat_prefs::chat_unread_get,
             window::app_shutdown
         ])
         .build(tauri::generate_context!("../tauri.conf.json"))

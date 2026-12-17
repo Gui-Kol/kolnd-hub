@@ -71,6 +71,40 @@
   outline-offset: calc(var(--focus-ring-offset) * -1);
 }
 
+/* Badge de não lidas (Task 19): ponto sem número, número até 9 ou `9+`. */
+.kolnd-chat-tab-badge,
+.kolnd-chat-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.kolnd-chat-tab-badge[hidden],
+.kolnd-chat-unread-badge[hidden] {
+  display: none;
+}
+
+.kolnd-chat-tab-badge--dot,
+.kolnd-chat-unread-badge--dot {
+  min-width: 0.65rem;
+  width: 0.65rem;
+  height: 0.65rem;
+  padding: 0;
+  overflow: hidden;
+  color: transparent;
+  font-size: 0;
+}
+
 .kolnd-chat-status {
   margin: 0;
   padding: 8px 16px;

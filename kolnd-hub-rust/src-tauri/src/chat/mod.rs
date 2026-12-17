@@ -21,5 +21,7 @@
 
 pub mod media;
 pub mod origin;
+pub mod prefs;
 pub mod sources;
+pub mod unread;
 pub mod webview;
