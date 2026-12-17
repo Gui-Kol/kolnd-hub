@@ -1,0 +1,391 @@
+// Entrypoint do frontend do Kolnd Hub (Tauri 2) servido a partir de dist/.
+//
+// Em desenvolvimento o servidor `scripts/serve-dev.ps1` expõe `dist/` na raiz
+// de http://localhost:1420/ (devUrl do tauri.conf.json) e `src/` em /src/, de
+// modo que os imports relativos `../src/...` carregam os módulos vanilla ESM
+// sem bundler nem dependências npm. O shell monta topbar, mega menu, busca
+// global, ajuda contextual, banner de atualização e as telas existentes.
+
+import { createActionHelp } from '../src/components/actionHelp.mjs'
+import { createTopbar } from '../src/navigation/topbar.mjs'
+import { createMegaMenu } from '../src/navigation/megaMenu.mjs'
+import { createGlobalSearch } from '../src/navigation/globalSearch.mjs'
+import { resolveNavigationTarget } from '../src/navigation/navigation.mjs'
+import { createLibraryScreen } from '../src/screens/library/libraryScreen.mjs'
+import { createMeuPcScreen } from '../src/screens/meuPc/meuPcScreen.mjs'
+import { createSettingsScreen } from '../src/screens/settings/settingsScreen.mjs'
+import { createIaPage } from '../src/screens/ia/iaPage.mjs'
+import { createChatScreen } from '../src/screens/chat/chatScreen.mjs'
+import { createUpdateBanner } from '../src/screens/updates/updateBanner.mjs'
+
+const APP_VERSION = '1.5.0'
+const PAGE_IDS = ['biblioteca', 'chat', 'inicializacao', 'ia', 'settings', 'dashboard']
+
+function boot() {
+  const doc = document
+  const win = window
+
+  const topbarHost = doc.getElementById('topbar')
+  const megaHost = doc.getElementById('megamenu-host')
+  const updateHost = doc.getElementById('update-banner-host')
+  const mainEl = doc.getElementById('kolnd-main')
+  const searchHost = doc.getElementById('search-host')
+  if (!topbarHost || !megaHost || !updateHost || !mainEl || !searchHost) {
+    throw new Error('Estrutura HTML do shell não encontrada em dist/index.html.')
+  }
+
+  const pageHosts = new Map()
+  for (const page of PAGE_IDS) {
+    const host = doc.getElementById(`page-${page}`)
+    if (host) pageHosts.set(page, host)
+  }
+
+  const state = {
+    currentPage: null,
+    megaOpen: false,
+    search: null,
+    library: null,
+    meuPc: null,
+    settings: null,
+    ia: null,
+    chat: null
+  }
+
+  // Ajuda contextual global (botões com helpId disparam kolnd:action-help).
+  createActionHelp({ doc, win })
+
+  const topbar = createTopbar({
+    doc,
+    container: topbarHost,
+    currentPage: 'biblioteca',
+    menuId: 'kolnd-megamenu',
+    onNavigate: (page) => {
+      navigate(page)
+    },
+    onOpenSearch: () => {
+      openSearch()
+    },
+    onToggleMenu: () => {
+      toggleMega()
+    }
+  })
+
+  const megaMenu = createMegaMenu({
+    doc,
+    container: megaHost,
+    id: 'kolnd-megamenu',
+    currentPage: 'biblioteca',
+    version: APP_VERSION,
+    onNavigate: (page) => {
+      navigate(page)
+    },
+    onOpenSearch: () => {
+      openSearch()
+    },
+    onExit: () => {
+      // Encerramento explícito pelo backend (equivalente ao "Sair" da bandeja).
+      void invokeBackend('app_shutdown').catch(() => {})
+    },
+    onClose: () => {
+      closeMega()
+    }
+  })
+
+  function invokeBackend(command) {
+    const globalTauri = win.__TAURI__
+    if (globalTauri && typeof globalTauri.core?.invoke === 'function') {
+      return Promise.resolve(globalTauri.core.invoke(command))
+    }
+    const internals = win.__TAURI_INTERNALS__
+    if (internals && typeof internals.invoke === 'function') {
+      return Promise.resolve(internals.invoke(command))
+    }
+    return Promise.resolve(null)
+  }
+
+  function setMegaOpen(open) {
+    const nextOpen = open === true
+    state.megaOpen = nextOpen
+    if (nextOpen) {
+      megaMenu.setCurrentPage(state.currentPage ?? 'biblioteca')
+      megaHost.hidden = false
+    } else {
+      megaHost.hidden = true
+    }
+    topbar.setMenuOpen(nextOpen)
+  }
+
+  function closeMega() {
+    if (!state.megaOpen && megaHost.hidden) return
+    setMegaOpen(false)
+  }
+
+  function toggleMega() {
+    setMegaOpen(!state.megaOpen)
+  }
+
+  function focusMenuButton() {
+    const holder = topbar.getElement()
+    if (!holder || typeof holder.querySelector !== 'function') return
+    const button = holder.querySelector('[data-topbar-action="menu"]')
+    if (button && typeof button.focus === 'function') {
+      try {
+        button.focus()
+      } catch {
+        // foco é best-effort
+      }
+    }
+  }
+
+  function openSearch() {
+    if (state.search) {
+      state.search.focus()
+      return
+    }
+    closeMega()
+    state.search = createGlobalSearch({
+      doc,
+      win,
+      container: searchHost,
+      onNavigate: (page, details) => {
+        navigate(page, details ?? {})
+      },
+      onClose: () => {
+        state.search = null
+      }
+    })
+  }
+
+  function ensurePage(page, target = {}) {
+    switch (page) {
+      case 'biblioteca': {
+        if (!state.library) {
+          state.library = createLibraryScreen({
+            doc,
+            win,
+            container: pageHosts.get('biblioteca')
+          })
+        }
+        return state.library
+      }
+      case 'inicializacao': {
+        if (!state.meuPc) {
+          state.meuPc = createMeuPcScreen({
+            doc,
+            win,
+            container: pageHosts.get('inicializacao')
+          })
+          Promise.resolve(state.meuPc.start()).catch(() => {})
+        }
+        return state.meuPc
+      }
+      case 'settings': {
+        if (!state.settings) {
+          state.settings = createSettingsScreen({
+            doc,
+            win,
+            container: pageHosts.get('settings')
+          })
+          Promise.resolve(state.settings.start()).catch(() => {})
+        }
+        return state.settings
+      }
+      case 'ia': {
+        if (!state.ia) {
+          // Os ganchos de lançamento/parada do Absolem ficam sem efeito real
+          // enquanto o backend não expõe um comando de execução de apps
+          // (`app_launch`): a página mostra o erro acessível de integração
+          // indisponível em vez de simular um processo iniciado.
+          state.ia = createIaPage({
+            doc,
+            win,
+            container: pageHosts.get('ia'),
+            initialTab: target?.iaTab ?? 'absolem',
+            absolemState: { status: 'stopped' }
+          })
+        }
+        return state.ia
+      }
+      case 'chat': {
+        if (!state.chat) {
+          const chat = createChatScreen({
+            doc,
+            win,
+            container: pageHosts.get('chat'),
+            onError: () => {}
+          })
+          state.chat = chat
+          Promise.resolve(chat.start())
+            .then(() => {
+              if (
+                state.chat === chat &&
+                state.currentPage === 'chat' &&
+                !chat.getState().destroyed
+              ) {
+                chat.setPageActive(true)
+                return chat.syncBounds(true)
+              }
+              return false
+            })
+            .catch(() => {})
+        }
+        return state.chat
+      }
+      default:
+        return null
+    }
+  }
+
+  function navigate(page, details = {}) {
+    const target = resolveNavigationTarget({
+      page,
+      iaTab: details?.iaTab,
+      absolemTab: details?.absolemTab
+    })
+    if (!target) return false
+    const nextPage = target.page
+    const previousPage = state.currentPage
+    const host = pageHosts.get(nextPage)
+    if (!host) return false
+
+    if (previousPage === 'chat' && nextPage !== 'chat' && state.chat) {
+      state.chat.setPageActive(false)
+      const activeTab = state.chat.getActiveTab()
+      if (activeTab?.partition) {
+        Promise.resolve(state.chat.hidePartition(activeTab.partition)).catch(() => {})
+      }
+    }
+
+    for (const [id, pageHost] of pageHosts) {
+      pageHost.hidden = id !== nextPage
+    }
+    state.currentPage = nextPage
+    mainEl.classList.toggle('kolnd-app__main--fill', nextPage === 'chat')
+    topbar.setCurrentPage(nextPage)
+    megaMenu.setCurrentPage(nextPage)
+
+    const chatWasCreated = state.chat !== null
+    ensurePage(nextPage, target)
+
+    if (nextPage === 'ia' && target.iaTab && state.ia) {
+      state.ia.selectTab(target.iaTab, { focus: false, source: details?.source ?? 'ui' })
+    }
+
+    if (nextPage === 'chat' && state.chat) {
+      state.chat.setPageActive(true)
+      if (chatWasCreated) {
+        const sync = () => {
+          if (state.currentPage !== 'chat' || !state.chat) return
+          Promise.resolve(state.chat.syncBounds(true)).catch(() => {})
+        }
+        if (typeof win.requestAnimationFrame === 'function') {
+          win.requestAnimationFrame(sync)
+        } else {
+          sync()
+        }
+      }
+    }
+    return true
+  }
+
+  // Atalhos globais: '/' abre a busca (fora de campos editáveis/modais) e
+  // Esc fecha o mega menu devolvendo o foco ao botão "Mais".
+  function isEditableTarget(target) {
+    if (!target || typeof target !== 'object') return false
+    if (target.isContentEditable === true) return true
+    const tag = typeof target.tagName === 'string' ? target.tagName : ''
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+  }
+
+  doc.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented) return
+    if (event.key === 'Escape' && state.megaOpen) {
+      event.preventDefault()
+      closeMega()
+      focusMenuButton()
+      return
+    }
+    if (
+      event.key === '/' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !state.search &&
+      !isEditableTarget(event.target) &&
+      !doc.querySelector('.kolnd-modal')
+    ) {
+      event.preventDefault()
+      openSearch()
+    }
+  })
+
+  // Clique fora do mega menu fecha o painel (sem focar o botão).
+  doc.addEventListener(
+    'click',
+    (event) => {
+      if (!state.megaOpen) return
+      const target = event.target
+      if (target && typeof megaHost.contains === 'function' && megaHost.contains(target)) return
+      const holder = topbar.getElement()
+      if (holder && typeof holder.contains === 'function' && holder.contains(target)) return
+      closeMega()
+    },
+    true
+  )
+
+  // Banner de atualização (checagem silenciosa; sem invoke no navegador puro).
+  const updateBanner = createUpdateBanner({
+    doc,
+    win,
+    container: updateHost
+  })
+  Promise.resolve(updateBanner.start()).catch(() => {})
+
+  const bootStatus = doc.getElementById('kolnd-boot-status')
+  if (bootStatus && typeof bootStatus.remove === 'function') bootStatus.remove()
+
+  navigate('biblioteca')
+
+  // Inspeção manual no console durante o desenvolvimento (sem telemetria).
+  win.__kolndApp = {
+    navigate,
+    openSearch,
+    getState: () => ({
+      currentPage: state.currentPage,
+      megaOpen: state.megaOpen,
+      hasSearch: Boolean(state.search),
+      created: {
+        biblioteca: Boolean(state.library),
+        chat: Boolean(state.chat),
+        inicializacao: Boolean(state.meuPc),
+        ia: Boolean(state.ia),
+        settings: Boolean(state.settings)
+      }
+    })
+  }
+}
+
+function renderFatal(error) {
+  const main = document.getElementById('kolnd-main')
+  const message =
+    error && typeof error.message === 'string' && error.message.trim()
+      ? error.message.trim()
+      : 'Erro desconhecido ao carregar o frontend.'
+  if (!main) return
+  main.replaceChildren()
+  const box = document.createElement('section')
+  box.className = 'kolnd-app__fatal surface-card'
+  box.setAttribute('role', 'alert')
+  const title = document.createElement('h1')
+  title.textContent = 'Não foi possível carregar a interface'
+  const text = document.createElement('p')
+  text.textContent = message
+  box.append(title, text)
+  main.append(box)
+}
+
+try {
+  boot()
+} catch (error) {
+  renderFatal(error)
+}
