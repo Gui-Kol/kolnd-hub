@@ -34,7 +34,14 @@ use tauri::{AppHandle, Manager};
 /// Limite absoluto para coordenadas/dimensões lógicas recebidas do renderer.
 pub const CHAT_BOUNDS_LIMIT: f64 = 100_000.0;
 
+/// Faixa de zoom acessível do guest (50%–200%, mesmo contrato do Electron).
+pub const CHAT_ZOOM_MIN: f64 = 0.5;
+pub const CHAT_ZOOM_MAX: f64 = 2.0;
+
 pub const BOUNDS_FIELDS: [&str; 6] = ["partition", "x", "y", "width", "height", "visible"];
+/// `zoom` é opcional no objeto de geometria (aplicado via `Webview::set_zoom`).
+pub const BOUNDS_ALLOWED_FIELDS: [&str; 7] =
+    ["partition", "x", "y", "width", "height", "visible", "zoom"];
 pub const VISIBLE_FIELDS: [&str; 2] = ["partition", "visible"];
 
 /// Payload já validado de `chat_webview_set_bounds`.
@@ -43,6 +50,7 @@ pub struct ChatBoundsArgs {
     pub partition: ChatPartition,
     pub bounds: ChatBounds,
     pub visible: bool,
+    pub zoom: Option<f64>,
 }
 
 /// Payload já validado de `chat_webview_set_visible`.
@@ -77,9 +85,10 @@ fn validate_finite_number(
     Ok(number)
 }
 
-/// Valida o objeto estrito de geometria/visibilidade do WebView.
+/// Valida o objeto estrito de geometria/visibilidade do WebView. `zoom` é
+/// opcional (0.5–2.0) e, quando presente, é aplicado ao WebView da partição.
 pub fn validate_bounds_args(value: &Value) -> Result<ChatBoundsArgs, ValidationError> {
-    let map = validate_strict_object(value, "bounds", &BOUNDS_FIELDS, &BOUNDS_FIELDS)?;
+    let map = validate_strict_object(value, "bounds", &BOUNDS_ALLOWED_FIELDS, &BOUNDS_FIELDS)?;
     let partition = validate_chat_partition(map.get("partition").unwrap_or(&Value::Null))?;
     let x = validate_finite_number(
         map.get("x").unwrap_or(&Value::Null),
@@ -106,6 +115,15 @@ pub fn validate_bounds_args(value: &Value) -> Result<ChatBoundsArgs, ValidationE
         CHAT_BOUNDS_LIMIT,
     )?;
     let visible = validate_bool(map.get("visible").unwrap_or(&Value::Null), "visible")?;
+    let zoom = match map.get("zoom") {
+        Some(value) => Some(validate_finite_number(
+            value,
+            "zoom",
+            CHAT_ZOOM_MIN,
+            CHAT_ZOOM_MAX,
+        )?),
+        None => None,
+    };
     Ok(ChatBoundsArgs {
         partition,
         bounds: ChatBounds {
@@ -115,6 +133,7 @@ pub fn validate_bounds_args(value: &Value) -> Result<ChatBoundsArgs, ValidationE
             height,
         },
         visible,
+        zoom,
     })
 }
 
@@ -208,11 +227,30 @@ pub fn chat_webview_set_bounds(app: AppHandle, args: Value) -> IpcResponse<()> {
         parsed.bounds,
         parsed.visible,
     ) {
-        Ok(()) => IpcResponse::done(),
+        Ok(()) => {
+            if let Some(zoom) = parsed.zoom {
+                apply_chat_zoom(&app, parsed.partition, zoom);
+            }
+            IpcResponse::done()
+        }
         Err(err) => {
             log_webview_failure("chat:webview-set-bounds", Some(parsed.partition), &err);
             IpcResponse::fail(map_webview_error(&err))
         }
+    }
+}
+
+/// Aplica o zoom acessível ao WebView da partição (falha é só logada: a
+/// geometria já foi aplicada e o Renderer reenvia o zoom na próxima sincronia).
+fn apply_chat_zoom(app: &AppHandle, partition: ChatPartition, zoom: f64) {
+    let Some(webview) = app.get_webview(partition.webview_label()) else {
+        return;
+    };
+    if webview.set_zoom(zoom).is_err() {
+        logger::warn(
+            "chat",
+            &format!("falha ao aplicar zoom do Chat ({})", partition.kind()),
+        );
     }
 }
 
@@ -306,3 +344,62 @@ pub fn chat_open_devtools(app: AppHandle, partition: Value) -> IpcResponse<()> {
 #[cfg(test)]
 #[path = "chat.test.rs"]
 mod tests;
+
+// Testes de acessibilidade (Task 21): zoom opcional do guest no contrato de
+// geometria, sem arquivo de teste extra (escopo da task restrito a este arquivo
+// no backend).
+#[cfg(test)]
+mod accessibility_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn bounds_with_zoom(zoom: serde_json::Value) -> serde_json::Value {
+        json!({
+            "partition": "persist:golive",
+            "x": 0,
+            "y": 0,
+            "width": 320,
+            "height": 240,
+            "visible": true,
+            "zoom": zoom
+        })
+    }
+
+    #[test]
+    fn validate_bounds_args_aceita_zoom_opcional_na_faixa() {
+        let without = validate_bounds_args(&json!({
+            "partition": "persist:golive",
+            "x": 0,
+            "y": 0,
+            "width": 320,
+            "height": 240,
+            "visible": true
+        }))
+        .unwrap();
+        assert_eq!(without.zoom, None);
+
+        for zoom in [CHAT_ZOOM_MIN, 0.7, 1.0, 1.1, CHAT_ZOOM_MAX] {
+            let parsed = validate_bounds_args(&bounds_with_zoom(json!(zoom))).unwrap();
+            assert_eq!(parsed.zoom, Some(zoom));
+        }
+    }
+
+    #[test]
+    fn validate_bounds_args_rejeita_zoom_fora_da_faixa_ou_tipo_invalido() {
+        for zoom in [
+            json!(0.49),
+            json!(2.01),
+            json!(0.0),
+            json!(-1),
+            json!("1.0"),
+            json!(true),
+            json!(null),
+        ] {
+            let error = validate_bounds_args(&bounds_with_zoom(zoom.clone())).unwrap_err();
+            assert_eq!(error.field, "zoom");
+            if let Some(raw) = zoom.as_str() {
+                assert!(!error.message.contains(raw));
+            }
+        }
+    }
+}

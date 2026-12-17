@@ -1,4 +1,4 @@
-# Tela Chat / WebView2 (Task 17) + Mídia (Task 18) + Não lidas (Task 19) + Erros/Recarga (Task 20)
+# Tela Chat / WebView2 (Task 17) + Mídia (Task 18) + Não lidas (Task 19) + Erros/Recarga (Task 20) + Acessibilidade (Task 21)
 
 Tela do novo Hub em vanilla ESM sem dependências (mesma decisão das Tasks
 08–16), consumindo os tokens do tema. O backend Rust fica em
@@ -25,6 +25,8 @@ Tela do novo Hub em vanilla ESM sem dependências (mesma decisão das Tasks
 | `chatNotifications.test.mjs` | Testes de lógica pura de não lidas/badge/som/`lastPath`        |
 | `chatErrors.mjs`             | Erro de carga, painel de erro, ações e faixa offline (Task 20) |
 | `chatErrors.test.mjs`        | Testes de lógica pura de erro/ações/offline (Task 20)          |
+| `chatAccessibility.test.mjs` | Testes de lógica pura de acessibilidade do Chat (Task 21)      |
+| `ACCESSIBILITY.md`           | Auditoria, roteiro NVDA/teclado e limitações (Task 21)         |
 | `README.md`                  | Este documento                                                 |
 
 Dependência de estilo: `../../styles/index.css` antes de `chatScreen.css`.
@@ -90,19 +92,19 @@ chat.destroy() // esconde os guests e remove listeners/DOM (sessão persiste)
 Todos devolvem o envelope `{ success, data?, error? }`; o renderer valida o
 formato com `unwrapIpcResponse`.
 
-| Comando                           | Uso na tela                                                                   |
-| --------------------------------- | ----------------------------------------------------------------------------- |
-| `chat_webview_ensure(partition)`  | Cria/reaproveita o WebView isolado da partição (`{ partition, origin }`)      |
-| `chat_webview_set_bounds(args)`   | Objeto estrito `{ partition, x, y, width, height, visible }` (pixels lógicos) |
-| `chat_webview_set_visible(args)`  | Objeto estrito `{ partition, visible }`; oculta/mostra sem destruir a sessão  |
-| `chat_inspect_allowed()`          | `boolean`: se inspeção é permitida neste build                                |
-| `chat_open_devtools(partition)`   | Abre o inspetor do guest (só build não empacotado + log debug)                |
-| `chat_prefs_get()`                | `{ lastPath }` já normalizado (só pathname, ≤ 300, sem query/hash)            |
-| `chat_unread_get()`               | Snapshot `{ golive, whatsapp }` de `{ count, hasUnread }` (só sessão)         |
-| `chat_error_state_get(partition)` | Snapshot `{ partition, state, retries, error? }` da carga/erro (Task 20)      |
-| `chat_load_retry(partition)`      | "Tentar novamente": recarrega o guest e reinicia timeout/contador             |
-| `chat_restart(partition)`         | "Reiniciar Chat": recria o WebView na mesma partição/sessão                   |
-| `chat_open_in_browser(partition)` | "Abrir no navegador": abre a URL fixa (sem query) no navegador padrão         |
+| Comando                           | Uso na tela                                                                                                                              |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `chat_webview_ensure(partition)`  | Cria/reaproveita o WebView isolado da partição (`{ partition, origin }`)                                                                 |
+| `chat_webview_set_bounds(args)`   | Objeto estrito `{ partition, x, y, width, height, visible, zoom? }` (pixels lógicos; `zoom` 0.5–2.0 opcional aplica `Webview::set_zoom`) |
+| `chat_webview_set_visible(args)`  | Objeto estrito `{ partition, visible }`; oculta/mostra sem destruir a sessão                                                             |
+| `chat_inspect_allowed()`          | `boolean`: se inspeção é permitida neste build                                                                                           |
+| `chat_open_devtools(partition)`   | Abre o inspetor do guest (só build não empacotado + log debug)                                                                           |
+| `chat_prefs_get()`                | `{ lastPath }` já normalizado (só pathname, ≤ 300, sem query/hash)                                                                       |
+| `chat_unread_get()`               | Snapshot `{ golive, whatsapp }` de `{ count, hasUnread }` (só sessão)                                                                    |
+| `chat_error_state_get(partition)` | Snapshot `{ partition, state, retries, error? }` da carga/erro (Task 20)                                                                 |
+| `chat_load_retry(partition)`      | "Tentar novamente": recarrega o guest e reinicia timeout/contador                                                                        |
+| `chat_restart(partition)`         | "Reiniciar Chat": recria o WebView na mesma partição/sessão                                                                              |
+| `chat_open_in_browser(partition)` | "Abrir no navegador": abre a URL fixa (sem query) no navegador padrão                                                                    |
 
 ## Geometria do WebView
 
@@ -250,3 +252,31 @@ navegador), **Simular crash** (painel sem Tentar novamente), **Simular
 offline**/**Simular online** (faixa de status; sem recarregar página já
 carregada). No app real, os comandos `chat_load_retry`, `chat_restart` e
 `chat_open_in_browser` são registrados no `main.rs`.
+
+## Acessibilidade (Task 21)
+
+Detalhes, auditoria manual e roteiro NVDA em [`ACCESSIBILITY.md`](./ACCESSIBILITY.md).
+
+- Cabeçalho com `<h1>` "Chat" (`tabindex="-1"`, foco programático) e subtítulo
+  com o guest ativo; hosts com `role="region"` + `title`/`aria-label` "Chat do
+  Go Live"/"Chat do WhatsApp Web" (sem `role="application"`).
+- Toolbar "Controles do Chat": **Mudo** (`aria-pressed`, alterna o som local e
+  anuncia na região viva), **Zoom** (50%–200%, passo 10%; valor atual no
+  `aria-label`/`title` do botão central; aplicado no WebView2 via `zoom`
+  opcional de `chat_webview_set_bounds`), **Mais opções** (`aria-haspopup="menu"`
+  - `aria-expanded`, setas/Home/End/Enter/Espaço/Esc, foco devolvido ao gatilho;
+    itens Recarregar/Reiniciar Chat/Abrir no navegador).
+- Regiões vivas: carregamento/recarga `role="status"`/`aria-live="polite"`
+  (`[data-chat-loading]`), erro `role="alert"` com foco na ação de recuperação
+  (`ErrorState`), offline/online `role="status"` e anúncios curtos em
+  `[data-chat-live]`.
+- Painéis dos guests sempre montados com tamanho real; inativo recebe
+  `inert` + `aria-hidden` + `pointer-events: none` + `opacity: 0.001` (nunca
+  `display: none`/`visibility: hidden`). Ao voltar à página, foco vai ao `<h1>`;
+  ao trocar de aba, foco volta à aba selecionada (nunca ao site).
+- Abas: `role="tablist"`/`tab`, `aria-selected`, `aria-controls`, setas/Home/End
+  e rótulo de não lidas "Go Live, N não lidas"/"WhatsApp, N não lidas" (badge
+  decorativo com `aria-hidden`).
+- `setPageActive(false)` aplica `inert`/`aria-hidden` na raiz da tela (sem
+  esconder por CSS de layout); `getState()` expõe `zoom`, `soundEnabled`,
+  `muted`, `screenActive`, `menuOpen` e `loadingMessage`.

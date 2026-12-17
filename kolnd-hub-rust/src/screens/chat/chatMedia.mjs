@@ -409,7 +409,9 @@ export function createChatMediaController(options = {}) {
       }
       const button = permissionButtons.get(kind)
       if (button) {
-        button.textContent = permissionToggleLabel(kind, current)
+        const label = permissionToggleLabel(kind, current)
+        button.textContent = label
+        button.title = label
         button.disabled = state.destroyed
       }
     }
@@ -436,6 +438,7 @@ export function createChatMediaController(options = {}) {
     root = doc.createElement('section')
     root.className = 'kolnd-chat-media'
     root.dataset.mediaController = String(controllerId)
+    root.setAttribute('role', 'group')
     root.setAttribute('aria-label', 'Mídia do Chat')
 
     for (const kind of MEDIA_PERMISSION_KINDS) {
@@ -448,13 +451,17 @@ export function createChatMediaController(options = {}) {
 
       const value = doc.createElement('span')
       value.className = 'kolnd-chat-media__state'
+      value.id = `kolnd-chat-media-state-${controllerId}-${kind}`
       value.dataset.mediaState = kind
       value.setAttribute('role', 'status')
+      value.setAttribute('aria-live', 'polite')
       value.textContent = 'Verificando…'
 
+      const buttonLabel = `Permitir ${MEDIA_PERMISSION_LABELS[kind].toLowerCase()}`
       const group = createButton({
         doc,
-        label: `Permitir ${MEDIA_PERMISSION_LABELS[kind].toLowerCase()}`,
+        label: buttonLabel,
+        title: buttonLabel,
         variant: 'secondary',
         size: 'sm',
         onClick: () => {
@@ -462,6 +469,7 @@ export function createChatMediaController(options = {}) {
         }
       })
       group.button.dataset.mediaPermission = kind
+      group.button.setAttribute('aria-describedby', value.id)
       stateEls.set(kind, value)
       permissionButtons.set(kind, group.button)
 
@@ -475,6 +483,7 @@ export function createChatMediaController(options = {}) {
     const shareGroup = createButton({
       doc,
       label: 'Compartilhar tela',
+      title: 'Compartilhar tela',
       variant: 'primary',
       size: 'sm',
       onClick: () => {
@@ -488,6 +497,8 @@ export function createChatMediaController(options = {}) {
     loopbackEl = doc.createElement('span')
     loopbackEl.className = 'kolnd-chat-media__loopback'
     loopbackEl.dataset.mediaLoopback = ''
+    loopbackEl.setAttribute('role', 'status')
+    loopbackEl.setAttribute('aria-live', 'polite')
     actions.append(loopbackEl)
     root.append(actions)
 
@@ -496,6 +507,7 @@ export function createChatMediaController(options = {}) {
     statusEl.dataset.mediaStatus = ''
     statusEl.setAttribute('role', 'status')
     statusEl.setAttribute('aria-live', 'polite')
+    statusEl.setAttribute('aria-atomic', 'true')
     statusEl.hidden = true
     root.append(statusEl)
 

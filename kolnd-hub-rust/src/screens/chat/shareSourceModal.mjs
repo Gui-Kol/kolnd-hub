@@ -214,7 +214,9 @@ export function createShareSourceModal(options = {}) {
         const button = createEl(doc, 'button', 'kolnd-share-source')
         button.type = 'button'
         button.setAttribute('role', 'radio')
-        button.setAttribute('aria-label', source.name || (source.isScreen ? 'Tela' : 'Janela'))
+        const accessibleName = source.name || (source.isScreen ? 'Tela' : 'Janela')
+        button.setAttribute('aria-label', accessibleName)
+        button.title = accessibleName
         button.dataset.shareSource = source.id
         if (initial && source.id === initial.id) {
           button.setAttribute('data-autofocus', 'true')
@@ -297,6 +299,7 @@ export function createShareSourceModal(options = {}) {
     audioInput.checked = audio
     audioInput.dataset.shareAudio = ''
     audioInput.setAttribute('aria-label', SHARE_MODAL_AUDIO_LABEL)
+    audioInput.title = SHARE_MODAL_AUDIO_LABEL
     audioInput.addEventListener('change', () => {
       audio = Boolean(audioInput.checked)
     })

@@ -77,6 +77,130 @@ export const CHAT_COMMANDS = Object.freeze({
 // Mesmo limite do backend (`CHAT_BOUNDS_LIMIT` em `ipc/chat.rs`).
 export const CHAT_BOUNDS_LIMIT = 100000
 
+// Acessibilidade (Task 21) — textos pt-BR e faixa de zoom do guest.
+export const CHAT_HEADING_TEXT = 'Chat'
+export const CHAT_TOOLBAR_LABEL = 'Controles do Chat'
+export const CHAT_ZOOM_GROUP_LABEL = 'Zoom do Chat'
+export const CHAT_OPTIONS_LABEL = 'Mais opções'
+export const CHAT_OPTIONS_MENU_LABEL = 'Mais opções do Chat'
+export const CHAT_ZOOM_MIN = 0.5
+export const CHAT_ZOOM_MAX = 2
+export const CHAT_ZOOM_STEP = 0.1
+
+export const CHAT_MUTE_LABELS = Object.freeze({
+  muted: 'Ativar o áudio do Chat',
+  unmuted: 'Silenciar todo o áudio do Chat',
+  activated: 'Som do Chat ativado',
+  silenced: 'Áudio do Chat silenciado'
+})
+
+export const CHAT_MENU_ITEMS = Object.freeze([
+  Object.freeze({ id: 'reload', label: 'Recarregar' }),
+  Object.freeze({ id: 'restart', label: 'Reiniciar Chat' }),
+  Object.freeze({ id: 'open-browser', label: 'Abrir no navegador' })
+])
+
+// ── Lógica pura (testada em `chatScreen.test.mjs` e `chatAccessibility.test.mjs`)
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value))
+}
+
+/** Normaliza o zoom do guest para uma casa decimal entre 50% e 200%. */
+export function normalizeChatZoom(value) {
+  if (!isFiniteNumber(value)) return 1
+  const clamped = clamp(value, CHAT_ZOOM_MIN, CHAT_ZOOM_MAX)
+  return Math.round(clamped * 10) / 10
+}
+
+/** Percentual exibido/anunciado do zoom (ex.: `110`). */
+export function chatZoomPercent(value) {
+  return Math.round(normalizeChatZoom(value) * 100)
+}
+
+/** Próximo zoom a partir de um passo (`+1` aumenta, `-1` diminui). */
+export function stepChatZoom(current, steps = 1) {
+  const base = normalizeChatZoom(current)
+  const delta = isFiniteNumber(steps) ? Math.trunc(steps) : 0
+  return normalizeChatZoom(base + delta * CHAT_ZOOM_STEP)
+}
+
+/** Rótulo/título do botão de restaurar zoom, anunciando o valor atual. */
+export function chatZoomResetLabel(value) {
+  return `Zoom atual: ${chatZoomPercent(value)}%. Restaurar para 100%`
+}
+
+/** Estado acessível do botão de mudo (toque alterna o som local do Chat). */
+export function resolveMuteControl(soundEnabled) {
+  const muted = soundEnabled === false
+  const label = muted ? CHAT_MUTE_LABELS.muted : CHAT_MUTE_LABELS.unmuted
+  return {
+    muted,
+    ariaPressed: muted ? 'true' : 'false',
+    ariaLabel: label,
+    title: label
+  }
+}
+
+/**
+ * Nome/atributos do host do guest: "Chat do Go Live"/"Chat do WhatsApp Web"
+ * em `title` + `aria-label`, papel `region` (NUNCA `role="application"`, que
+ * prenderia o leitor de tela dentro do site).
+ */
+export function resolveChatHostA11y(tab) {
+  const raw = typeof tab?.webviewLabel === 'string' ? tab.webviewLabel.trim() : ''
+  const label = raw || 'Chat'
+  return Object.freeze({
+    role: 'region',
+    ariaLabel: label,
+    title: label
+  })
+}
+
+/** Painel inativo: `inert` + `aria-hidden` (nunca `display:none` no guest). */
+export function resolvePanelA11y(active) {
+  const isActive = active === true
+  return {
+    active: isActive,
+    inert: !isActive,
+    ariaHidden: isActive ? null : 'true'
+  }
+}
+
+/** Navegação da barra de abas (setas/Home/End) com foco "roving". */
+export function resolveTablistNavigation(key, index, count) {
+  if (!Number.isInteger(count) || count <= 0) return null
+  if (!Number.isInteger(index) || index < 0 || index >= count) return null
+  if (key === 'ArrowRight') return (index + 1) % count
+  if (key === 'ArrowLeft') return (index - 1 + count) % count
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  return null
+}
+
+/** Navegação do menu "Mais opções" (setas/Home/End). `null` = não tratada. */
+export function resolveMenuNavigation(key, index, count) {
+  if (!Number.isInteger(count) || count <= 0) return null
+  const current = Number.isInteger(index) && index >= 0 && index < count ? index : -1
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  if (key === 'ArrowDown') return current < 0 ? 0 : (current + 1) % count
+  if (key === 'ArrowUp') return current < 0 ? count - 1 : (current - 1 + count) % count
+  return null
+}
+
+/** Texto da região viva de carregamento/recarga (vazio fora de carga). */
+export function chatLoadingMessage(tab, loadState) {
+  if (!tab) return ''
+  const label =
+    typeof tab.webviewLabel === 'string' && tab.webviewLabel.trim()
+      ? tab.webviewLabel.trim()
+      : 'Chat'
+  if (loadState === 'loading') return `Carregando ${label}…`
+  if (loadState === 'retrying') return `Tentando carregar ${label} novamente…`
+  return ''
+}
+
 // ── Lógica pura (testada em `chatScreen.test.mjs`) ──────────────────────────
 
 function isRecord(value) {
@@ -131,8 +255,11 @@ export function computeWebviewBounds(rect, viewport) {
   return { x, y, width: boundsWidth, height: boundsHeight, visible }
 }
 
-/** Monta o payload estrito de `chat_webview_set_bounds`. */
-export function buildBoundsPayload(partition, bounds, visible) {
+/**
+ * Monta o payload estrito de `chat_webview_set_bounds`. O `zoom` (opcional,
+ * 0.5–2.0) viaja junto para o backend aplicar `set_zoom` no WebView2.
+ */
+export function buildBoundsPayload(partition, bounds, visible, zoom) {
   if (!isChatPartition(partition) || !isRecord(bounds) || typeof visible !== 'boolean') return null
   const { x, y, width, height } = bounds
   if (![x, y, width, height].every(isFiniteNumber)) return null
@@ -140,7 +267,12 @@ export function buildBoundsPayload(partition, bounds, visible) {
   if (y < -CHAT_BOUNDS_LIMIT || y > CHAT_BOUNDS_LIMIT) return null
   if (width < 0 || width > CHAT_BOUNDS_LIMIT) return null
   if (height < 0 || height > CHAT_BOUNDS_LIMIT) return null
-  return { partition, x, y, width, height, visible }
+  const payload = { partition, x, y, width, height, visible }
+  if (zoom !== undefined) {
+    if (!isFiniteNumber(zoom) || zoom < CHAT_ZOOM_MIN || zoom > CHAT_ZOOM_MAX) return null
+    payload.zoom = normalizeChatZoom(zoom)
+  }
+  return payload
 }
 
 /** Monta o payload estrito de `chat_webview_set_visible`. */
@@ -218,10 +350,26 @@ export function createChatScreen({
     // Erro/recarga (Task 20): estado só de sessão, por partição.
     errors: new Map(),
     loadStates: new Map(),
-    offline: win.navigator?.onLine === false
+    offline: win.navigator?.onLine === false,
+    // Acessibilidade (Task 21): zoom do guest, mudo do som local e foco.
+    zoom: 1,
+    soundEnabled: soundEnabled !== false,
+    screenActive: true,
+    menuOpen: false
   }
 
   let root = null
+  let headerEl = null
+  let headingEl = null
+  let subtitleEl = null
+  let toolbarEl = null
+  let muteButton = null
+  let zoomOutButton = null
+  let zoomResetButton = null
+  let zoomInButton = null
+  let optionsButton = null
+  let optionsMenu = null
+  const menuItems = new Map()
   let tablist = null
   const tabButtons = new Map()
   const tabBadges = new Map()
@@ -233,6 +381,8 @@ export function createChatScreen({
   let offlineBanner = null
   let offlineRecoveryUsed = false
   let statusEl = null
+  let liveRegion = null
+  let loadingStatus = null
   let resizeObserver = null
   let rafId = 0
 
@@ -262,8 +412,212 @@ export function createChatScreen({
       const badge = tabBadges.get(tab.id)
       const unreadState = unread.getUnread(tab.partition)
       if (badge) badge.update(unreadState)
-      if (button) applyChatUnreadAriaLabel(button, unreadState, tab.label)
+      if (button) {
+        const label = applyChatUnreadAriaLabel(button, unreadState, tab.label)
+        button.title = label ?? tab.label
+      }
     }
+  }
+
+  // ── Acessibilidade: foco, regiões vivas, menu, zoom e mudo (Task 21) ─────
+
+  function setInert(element, inert) {
+    if (!element) return
+    if (inert) {
+      element.setAttribute('inert', '')
+      try {
+        element.inert = true
+      } catch {
+        // propriedade DOM opcional em ambientes de teste
+      }
+    } else {
+      element.removeAttribute('inert')
+      try {
+        element.inert = false
+      } catch {
+        // idem
+      }
+    }
+  }
+
+  function focusElement(element) {
+    if (!element || typeof element.focus !== 'function') return false
+    try {
+      element.focus()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Ao voltar ao Chat (ou após recuperação), o foco vai ao cabeçalho. */
+  function focusHeading() {
+    if (!state.screenActive || !headingEl) return false
+    return focusElement(headingEl)
+  }
+
+  function focusTabButton(tabId) {
+    const button = tabButtons.get(tabId)
+    if (!button) return false
+    return focusElement(button)
+  }
+
+  /** Região viva curta: zoom, mudo e outras transições sem texto visível. */
+  function announce(message) {
+    if (!liveRegion) return
+    const text = typeof message === 'string' ? message : ''
+    liveRegion.textContent = ''
+    if (text) liveRegion.textContent = text
+  }
+
+  function syncLoadingStatus() {
+    if (!loadingStatus) return
+    const tab = getChatTab(state.activeTabId)
+    const loadState = tab ? state.loadStates.get(tab.partition) : null
+    const text = chatLoadingMessage(tab, loadState)
+    if (loadingStatus.textContent !== text) loadingStatus.textContent = text
+  }
+
+  function applyPanelA11y(tabId) {
+    const panel = panels.get(tabId)
+    if (!panel) return
+    const a11y = resolvePanelA11y(tabId === state.activeTabId)
+    panel.dataset.chatActive = a11y.active ? 'true' : 'false'
+    if (a11y.ariaHidden) panel.setAttribute('aria-hidden', a11y.ariaHidden)
+    else panel.removeAttribute('aria-hidden')
+    setInert(panel, a11y.inert)
+  }
+
+  function applyRootActive() {
+    if (!root) return
+    const active = state.screenActive
+    root.dataset.chatPageActive = active ? 'true' : 'false'
+    if (active) root.removeAttribute('aria-hidden')
+    else root.setAttribute('aria-hidden', 'true')
+    setInert(root, !active)
+  }
+
+  function syncHeaderSubtitle() {
+    if (!subtitleEl) return
+    const tab = getChatTab(state.activeTabId)
+    subtitleEl.textContent = tab ? tab.webviewLabel : ''
+  }
+
+  function renderMuteButton() {
+    if (!muteButton) return
+    const control = resolveMuteControl(state.soundEnabled)
+    muteButton.setAttribute('aria-pressed', control.ariaPressed)
+    muteButton.setAttribute('aria-label', control.ariaLabel)
+    muteButton.title = control.title
+    const visibleText = muteButton.querySelector?.('[data-chat-mute-label]')
+    if (visibleText) visibleText.textContent = control.muted ? 'Mudo' : 'Som'
+  }
+
+  function renderZoomControls() {
+    const percent = chatZoomPercent(state.zoom)
+    if (zoomResetButton) {
+      const label = chatZoomResetLabel(state.zoom)
+      zoomResetButton.setAttribute('aria-label', label)
+      zoomResetButton.title = label
+      zoomResetButton.textContent = `${percent}%`
+    }
+    if (zoomOutButton) zoomOutButton.disabled = state.zoom <= CHAT_ZOOM_MIN
+    if (zoomInButton) zoomInButton.disabled = state.zoom >= CHAT_ZOOM_MAX
+  }
+
+  async function applyZoom(value) {
+    const next = normalizeChatZoom(value)
+    const changed = next !== state.zoom
+    state.zoom = next
+    renderZoomControls()
+    if (changed) announce(`Zoom ${chatZoomPercent(next)}%`)
+    const tab = getChatTab(state.activeTabId)
+    if (tab && state.created.has(tab.partition)) await syncBounds(true)
+    return next
+  }
+
+  function zoomBy(steps) {
+    return applyZoom(stepChatZoom(state.zoom, steps))
+  }
+
+  function getMenuItems() {
+    return CHAT_MENU_ITEMS.map((item) => menuItems.get(item.id)).filter(Boolean)
+  }
+
+  function openMenu(focusTarget = 'first') {
+    if (!optionsMenu || !optionsButton || state.menuOpen) return false
+    state.menuOpen = true
+    optionsMenu.hidden = false
+    optionsButton.setAttribute('aria-expanded', 'true')
+    const items = getMenuItems()
+    if (items.length === 0) return true
+    const target = focusTarget === 'last' ? items[items.length - 1] : items[0]
+    focusElement(target)
+    return true
+  }
+
+  function closeMenu(restoreFocus = true) {
+    if (!optionsMenu || !optionsButton || !state.menuOpen) return false
+    state.menuOpen = false
+    optionsMenu.hidden = true
+    optionsButton.setAttribute('aria-expanded', 'false')
+    if (restoreFocus) focusElement(optionsButton)
+    return true
+  }
+
+  async function runMenuAction(actionId) {
+    if (!actionId) return false
+    closeMenu(true)
+    const tab = getChatTab(state.activeTabId)
+    if (!tab || state.destroyed) return false
+    if (actionId === 'reload') return retryLoad(tab.partition)
+    if (actionId === 'restart') return restartChat(tab.partition)
+    if (actionId === 'open-browser') return openInBrowser(tab.partition)
+    return false
+  }
+
+  function onOptionsButtonKeyDown(event) {
+    if (!event || typeof event.key !== 'string') return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (typeof event.preventDefault === 'function') event.preventDefault()
+      if (!state.menuOpen) openMenu(event.key === 'ArrowUp' ? 'last' : 'first')
+      return
+    }
+    if (event.key === 'Escape' && state.menuOpen) {
+      if (typeof event.preventDefault === 'function') event.preventDefault()
+      closeMenu(true)
+    }
+  }
+
+  function onMenuKeyDown(event) {
+    if (!event || typeof event.key !== 'string') return
+    const items = getMenuItems()
+    const currentIndex = items.indexOf(event.target)
+    if (event.key === 'Escape') {
+      if (typeof event.preventDefault === 'function') event.preventDefault()
+      if (typeof event.stopPropagation === 'function') event.stopPropagation()
+      closeMenu(true)
+      return
+    }
+    if (event.key === 'Tab') {
+      // Menu fecha e o Tab segue o fluxo natural para o próximo controle.
+      closeMenu(false)
+      return
+    }
+    const nextIndex = resolveMenuNavigation(event.key, currentIndex, items.length)
+    if (nextIndex === null) return
+    if (typeof event.preventDefault === 'function') event.preventDefault()
+    focusElement(items[nextIndex])
+  }
+
+  function onDocumentClick(event) {
+    if (!state.menuOpen) return
+    const target = event?.target
+    if (!target) return
+    const insideMenu =
+      optionsMenu && typeof optionsMenu.contains === 'function' && optionsMenu.contains(target)
+    const onTrigger = target === optionsButton
+    if (!insideMenu && !onTrigger) closeMenu(false)
   }
 
   function reportError(message) {
@@ -297,7 +651,12 @@ export function createChatScreen({
 
   function updateOfflineBanner() {
     if (!offlineBanner) return
-    offlineBanner.hidden = !shouldShowOfflineBanner({ offline: state.offline })
+    const show = shouldShowOfflineBanner({ offline: state.offline })
+    offlineBanner.hidden = !show
+    const textEl = offlineBanner.firstChild
+    const text = show ? CHAT_OFFLINE_BANNER_TEXT : ''
+    if (textEl) textEl.textContent = text
+    else offlineBanner.textContent = text
   }
 
   function destroyErrorPanel(partition) {
@@ -353,6 +712,7 @@ export function createChatScreen({
     if (!error || state.destroyed) return null
     state.errors.set(error.partition, error)
     state.loadStates.set(error.partition, 'error')
+    syncLoadingStatus()
     renderPartitionError(error.partition)
     return error
   }
@@ -367,6 +727,7 @@ export function createChatScreen({
       clearPartitionError(event.partition)
     }
     if (event.state === 'loaded' || event.state === 'idle') offlineRecoveryUsed = false
+    syncLoadingStatus()
     return event
   }
 
@@ -385,8 +746,10 @@ export function createChatScreen({
     if (state.destroyed) return false
     clearPartitionError(tab.partition)
     state.loadStates.set(tab.partition, 'loading')
+    syncLoadingStatus()
     if (state.activeTabId === tab.id && state.created.has(tab.partition)) {
       await syncBounds(true)
+      if (!state.destroyed && state.activeTabId === tab.id) focusHeading()
     }
     return true
   }
@@ -407,7 +770,11 @@ export function createChatScreen({
     state.created.add(tab.partition)
     clearPartitionError(tab.partition)
     state.loadStates.set(tab.partition, 'loading')
-    if (state.activeTabId === tab.id) await syncBounds(true)
+    syncLoadingStatus()
+    if (state.activeTabId === tab.id) {
+      await syncBounds(true)
+      if (!state.destroyed && state.activeTabId === tab.id) focusHeading()
+    }
     return true
   }
 
@@ -503,6 +870,7 @@ export function createChatScreen({
       } else {
         clearPartitionError(partition)
       }
+      syncLoadingStatus()
       return snapshot
     } catch {
       // Snapshot acessório: os eventos atualizam o estado quando chegarem.
@@ -554,7 +922,12 @@ export function createChatScreen({
     if (!host) return false
     const bounds = computeWebviewBounds(host.getBoundingClientRect(), defaultViewport(win, doc))
     if (!bounds) return false
-    const payload = buildBoundsPayload(tab.partition, bounds, Boolean(visible && bounds.visible))
+    const payload = buildBoundsPayload(
+      tab.partition,
+      bounds,
+      Boolean(visible && bounds.visible),
+      state.zoom
+    )
     if (!payload) return false
     state.lastBounds.set(tab.partition, payload)
     try {
@@ -587,9 +960,11 @@ export function createChatScreen({
     syncActiveBounds()
   }
 
-  async function activateTab(value) {
+  async function activateTab(value, options = {}) {
     const tab = getChatTab(value)
     if (!tab || state.destroyed) return false
+    const focusMode =
+      options && (options.focus === 'tab' || options.focus === 'heading') ? options.focus : null
     const previous = getChatTab(state.activeTabId)
     state.activeTabId = tab.id
     unread.setActivePartition(tab.id)
@@ -598,9 +973,10 @@ export function createChatScreen({
       const selected = tabId === tab.id
       button.setAttribute('aria-selected', selected ? 'true' : 'false')
       button.tabIndex = selected ? 0 : -1
-      const panel = panels.get(tabId)
-      if (panel) panel.hidden = !selected
+      applyPanelA11y(tabId)
     }
+    syncHeaderSubtitle()
+    syncLoadingStatus()
 
     if (previous && previous.id !== tab.id) {
       await hidePartition(previous.partition)
@@ -613,30 +989,31 @@ export function createChatScreen({
       if (state.destroyed || state.activeTabId !== tab.id) return false
     }
     if (state.errors.has(tab.partition)) {
+      syncLoadingStatus()
       const panel = errorPanels.get(tab.partition)
       if (panel) panel.focusPrimary()
       return true
     }
     clearStatus()
-    return syncBounds(true)
+    const synced = await syncBounds(true)
+    if (!state.destroyed && state.activeTabId === tab.id) {
+      if (focusMode === 'tab') focusTabButton(tab.id)
+      else if (focusMode === 'heading') focusHeading()
+    }
+    return synced
   }
 
   function onTablistKeyDown(event) {
     if (!event || typeof event.key !== 'string') return
     const currentIndex = CHAT_TABS.findIndex((tab) => tabButtons.get(tab.id) === event.target)
     if (currentIndex < 0) return
-    let nextIndex = currentIndex
-    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % CHAT_TABS.length
-    else if (event.key === 'ArrowLeft') {
-      nextIndex = (currentIndex - 1 + CHAT_TABS.length) % CHAT_TABS.length
-    } else if (event.key === 'Home') nextIndex = 0
-    else if (event.key === 'End') nextIndex = CHAT_TABS.length - 1
-    else return
+    const nextIndex = resolveTablistNavigation(event.key, currentIndex, CHAT_TABS.length)
+    if (nextIndex === null) return
     event.preventDefault()
     const nextTab = CHAT_TABS[nextIndex]
     const nextButton = tabButtons.get(nextTab.id)
     if (nextButton && typeof nextButton.focus === 'function') nextButton.focus()
-    void activateTab(nextTab.id)
+    void activateTab(nextTab.id, { focus: 'tab' })
   }
 
   function createElement(tag, className, text) {
@@ -649,6 +1026,113 @@ export function createChatScreen({
   function buildDom() {
     root = createElement('section', 'kolnd-chat-screen')
     root.dataset.chatScreen = String(screenId)
+    root.dataset.chatPageActive = state.screenActive ? 'true' : 'false'
+    const headingId = `kolnd-chat-heading-${screenId}`
+    const optionsMenuId = `kolnd-chat-menu-${screenId}`
+    root.setAttribute('aria-labelledby', headingId)
+
+    // Cabeçalho: <h1> nomeia a tela/região do guest (foco programático via
+    // `tabindex="-1"`); subtítulo acompanha a aba ativa.
+    headerEl = createElement('header', 'kolnd-chat-header')
+    headingEl = createElement('h1', 'kolnd-chat-title', CHAT_HEADING_TEXT)
+    headingEl.id = headingId
+    headingEl.tabIndex = -1
+    subtitleEl = createElement('p', 'kolnd-chat-subtitle')
+    subtitleEl.dataset.chatSubtitle = ''
+
+    toolbarEl = createElement('div', 'kolnd-chat-toolbar')
+    toolbarEl.setAttribute('role', 'toolbar')
+    toolbarEl.setAttribute('aria-label', CHAT_TOOLBAR_LABEL)
+
+    muteButton = createElement('button', 'kolnd-chat-tool')
+    muteButton.type = 'button'
+    muteButton.dataset.chatAction = 'mute'
+    const muteText = createElement('span', 'kolnd-chat-tool__text', 'Som')
+    muteText.dataset.chatMuteLabel = ''
+    muteText.setAttribute('aria-hidden', 'true')
+    muteButton.appendChild(muteText)
+    muteButton.addEventListener('click', () => {
+      setSoundEnabled(!state.soundEnabled)
+    })
+    toolbarEl.appendChild(muteButton)
+
+    const zoomGroup = createElement('div', 'kolnd-chat-zoom')
+    zoomGroup.setAttribute('role', 'group')
+    zoomGroup.setAttribute('aria-label', CHAT_ZOOM_GROUP_LABEL)
+
+    zoomOutButton = createElement('button', 'kolnd-chat-tool kolnd-chat-zoom__btn')
+    zoomOutButton.type = 'button'
+    zoomOutButton.dataset.chatAction = 'zoom-out'
+    zoomOutButton.setAttribute('aria-label', 'Diminuir zoom')
+    zoomOutButton.title = 'Diminuir zoom'
+    const zoomOutIcon = createElement('span', null, '−')
+    zoomOutIcon.setAttribute('aria-hidden', 'true')
+    zoomOutButton.appendChild(zoomOutIcon)
+    zoomOutButton.addEventListener('click', () => {
+      void zoomBy(-1)
+    })
+
+    zoomResetButton = createElement('button', 'kolnd-chat-tool kolnd-chat-zoom__value')
+    zoomResetButton.type = 'button'
+    zoomResetButton.dataset.chatAction = 'zoom-reset'
+    zoomResetButton.addEventListener('click', () => {
+      void applyZoom(1)
+    })
+
+    zoomInButton = createElement('button', 'kolnd-chat-tool kolnd-chat-zoom__btn')
+    zoomInButton.type = 'button'
+    zoomInButton.dataset.chatAction = 'zoom-in'
+    zoomInButton.setAttribute('aria-label', 'Aumentar zoom')
+    zoomInButton.title = 'Aumentar zoom'
+    const zoomInIcon = createElement('span', null, '+')
+    zoomInIcon.setAttribute('aria-hidden', 'true')
+    zoomInButton.appendChild(zoomInIcon)
+    zoomInButton.addEventListener('click', () => {
+      void zoomBy(1)
+    })
+
+    zoomGroup.append(zoomOutButton, zoomResetButton, zoomInButton)
+    toolbarEl.appendChild(zoomGroup)
+
+    optionsButton = createElement('button', 'kolnd-chat-tool')
+    optionsButton.type = 'button'
+    optionsButton.dataset.chatAction = 'menu'
+    optionsButton.setAttribute('aria-haspopup', 'menu')
+    optionsButton.setAttribute('aria-expanded', 'false')
+    optionsButton.setAttribute('aria-controls', optionsMenuId)
+    optionsButton.setAttribute('aria-label', CHAT_OPTIONS_LABEL)
+    optionsButton.title = CHAT_OPTIONS_LABEL
+    const optionsText = createElement('span', 'kolnd-chat-tool__text', 'Mais opções')
+    optionsText.setAttribute('aria-hidden', 'true')
+    optionsButton.appendChild(optionsText)
+    optionsButton.addEventListener('click', () => {
+      if (state.menuOpen) closeMenu(true)
+      else openMenu('first')
+    })
+    optionsButton.addEventListener('keydown', onOptionsButtonKeyDown)
+    toolbarEl.appendChild(optionsButton)
+
+    optionsMenu = createElement('div', 'kolnd-chat-menu')
+    optionsMenu.id = optionsMenuId
+    optionsMenu.setAttribute('role', 'menu')
+    optionsMenu.setAttribute('aria-label', CHAT_OPTIONS_MENU_LABEL)
+    optionsMenu.hidden = true
+    optionsMenu.addEventListener('keydown', onMenuKeyDown)
+    for (const spec of CHAT_MENU_ITEMS) {
+      const item = createElement('button', 'kolnd-chat-menu__item', spec.label)
+      item.type = 'button'
+      item.setAttribute('role', 'menuitem')
+      item.dataset.chatMenuItem = spec.id
+      item.tabIndex = -1
+      item.addEventListener('click', () => {
+        void runMenuAction(spec.id)
+      })
+      menuItems.set(spec.id, item)
+      optionsMenu.appendChild(item)
+    }
+
+    headerEl.append(headingEl, subtitleEl, toolbarEl, optionsMenu)
+    root.appendChild(headerEl)
 
     tablist = createElement('div', 'kolnd-chat-tabs')
     tablist.setAttribute('role', 'tablist')
@@ -657,7 +1141,23 @@ export function createChatScreen({
     statusEl = createElement('p', 'kolnd-chat-status')
     statusEl.setAttribute('role', 'status')
     statusEl.setAttribute('aria-live', 'polite')
+    statusEl.setAttribute('aria-atomic', 'true')
     statusEl.hidden = true
+
+    // Região viva curta para anúncios sem texto visível (zoom, mudo).
+    liveRegion = createElement('p', 'kolnd-chat-live-region sr-only')
+    liveRegion.dataset.chatLive = ''
+    liveRegion.setAttribute('role', 'status')
+    liveRegion.setAttribute('aria-live', 'polite')
+    liveRegion.setAttribute('aria-atomic', 'true')
+
+    // Carregamento/recarga: região viva (texto sr-only; o guest nativo fica
+    // por cima do HTML, então não há overlay visual concorrendo com ele).
+    loadingStatus = createElement('p', 'kolnd-chat-loading sr-only')
+    loadingStatus.dataset.chatLoading = ''
+    loadingStatus.setAttribute('role', 'status')
+    loadingStatus.setAttribute('aria-live', 'polite')
+    loadingStatus.setAttribute('aria-atomic', 'true')
 
     for (const tab of CHAT_TABS) {
       const button = createElement('button', 'kolnd-chat-tab')
@@ -667,6 +1167,7 @@ export function createChatScreen({
       button.setAttribute('role', 'tab')
       button.setAttribute('aria-controls', `kolnd-chat-panel-${screenId}-${tab.id}`)
       button.setAttribute('aria-label', tab.label)
+      button.title = tab.label
       const selected = tab.id === state.activeTabId
       button.setAttribute('aria-selected', selected ? 'true' : 'false')
       button.tabIndex = selected ? 0 : -1
@@ -677,7 +1178,7 @@ export function createChatScreen({
       tabBadges.set(tab.id, badge)
       button.addEventListener('click', () => {
         unread.primeSound()
-        void activateTab(tab.id)
+        void activateTab(tab.id, { focus: 'tab' })
       })
       tabButtons.set(tab.id, button)
       tablist.appendChild(button)
@@ -686,27 +1187,33 @@ export function createChatScreen({
 
     root.appendChild(tablist)
     root.appendChild(statusEl)
+    root.appendChild(liveRegion)
+    root.appendChild(loadingStatus)
 
     offlineBanner = createElement('div', 'kolnd-chat-offline')
     offlineBanner.setAttribute('role', 'status')
     offlineBanner.setAttribute('aria-live', 'polite')
-    offlineBanner.appendChild(createElement('span', null, CHAT_OFFLINE_BANNER_TEXT))
+    offlineBanner.setAttribute('aria-atomic', 'true')
+    offlineBanner.appendChild(createElement('span', null, ''))
     offlineBanner.hidden = !shouldShowOfflineBanner({ offline: state.offline })
     root.appendChild(offlineBanner)
 
+    const panelsContainer = createElement('div', 'kolnd-chat-panels')
     for (const tab of CHAT_TABS) {
       const panel = createElement('div', 'kolnd-chat-panel')
       panel.id = `kolnd-chat-panel-${screenId}-${tab.id}`
       panel.dataset.chatPanel = tab.id
       panel.setAttribute('role', 'tabpanel')
       panel.setAttribute('aria-labelledby', `kolnd-chat-tab-${screenId}-${tab.id}`)
-      panel.hidden = tab.id !== state.activeTabId
 
       const host = createElement('div', 'kolnd-chat-host')
       host.dataset.chatHost = tab.partition
-      host.setAttribute('role', 'group')
-      host.setAttribute('aria-label', tab.webviewLabel)
-      host.title = tab.origin
+      host.id = `kolnd-chat-host-${screenId}-${tab.id}`
+      host.dataset.chatOrigin = tab.origin
+      const hostA11y = resolveChatHostA11y(tab)
+      host.setAttribute('role', hostA11y.role)
+      host.setAttribute('aria-label', hostA11y.ariaLabel)
+      host.title = hostA11y.title
       panel.appendChild(host)
 
       const errorLayer = createElement('div', 'kolnd-chat-error-layer')
@@ -717,8 +1224,15 @@ export function createChatScreen({
 
       hosts.set(tab.id, host)
       panels.set(tab.id, panel)
-      root.appendChild(panel)
+      applyPanelA11y(tab.id)
+      panelsContainer.appendChild(panel)
     }
+    root.appendChild(panelsContainer)
+
+    syncHeaderSubtitle()
+    renderMuteButton()
+    renderZoomControls()
+    syncLoadingStatus()
 
     if (typeof container.appendChild === 'function') container.appendChild(root)
   }
@@ -739,6 +1253,10 @@ export function createChatScreen({
   async function start() {
     if (state.destroyed) return false
     if (!root) buildDom()
+    applyRootActive()
+    if (typeof doc.addEventListener === 'function') {
+      doc.addEventListener('click', onDocumentClick, true)
+    }
     syncUnreadBadges()
     await unread.start()
     await refreshPreferences()
@@ -795,6 +1313,7 @@ export function createChatScreen({
   function destroy() {
     if (state.destroyed) return
     state.destroyed = true
+    state.menuOpen = false
     unread.destroy()
     if (rafId && typeof win.cancelAnimationFrame === 'function') {
       win.cancelAnimationFrame(rafId)
@@ -808,7 +1327,12 @@ export function createChatScreen({
     if (win.visualViewport && typeof win.visualViewport.removeEventListener === 'function') {
       win.visualViewport.removeEventListener('resize', scheduleSync)
     }
+    if (typeof doc.removeEventListener === 'function') {
+      doc.removeEventListener('click', onDocumentClick, true)
+    }
     if (tablist) tablist.removeEventListener('keydown', onTablistKeyDown)
+    if (optionsMenu) optionsMenu.removeEventListener('keydown', onMenuKeyDown)
+    if (optionsButton) optionsButton.removeEventListener('keydown', onOptionsButtonKeyDown)
     for (const unsubscribe of eventUnsubscribers) {
       try {
         unsubscribe()
@@ -835,8 +1359,21 @@ export function createChatScreen({
     }
     if (root && root.parentNode) root.parentNode.removeChild(root)
     root = null
+    headerEl = null
+    headingEl = null
+    subtitleEl = null
+    toolbarEl = null
+    muteButton = null
+    zoomOutButton = null
+    zoomResetButton = null
+    zoomInButton = null
+    optionsButton = null
+    optionsMenu = null
+    menuItems.clear()
     tablist = null
     statusEl = null
+    liveRegion = null
+    loadingStatus = null
     offlineBanner = null
     tabButtons.clear()
     tabBadges.clear()
@@ -846,13 +1383,31 @@ export function createChatScreen({
   }
 
   function setPageActive(active) {
-    const changed = unread.setPageActive(active)
+    const nextActive = active === true
+    const changed = unread.setPageActive(nextActive)
+    const wasActive = state.screenActive
+    state.screenActive = nextActive
+    applyRootActive()
+    if (!nextActive) {
+      closeMenu(false)
+    } else if (!wasActive) {
+      // Ao voltar para o Chat o foco vai ao cabeçalho, nunca ao site.
+      focusHeading()
+    }
     syncUnreadBadges()
     return changed
   }
 
   function setSoundEnabled(enabled) {
-    return unread.setSoundEnabled(enabled)
+    const next = enabled === true
+    const previous = state.soundEnabled
+    state.soundEnabled = next
+    const changed = unread.setSoundEnabled(next)
+    renderMuteButton()
+    if (next !== previous) {
+      announce(next ? CHAT_MUTE_LABELS.activated : CHAT_MUTE_LABELS.silenced)
+    }
+    return changed
   }
 
   function getUnreadState() {
@@ -868,6 +1423,7 @@ export function createChatScreen({
   }
 
   function getState() {
+    const tab = getChatTab(state.activeTabId)
     return {
       activeTabId: state.activeTabId,
       created: [...state.created],
@@ -878,6 +1434,12 @@ export function createChatScreen({
       errors: Object.fromEntries(state.errors),
       loadStates: Object.fromEntries(state.loadStates),
       offline: state.offline,
+      zoom: state.zoom,
+      soundEnabled: state.soundEnabled,
+      muted: !state.soundEnabled,
+      screenActive: state.screenActive,
+      menuOpen: state.menuOpen,
+      loadingMessage: chatLoadingMessage(tab, tab ? state.loadStates.get(tab.partition) : null),
       destroyed: state.destroyed
     }
   }
@@ -901,6 +1463,14 @@ export function createChatScreen({
     openDevtools,
     setPageActive,
     setSoundEnabled,
+    setZoom: applyZoom,
+    zoomIn: () => zoomBy(1),
+    zoomOut: () => zoomBy(-1),
+    resetZoom: () => applyZoom(1),
+    getZoom: () => state.zoom,
+    focusHeading,
+    openOptionsMenu: () => openMenu('first'),
+    closeOptionsMenu: (restoreFocus = true) => closeMenu(restoreFocus),
     primeNotificationSound: () => unread.primeSound(),
     getUnreadState,
     getChatTabBadge,
