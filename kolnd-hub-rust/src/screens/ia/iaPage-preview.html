@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IA — preview (smoke manual)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="../../components/button.css" />
+    <link rel="stylesheet" href="iaPage.css" />
+    <link rel="stylesheet" href="../../navigation/navigation.css" />
+    <style>
+      body {
+        margin: 0;
+        overflow: auto;
+      }
+      #preview-shell {
+        min-height: 100vh;
+        background: var(--bg-base);
+      }
+      #megamenu-host {
+        position: absolute;
+        top: 56px;
+        right: 12px;
+        z-index: var(--z-dropdown);
+      }
+      .preview-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 24px 0;
+      }
+      .preview-toolbar button {
+        padding: 6px 10px;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-control);
+        background: var(--surface-2);
+        color: var(--text-secondary);
+        font: inherit;
+        font-size: var(--font-size-body-sm);
+        cursor: pointer;
+      }
+      .preview-toolbar button:hover {
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+      }
+      .preview-status {
+        margin: 8px 24px 0;
+        color: var(--text-tertiary);
+        font-family: var(--font-sans);
+        font-size: var(--font-size-body-sm);
+      }
+      #app[hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="preview-shell">
+      <div id="topbar"></div>
+      <div id="megamenu-host" hidden></div>
+      <div class="preview-toolbar">
+        <button type="button" id="control-absolem">Simular pedido do Absolem (controle)</button>
+        <button type="button" id="control-opencode">Abrir busca</button>
+      </div>
+      <p class="preview-status" id="preview-status" role="status"></p>
+      <main id="app"></main>
+      <div id="search-host"></div>
+    </div>
+    <script type="module">
+      import { createIaPage } from './iaPage.mjs'
+      import { createTopbar } from '../../navigation/topbar.mjs'
+      import { createMegaMenu } from '../../navigation/megaMenu.mjs'
+      import { createGlobalSearch } from '../../navigation/globalSearch.mjs'
+      import { handleControlPageOpen, resolvePageTarget } from '../../navigation/navigation.mjs'
+
+      const doc = document
+      const win = window
+      const log = []
+      const invoke = async (command, args) => {
+        log.push({ command, args })
+        if (command === 'app_validate_launch') {
+          const payload = args?.args ?? {}
+          if (
+            typeof payload.appId === 'string' &&
+            payload.appId === 'absolem' &&
+            typeof payload.command === 'string' &&
+            payload.command.trim().length > 0
+          ) {
+            return {
+              success: true,
+              data: {
+                appId: payload.appId,
+                command: payload.command,
+                cwd: typeof payload.cwd === 'string' ? payload.cwd : ''
+              }
+            }
+          }
+          return {
+            success: false,
+            error: { code: 'invalid_argument', message: 'Argumentos inválidos.' }
+          }
+        }
+        return {
+          success: false,
+          error: { code: 'invalid_argument', message: 'Comando desconhecido.' }
+        }
+      }
+
+      const statusEl = doc.getElementById('preview-status')
+      function setStatus(text) {
+        statusEl.textContent = text
+      }
+
+      let currentPage = 'ia'
+      let megaMenu = null
+      let search = null
+      const appHost = doc.getElementById('app')
+      const megaHost = doc.getElementById('megamenu-host')
+      const searchHost = doc.getElementById('search-host')
+
+      const iaPage = createIaPage({
+        doc,
+        win,
+        container: appHost,
+        invoke,
+        initialTab: 'absolem',
+        absolemState: { status: 'stopped' },
+        onLaunchAbsolem: async (args) => {
+          log.push({ onLaunchAbsolem: args })
+          iaPage.setAbsolemState({
+            status: 'running',
+            startedAt: new Date().toISOString(),
+            source: 'hub'
+          })
+          setStatus('Absolem iniciado (mock local, sem executar processo real).')
+        },
+        onStopAbsolem: async () => {
+          iaPage.setAbsolemState({ status: 'stopped' })
+          setStatus('Absolem parado (mock local).')
+        },
+        onTabChange: (tab) => {
+          log.push({ tab })
+          setStatus(`Sub-aba ativa: ${tab}`)
+        }
+      })
+
+      function closeMega() {
+        megaHost.hidden = true
+        topbar.setMenuOpen(false)
+      }
+
+      function navigate(page, details = {}) {
+        const resolved = resolvePageTarget(page)
+        const targetPage = resolved?.page ?? page
+        const iaTab = details.iaTab ?? resolved?.iaTab ?? null
+        if (targetPage === 'ia') {
+          if (iaTab) iaPage.selectTab(iaTab)
+          currentPage = 'ia'
+        } else {
+          currentPage = targetPage
+        }
+        topbar.setCurrentPage(currentPage)
+        if (megaMenu) megaMenu.setCurrentPage(currentPage)
+        appHost.hidden = currentPage !== 'ia'
+        if (currentPage !== 'ia') {
+          setStatus(`Página de destino: ${page} (fora do preview da aba IA).`)
+        } else {
+          setStatus(`Navegou para IA${iaTab ? ` > ${iaTab}` : ''}.`)
+        }
+      }
+
+      const topbar = createTopbar({
+        doc,
+        container: doc.getElementById('topbar'),
+        currentPage,
+        menuId: 'preview-megamenu',
+        onNavigate: (page) => navigate(page),
+        onOpenSearch: () => openSearch(),
+        onToggleMenu: () => toggleMega()
+      })
+
+      function toggleMega() {
+        if (!megaMenu) {
+          megaMenu = createMegaMenu({
+            doc,
+            container: megaHost,
+            id: 'preview-megamenu',
+            currentPage,
+            pcName: 'Meu PC (preview)',
+            version: '1.5.0',
+            onNavigate: (page) => navigate(page),
+            onOpenSearch: () => openSearch(),
+            onClose: () => closeMega()
+          })
+          megaHost.hidden = false
+          topbar.setMenuOpen(true)
+          return
+        }
+        if (megaHost.hidden) {
+          megaMenu.setCurrentPage(currentPage)
+          megaHost.hidden = false
+          topbar.setMenuOpen(true)
+        } else {
+          closeMega()
+        }
+      }
+
+      function openSearch() {
+        if (search) return
+        search = createGlobalSearch({
+          doc,
+          win,
+          container: searchHost,
+          onNavigate: (page, details) => navigate(page, details),
+          onClose: () => {
+            search = null
+          }
+        })
+      }
+
+      doc.getElementById('control-absolem').addEventListener('click', () => {
+        const resolved = handleControlPageOpen(
+          { kind: 'page.open', page: 'absolem' },
+          {
+            navigate: (page, details) => navigate(page, details),
+            iaPage
+          }
+        )
+        if (!resolved) setStatus('Pedido do controle ignorado.')
+        else setStatus('Controle pediu Absolem: navegou para IA e abriu a sub-aba Absolem.')
+      })
+      doc.getElementById('control-opencode').addEventListener('click', () => openSearch())
+
+      topbar.setCurrentPage(currentPage)
+      setStatus('Preview da aba IA: abra "Mais" ou "Buscar…" na topbar.')
+      // Apenas para inspeção manual no console (sem telemetria).
+      win.__kolndIaPreview = { log, iaPage, topbar, getState: () => iaPage.getState() }
+    </script>
+  </body>
+</html>
