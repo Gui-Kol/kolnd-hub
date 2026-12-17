@@ -104,3 +104,84 @@ fn upgrade_one_recusa_reentrancia() {
         Some("Já existe uma atualização em andamento.")
     );
 }
+
+const SAMPLE_PT_BR: &str = "\r\nNome                                ID                         Versão               Disponível           Origem\r\n---------------------------------------------------------------------------------------------------------------\r\nAntigravity 2.39.0                  Google.Antigravity         2.39.0               2.41.1               winget\r\nCPUID CPU-Z 3.02                    CPUID.CPU-Z                3.02                 3.02.1               winget\r\nDocker Desktop                      Docker.DockerDesktop       4.97.0               4.103.0              winget\r\n\r\n16 atualizações disponíveis.\r\n1 pacotes têm números de versão que não podem ser determinados. Use --include-unknown para ver todos os resultados.\r\n";
+
+#[test]
+fn parse_upgrade_table_aceita_cabecalho_pt_br_real() {
+    let items = parse_upgrade_table(SAMPLE_PT_BR).unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(
+        items[0],
+        WingetUpgrade {
+            name: "Antigravity 2.39.0".to_owned(),
+            id: "Google.Antigravity".to_owned(),
+            current_version: "2.39.0".to_owned(),
+            available_version: "2.41.1".to_owned(),
+        }
+    );
+    assert_eq!(items[1].id, "CPUID.CPU-Z");
+    assert_eq!(items[1].available_version, "3.02.1");
+    assert_eq!(items[2].id, "Docker.DockerDesktop");
+    assert_eq!(items[2].current_version, "4.97.0");
+    assert_eq!(items[2].available_version, "4.103.0");
+}
+
+#[test]
+fn parse_upgrade_table_aceita_cabecalho_pt_br_com_ansi_e_sem_acento() {
+    let header = format!(
+        "\u{1b}[?25l{:<36}{:<27}{:<21}{:<21}{}",
+        "Nome", "ID", "Versao", "Disponivel", "Origem"
+    );
+    let row = format!(
+        "{:<36}{:<27}{:<21}{:<21}{}",
+        "App", "Vendor.App", "1.0", "2.0", "winget"
+    );
+    let text = format!("{header}\r\n---\r\n{row}\r\n");
+    let items = parse_upgrade_table(&text).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, "Vendor.App");
+    assert_eq!(items[0].available_version, "2.0");
+}
+
+#[test]
+fn parse_upgrade_table_reconhece_sem_atualizacoes_em_pt_br_e_en() {
+    for text in [
+        "Nenhuma atualização disponível encontrada.\r\n",
+        "Nenhuma atualizacao aplicavel.\r\n",
+        "Não há atualizações disponíveis.\r\n",
+        "0 atualizações disponíveis.\r\n",
+        "No updates available.\r\n",
+        "No installed package found matching input criteria.\r\n",
+    ] {
+        let items = parse_upgrade_table(text).unwrap_or_else(|err| panic!("{text}: {err}"));
+        assert!(items.is_empty(), "esperava lista vazia para {text}");
+    }
+}
+
+#[test]
+fn parse_upgrade_table_saida_degenerada_com_accept_vira_erro() {
+    let degenerate = "Vários pacotes instalados encontraram critérios de entrada correspondentes. Refine a entrada.\r\nNome                                                        ID\r\n--------------------------------------------\r\nKolnd Hub                                                   ARP\\User\\X64\\Kolnd Hub\r\nEspecifique um pacote usando --id <ID> --exact --source <SOURCE>.\r\n";
+    assert!(is_degenerate_list_output(degenerate));
+    assert!(parse_upgrade_table(degenerate).is_err());
+    assert!(is_degenerate_list_output(
+        "Multiple installed packages found matching input criteria. Please refine the input."
+    ));
+    assert!(!is_degenerate_list_output(SAMPLE_PT_BR));
+}
+
+#[test]
+fn parse_upgrade_table_ignora_linhas_de_rodape_e_vazias() {
+    let header = format!(
+        "{:<8}{:<12}{:<9}{:<12}{}",
+        "Name", "Id", "Version", "Available", "Source"
+    );
+    let row = format!(
+        "{:<8}{:<12}{:<9}{:<12}{}",
+        "App", "Vendor.App", "1.0", "2.0", "winget"
+    );
+    let text = format!("{header}\r\n---\r\n\r\n{row}\r\n1 upgrades available.\r\n");
+    let items = parse_upgrade_table(&text).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].name, "App");
+}

@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod benchmark;
+pub mod display;
 pub mod health;
 pub mod hwmon;
 pub mod memory;

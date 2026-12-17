@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const WINGET_LIST_TIMEOUT_MS: u64 = 60_000;
+pub const WINGET_LIST_TIMEOUT_MS: u64 = 180_000;
 pub const WINGET_UPGRADE_TIMEOUT_MS: u64 = 180_000;
 pub const WINGET_CACHE_TTL_MS: u64 = 10 * 60 * 1000;
 pub const WINGET_ID_MAX_LENGTH: usize = 128;
@@ -223,19 +223,46 @@ fn slice_chars(chars: &[char], start: usize, end: usize) -> String {
         .to_owned()
 }
 
+/// Minúscula ASCII dobrada para comparação: acentos comuns do pt-BR caem na
+/// letra base (`Versão` → `versao`, `Disponível` → `disponivel`). Mantém 1:1
+/// por caractere para que as posições de coluna do cabeçalho continuem válidas.
+fn fold_char(ch: char) -> char {
+    let lower = ch.to_lowercase().next().unwrap_or(ch);
+    match lower {
+        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        other => other,
+    }
+}
+
+fn fold_chars(text: &str) -> Vec<char> {
+    text.chars().map(fold_char).collect()
+}
+
+fn folded_lower(text: &str) -> String {
+    fold_chars(text).into_iter().collect()
+}
+
 fn find_header_token(chars: &[char], token: &str, from: usize) -> Option<usize> {
-    let token_chars: Vec<char> = token.chars().collect();
+    let token_chars: Vec<char> = fold_chars(token);
     if token_chars.is_empty() || chars.len() < token_chars.len() {
         return None;
     }
     let mut index = from;
     while index + token_chars.len() <= chars.len() {
-        let boundary = index == 0 || chars[index - 1].is_whitespace();
-        let matches = boundary
+        let before = index == 0 || chars[index - 1].is_whitespace();
+        let after = index + token_chars.len() == chars.len()
+            || chars[index + token_chars.len()].is_whitespace();
+        let matches = before
+            && after
             && chars[index..index + token_chars.len()]
                 .iter()
                 .zip(token_chars.iter())
-                .all(|(left, right)| left.eq_ignore_ascii_case(right));
+                .all(|(left, right)| left == right);
         if matches {
             return Some(index);
         }
@@ -244,15 +271,29 @@ fn find_header_token(chars: &[char], token: &str, from: usize) -> Option<usize> 
     None
 }
 
-/// Colunas da tabela do winget a partir da linha de cabeçalho
+/// Procura a primeira ocorrência de qualquer um dos apelidos (pt-BR/en-US).
+fn find_header_any(chars: &[char], tokens: &[&str], from: usize) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for token in tokens {
+        if let Some(index) = find_header_token(chars, token, from) {
+            if best.is_none_or(|current| index < current) {
+                best = Some(index);
+            }
+        }
+    }
+    best
+}
+
+/// Colunas da tabela do winget a partir da linha de cabeçalho, em pt-BR
+/// (`Nome  ID  Versão  Disponível  Origem`) ou em inglês
 /// (`Name  Id  Version  Available  Source`).
 fn header_columns(header: &str) -> Option<Vec<(usize, usize)>> {
-    let chars: Vec<char> = header.chars().collect();
-    let name = find_header_token(&chars, "name", 0)?;
-    let id = find_header_token(&chars, "id", name + 1)?;
-    let version = find_header_token(&chars, "version", id + 1)?;
-    let available = find_header_token(&chars, "available", version + 1)?;
-    let source = find_header_token(&chars, "source", available + 1);
+    let chars = fold_chars(header);
+    let name = find_header_any(&chars, &["nome", "name"], 0)?;
+    let id = find_header_any(&chars, &["identificador", "id"], name + 1)?;
+    let version = find_header_any(&chars, &["versao", "version"], id + 1)?;
+    let available = find_header_any(&chars, &["disponivel", "available"], version + 1)?;
+    let source = find_header_any(&chars, &["origem", "source"], available + 1);
     let line_len = chars.len();
     Some(vec![
         (name, id),
@@ -262,14 +303,45 @@ fn header_columns(header: &str) -> Option<Vec<(usize, usize)>> {
     ])
 }
 
-const NO_UPDATE_MARKERS: [&str; 6] = [
+/// Marcadores (já dobrados: minúsculos e sem acento) de "nenhuma atualização".
+const NO_UPDATE_MARKERS: [&str; 14] = [
     "no installed package found",
     "no applicable update found",
     "no newer package versions found",
     "no upgrades available",
-    "nenhuma atualização disponível",
-    "nenhuma atualização aplicável",
+    "no updates available",
+    "0 upgrades available",
+    "0 updates available",
+    "nenhuma atualizacao disponivel",
+    "nenhuma atualizacao aplicavel",
+    "nenhuma atualizacao encontrada",
+    "nao ha atualizacoes",
+    "0 atualizacoes disponiveis",
+    "nenhum pacote instalado encontrado",
+    "tudo atualizado",
 ];
+
+fn has_no_update_marker(text: &str) -> bool {
+    let folded = folded_lower(text);
+    NO_UPDATE_MARKERS
+        .iter()
+        .any(|marker| folded.contains(marker))
+}
+
+/// Saída degenerada das flags `--accept-*` em algumas versões do winget
+/// (tabela de 2 colunas + "Multiple installed packages found…"): precisa
+/// refazer a consulta sem as flags em vez de tratar como lista vazia.
+pub fn is_degenerate_list_output(text: &str) -> bool {
+    let folded = folded_lower(text);
+    [
+        "varios pacotes instalados encontraram criterios",
+        "multiple installed packages found",
+        "especifique um pacote usando --id",
+        "specify a package using --id",
+    ]
+    .iter()
+    .any(|marker| folded.contains(marker))
+}
 
 fn row_from_columns(line: &str, columns: &[(usize, usize)]) -> Option<WingetUpgrade> {
     let chars: Vec<char> = line.chars().collect();
@@ -301,15 +373,9 @@ fn row_from_columns(line: &str, columns: &[(usize, usize)]) -> Option<WingetUpgr
 /// `Err` quando não encontra cabeçalho/tabela reconhecível.
 pub fn parse_upgrade_table(text: &str) -> Result<Vec<WingetUpgrade>, String> {
     let lines = output_lines(text);
-    let lower_all = lines.join("\n").to_lowercase();
-    let header_index = lines.iter().position(|line| {
-        header_columns(line).is_some() && line.to_lowercase().contains("available")
-    });
+    let header_index = lines.iter().position(|line| header_columns(line).is_some());
     let Some(header_index) = header_index else {
-        if NO_UPDATE_MARKERS
-            .iter()
-            .any(|marker| lower_all.contains(marker))
-        {
+        if has_no_update_marker(&lines.join("\n")) {
             return Ok(Vec::new());
         }
         return Err("Não foi possível interpretar a lista de atualizações do winget.".to_owned());
@@ -323,13 +389,13 @@ pub fn parse_upgrade_table(text: &str) -> Result<Vec<WingetUpgrade>, String> {
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed.chars().all(|ch| ch == '-' || ch.is_whitespace()) {
+        if trimmed
+            .chars()
+            .all(|ch| matches!(ch, '-' | '─' | '━' | '═') || ch.is_whitespace())
+        {
             continue;
         }
-        if NO_UPDATE_MARKERS
-            .iter()
-            .any(|marker| trimmed.to_lowercase().contains(marker))
-        {
+        if has_no_update_marker(trimmed) {
             break;
         }
         if let Some(item) = row_from_columns(line, &columns) {
@@ -363,6 +429,12 @@ fn run_winget_list(args: &[String]) -> Result<Vec<WingetUpgrade>, (String, bool)
         ));
     }
     let combined = output.combined();
+    if is_degenerate_list_output(&combined) {
+        logger::info(
+            "system",
+            "winget: saída degenerada com --accept-*; tentando a listagem sem as flags",
+        );
+    }
     match parse_upgrade_table(&combined) {
         Ok(items) => Ok(items),
         Err(message) => Err((message, false)),

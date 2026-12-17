@@ -16,6 +16,66 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[cfg(windows)]
+const CP_OEMCP: u32 = 1;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn MultiByteToWideChar(
+        code_page: u32,
+        flags: u32,
+        multi_byte_str: *const u8,
+        multi_byte_len: i32,
+        wide_char_str: *mut u16,
+        wide_char_len: i32,
+    ) -> i32;
+}
+
+/// Decodifica a saída de um processo: UTF-8 estrito quando válido; senão cai
+/// para a página OEM do Windows (`powercfg` e utilitários clássicos escrevem
+/// em CP850/CP437 — ex.: `Desempenho Máximo`), preservando acentos.
+pub fn decode_process_output(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    #[cfg(windows)]
+    if let Some(text) = decode_oem(bytes) {
+        return text;
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[cfg(windows)]
+fn decode_oem(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() {
+        return Some(String::new());
+    }
+    let len = i32::try_from(bytes.len()).ok()?;
+    // SAFETY: ponteiro/len válidos; primeira chamada só consulta o tamanho.
+    let needed =
+        unsafe { MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
+    if needed <= 0 {
+        return None;
+    }
+    let mut buffer = vec![0u16; needed as usize];
+    // SAFETY: buffer tem `needed` posições UTF-16.
+    let written = unsafe {
+        MultiByteToWideChar(
+            CP_OEMCP,
+            0,
+            bytes.as_ptr(),
+            len,
+            buffer.as_mut_ptr(),
+            needed,
+        )
+    };
+    if written <= 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..written as usize]))
+}
+
 /// Resultado de um processo externo (nunca contém pânico).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessOutput {
@@ -104,14 +164,14 @@ fn run_process_inner(
         thread::spawn(move || {
             let mut buffer = Vec::new();
             let _ = pipe.read_to_end(&mut buffer);
-            String::from_utf8_lossy(&buffer).into_owned()
+            decode_process_output(&buffer)
         })
     });
     let stderr_handle = child.stderr.take().map(|mut pipe| {
         thread::spawn(move || {
             let mut buffer = Vec::new();
             let _ = pipe.read_to_end(&mut buffer);
-            String::from_utf8_lossy(&buffer).into_owned()
+            decode_process_output(&buffer)
         })
     });
 

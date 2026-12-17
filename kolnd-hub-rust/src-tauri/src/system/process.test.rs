@@ -49,6 +49,18 @@ fn cancelamento_interrompe_processo() {
 }
 
 #[test]
+fn decode_process_output_preserva_utf8_e_decodifica_oem() {
+    assert_eq!(decode_process_output("Ação".as_bytes()), "Ação");
+    assert_eq!(decode_process_output(&[]), "");
+    #[cfg(windows)]
+    {
+        // CP850: "Desempenho Mximo" com 0xA0 = á.
+        let raw = b"Desempenho M\xA0ximo";
+        assert_eq!(decode_process_output(raw), "Desempenho Máximo");
+    }
+}
+
+#[test]
 fn executavel_inexistente_vira_spawn_error() {
     let output = run_process_str("kolnd-executavel-que-nao-existe-xyz", &[], 500);
     assert!(output.spawn_error);

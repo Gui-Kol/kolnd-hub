@@ -51,14 +51,14 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 
 ## Abas e comandos Tauri
 
-| Aba             | Comandos Tauri                                                                                                                                                    |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Início          | `system_startup_get`, `system_startup_toggle`, `system_startup_set_importance`                                                                                    |
-| Vídeo e energia | `system_video_get`                                                                                                                                                |
-| Atualizações    | `system_winget_list({ force })`, `system_winget_upgrade({ payload: { id } })`, `system_winget_cancel`                                                             |
-| Rede/DNS        | `system_network_get`                                                                                                                                              |
-| Limpeza         | `system_temp_preview`, `system_temp_clean`                                                                                                                        |
-| Programas       | `system_programs_get`                                                                                                                                             |
+| Aba             | Comandos Tauri                                                                                                                                                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Início          | `system_startup_get`, `system_startup_toggle`, `system_startup_set_importance`                                                                                                                                                   |
+| Vídeo e energia | `system_video_get`, `system_video_power_plan_set({ payload: { id } })`, `system_video_mode_set({ payload: { displayId, width, height, refreshHz } })`, `system_video_scale_set({ payload: { displayId, percent } })`, `system_video_change_confirm`, `system_video_change_revert` + evento `system:display-reverted` |
+| Atualizações    | `system_winget_list({ force })`, `system_winget_upgrade({ payload: { id } })`, `system_winget_cancel`                                                                                                                            |
+| Rede/DNS        | `system_network_get`                                                                                                                                                                                                             |
+| Limpeza         | `system_temp_preview`, `system_temp_clean`                                                                                                                                                                                       |
+| Programas       | `system_programs_get`, `system_programs_uninstall({ payload: { id, elevated? } })`                                                                                                                                               |
 | Saúde           | `system_health_history`, `system_health_collect`                                                                                                                  |
 | Memória         | `system_ram_get`, `system_ram_optimize`, `system_ram_purge`                                                                                                       |
 | Benchmark       | `system_benchmark_results`, `system_benchmark_cpu({ payload })`, `system_benchmark_save_gpu({ payload: { score } })`                                              |
@@ -71,16 +71,31 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   (registro/pasta, 32/64 bits, usuário/sistema), ativa/desativa itens do usuário
   e permite definir a importância (`critico`/`recomendado`/`opcional`/`inutil`)
   persistida em `startupImportance`.
-- **Vídeo e energia**: adaptadores, resolução/taxa, escala do Windows
-  (`AppliedDPI`) e plano de energia ativo via `powercfg` — somente leitura.
+- **Vídeo e energia**: monitores reais (`\\.\DISPLAYn`), resoluções e taxas
+  suportadas, escala DPI por monitor e plano de energia ativo (`powercfg`).
+  Permite alterar: plano ativo (GUID validado contra `powercfg /list`),
+  resolução/taxa e escala com validação contra a enumeração do Windows; toda
+  mudança de tela pede confirmação em 10 s e é revertida automaticamente se
+  não confirmada (evento `system:display-reverted`). O backend usa
+  `EnumDisplaySettingsW`/`ChangeDisplaySettingsExW` e DisplayConfig direto no
+  Win32, sem dependências novas; o renderer só envia ids de monitor validados e
+  valores dos modos enumerados.
 - **Atualizações**: lista do winget com cache de 10 min (`force` ignora),
-  atualização individual com cancelamento cooperativo e timeout curto.
+  parser robusto para a tabela pt-BR/en-US (cabeçalhos localizados, ANSI,
+  rodapés, saída degenerada das flags `--accept-*`, markers de "nenhuma
+  atualização"), atualização individual, fila "Atualizar todos" sequencial com
+  progresso, cancelamento cooperativo e detalhes/erro por item.
 - **Rede/DNS**: adaptadores ativos e servidores DNS — somente leitura.
 - **Limpeza**: pré-visualização (total e lista) e limpeza confirmada por modal
   destrutivo; somente arquivos com mais de 24 h nas raízes TEMP/TMP,
   `%LOCALAPPDATA%\Temp` e `%SystemRoot%\Temp`.
 - **Programas**: nome, versão, fabricante, tamanho, escopo/arquitetura e se há
   desinstalador suportado (o comando de desinstalação nunca vai ao renderer).
+  Desinstalação por item com modal destrutivo, execução sem shell (MSI sempre
+  elevado; EXE direto e retry "Executar como administrador" via UAC quando
+  necessário), estado "Desinstalando…", laudo/erro por item e atualização da
+  lista ao final; componentes do próprio Hub/Kloud e interpretadores de script
+  são bloqueados.
 - **Saúde**: amostras agregadas (RAM, disco do sistema) com histórico local
   limitado a 500 amostras / 30 dias na chave `saudeHistory`.
 - **Memória**: total/em uso/disponível/cache/standby/commit, top 10 processos
@@ -126,12 +141,17 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
 
 1. Abre na aba **Início** com 3 itens; alternar importância e desativar/ativar
    “OneDrive” atualiza a lista (o item de sistema fica somente leitura).
-2. **Vídeo e energia** mostra resolução, escala, plano ativo e planos.
-3. **Atualizações** lista 2 itens; “Atualizar” remove o item e mostra toast;
-   “Cancelar atualização em andamento” mostra o retorno do mock.
+2. **Vídeo e energia** mostra monitores, resolução/taxa/escala editáveis e
+   planos de energia; alterar abre o modal "Manter estas configurações?" com
+   contagem regressiva (confirmar/reverter); “Usar este plano” troca o plano.
+3. **Atualizações** lista 2 itens; “Atualizar” e “Atualizar todos” executam a
+   fila (com barra de progresso/detalhes); “Cancelar atualização em andamento”
+   mostra o retorno do mock.
 4. **Rede/DNS** mostra adaptadores e chips de DNS; **Limpeza** mostra resumo e
    lista; confirmar no modal destrutivo exibe o toast do resultado.
-5. **Programas** filtra por nome/fabricante/versão sem acento.
+5. **Programas** filtra por nome/fabricante/versão sem acento e oferece
+   “Desinstalar” (modal de confirmação; mock mostra sucesso, “Executar como
+   administrador” e erro com laudo).
 6. **Saúde** mostra a amostra mais recente e o histórico; “Coletar amostra
    agora” adiciona uma nova.
 7. **Memória** mostra cartões, barra e processos; otimizar e limpar standby

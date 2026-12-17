@@ -79,6 +79,10 @@ fn main() {
         .manage(games::import::ImportState::new())
         // Cache/controle do winget (lista + upgrade cancelável) da tela Meu PC.
         .manage(Arc::new(system::winget::WingetState::new()))
+        // Confirmação/reversão automática de alterações de resolução/escala.
+        .manage(Arc::new(system::display::DisplayChangeState::new()))
+        // Trava de reentrância da desinstalação de programas instalados.
+        .manage(Arc::new(system::programs::ProgramUninstallState::new()))
         // Stream de amostragem leve do monitor de hardware (evento system:hwmon).
         .manage(system::hwmon::HwmonStream::new())
         // Atalho global do HUD (RegisterHotKey) configuração/registro.
@@ -164,6 +168,11 @@ fn main() {
             ipc::system::system_startup_toggle,
             ipc::system::system_startup_set_importance,
             ipc::system::system_video_get,
+            ipc::system::system_video_power_plan_set,
+            ipc::system::system_video_mode_set,
+            ipc::system::system_video_scale_set,
+            ipc::system::system_video_change_confirm,
+            ipc::system::system_video_change_revert,
             ipc::system::system_winget_list,
             ipc::system::system_winget_upgrade,
             ipc::system::system_winget_cancel,
@@ -171,6 +180,7 @@ fn main() {
             ipc::system::system_temp_preview,
             ipc::system::system_temp_clean,
             ipc::system::system_programs_get,
+            ipc::system::system_programs_uninstall,
             ipc::system::system_health_collect,
             ipc::system::system_health_history,
             ipc::system::system_ram_get,

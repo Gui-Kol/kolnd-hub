@@ -27,6 +27,10 @@ use crate::system::benchmark::{
     self, append_result, default_benchmark_path, load_results, run_cpu_benchmark,
     save_gpu_benchmark, validate_gpu_benchmark_payload, BenchmarkEntry,
 };
+use crate::system::display::{
+    self, spawn_revert_watchdog, DisplayChangeState, DisplayChangeTicket, DisplayConfirmResult,
+    DisplayRevertResult, DisplayRevertedEvent, PendingDisplayAction,
+};
 use crate::system::health::{self, record_health_snapshot, HealthSnapshot};
 use crate::system::hwmon::{
     collect_hwmon_snapshot, normalize_interval_ms, HwmonSnapshot, HwmonStream, HWMON_EVENT,
@@ -37,13 +41,13 @@ use crate::system::memory::{
 };
 use crate::system::network::{self, NetworkInfo};
 use crate::system::now_ms;
-use crate::system::programs::{self, InstalledProgram};
+use crate::system::programs::{self, InstalledProgram, ProgramUninstallState};
 use crate::system::startup::{
     self, list_startup_items, set_startup_enabled, set_startup_importance, validate_startup_toggle,
     StartupItem, StartupToggle,
 };
 use crate::system::temp_clean::{self, TempCleanResult, TempPreview};
-use crate::system::video::{self, VideoInfo};
+use crate::system::video::{self, PowerScheme, VideoInfo};
 use crate::system::winget::{
     cancel_upgrade, list_upgrades, upgrade_one, validate_upgrade_payload, WingetCancelResult,
     WingetListResult, WingetState, WingetUpgradeResult,
@@ -292,12 +296,337 @@ pub fn system_startup_set_importance(
 
 // ── Vídeo e energia ───────────────────────────────────────────────────────
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayModePayload {
+    pub display_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub refresh_hz: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayScalePayload {
+    pub display_id: String,
+    pub percent: u32,
+}
+
+fn validate_display_id_field(
+    map: &serde_json::Map<String, Value>,
+) -> Result<String, ValidationError> {
+    let raw = map
+        .get("displayId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| ValidationError::invalid_type("displayId"))?;
+    if raw.is_empty() {
+        return Err(ValidationError::empty("displayId"));
+    }
+    if raw.len() > display::MAX_DISPLAY_ID_LENGTH {
+        return Err(ValidationError::too_long(
+            "displayId",
+            display::MAX_DISPLAY_ID_LENGTH,
+        ));
+    }
+    if !display::is_valid_display_id(raw) {
+        return Err(ValidationError::invalid_format("displayId"));
+    }
+    Ok(raw.to_owned())
+}
+
+fn required_u32(
+    map: &serde_json::Map<String, Value>,
+    field: &'static str,
+) -> Result<u32, ValidationError> {
+    let value = map
+        .get(field)
+        .and_then(Value::as_u64)
+        .filter(|value| *value <= u64::from(u32::MAX))
+        .ok_or_else(|| ValidationError::invalid_type(field))?;
+    u32::try_from(value).map_err(|_| ValidationError::invalid_type(field))
+}
+
+/// Valida o payload `{ displayId, width, height, refreshHz }`.
+pub fn validate_display_mode_payload(
+    payload: &Value,
+) -> Result<DisplayModePayload, ValidationError> {
+    let map = validate_strict_object(
+        payload,
+        "payload",
+        &["displayId", "width", "height", "refreshHz"],
+        &["displayId", "width", "height", "refreshHz"],
+    )?;
+    let display_id = validate_display_id_field(&map)?;
+    let width = required_u32(&map, "width")?;
+    let height = required_u32(&map, "height")?;
+    let refresh_hz = required_u32(&map, "refreshHz")?;
+    if !(display::MIN_WIDTH..=display::MAX_WIDTH).contains(&width) {
+        return Err(ValidationError::invalid_format("width"));
+    }
+    if !(display::MIN_HEIGHT..=display::MAX_HEIGHT).contains(&height) {
+        return Err(ValidationError::invalid_format("height"));
+    }
+    if !(display::MIN_REFRESH_HZ..=display::MAX_REFRESH_HZ).contains(&refresh_hz) {
+        return Err(ValidationError::invalid_format("refreshHz"));
+    }
+    Ok(DisplayModePayload {
+        display_id,
+        width,
+        height,
+        refresh_hz,
+    })
+}
+
+/// Valida o payload `{ displayId, percent }` (degraus de escala conhecidos).
+pub fn validate_display_scale_payload(
+    payload: &Value,
+) -> Result<DisplayScalePayload, ValidationError> {
+    let map = validate_strict_object(
+        payload,
+        "payload",
+        &["displayId", "percent"],
+        &["displayId", "percent"],
+    )?;
+    let display_id = validate_display_id_field(&map)?;
+    let percent = required_u32(&map, "percent")?;
+    if !display::SCALE_STEPS.contains(&percent) {
+        return Err(ValidationError::invalid_format("percent"));
+    }
+    Ok(DisplayScalePayload {
+        display_id,
+        percent,
+    })
+}
+
+fn display_state_of(app: &AppHandle) -> Arc<DisplayChangeState> {
+    let state = app.state::<Arc<DisplayChangeState>>();
+    Arc::clone(state.inner())
+}
+
 #[tauri::command]
 pub async fn system_video_get(app: AppHandle) -> IpcResponse<VideoInfo> {
     if let Err(error) = flow_check(&app) {
         return IpcResponse::fail(error);
     }
     blocking("system:video-get", || Ok(video::query_video_info())).await
+}
+
+#[tauri::command]
+pub async fn system_video_power_plan_set(
+    app: AppHandle,
+    payload: Value,
+) -> IpcResponse<PowerScheme> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let id = match map_validation(
+        "system:video-power-plan-set",
+        video::validate_power_plan_payload(&payload),
+    ) {
+        Ok(id) => id,
+        Err(error) => return IpcResponse::fail(error),
+    };
+    blocking("system:video-power-plan-set", move || {
+        video::set_active_power_scheme(&id)
+            .map_err(|message| IpcError::new(IpcErrorCode::InvalidArgument, message))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn system_video_mode_set(
+    app: AppHandle,
+    payload: Value,
+) -> IpcResponse<DisplayChangeTicket> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let input = match map_validation(
+        "system:video-mode-set",
+        validate_display_mode_payload(&payload),
+    ) {
+        Ok(input) => input,
+        Err(error) => return IpcResponse::fail(error),
+    };
+    let state = display_state_of(&app);
+    let app_for_task = app.clone();
+    blocking("system:video-mode-set", move || {
+        let displays = display::query_displays();
+        let display = displays
+            .iter()
+            .find(|item| item.id.eq_ignore_ascii_case(&input.display_id))
+            .ok_or_else(|| {
+                IpcError::new(IpcErrorCode::InvalidArgument, "Monitor não encontrado.")
+            })?;
+        let available = display.resolutions.iter().any(|resolution| {
+            resolution.width == input.width
+                && resolution.height == input.height
+                && resolution.refresh_rates.contains(&input.refresh_hz)
+        });
+        if !available {
+            return Err(IpcError::new(
+                IpcErrorCode::NotAllowed,
+                display::resolution_error_message(-100),
+            ));
+        }
+        let (Some(previous_width), Some(previous_height), Some(previous_refresh)) =
+            (display.width, display.height, display.refresh_hz)
+        else {
+            return Err(IpcError::new(
+                IpcErrorCode::InvalidArgument,
+                "Não foi possível ler o modo atual da tela.",
+            ));
+        };
+        display::apply_display_mode(&display.id, input.width, input.height, input.refresh_hz)
+            .map_err(|message| IpcError::new(IpcErrorCode::InvalidArgument, message))?;
+        let ticket = state.schedule(PendingDisplayAction::Mode {
+            device: display.id.clone(),
+            width: previous_width,
+            height: previous_height,
+            refresh_hz: previous_refresh,
+        });
+        let change_id = ticket.id;
+        let timeout_ms = ticket.timeout_ms;
+        spawn_revert_watchdog(
+            Arc::clone(&state),
+            change_id,
+            timeout_ms,
+            move |ok, error| {
+                let _ = app_for_task.emit(
+                    "system:display-reverted",
+                    DisplayRevertedEvent {
+                        change_id,
+                        ok,
+                        error,
+                    },
+                );
+            },
+        );
+        logger::info(
+            "system",
+            "video: resolução/taxa aplicada; aguardando confirmação",
+        );
+        Ok(ticket)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn system_video_scale_set(
+    app: AppHandle,
+    payload: Value,
+) -> IpcResponse<DisplayChangeTicket> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let input = match map_validation(
+        "system:video-scale-set",
+        validate_display_scale_payload(&payload),
+    ) {
+        Ok(input) => input,
+        Err(error) => return IpcResponse::fail(error),
+    };
+    let state = display_state_of(&app);
+    let app_for_task = app.clone();
+    blocking("system:video-scale-set", move || {
+        let displays = display::query_displays();
+        let display = displays
+            .iter()
+            .find(|item| item.id.eq_ignore_ascii_case(&input.display_id))
+            .ok_or_else(|| {
+                IpcError::new(IpcErrorCode::InvalidArgument, "Monitor não encontrado.")
+            })?;
+        let Some(scale_info) = display.scale.as_ref() else {
+            return Err(IpcError::new(
+                IpcErrorCode::NotAllowed,
+                "Não foi possível ler a escala atual da tela.",
+            ));
+        };
+        if !scale_info.options.contains(&input.percent) {
+            return Err(IpcError::new(
+                IpcErrorCode::NotAllowed,
+                display::scale_error_message(-100),
+            ));
+        }
+        let raw = display::read_display_scale(&display.id).ok_or_else(|| {
+            IpcError::new(
+                IpcErrorCode::InvalidArgument,
+                "Não foi possível ler a escala atual da tela.",
+            )
+        })?;
+        let rel = display::scale_percent_to_rel(
+            input.percent,
+            scale_info.recommended,
+            raw.min_rel,
+            raw.max_rel,
+        )
+        .ok_or_else(|| {
+            IpcError::new(IpcErrorCode::NotAllowed, display::scale_error_message(-100))
+        })?;
+        let previous_rel = raw.cur_rel;
+        display::apply_display_scale_rel(&display.id, rel)
+            .map_err(|message| IpcError::new(IpcErrorCode::InvalidArgument, message))?;
+        let ticket = state.schedule(PendingDisplayAction::Scale {
+            device: display.id.clone(),
+            scale_rel: previous_rel,
+        });
+        let change_id = ticket.id;
+        let timeout_ms = ticket.timeout_ms;
+        spawn_revert_watchdog(
+            Arc::clone(&state),
+            change_id,
+            timeout_ms,
+            move |ok, error| {
+                let _ = app_for_task.emit(
+                    "system:display-reverted",
+                    DisplayRevertedEvent {
+                        change_id,
+                        ok,
+                        error,
+                    },
+                );
+            },
+        );
+        logger::info("system", "video: escala aplicada; aguardando confirmação");
+        Ok(ticket)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn system_video_change_confirm(app: AppHandle) -> IpcResponse<DisplayConfirmResult> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let state = display_state_of(&app);
+    blocking("system:video-change-confirm", move || {
+        let confirmed = state.confirm();
+        Ok(DisplayConfirmResult {
+            ok: true,
+            confirmed,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn system_video_change_revert(app: AppHandle) -> IpcResponse<DisplayRevertResult> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let state = display_state_of(&app);
+    blocking("system:video-change-revert", move || {
+        match state.revert_pending() {
+            Some(Ok(())) | None => Ok(DisplayRevertResult {
+                ok: true,
+                error: None,
+            }),
+            Some(Err(message)) => Ok(DisplayRevertResult {
+                ok: false,
+                error: Some(message),
+            }),
+        }
+    })
+    .await
 }
 
 // ── winget ────────────────────────────────────────────────────────────────
@@ -388,6 +717,35 @@ pub async fn system_programs_get(app: AppHandle) -> IpcResponse<Vec<InstalledPro
         return IpcResponse::fail(error);
     }
     blocking("system:programs-get", || Ok(programs::list_programs())).await
+}
+
+#[tauri::command]
+pub async fn system_programs_uninstall(
+    app: AppHandle,
+    payload: Value,
+) -> IpcResponse<programs::ProgramUninstallResult> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let input = match map_validation(
+        "system:programs-uninstall",
+        programs::validate_uninstall_payload(&payload),
+    ) {
+        Ok(input) => input,
+        Err(error) => return IpcResponse::fail(error),
+    };
+    let state = Arc::clone(app.state::<Arc<ProgramUninstallState>>().inner());
+    blocking("system:programs-uninstall", move || {
+        let _guard = state.try_begin().ok_or_else(|| {
+            IpcError::new(
+                IpcErrorCode::Busy,
+                "Já existe uma desinstalação em andamento. Aguarde o término e tente de novo.",
+            )
+        })?;
+        logger::info("system", "programas: desinstalação solicitada");
+        Ok(programs::uninstall_program(&input.id, input.elevated))
+    })
+    .await
 }
 
 // ── Saúde e memória ───────────────────────────────────────────────────────

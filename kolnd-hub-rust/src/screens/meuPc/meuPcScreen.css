@@ -134,6 +134,69 @@
   font-size: var(--font-size-caption, 12px);
 }
 
+.kolnd-meu-pc__notice {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-meu-pc__notice--success {
+  color: var(--success);
+  background: var(--success-muted);
+  border-color: var(--success-border);
+}
+
+.kolnd-meu-pc__notice--warning {
+  color: var(--warning);
+  background: var(--warning-muted);
+  border-color: var(--warning-border);
+}
+
+.kolnd-meu-pc__notice--danger {
+  color: var(--danger);
+  background: var(--danger-muted);
+  border-color: var(--danger-border);
+}
+
+.kolnd-meu-pc__countdown {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kolnd-meu-pc__details {
+  margin-top: 4px;
+}
+
+.kolnd-meu-pc__details summary {
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption, 12px);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.kolnd-meu-pc__log {
+  margin: 8px 0 0;
+  max-height: 200px;
+  padding: 8px;
+  overflow: auto;
+  color: var(--text-secondary);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono, ui-monospace, 'Cascadia Mono', Consolas, monospace);
+  font-size: var(--font-size-caption, 12px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kolnd-meu-pc__field-row {
+  align-items: flex-end;
+}
+
 .kolnd-meu-pc__warning {
   margin: 0;
   padding: 10px 12px;

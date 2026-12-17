@@ -83,14 +83,29 @@ function defaultVideo() {
   return {
     displays: [
       {
-        id: 'd1',
+        id: '\\\\.\\DISPLAY1',
         name: 'Monitor Principal',
         primary: true,
         width: 1920,
         height: 1080,
-        refreshHz: 144
+        refreshHz: 144,
+        resolutions: [
+          { width: 2560, height: 1440, recommended: false, refreshRates: [165, 144] },
+          { width: 1920, height: 1080, recommended: true, refreshRates: [144, 120, 60] },
+          { width: 1280, height: 720, recommended: false, refreshRates: [60] }
+        ],
+        scale: { current: 125, recommended: 100, options: [100, 125, 150] }
       },
-      { id: 'd2', name: 'Secundário', primary: false, width: null, height: null }
+      {
+        id: '\\\\.\\DISPLAY2',
+        name: 'Secundário',
+        primary: false,
+        width: null,
+        height: null,
+        refreshHz: null,
+        resolutions: [],
+        scale: null
+      }
     ],
     scalePercent: 125,
     powerPlan: { id: 'p1', name: 'Equilibrado' },
@@ -278,6 +293,18 @@ function createMeuPcFixture(options = {}) {
         return ok(args?.payload?.importance)
       case 'system_video_get':
         return ok(data.video)
+      case 'system_video_power_plan_set': {
+        const plan = (data.video?.powerPlans ?? []).find((item) => item.id === args?.payload?.id)
+        return ok(plan ?? { id: args?.payload?.id, name: 'Plano' })
+      }
+      case 'system_video_mode_set':
+        return ok({ id: 1, timeoutMs: 10000, deadline: Date.now() + 10000 })
+      case 'system_video_scale_set':
+        return ok({ id: 2, timeoutMs: 10000, deadline: Date.now() + 10000 })
+      case 'system_video_change_confirm':
+        return ok({ ok: true, confirmed: true })
+      case 'system_video_change_revert':
+        return ok({ ok: true })
       case 'system_winget_list':
         return ok(data.winget)
       case 'system_winget_upgrade':
@@ -299,6 +326,14 @@ function createMeuPcFixture(options = {}) {
         })
       case 'system_programs_get':
         return ok(data.programs)
+      case 'system_programs_uninstall':
+        return ok({
+          id: args?.payload?.id ?? '',
+          name: 'Mozilla Firefox',
+          ok: true,
+          needsAdmin: false,
+          exitCode: 0
+        })
       case 'system_health_history':
         return ok(data.health)
       case 'system_health_collect':
@@ -587,7 +622,7 @@ test('aba Início: render completo, toggle, importância, erros e lista vazia', 
   )
 })
 
-test('Vídeo e energia: dados completos e estado vazio/parcial', async () => {
+test('Vídeo e energia: render editável, monitores, planos e estados vazio/parcial', async () => {
   const fixture = createMeuPcFixture()
   await startScreen(fixture)
   clickTab(fixture, 'video')
@@ -599,10 +634,34 @@ test('Vídeo e energia: dados completos e estado vazio/parcial', async () => {
   assert.match(panel.textContent, /Monitor Principal/)
   assert.match(panel.textContent, /Principal/)
   assert.match(panel.textContent, /1920 × 1080 • 144 Hz/)
-  assert.match(panel.textContent, /Secundário/)
-  assert.match(panel.textContent, /Resolução não informada/)
   assert.match(panel.textContent, /Equilibrado \(ativo\)/)
   assert.match(panel.textContent, /Alto desempenho/)
+  assert.match(panel.textContent, /Resolução de tela/)
+  const resolution = inputById(fixture, 'kolnd-video-resolution')
+  assert.equal(resolution.value, '1920x1080')
+  assert.equal(resolution.querySelectorAll('option').length, 3)
+  assert.match(resolution.textContent, /1920 × 1080 \(Recomendado\)/)
+  const refresh = inputById(fixture, 'kolnd-video-refresh')
+  assert.equal(refresh.value, '144')
+  assert.match(refresh.textContent, /144 Hz \(Recomendado\)/)
+  const scale = inputById(fixture, 'kolnd-video-scale')
+  assert.equal(scale.value, '125')
+  assert.match(scale.textContent, /100% \(Recomendado\)/)
+  const monitor = inputById(fixture, 'kolnd-video-monitor')
+  assert.equal(monitor.value, '\\\\.\\DISPLAY1')
+  assert.match(monitor.textContent, /1\. Monitor Principal/)
+  assert.match(monitor.textContent, /2\. Secundário/)
+
+  monitor.value = '\\\\.\\DISPLAY2'
+  monitor.dispatch('change')
+  await flushPromises()
+  panel = panelOf(fixture, 'video')
+  assert.match(panel.textContent, /Secundário/)
+  assert.match(panel.textContent, /Resolução não informada/)
+  assert.match(panel.textContent, /Resoluções não disponíveis para este monitor\./)
+  assert.match(panel.textContent, /Escala não disponível para este monitor\./)
+  assert.equal(inputById(fixture, 'kolnd-video-resolution'), null)
+  assert.equal(inputById(fixture, 'kolnd-video-scale'), null)
 
   fixture.overrides.system_video_get = () =>
     Promise.resolve(ok({ displays: [], scalePercent: null, powerPlan: null, powerPlans: [] }))
@@ -611,8 +670,576 @@ test('Vídeo e energia: dados completos e estado vazio/parcial', async () => {
   panel = panelOf(fixture, 'video')
   assert.match(panel.textContent, /Nenhum adaptador de vídeo foi lido\./)
   assert.match(panel.textContent, /Não foi possível ler o powercfg/)
+  assert.match(panel.textContent, /Não foi possível ler os planos de energia do Windows\./)
   assert.equal(panel.querySelector('.kolnd-meu-pc__chips'), null)
   assert.equal(panel.querySelectorAll('.kolnd-meu-pc__stat')[0].textContent.includes('—'), true)
+})
+
+test('Vídeo e energia: aplica resolução/taxa/escala com confirmação, reversão e erros', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'video')
+  await flushPromises()
+  const { doc, bus } = fixture
+
+  // Alterar resolução: 144 Hz preservado (2560x1440 aceita 144).
+  let select = inputById(fixture, 'kolnd-video-resolution')
+  select.value = '2560x1440'
+  select.dispatch('change')
+  await flushPromises()
+  let modeCall = fixture.calls.filter((call) => call.command === 'system_video_mode_set').pop()
+  assert.deepEqual(modeCall.args, {
+    payload: {
+      displayId: '\\\\.\\DISPLAY1',
+      width: 2560,
+      height: 1440,
+      refreshHz: 144
+    }
+  })
+  let modal = doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  assert.match(modal.textContent, /Manter estas configurações\?/)
+  assert.match(modal.textContent, /Aplicado em Monitor Principal: 2560 × 1440 · 144 Hz\./)
+  assert.match(modal.textContent, /1920 × 1080 · 144 Hz em 10 s/)
+  assert.match(modal.textContent, /Voltando em/)
+  assert.equal(inputById(fixture, 'kolnd-video-resolution').disabled, true)
+
+  // Confirmação com spinner (busy) e sucesso.
+  const confirmDeferred = deferred()
+  fixture.overrides.system_video_change_confirm = () => confirmDeferred.promise
+  buttonByText(modal, 'Manter alteração').dispatch('click')
+  await flushPromises()
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_video_change_confirm').length,
+    1
+  )
+  confirmDeferred.resolve(ok({ ok: true, confirmed: true }))
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  let panel = panelOf(fixture, 'video')
+  const notice = panel.querySelector('.kolnd-meu-pc__notice')
+  assert.ok(notice)
+  assert.equal(notice.getAttribute('role'), 'status')
+  assert.match(panel.textContent, /Monitor Principal: 2560 × 1440 · 144 Hz\./)
+  assert.equal(inputById(fixture, 'kolnd-video-resolution').disabled, false)
+
+  // Escala: percentual enviado; confirmação recusada por timeout já revertido.
+  fixture.overrides.system_video_change_confirm = () =>
+    Promise.resolve(ok({ ok: true, confirmed: false }))
+  select = inputById(fixture, 'kolnd-video-scale')
+  select.value = '150'
+  select.dispatch('change')
+  await flushPromises()
+  let scaleCall = fixture.calls.filter((call) => call.command === 'system_video_scale_set').pop()
+  assert.deepEqual(scaleCall.args, {
+    payload: { displayId: '\\\\.\\DISPLAY1', percent: 150 }
+  })
+  modal = doc.body.querySelector('.kolnd-modal')
+  assert.match(modal.textContent, /Escala de Monitor Principal/)
+  assert.match(modal.textContent, /150%/)
+  assert.match(modal.textContent, /125%/)
+  buttonByText(modal, 'Manter alteração').dispatch('click')
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  panel = panelOf(fixture, 'video')
+  assert.match(panel.textContent, /O tempo para confirmar terminou — a alteração foi revertida\./)
+  assert.equal(panel.querySelector('.kolnd-meu-pc__notice').getAttribute('role'), 'alert')
+  delete fixture.overrides.system_video_change_confirm
+
+  // Taxa de atualização: altera para 60 Hz e reverte manualmente.
+  select = inputById(fixture, 'kolnd-video-refresh')
+  assert.ok(select)
+  select.value = '60'
+  select.dispatch('change')
+  await flushPromises()
+  modeCall = fixture.calls.filter((call) => call.command === 'system_video_mode_set').pop()
+  assert.equal(modeCall.args.payload.width, 1920)
+  assert.equal(modeCall.args.payload.height, 1080)
+  assert.equal(modeCall.args.payload.refreshHz, 60)
+  modal = doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  buttonByText(modal, 'Reverter agora').dispatch('click')
+  await flushPromises()
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_video_change_revert').length,
+    1
+  )
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  panel = panelOf(fixture, 'video')
+  assert.match(panel.textContent, /Alteração revertida\./)
+
+  // Retorno do backend sem ticket: aplica sem confirmação, com resolução 1280x720 (60 Hz).
+  fixture.overrides.system_video_mode_set = () => Promise.resolve(ok({}))
+  select = inputById(fixture, 'kolnd-video-resolution')
+  select.value = '1280x720'
+  select.dispatch('change')
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  panel = panelOf(fixture, 'video')
+  assert.match(panel.textContent, /Monitor Principal: 1280 × 720 · 60 Hz\./)
+  delete fixture.overrides.system_video_mode_set
+
+  // Evento de reversão automática: ok e erro; ids antigos/estranhos são ignorados.
+  select = inputById(fixture, 'kolnd-video-resolution')
+  select.value = '1280x720'
+  select.dispatch('change')
+  await flushPromises()
+  assert.ok(doc.body.querySelector('.kolnd-modal'))
+  bus.emit('system:display-reverted', { changeId: 999, ok: true })
+  await flushPromises()
+  assert.ok(doc.body.querySelector('.kolnd-modal'))
+  bus.emit('system:display-reverted', { changeId: 1, ok: true })
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  panel = panelOf(fixture, 'video')
+  assert.match(panel.textContent, /Nenhuma confirmação em 10 s — voltamos para a configuração anterior\./)
+
+  select = inputById(fixture, 'kolnd-video-resolution')
+  select.value = '1280x720'
+  select.dispatch('change')
+  await flushPromises()
+  assert.ok(doc.body.querySelector('.kolnd-modal'))
+  bus.emit('system:display-reverted', { changeId: 1, ok: false, error: 'Falha ao voltar.' })
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  assert.match(panelOf(fixture, 'video').textContent, /Falha ao voltar\./)
+
+  // Erro ao aplicar resolução: alerta inline e sem modal.
+  fixture.overrides.system_video_mode_set = () => Promise.reject(new Error('Modo recusado.'))
+  select = inputById(fixture, 'kolnd-video-resolution')
+  select.value = '1280x720'
+  select.dispatch('change')
+  await flushPromises()
+  panel = panelOf(fixture, 'video')
+  assert.match(panel.textContent, /Modo recusado\./)
+  assert.equal(panel.querySelector('.kolnd-meu-pc__notice').getAttribute('role'), 'alert')
+  delete fixture.overrides.system_video_mode_set
+
+  // Erro ao aplicar escala e falha na confirmação/reversão.
+  fixture.overrides.system_video_scale_set = () => Promise.resolve(ok({ id: 3, deadline: Date.now() + 10000 }))
+  select = inputById(fixture, 'kolnd-video-scale')
+  select.value = '100'
+  select.dispatch('change')
+  await flushPromises()
+  modal = doc.body.querySelector('.kolnd-modal')
+  fixture.overrides.system_video_change_confirm = () =>
+    Promise.reject(new Error('confirm falhou'))
+  buttonByText(modal, 'Manter alteração').dispatch('click')
+  await flushPromises()
+  assert.ok(doc.body.querySelector('.kolnd-modal'))
+  assert.equal(lastToast(fixture), 'confirm falhou')
+  assert.match(
+    panelOf(fixture, 'video').textContent,
+    /Não foi possível confirmar a alteração\. Aguarde a reversão automática\./
+  )
+  delete fixture.overrides.system_video_change_confirm
+  fixture.overrides.system_video_change_revert = () =>
+    Promise.resolve(ok({ ok: false, error: 'Revert recusado.' }))
+  buttonByText(doc.body.querySelector('.kolnd-modal'), 'Reverter agora').dispatch('click')
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  assert.match(panelOf(fixture, 'video').textContent, /Revert recusado\./)
+  delete fixture.overrides.system_video_change_revert
+
+  fixture.overrides.system_video_scale_set = () => Promise.reject(new Error('Escala negada.'))
+  select = inputById(fixture, 'kolnd-video-scale')
+  select.value = '150'
+  select.dispatch('change')
+  await flushPromises()
+  assert.match(panelOf(fixture, 'video').textContent, /Escala negada\./)
+
+  // Fechar o modal (X) também dispara a reversão.
+  delete fixture.overrides.system_video_scale_set
+  fixture.overrides.system_video_scale_set = () =>
+    Promise.resolve(ok({ id: 4, deadline: Date.now() + 10000 }))
+  select = inputById(fixture, 'kolnd-video-scale')
+  select.value = '150'
+  select.dispatch('change')
+  await flushPromises()
+  const beforeReverts = fixture.calls.filter(
+    (call) => call.command === 'system_video_change_revert'
+  ).length
+  doc.body.querySelector('.kolnd-modal .kolnd-modal__close').dispatch('click')
+  await flushPromises()
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_video_change_revert').length,
+    beforeReverts + 1
+  )
+  delete fixture.overrides.system_video_scale_set
+
+  // Rejeição no revert manual: mantém o aviso e o modal para o timeout agir.
+  fixture.overrides.system_video_mode_set = () =>
+    Promise.resolve(ok({ id: 5, deadline: Date.now() + 10000 }))
+  select = inputById(fixture, 'kolnd-video-resolution')
+  select.value = '1280x720'
+  select.dispatch('change')
+  await flushPromises()
+  fixture.overrides.system_video_change_revert = () =>
+    Promise.reject(new Error('revert caiu'))
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Reverter agora').dispatch('click')
+  await flushPromises()
+  assert.ok(doc.body.querySelector('.kolnd-modal'))
+  assert.equal(lastToast(fixture), 'revert caiu')
+  assert.match(
+    panelOf(fixture, 'video').textContent,
+    /Não foi possível reverter a alteração agora\. Aguarde a reversão automática\./
+  )
+  // O modal continua aberto; limpa pelo evento de timeout.
+  bus.emit('system:display-reverted', { changeId: 5, ok: true })
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  delete fixture.overrides.system_video_change_revert
+  delete fixture.overrides.system_video_mode_set
+})
+
+test('Vídeo e energia: bordas de contagem, escala sem ticket e falha ao recarregar', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'video')
+  await flushPromises()
+  const { doc, win } = fixture
+
+  // Escala sem ticket (aplicação direta): aviso de sucesso sem modal.
+  fixture.overrides.system_video_scale_set = () => Promise.resolve(ok({}))
+  let select = inputById(fixture, 'kolnd-video-scale')
+  select.value = '150'
+  select.dispatch('change')
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  assert.match(
+    panelOf(fixture, 'video').textContent,
+    /Escala de Monitor Principal alterada para 150%\./
+  )
+  delete fixture.overrides.system_video_scale_set
+
+  // Deadline vencido mostra "Revertendo…" e o tick reagenda o timer.
+  fixture.overrides.system_video_scale_set = () =>
+    Promise.resolve(ok({ id: 9, deadline: Date.now() - 1000 }))
+  select = inputById(fixture, 'kolnd-video-scale')
+  select.value = '100'
+  select.dispatch('change')
+  await flushPromises()
+  let modal = doc.body.querySelector('.kolnd-modal')
+  assert.match(modal.textContent, /Revertendo…/)
+  const pendingTimer = win.timeouts[win.timeouts.length - 1]
+  assert.equal(typeof pendingTimer.callback, 'function')
+  pendingTimer.callback()
+  assert.ok(doc.body.querySelector('.kolnd-modal'))
+  delete fixture.overrides.system_video_scale_set
+
+  // Evento de reversão sem mensagem usa fallback amigável.
+  fixture.bus.emit('system:display-reverted', { changeId: 9, ok: false })
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  assert.match(
+    panelOf(fixture, 'video').textContent,
+    /Não foi possível reverter a alteração\. Verifique as configurações de tela\./
+  )
+
+  // Falha ao recarregar depois de uma aplicação mantém o aviso de erro do IPC.
+  fixture.overrides.system_video_mode_get = undefined
+  fixture.overrides.system_video_get = () => Promise.reject(new Error('leitura caiu'))
+  fixture.overrides.system_video_mode_set = () => Promise.resolve(ok({ id: 10 }))
+  select = inputById(fixture, 'kolnd-video-resolution')
+  select.value = '1280x720'
+  select.dispatch('change')
+  await flushPromises()
+  modal = doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  fixture.bus.emit('system:display-reverted', {
+    changeId: 10,
+    ok: false,
+    error: 'Falha real.'
+  })
+  await flushPromises()
+  assert.match(panelOf(fixture, 'video').textContent, /Falha real\./)
+  delete fixture.overrides.system_video_get
+  delete fixture.overrides.system_video_mode_set
+})
+
+test('Vídeo e energia: plano de energia altera com feedback e trata erro', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'video')
+  await flushPromises()
+  const { doc } = fixture
+
+  let panel = panelOf(fixture, 'video')
+  const planButton = findButtonByText(panel, 'Usar este plano')
+  assert.ok(planButton)
+  assert.equal(planButton.getAttribute('aria-label'), 'Ativar plano Alto desempenho')
+  const planDeferred = deferred()
+  fixture.overrides.system_video_power_plan_set = () => planDeferred.promise
+  planButton.dispatch('click')
+  await flushPromises()
+  let defaultPlanCall = fixture.calls.filter(
+    (call) => call.command === 'system_video_power_plan_set'
+  )[0]
+  assert.deepEqual(defaultPlanCall.args, { payload: { id: 'p2' } })
+  assert.equal(inputById(fixture, 'kolnd-video-resolution').disabled, true)
+  planDeferred.resolve(ok({ id: 'p2', name: 'Alto desempenho' }))
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Plano de energia alterado para Alto desempenho.')
+  assert.equal(inputById(fixture, 'kolnd-video-resolution').disabled, false)
+
+  fixture.overrides.system_video_power_plan_set = () =>
+    Promise.reject(new Error('Plano indisponível.'))
+  findButtonByText(panelOf(fixture, 'video'), 'Usar este plano').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Plano indisponível.')
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+})
+
+test('Atualizações: atualizar todos em fila, cancelar, progresso e detalhes', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'winget')
+  await flushPromises()
+  let panel = panelOf(fixture, 'winget')
+  assert.ok(buttonByText(panel, 'Atualizar todos (2)'))
+
+  // Fila: primeiro ok, segundo erro com log; recarrega lista no final.
+  const firstDeferred = deferred()
+  const secondDeferred = deferred()
+  let calls = 0
+  fixture.overrides.system_winget_upgrade = () => {
+    calls += 1
+    return calls === 1 ? firstDeferred.promise : secondDeferred.promise
+  }
+  buttonByText(panel, 'Atualizar todos (2)').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  const progress = panel.querySelector('[role="progressbar"]')
+  assert.ok(progress)
+  assert.equal(progress.getAttribute('aria-valuemax'), '2')
+  assert.equal(progress.getAttribute('aria-valuenow'), '0')
+  assert.match(panel.textContent, /Atualizando: 7-Zip \(1 de 2\)/)
+  assert.equal(buttonByText(panel, 'Verificar atualizações agora').disabled, true)
+  firstDeferred.resolve(ok({ ok: true, exitCode: 0, log: 'primeiro ok' }))
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Atualizando: Mozilla\.Firefox \(2 de 2\)/)
+  assert.equal(panel.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '1')
+  secondDeferred.resolve(ok({ ok: false, exitCode: 1603, log: 'saida detalhada' }))
+  await flushPromises()
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length,
+    2
+  )
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Fila concluída: 1 atualizado\(s\), 1 com erro\./)
+  assert.equal(panel.querySelector('.kolnd-meu-pc__notice').getAttribute('role'), 'status')
+  assert.equal(lastToast(fixture), 'Fila concluída: 1 atualizado(s), 1 com erro.')
+  assert.match(panel.textContent, /Detalhes/)
+  assert.match(panel.textContent, /Código de saída: 1603/)
+  assert.match(panel.textContent, /saida detalhada/)
+  delete fixture.overrides.system_winget_upgrade
+  delete fixture.overrides.system_winget_cancel
+
+  // Fila cancelada no primeiro item (resultado cancelled=true interrompe o loop).
+  calls = 0
+  const cancelDeferred = deferred()
+  fixture.overrides.system_winget_upgrade = () => {
+    calls += 1
+    return cancelDeferred.promise
+  }
+  fixture.overrides.system_winget_cancel = () => Promise.resolve(ok({ ok: true }))
+  buttonByText(panelOf(fixture, 'winget'), 'Atualizar todos (2)').dispatch('click')
+  await flushPromises()
+  buttonByText(panelOf(fixture, 'winget'), 'Cancelar atualização em andamento').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Cancelamento solicitado ao winget.')
+  cancelDeferred.resolve(ok({ ok: false, cancelled: true, exitCode: null, log: 'cancelado' }))
+  await flushPromises()
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length,
+    3
+  )
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Fila concluída: 0 atualizado\(s\), 1 cancelado\(s\)\./)
+  assert.match(panel.textContent, /Cancelado/)
+  assert.match(panel.textContent, /cancelado/)
+  delete fixture.overrides.system_winget_cancel
+
+  // Erro de rejeição no item da fila e erro sem mensagem.
+  fixture.overrides.system_winget_upgrade = () => Promise.reject(new Error('IPC caiu'))
+  buttonByText(panelOf(fixture, 'winget'), 'Atualizar todos (2)').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Fila concluída: 0 atualizado\(s\), 2 com erro\./)
+  assert.match(panel.textContent, /IPC caiu/)
+  delete fixture.overrides.system_winget_upgrade
+
+  // Erro de listagem oferece "Tentar novamente" que recarrega a aba.
+  fixture.overrides.system_winget_list = () =>
+    Promise.resolve(ok({ ok: false, error: 'winget quebrado.', items: [] }))
+  await fixture.screen.loadTab('winget', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /winget quebrado\./)
+  fixture.overrides.system_winget_list = () => Promise.resolve(ok(defaultWinget()))
+  buttonByText(panel, 'Tentar novamente').dispatch('click')
+  await flushPromises()
+  assert.ok(panelOf(fixture, 'winget').querySelector('.kolnd-meu-pc__item'))
+})
+
+test('Programas: desinstalar com confirmação, sucesso, admin, erro e cancelamento', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'programs')
+  await flushPromises()
+  const { doc } = fixture
+
+  let panel = panelOf(fixture, 'programs')
+  let items = panel.querySelectorAll('.kolnd-meu-pc__item')
+  assert.equal(items.length, 2)
+  const uninstallButtons = findAll(
+    panel,
+    (node) => node.tagName === 'BUTTON' && node.textContent.trim() === 'Desinstalar'
+  )
+  assert.equal(uninstallButtons.length, 1)
+  assert.equal(uninstallButtons[0].getAttribute('aria-label'), 'Desinstalar Mozilla Firefox')
+
+  // Cancelar no modal não chama IPC.
+  uninstallButtons[0].dispatch('click')
+  let modal = doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  assert.match(modal.textContent, /Desinstalar programa\?/)
+  assert.match(modal.textContent, /Mozilla Firefox/)
+  assert.match(modal.textContent, /Mozilla • v121\.0/)
+  buttonByText(modal, 'Cancelar').dispatch('click')
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_programs_uninstall').length,
+    0
+  )
+
+  // Confirmar: busy durante a chamada e lista atualizada (item removido).
+  const uninstallDeferred = deferred()
+  fixture.overrides.system_programs_uninstall = () => uninstallDeferred.promise
+  buttonByText(panel, 'Desinstalar').dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Desinstalar agora').dispatch('click')
+  await flushPromises()
+  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
+  const uninstallCall = fixture.calls.find((call) => call.command === 'system_programs_uninstall')
+  assert.deepEqual(uninstallCall.args, { payload: { id: 'p1' } })
+  panel = panelOf(fixture, 'programs')
+  assert.match(panel.textContent, /Desinstalando…/)
+  assert.match(panel.textContent, /Desinstalando Mozilla Firefox…/)
+  const busyButtons = findAll(
+    panel,
+    (node) => node.tagName === 'BUTTON' && node.textContent.trim() === 'Desinstalando…'
+  )
+  assert.equal(busyButtons[0].disabled, true)
+  fixture.data.programs = [fixture.data.programs[1]]
+  uninstallDeferred.resolve(
+    ok({ id: 'p1', name: 'Mozilla Firefox', ok: true, needsAdmin: false, exitCode: 0 })
+  )
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Mozilla Firefox desinstalado.')
+  panel = panelOf(fixture, 'programs')
+  assert.equal(panel.querySelectorAll('.kolnd-meu-pc__item').length, 1)
+  assert.doesNotMatch(panel.textContent, /Mozilla Firefox/)
+  delete fixture.overrides.system_programs_uninstall
+
+  // Restaura lista com 2 itens para os próximos cenários.
+  fixture.data.programs = defaultPrograms()
+  await fixture.screen.loadTab('programs', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'programs')
+
+  // Precisa de administrador: badge, botão elevado e confirmação com UAC.
+  fixture.overrides.system_programs_uninstall = () =>
+    Promise.resolve(
+      ok({
+        id: 'p1',
+        name: 'Mozilla Firefox',
+        ok: false,
+        needsAdmin: true,
+        exitCode: null,
+        error: 'O desinstalador precisa de permissão de administrador.',
+        detail: 'saida admin'
+      })
+    )
+  buttonByText(panel, 'Desinstalar').dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Desinstalar agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'programs')
+  assert.equal(lastToast(fixture), 'O desinstalador precisa de permissão de administrador.')
+  assert.match(panel.textContent, /Precisa de administrador/)
+  assert.match(panel.textContent, /saida admin/)
+  const elevatedButton = buttonByText(panel, 'Executar como administrador')
+  assert.ok(elevatedButton)
+  elevatedButton.dispatch('click')
+  modal = doc.body.querySelector('.kolnd-modal')
+  assert.match(modal.textContent, /Desinstalar com permissão de administrador\?/)
+  assert.match(modal.textContent, /UAC/)
+  const elevatedDeferred = deferred()
+  fixture.overrides.system_programs_uninstall = () => elevatedDeferred.promise
+  buttonByText(modal, 'Desinstalar agora').dispatch('click')
+  await flushPromises()
+  const elevatedCall = fixture.calls
+    .filter((call) => call.command === 'system_programs_uninstall')
+    .pop()
+  assert.deepEqual(elevatedCall.args, { payload: { id: 'p1', elevated: true } })
+  elevatedDeferred.resolve(
+    ok({
+      id: 'p1',
+      name: 'Mozilla Firefox',
+      ok: true,
+      needsAdmin: false,
+      exitCode: 3010,
+      needsReboot: true
+    })
+  )
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Mozilla Firefox desinstalado. Reinicie o PC para concluir.')
+  delete fixture.overrides.system_programs_uninstall
+
+  // Erro com laudo e erro de IPC.
+  fixture.overrides.system_programs_uninstall = () =>
+    Promise.resolve(
+      ok({
+        id: 'p1',
+        name: 'Mozilla Firefox',
+        ok: false,
+        needsAdmin: false,
+        exitCode: 1603,
+        error: 'O Windows não conseguiu desinstalar (código 1603).',
+        detail: 'linha 1\nlinha 2'
+      })
+    )
+  buttonByText(panelOf(fixture, 'programs'), 'Desinstalar').dispatch('click')
+  buttonByText(doc.body.querySelector('.kolnd-modal'), 'Desinstalar agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'programs')
+  assert.equal(lastToast(fixture), 'O Windows não conseguiu desinstalar (código 1603).')
+  assert.match(panel.textContent, /Erro/)
+  assert.match(panel.textContent, /linha 1/)
+  assert.ok(panel.querySelector('.kolnd-meu-pc__log'))
+
+  fixture.overrides.system_programs_uninstall = () => Promise.reject(new Error('uninstall caiu'))
+  buttonByText(panelOf(fixture, 'programs'), 'Desinstalar').dispatch('click')
+  buttonByText(doc.body.querySelector('.kolnd-modal'), 'Desinstalar agora').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'uninstall caiu')
+  assert.match(panelOf(fixture, 'programs').textContent, /uninstall caiu/)
+  delete fixture.overrides.system_programs_uninstall
+
+  // Resultado sem nome/mensagem e falha no reload mantendo a lista.
+  fixture.overrides.system_programs_uninstall = () =>
+    Promise.resolve(ok({ id: 'p1', ok: false, needsAdmin: false, exitCode: null }))
+  fixture.overrides.system_programs_get = () => Promise.reject(new Error('lista caiu'))
+  buttonByText(panelOf(fixture, 'programs'), 'Desinstalar').dispatch('click')
+  buttonByText(doc.body.querySelector('.kolnd-modal'), 'Desinstalar agora').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Não foi possível desinstalar Mozilla Firefox.')
+  assert.ok(panelOf(fixture, 'programs').querySelector('.kolnd-meu-pc__item'))
+  delete fixture.overrides.system_programs_get
+  delete fixture.overrides.system_programs_uninstall
 })
 
 test('Atualizações (winget): lista, verificar, cancelar, atualizar/busy, estados e erros', async () => {

@@ -56,6 +56,112 @@ fn hwmon_payload_normaliza_intervalo() {
 }
 
 #[test]
+fn display_mode_payload_valida_objeto_estrito_e_limites() {
+    let parsed = validate_display_mode_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY1",
+        "width": 1920,
+        "height": 1080,
+        "refreshHz": 144
+    }))
+    .unwrap();
+    assert_eq!(parsed.display_id, "\\\\.\\DISPLAY1");
+    assert_eq!(parsed.width, 1920);
+    assert_eq!(parsed.height, 1080);
+    assert_eq!(parsed.refresh_hz, 144);
+
+    assert!(validate_display_mode_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY1",
+        "width": 319,
+        "height": 1080,
+        "refreshHz": 60
+    }))
+    .is_err());
+    assert!(validate_display_mode_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY1",
+        "width": 1920,
+        "height": 100,
+        "refreshHz": 60
+    }))
+    .is_err());
+    assert!(validate_display_mode_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY1",
+        "width": 1920,
+        "height": 1080,
+        "refreshHz": 10
+    }))
+    .is_err());
+    assert!(validate_display_mode_payload(&json!({
+        "displayId": "cmd.exe",
+        "width": 1920,
+        "height": 1080,
+        "refreshHz": 60
+    }))
+    .is_err());
+    assert!(validate_display_mode_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY1",
+        "width": "1920",
+        "height": 1080,
+        "refreshHz": 60
+    }))
+    .is_err());
+    assert!(validate_display_mode_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY1",
+        "width": 1920,
+        "height": 1080,
+        "refreshHz": 60,
+        "extra": true
+    }))
+    .is_err());
+    assert!(validate_display_mode_payload(&json!([])).is_err());
+    assert!(validate_display_mode_payload(&json!({
+        "displayId": "",
+        "width": 1920,
+        "height": 1080,
+        "refreshHz": 60
+    }))
+    .is_err());
+    assert!(validate_display_mode_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY123456789012345678901234",
+        "width": 1920,
+        "height": 1080,
+        "refreshHz": 60
+    }))
+    .is_err());
+}
+
+#[test]
+fn display_scale_payload_exige_degrau_conhecido() {
+    let parsed = validate_display_scale_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY2",
+        "percent": 150
+    }))
+    .unwrap();
+    assert_eq!(parsed.percent, 150);
+    assert!(validate_display_scale_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY2",
+        "percent": 133
+    }))
+    .is_err());
+    assert!(validate_display_scale_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY2",
+        "percent": "150"
+    }))
+    .is_err());
+    assert!(validate_display_scale_payload(&json!({
+        "displayId": "x",
+        "percent": 125
+    }))
+    .is_err());
+    assert!(validate_display_scale_payload(&json!({
+        "displayId": "\\\\.\\DISPLAY2",
+        "percent": 125,
+        "extra": 1
+    }))
+    .is_err());
+    assert!(validate_display_scale_payload(&json!({})).is_err());
+}
+
+#[test]
 fn resultados_ipc_serializam_em_camel_case() {
     let outcome = BenchmarkSaveOutcome {
         entry: BenchmarkEntry {

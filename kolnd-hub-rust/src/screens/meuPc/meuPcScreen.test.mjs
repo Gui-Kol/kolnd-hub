@@ -6,6 +6,7 @@ import {
   createTauriInvoke,
   describeRamOptimize,
   describeWingetList,
+  displayLabel,
   filterPrograms,
   formatAcceleratorLabel,
   formatBytes,
@@ -17,6 +18,11 @@ import {
   normalizeAccelerator,
   normalizeHudFpsReading,
   normalizeSearchText,
+  pickRefreshRate,
+  refreshLabel,
+  resolutionLabel,
+  scaleLabel,
+  summarizeProgramUninstall,
   summarizeTempClean,
   summarizeTempPreview,
   unwrapIpcResponse,
@@ -283,6 +289,66 @@ test('accelerator normaliza, formata e le eventos de teclado', () => {
     }),
     null
   )
+})
+
+test('rotulos de video e selecao de taxa seguem o padrao do Windows', () => {
+  assert.equal(
+    resolutionLabel({ width: 1920, height: 1080, recommended: true }),
+    '1920 × 1080 (Recomendado)'
+  )
+  assert.equal(
+    resolutionLabel({ width: 1280, height: 720, recommended: false }),
+    '1280 × 720'
+  )
+  assert.equal(resolutionLabel({}), '? × ?')
+  assert.equal(refreshLabel(144, 144), '144 Hz (Recomendado)')
+  assert.equal(refreshLabel(60, 144), '60 Hz')
+  assert.equal(scaleLabel(100, 100), '100% (Recomendado)')
+  assert.equal(scaleLabel(125, 100), '125%')
+  assert.equal(displayLabel({ name: 'DELL' }, 0), '1. DELL')
+  assert.equal(displayLabel(null, 1), '2. Monitor')
+  const resolution = { width: 1920, height: 1080, refreshRates: [165, 144, 60] }
+  assert.equal(pickRefreshRate(resolution, 144), 144)
+  assert.equal(pickRefreshRate(resolution, 75), 165)
+  assert.equal(pickRefreshRate({ refreshRates: [] }, 60), 0)
+  assert.equal(pickRefreshRate(null, 60), 0)
+})
+
+test('summarizeProgramUninstall cobre sucesso, reinicio, admin e erro', () => {
+  assert.deepEqual(
+    summarizeProgramUninstall(
+      { ok: true, name: 'Firefox', needsAdmin: false, needsReboot: false },
+      'Fallback'
+    ),
+    { tone: 'success', message: 'Firefox desinstalado.' }
+  )
+  assert.deepEqual(
+    summarizeProgramUninstall({ ok: true, name: '', needsReboot: true }, 'App'),
+    { tone: 'success', message: 'App desinstalado. Reinicie o PC para concluir.' }
+  )
+  assert.deepEqual(
+    summarizeProgramUninstall(
+      { ok: false, name: 'App', needsAdmin: true, error: 'Precisa de admin.' },
+      'App'
+    ),
+    { tone: 'warning', message: 'Precisa de admin.' }
+  )
+  assert.deepEqual(
+    summarizeProgramUninstall({ ok: false, name: 'App', needsAdmin: true }, 'App'),
+    { tone: 'warning', message: 'App precisa de permissão de administrador.' }
+  )
+  assert.deepEqual(
+    summarizeProgramUninstall({ ok: false, name: 'App', needsAdmin: false, error: 'Falhou.' }, 'App'),
+    { tone: 'error', message: 'Falhou.' }
+  )
+  assert.deepEqual(summarizeProgramUninstall({ ok: false, name: 'App' }, 'App'), {
+    tone: 'error',
+    message: 'Não foi possível desinstalar App.'
+  })
+  assert.deepEqual(summarizeProgramUninstall(null, 'App'), {
+    tone: 'error',
+    message: 'Não foi possível desinstalar App.'
+  })
 })
 
 test('validateHudForm valida campos e normaliza valores', () => {

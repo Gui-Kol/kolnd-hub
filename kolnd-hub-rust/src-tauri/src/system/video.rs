@@ -1,11 +1,12 @@
-//! Vídeo e energia (somente leitura): resoluções/taxa dos adaptadores de vídeo
-//! via CIM, escala do Windows pelo `AppliedDPI` e plano de energia ativo via
-//! `powercfg`. Nada é alterado (troca de resolução/escala/plano exige decisão
-//! própria e não faz parte desta task).
+//! Vídeo e energia: monitores/modos/escala (via `system::display`, Win32
+//! direto) e planos de energia (`powercfg`). A leitura alimenta a aba "Vídeo e
+//! energia"; as alterações (resolução, taxa, escala e plano ativo) são
+//! validadas contra a enumeração real antes de qualquer chamada ao Windows.
 
 #![allow(dead_code)]
 
 use crate::logger;
+use crate::system::display::{self, DisplayDescriptor};
 use crate::system::process::run_process_str;
 use crate::system::{ps_quote, run_powershell};
 use serde::{Deserialize, Serialize};
@@ -14,19 +15,7 @@ use serde_json::Value;
 pub const VIDEO_QUERY_TIMEOUT_MS: u64 = 15_000;
 pub const POWERCFG_TIMEOUT_MS: u64 = 8_000;
 
-/// Mesma tabela de degraus das Configurações do Windows.
-pub const SCALE_STEPS: [u32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DisplayDescriptor {
-    pub id: String,
-    pub name: String,
-    pub primary: bool,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    pub refresh_hz: Option<u32>,
-}
+pub use crate::system::display::SCALE_STEPS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +85,8 @@ fn parse_display_list(raw: &Value) -> Vec<DisplayDescriptor> {
             width,
             height,
             refresh_hz: refresh,
+            resolutions: Vec::new(),
+            scale: None,
         });
     }
     displays
@@ -117,17 +108,26 @@ pub fn build_video_info(raw: &Value) -> VideoInfo {
 }
 
 fn extract_guid(line: &str) -> Option<String> {
-    let start = line.find("GUID:")?;
-    let rest = line[start + 5..].trim_start();
-    let guid: String = rest
-        .chars()
-        .take_while(|ch| ch.is_ascii_hexdigit() || *ch == '-')
-        .collect();
-    if guid.len() >= 32 && guid.len() <= 64 {
-        Some(guid)
-    } else {
-        None
+    // Aceita `Power Scheme GUID:` (en-US) e `GUID do Esquema de Energia:`
+    // (pt-BR) — o GUID em si é sempre o mesmo formato 8-4-4-4-12.
+    let chars: Vec<char> = line.chars().collect();
+    if chars.len() < 36 {
+        return None;
     }
+    for start in 0..=chars.len() - 36 {
+        let candidate = &chars[start..start + 36];
+        let valid = candidate.iter().enumerate().all(|(index, ch)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *ch == '-'
+            } else {
+                ch.is_ascii_hexdigit()
+            }
+        });
+        if valid {
+            return Some(candidate.iter().collect());
+        }
+    }
+    None
 }
 
 fn extract_scheme_name(line: &str) -> Option<String> {
@@ -169,6 +169,45 @@ pub fn parse_active_scheme(text: &str) -> Option<PowerScheme> {
     text.lines().find_map(parse_power_scheme_line)
 }
 
+/// GUID canônico `8-4-4-4-12` em hexadecimal.
+pub fn is_valid_power_guid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (index, byte) in bytes.iter().enumerate() {
+        if matches!(index, 8 | 13 | 18 | 23) {
+            if *byte != b'-' {
+                return false;
+            }
+        } else if !byte.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Valida a forma do id de plano vindo do renderer (não confirma existência).
+pub fn validate_power_plan_payload(
+    payload: &Value,
+) -> Result<String, crate::ipc::validation::ValidationError> {
+    let map = crate::ipc::validation::validate_strict_object(payload, "payload", &["id"], &["id"])?;
+    let raw = map
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| crate::ipc::validation::ValidationError::invalid_type("id"))?;
+    if raw.is_empty() {
+        return Err(crate::ipc::validation::ValidationError::empty("id"));
+    }
+    if !is_valid_power_guid(raw) {
+        return Err(crate::ipc::validation::ValidationError::invalid_format(
+            "id",
+        ));
+    }
+    Ok(raw.to_owned())
+}
+
 fn video_script() -> String {
     format!(
         r#"$ErrorActionPreference = 'SilentlyContinue'
@@ -185,8 +224,7 @@ try {{
     )
 }
 
-/// Lê vídeo/energia (somente leitura; comandos ocultos e com timeout).
-pub fn query_video_info() -> VideoInfo {
+fn query_legacy_video_info() -> VideoInfo {
     let mut info = VideoInfo {
         displays: Vec::new(),
         scale_percent: None,
@@ -199,6 +237,27 @@ pub fn query_video_info() -> VideoInfo {
             info = build_video_info(&parsed);
         }
     }
+    info
+}
+
+/// Lê vídeo/energia (monitores + modos + escala e planos de energia).
+pub fn query_video_info() -> VideoInfo {
+    let display_list = display::query_displays();
+    let mut info = if display_list.is_empty() {
+        query_legacy_video_info()
+    } else {
+        let scale_percent = display_list
+            .iter()
+            .find(|item| item.primary)
+            .and_then(|item| item.scale.as_ref())
+            .map(|scale| scale.current);
+        VideoInfo {
+            displays: display_list,
+            scale_percent,
+            power_plan: None,
+            power_plans: Vec::new(),
+        }
+    };
 
     let listed = run_process_str("powercfg", &["/list"], POWERCFG_TIMEOUT_MS);
     if !listed.timed_out && !listed.spawn_error {
@@ -211,7 +270,7 @@ pub fn query_video_info() -> VideoInfo {
     logger::info(
         "system",
         &format!(
-            "video: {} adaptador(es), plano de energia {}",
+            "video: {} monitor(es), plano de energia {}",
             info.displays.len(),
             if info.power_plan.is_some() {
                 "lido"
@@ -221,6 +280,44 @@ pub fn query_video_info() -> VideoInfo {
         ),
     );
     info
+}
+
+/// Altera o plano de energia ativo validando o GUID contra o `powercfg /list`.
+pub fn set_active_power_scheme(id: &str) -> Result<PowerScheme, String> {
+    if !is_valid_power_guid(id) {
+        return Err("Plano de energia inválido.".to_owned());
+    }
+    let listed = run_process_str("powercfg", &["/list"], POWERCFG_TIMEOUT_MS);
+    if listed.spawn_error {
+        return Err("Não foi possível consultar os planos de energia do Windows.".to_owned());
+    }
+    if listed.timed_out {
+        return Err(
+            "A consulta aos planos de energia demorou mais que o esperado. Tente novamente."
+                .to_owned(),
+        );
+    }
+    let schemes = parse_power_schemes(&listed.stdout);
+    let scheme = schemes
+        .into_iter()
+        .find(|scheme| scheme.id.eq_ignore_ascii_case(id))
+        .ok_or_else(|| "Plano de energia não encontrado neste PC.".to_owned())?;
+    let applied = run_process_str("powercfg", &["/setactive", &scheme.id], POWERCFG_TIMEOUT_MS);
+    if applied.spawn_error {
+        return Err(
+            "Não foi possível alterar o plano de energia agora. Tente novamente.".to_owned(),
+        );
+    }
+    if applied.timed_out {
+        return Err("A alteração do plano de energia demorou mais que o esperado.".to_owned());
+    }
+    if !applied.success() {
+        return Err(
+            "O Windows não permitiu alterar o plano de energia. Tente novamente.".to_owned(),
+        );
+    }
+    logger::info("system", "powercfg: plano de energia ativo alterado");
+    Ok(scheme)
 }
 
 // Testes co-localizados (parsers puros de DPI, CIM e powercfg).

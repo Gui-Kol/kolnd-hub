@@ -59,6 +59,47 @@ fn parse_power_scheme_linha_real_do_powercfg() {
 }
 
 #[test]
+fn parse_power_scheme_aceita_saida_pt_br_real_do_powercfg() {
+    let list = "Esquemas de Energia Existentes (* Ativos)\r\n-----------------------------------\r\nGUID do Esquema de Energia: 381b4222-f694-41f0-9685-ff5bb260df2e  (Equilibrado)\r\nGUID do Esquema de Energia: 9d574d07-f10d-4d87-9293-c4bb8c67f933  (Desempenho Máximo) *\r\n";
+    let schemes = parse_power_schemes(list);
+    assert_eq!(schemes.len(), 2);
+    assert_eq!(schemes[0].id, "381b4222-f694-41f0-9685-ff5bb260df2e");
+    assert_eq!(schemes[0].name, "Equilibrado");
+    assert_eq!(schemes[1].name, "Desempenho Máximo");
+    let active = parse_active_scheme(
+        "GUID do Esquema de Energia: 9d574d07-f10d-4d87-9293-c4bb8c67f933  (Desempenho Máximo) *",
+    )
+    .unwrap();
+    assert_eq!(active.id, "9d574d07-f10d-4d87-9293-c4bb8c67f933");
+    assert_eq!(active.name, "Desempenho Máximo");
+    assert!(parse_active_scheme("GUID do Esquema de Energia: (sem guid)").is_none());
+}
+
+#[test]
+fn guid_de_plano_e_payload_validados() {
+    assert!(is_valid_power_guid("381b4222-f694-41f0-9685-ff5bb260df2e"));
+    assert!(is_valid_power_guid("381B4222-F694-41F0-9685-FF5BB260DF2E"));
+    assert!(!is_valid_power_guid("381b4222f69441f09685ff5bb260df2e"));
+    assert!(!is_valid_power_guid("381b4222-f694-41f0-9685-ff5bb260df2z"));
+    assert!(!is_valid_power_guid("381b4222_f694-41f0-9685-ff5bb260df2e"));
+    assert!(!is_valid_power_guid(""));
+    let parsed = validate_power_plan_payload(&json!({
+        "id": "381b4222-f694-41f0-9685-ff5bb260df2e"
+    }))
+    .unwrap();
+    assert_eq!(parsed, "381b4222-f694-41f0-9685-ff5bb260df2e");
+    assert!(validate_power_plan_payload(&json!({ "id": "calc; del x" })).is_err());
+    assert!(validate_power_plan_payload(&json!({ "id": "" })).is_err());
+    assert!(validate_power_plan_payload(&json!({ "id": 42 })).is_err());
+    assert!(validate_power_plan_payload(
+        &json!({ "id": "381b4222-f694-41f0-9685-ff5bb260df2e", "extra": 1 })
+    )
+    .is_err());
+    assert!(validate_power_plan_payload(&json!([])).is_err());
+    assert!(set_active_power_scheme("nao-e-guid").is_err());
+}
+
+#[test]
 fn parse_power_schemes_lista_sem_duplicar_e_ignora_lixo() {
     let text = "\r\nExistentes esquemas de energia:\r\n--------------------------------\r\nPower Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Equilibrado)\r\nPower Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (Alto desempenho)\r\nlixo\r\nPower Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Equilibrado)\r\n";
     let schemes = parse_power_schemes(text);

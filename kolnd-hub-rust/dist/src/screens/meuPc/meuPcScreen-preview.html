@@ -83,6 +83,62 @@
             availableVersion: '121.0'
           }
         ],
+        video: {
+          displays: [
+            {
+              id: '\\\\.\\DISPLAY1',
+              name: 'Monitor de exemplo',
+              primary: true,
+              width: 1920,
+              height: 1080,
+              refreshHz: 144,
+              resolutions: [
+                { width: 2560, height: 1440, recommended: false, refreshRates: [165, 144] },
+                { width: 1920, height: 1080, recommended: true, refreshRates: [144, 120, 60] },
+                { width: 1280, height: 720, recommended: false, refreshRates: [60] }
+              ],
+              scale: { current: 125, recommended: 100, options: [100, 125, 150] }
+            }
+          ],
+          scalePercent: 125,
+          powerPlan: { id: '381b4222-f694-41f0-9685-ff5bb260df2e', name: 'Equilibrado' },
+          powerPlans: [
+            { id: '381b4222-f694-41f0-9685-ff5bb260df2e', name: 'Equilibrado' },
+            { id: '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c', name: 'Alto desempenho' }
+          ]
+        },
+        videoTicket: 0,
+        programs: [
+          {
+            id: 'a1b2c3d4e5f60718',
+            name: '7-Zip',
+            version: '23.01',
+            publisher: 'Igor Pavlov',
+            estimatedSizeBytes: 4 * 1024 * 1024,
+            scope: 'machine',
+            architecture: '64',
+            uninstaller: 'msi',
+            uninstallerSupported: true
+          },
+          {
+            id: 'b2c3d4e5f6071829',
+            name: 'Ação Jogo',
+            version: '1.2',
+            publisher: 'Estúdio Exemplo',
+            estimatedSizeBytes: 12 * 1024 ** 3,
+            scope: 'machine',
+            architecture: '64',
+            uninstaller: 'exe',
+            uninstallerSupported: true
+          },
+          {
+            id: 'c3d4e5f60718293a',
+            name: 'Ferramenta sem desinstalador',
+            scope: 'user',
+            uninstaller: 'unsupported',
+            uninstallerSupported: false
+          }
+        ],
         health: [
           {
             at: '2026-12-16T12:00:00.000Z',
@@ -175,24 +231,50 @@
             return ok(item.importance)
           }
           case 'system_video_get':
+            return ok(state.video)
+          case 'system_video_power_plan_set': {
+            const plan = state.video.powerPlans.find((item) => item.id === args?.payload?.id)
+            if (!plan) {
+              return {
+                success: false,
+                error: { code: 'invalid_argument', message: 'Plano de energia não encontrado.' }
+              }
+            }
+            state.video.powerPlan = plan
+            return ok(plan)
+          }
+          case 'system_video_mode_set': {
+            const display = state.video.displays.find(
+              (item) => item.id === args?.payload?.displayId
+            )
+            if (display) {
+              display.width = args.payload.width
+              display.height = args.payload.height
+              display.refreshHz = args.payload.refreshHz
+            }
+            state.videoTicket += 1
             return ok({
-              displays: [
-                {
-                  id: 'display-1',
-                  name: 'Adaptador de vídeo de exemplo',
-                  primary: true,
-                  width: 1920,
-                  height: 1080,
-                  refreshHz: 165
-                }
-              ],
-              scalePercent: 125,
-              powerPlan: { id: '381b4222-f694-41f0-9685-ff5bb260df2e', name: 'Equilibrado' },
-              powerPlans: [
-                { id: '381b4222-f694-41f0-9685-ff5bb260df2e', name: 'Equilibrado' },
-                { id: '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c', name: 'Alto desempenho' }
-              ]
+              id: state.videoTicket,
+              timeoutMs: 10000,
+              deadline: Date.now() + 10000
             })
+          }
+          case 'system_video_scale_set': {
+            const display = state.video.displays.find(
+              (item) => item.id === args?.payload?.displayId
+            )
+            if (display?.scale) display.scale.current = args.payload.percent
+            state.videoTicket += 1
+            return ok({
+              id: state.videoTicket,
+              timeoutMs: 10000,
+              deadline: Date.now() + 10000
+            })
+          }
+          case 'system_video_change_confirm':
+            return ok({ ok: true, confirmed: true })
+          case 'system_video_change_revert':
+            return ok({ ok: true })
           case 'system_winget_list':
             return ok({
               ok: true,
@@ -245,37 +327,40 @@
               paths: ['C:\\Users\\Exemplo\\AppData\\Local\\Temp']
             })
           case 'system_programs_get':
-            return ok([
-              {
-                id: 'a1b2c3d4e5f60718',
-                name: '7-Zip',
-                version: '23.01',
-                publisher: 'Igor Pavlov',
-                estimatedSizeBytes: 4 * 1024 * 1024,
-                scope: 'machine',
-                architecture: '64',
-                uninstaller: 'msi',
-                uninstallerSupported: true
-              },
-              {
-                id: 'b2c3d4e5f6071829',
-                name: 'Ação Jogo',
-                version: '1.2',
-                publisher: 'Estúdio Exemplo',
-                estimatedSizeBytes: 12 * 1024 ** 3,
-                scope: 'machine',
-                architecture: '64',
-                uninstaller: 'exe',
-                uninstallerSupported: true
-              },
-              {
-                id: 'c3d4e5f60718293a',
-                name: 'Ferramenta sem desinstalador',
-                scope: 'user',
-                uninstaller: 'unsupported',
-                uninstallerSupported: false
-              }
-            ])
+            return ok(state.programs)
+          case 'system_programs_uninstall': {
+            const id = args?.payload?.id
+            const program = state.programs.find((item) => item.id === id)
+            if (!program) {
+              return ok({
+                id: id ?? '',
+                name: '',
+                ok: false,
+                needsAdmin: false,
+                exitCode: null,
+                error: 'Programa não encontrado no registro.'
+              })
+            }
+            if (program.name === 'Ação Jogo') {
+              return ok({
+                id: program.id,
+                name: program.name,
+                ok: false,
+                needsAdmin: true,
+                exitCode: null,
+                error: 'O desinstalador precisa de permissão de administrador.',
+                detail: 'Simulação: marque Executar como administrador.'
+              })
+            }
+            state.programs = state.programs.filter((item) => item.id !== id)
+            return ok({
+              id: program.id,
+              name: program.name,
+              ok: true,
+              needsAdmin: false,
+              exitCode: 0
+            })
+          }
           case 'system_health_history':
             return ok(state.health)
           case 'system_health_collect': {

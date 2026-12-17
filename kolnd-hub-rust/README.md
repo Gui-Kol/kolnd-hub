@@ -162,7 +162,9 @@ O Hub Rust cobre o fluxo principal do Electron: navegação, titlebar custom,
 busca/ajuda, Biblioteca (cards, importação Steam/Epic/Minecraft, edição,
 `I CAN RUN?` com base local), Chat (Go Live/WhatsApp em WebViews isolados,
 não lidas/badge/som, erros/offline/recarga/limpar sessão, zoom/mudo), Meu PC
-(11 abas), Configurações (4 abas), IA (Absolem via `app_launch` com UAC e
+(11 abas — Início, Vídeo e energia editável, Atualizações do winget com
+lista/fila/cancelamento/logs, Programas com desinstalação confirmada e retry
+elevado, entre outras), Configurações (4 abas), IA (Absolem via `app_launch` com UAC e
 terminal OpenCode em PTY real), atualizações, Big Picture e desinstalação. As
 pendências de paridade, em ordem de prioridade, são:
 
@@ -178,5 +180,5 @@ pendências de paridade, em ordem de prioridade, são:
 | Novidades | Sem modal/botão "Novidades" nem registro da última versão vista (o banner de atualização existe). |
 | Big Picture | Transição CSS fade/zoom sem WebGL/partículas/captura, SFX WebAudio sintetizados, sem banners do jogo; menu sem toggle do HUD, desligar PC, fechar Hub ou definir/remover banner. |
 | Biblioteca | Faltam Saúde da biblioteca, seleção/remoção em lote, selo/filtro de `.exe` ausente, filtros por origem/ordenação, cancelar importação com progresso, benchmark como desempate no `I CAN RUN?` e extração/busca automática de ícone/capa (hoje há ícone SVG gerado e mídia manual). |
-| Meu PC | Vídeo/escala/DNS somente leitura; Programas só lista (sem desinstalar/resíduos); limpeza só de temp >24h; sem caches de jogos, análise de espaço, speed test, prontidão para streaming, stress/cancelar no benchmark ou agendamento de desligamento. |
+| Meu PC | DNS somente leitura; Programas desinstala um item por vez (sem resíduos/lote); Vídeo e energia permitem resolução/taxa/escala (com confirmação em 10 s e reversão automática) e plano de energia, mas não agendamento de desligamento/HDR/brilho; limpeza só de temp >24h; sem caches de jogos, análise de espaço, speed test, prontidão para streaming ou stress/cancelar no benchmark. |
 | Ferramentas / extras | Página Ferramentas é placeholder (sem dashboard de apps do ecossistema, iniciar/parar/logs ou seções); sem checklist pré-jogo, exportar diagnóstico/hardware, backup de config ou limpeza de cache de jogos. |

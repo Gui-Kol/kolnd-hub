@@ -277,6 +277,59 @@ export function filterPrograms(programs, query) {
   })
 }
 
+/** Rótulo de resolução no padrão das Configurações do Windows. */
+export function resolutionLabel(resolution) {
+  const base = `${resolution?.width ?? '?'} × ${resolution?.height ?? '?'}`
+  return resolution?.recommended ? `${base} (Recomendado)` : base
+}
+
+/** Rótulo de taxa de atualização (`165 Hz (Recomendado)` / `60 Hz`). */
+export function refreshLabel(hz, recommendedHz) {
+  return hz === recommendedHz ? `${hz} Hz (Recomendado)` : `${hz} Hz`
+}
+
+/** Rótulo de escala (`100% (Recomendado)` / `125%`). */
+export function scaleLabel(percent, recommended) {
+  return percent === recommended ? `${percent}% (Recomendado)` : `${percent}%`
+}
+
+/** `1. DELL U2720Q` — índice na ordem devolvida pelo backend. */
+export function displayLabel(display, index) {
+  return `${index + 1}. ${display?.name || 'Monitor'}`
+}
+
+/** Taxa a aplicar ao trocar de resolução (preserva a atual; senão a maior). */
+export function pickRefreshRate(resolution, preferredHz) {
+  const rates = Array.isArray(resolution?.refreshRates) ? resolution.refreshRates : []
+  if (rates.length === 0) return 0
+  if (Number.isInteger(preferredHz) && rates.includes(preferredHz)) return preferredHz
+  return Math.max(...rates)
+}
+
+/** Resumo em pt-BR do resultado da desinstalação de um programa. */
+export function summarizeProgramUninstall(result, fallbackName) {
+  const name = (result && typeof result.name === 'string' && result.name.trim()) || fallbackName || 'Programa'
+  if (!result || typeof result !== 'object') {
+    return { tone: 'error', message: `Não foi possível desinstalar ${name}.` }
+  }
+  if (result.ok) {
+    return {
+      tone: 'success',
+      message: `${name} desinstalado.${result.needsReboot ? ' Reinicie o PC para concluir.' : ''}`
+    }
+  }
+  if (result.needsAdmin) {
+    return {
+      tone: 'warning',
+      message: result.error || `${name} precisa de permissão de administrador.`
+    }
+  }
+  return {
+    tone: 'error',
+    message: result.error || `Não foi possível desinstalar ${name}.`
+  }
+}
+
 /**
  * Normaliza a leitura de FPS do HUD (mesmo contrato de `shared/fps.ts`).
  * `null` para entrada inválida; em `live` fps/frametime/nome precisam ser
@@ -522,6 +575,28 @@ function setFieldError(field, message) {
   else field.input.removeAttribute('aria-invalid')
 }
 
+function createSelectControl(doc, { id, label, options, value, disabled, onChange, ariaLabel }) {
+  const wrap = createEl(doc, 'div', 'kolnd-meu-pc__field')
+  const labelEl = createEl(doc, 'label', 'kolnd-meu-pc__label', label)
+  labelEl.htmlFor = id
+  const select = createEl(doc, 'select', 'kolnd-meu-pc__select')
+  select.id = id
+  if (ariaLabel) select.setAttribute('aria-label', ariaLabel)
+  for (const option of options) {
+    const node = createEl(doc, 'option', null, option.label)
+    node.value = String(option.value)
+    if (String(option.value) === String(value)) node.selected = true
+    select.append(node)
+  }
+  select.value = String(value ?? '')
+  select.disabled = Boolean(disabled)
+  if (typeof onChange === 'function') {
+    select.addEventListener('change', () => onChange(select.value))
+  }
+  wrap.append(labelEl, select)
+  return { wrap, select }
+}
+
 // ── Controlador da tela ───────────────────────────────────────────────────
 
 /**
@@ -549,12 +624,27 @@ export function createMeuPcScreen(options = {}) {
     destroyed: false,
     startup: null,
     video: null,
+    videoSelectedId: null,
+    videoBusy: false,
+    videoPending: null,
+    videoNotice: null,
+    videoConfirmModal: null,
+    videoCountdownEl: null,
+    videoCountdownTimer: null,
     winget: null,
     wingetBusyId: null,
+    wingetRunning: false,
+    wingetCancelRequested: false,
+    wingetOutcomes: {},
+    wingetSummary: null,
+    wingetTotal: 0,
+    wingetDone: 0,
     network: null,
     temp: null,
     programs: null,
     programsQuery: '',
+    programsOutcomes: {},
+    programBusyId: null,
     health: null,
     ram: null,
     benchmark: null,
@@ -912,21 +1002,56 @@ export function createMeuPcScreen(options = {}) {
   async function loadVideo() {
     const panel = panelOf('video')
     state.video = await call('system_video_get')
+    state.videoBusy = false
     renderVideo(panel)
+  }
+
+  async function reloadVideoData() {
+    try {
+      state.video = await call('system_video_get')
+    } catch {
+      // Mantém a última leitura conhecida; o aviso da ação explica a falha.
+    }
+  }
+
+  function selectedDisplayOf(info) {
+    const displays = Array.isArray(info?.displays) ? info.displays : []
+    if (displays.length === 0) return null
+    if (state.videoSelectedId) {
+      const found = displays.find((item) => item.id === state.videoSelectedId)
+      if (found) return found
+    }
+    return displays.find((item) => item.primary) ?? displays[0]
   }
 
   function renderVideo(panel) {
     clearNode(panel)
     const info = state.video || {}
     const displays = Array.isArray(info.displays) ? info.displays : []
+    const busy = Boolean(state.videoBusy)
+    const pending = state.videoPending
+    const locked = busy || Boolean(pending)
+
     panel.append(
       createEl(
         doc,
         'p',
         'kolnd-meu-pc__note',
-        'Leitura apenas: nada é alterado nas configurações de vídeo ou energia.'
+        'Alterações de resolução, taxa de atualização, escala e plano de energia são aplicadas ao Windows. Mudanças de tela pedem confirmação em 10 s e são revertidas automaticamente se você não confirmar.'
       )
     )
+
+    if (state.videoNotice) {
+      const notice = createEl(
+        doc,
+        'p',
+        `kolnd-meu-pc__notice kolnd-meu-pc__notice--${state.videoNotice.tone}`,
+        state.videoNotice.message
+      )
+      notice.setAttribute('role', state.videoNotice.tone === 'success' ? 'status' : 'alert')
+      panel.append(notice)
+    }
+
     const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
     stats.append(
       createInfoCard(
@@ -941,54 +1066,510 @@ export function createMeuPcScreen(options = {}) {
         info.powerPlan?.name ?? '—',
         info.powerPlan?.id ? 'Definido pelo Windows' : 'Não foi possível ler o powercfg'
       ),
-      createInfoCard(doc, 'Adaptadores de vídeo', String(displays.length))
+      createInfoCard(doc, 'Monitores', String(displays.length))
     )
     panel.append(stats)
+
     if (displays.length === 0) {
       panel.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum adaptador de vídeo foi lido.'))
     } else {
-      const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
-      for (const display of displays) {
-        const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+      if (displays.length > 1) {
+        const monitorField = createSelectControl(doc, {
+          id: 'kolnd-video-monitor',
+          label: 'Monitor',
+          ariaLabel: 'Monitor',
+          options: displays.map((display, index) => ({
+            value: display.id,
+            label: displayLabel(display, index)
+          })),
+          value: selectedDisplayOf(info)?.id ?? displays[0].id,
+          disabled: locked,
+          onChange: (value) => {
+            state.videoSelectedId = value
+            renderVideo(panel)
+          }
+        })
+        panel.append(monitorField.wrap)
+      }
+
+      const display = selectedDisplayOf(info)
+      if (display) {
+        state.videoSelectedId = display.id
+        const card = createEl(doc, 'div', 'kolnd-meu-pc__item surface-card')
         const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
         head.append(
           createEl(doc, 'strong', 'kolnd-meu-pc__item-title', display.name || 'Adaptador')
         )
         if (display.primary) head.append(createBadge(doc, 'Principal', 'accent'))
-        li.append(head)
         const resolution =
           display.width && display.height
             ? `${display.width} × ${display.height}`
             : 'Resolução não informada'
         const refresh = display.refreshHz ? ` • ${display.refreshHz} Hz` : ''
-        li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', `${resolution}${refresh}`))
-        list.append(li)
+        head.append(createBadge(doc, `${resolution}${refresh}`, 'neutral'))
+        card.append(head)
+
+        const resolutions = Array.isArray(display.resolutions) ? display.resolutions : []
+        const controls = createEl(doc, 'div', 'kolnd-meu-pc__field-row')
+        if (resolutions.length === 0) {
+          card.append(
+            createEl(
+              doc,
+              'p',
+              'kolnd-meu-pc__meta',
+              'Resoluções não disponíveis para este monitor.'
+            )
+          )
+        } else {
+          const currentResolution =
+            resolutions.find(
+              (item) => item.width === display.width && item.height === display.height
+            ) ?? null
+          const resolutionField = createSelectControl(doc, {
+            id: 'kolnd-video-resolution',
+            label: 'Resolução de tela',
+            ariaLabel: 'Resolução de tela',
+            options: resolutions.map((item) => ({
+              value: `${item.width}x${item.height}`,
+              label: resolutionLabel(item)
+            })),
+            value: `${display.width}x${display.height}`,
+            disabled: locked,
+            onChange: (value) => {
+              const [widthText, heightText] = String(value).split('x')
+              const width = Number(widthText)
+              const height = Number(heightText)
+              if (!Number.isInteger(width) || !Number.isInteger(height)) return
+              if (width === display.width && height === display.height) return
+              const target = resolutions.find(
+                (item) => item.width === width && item.height === height
+              )
+              if (!target) return
+              void applyVideoMode(
+                display,
+                target.width,
+                target.height,
+                pickRefreshRate(target, display.refreshHz)
+              )
+            }
+          })
+          controls.append(resolutionField.wrap)
+
+          const refreshRates = currentResolution?.refreshRates ?? []
+          const recommendedHz = refreshRates.length > 0 ? Math.max(...refreshRates) : 0
+          if (currentResolution && refreshRates.length > 0) {
+            const refreshField = createSelectControl(doc, {
+              id: 'kolnd-video-refresh',
+              label: 'Taxa de atualização',
+              ariaLabel: 'Taxa de atualização',
+              options: refreshRates.map((hz) => ({
+                value: hz,
+                label: refreshLabel(hz, recommendedHz)
+              })),
+              value: display.refreshHz,
+              disabled: locked || refreshRates.length < 2,
+              onChange: (value) => {
+                const hz = Number(value)
+                if (!Number.isInteger(hz) || hz === display.refreshHz) return
+                void applyVideoMode(display, display.width, display.height, hz)
+              }
+            })
+            controls.append(refreshField.wrap)
+          }
+        }
+
+        if (display.scale) {
+          const scaleField = createSelectControl(doc, {
+            id: 'kolnd-video-scale',
+            label: 'Escala',
+            ariaLabel: 'Escala da tela',
+            options: display.scale.options.map((percent) => ({
+              value: percent,
+              label: scaleLabel(percent, display.scale.recommended)
+            })),
+            value: display.scale.current,
+            disabled: locked,
+            onChange: (value) => {
+              const percent = Number(value)
+              if (!Number.isInteger(percent) || percent === display.scale.current) return
+              void applyVideoScale(display, percent)
+            }
+          })
+          controls.append(scaleField.wrap)
+        } else {
+          card.append(
+            createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Escala não disponível para este monitor.')
+          )
+        }
+        if (controls.childElementCount > 0) card.append(controls)
+        panel.append(card)
       }
-      panel.append(list)
     }
+
     const plans = Array.isArray(info.powerPlans) ? info.powerPlans : []
     if (plans.length > 0) {
       const section = createEl(doc, 'div', 'kolnd-meu-pc__section')
       section.append(
         createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Planos de energia disponíveis')
       )
-      const chips = createEl(doc, 'div', 'kolnd-meu-pc__chips')
+      const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
       for (const plan of plans) {
-        const active = info.powerPlan?.id && plan.id === info.powerPlan.id
-        chips.append(
-          createBadge(
-            doc,
-            active ? `${plan.name} (ativo)` : plan.name,
-            active ? 'accent' : 'neutral'
-          )
+        const active = Boolean(info.powerPlan?.id && plan.id === info.powerPlan.id)
+        const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+        const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+        head.append(
+          createEl(doc, 'strong', 'kolnd-meu-pc__item-title', `${plan.name}${active ? ' (ativo)' : ''}`)
         )
+        if (active) head.append(createBadge(doc, 'Ativo', 'accent'))
+        li.append(head)
+        if (!active) {
+          const action = createButton({
+            doc,
+            label: 'Usar este plano',
+            variant: 'secondary',
+            size: 'sm',
+            onClick: () => activatePowerPlan(plan)
+          })
+          action.button.setAttribute('aria-label', `Ativar plano ${plan.name}`)
+          action.button.disabled = locked
+          li.append(action)
+        }
+        list.append(li)
       }
-      section.append(chips)
+      section.append(list)
       panel.append(section)
+    } else {
+      panel.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          'Não foi possível ler os planos de energia do Windows.'
+        )
+      )
     }
   }
 
+  function videoErrorMessage(err, fallback) {
+    const text = errorMessage(err)
+    return text && text !== 'Não foi possível concluir a ação.' ? text : fallback
+  }
+
+  async function applyVideoMode(display, width, height, refreshHz) {
+    if (state.videoBusy || state.videoPending) return
+    const previous = {
+      width: display.width,
+      height: display.height,
+      refreshHz: display.refreshHz
+    }
+    state.videoBusy = true
+    state.videoNotice = null
+    renderVideo(panelOf('video'))
+    try {
+      const ticket = await call('system_video_mode_set', {
+        payload: { displayId: display.id, width, height, refreshHz }
+      })
+      await reloadVideoData()
+      state.videoBusy = false
+      state.videoSelectedId = display.id
+      const appliedLabel = `${width} × ${height} · ${refreshHz} Hz`
+      const successMessage = `${display.name}: ${appliedLabel}.`
+      if (ticket && typeof ticket.id === 'number') {
+        state.videoPending = {
+          id: ticket.id,
+          deadline: Number(ticket.deadline) || Date.now() + 10_000,
+          subject: display.name,
+          appliedLabel,
+          restoreLabel: `${previous.width} × ${previous.height} · ${previous.refreshHz} Hz`,
+          restoreTarget: 'tela',
+          successMessage
+        }
+        openDisplayConfirmModal()
+      } else {
+        state.videoNotice = { tone: 'success', message: successMessage }
+      }
+    } catch (err) {
+      state.videoBusy = false
+      await reloadVideoData()
+      state.videoNotice = {
+        tone: 'danger',
+        message: videoErrorMessage(
+          err,
+          'Não foi possível alterar a resolução de tela. Tente novamente.'
+        )
+      }
+    }
+    renderVideo(panelOf('video'))
+  }
+
+  async function applyVideoScale(display, percent) {
+    if (state.videoBusy || state.videoPending) return
+    const previousPercent = display.scale?.current ?? percent
+    state.videoBusy = true
+    state.videoNotice = null
+    renderVideo(panelOf('video'))
+    try {
+      const ticket = await call('system_video_scale_set', {
+        payload: { displayId: display.id, percent }
+      })
+      await reloadVideoData()
+      state.videoBusy = false
+      state.videoSelectedId = display.id
+      const successMessage = `Escala de ${display.name} alterada para ${percent}%.`
+      if (ticket && typeof ticket.id === 'number') {
+        state.videoPending = {
+          id: ticket.id,
+          deadline: Number(ticket.deadline) || Date.now() + 10_000,
+          subject: `Escala de ${display.name}`,
+          appliedLabel: `${percent}%`,
+          restoreLabel: `${previousPercent}%`,
+          restoreTarget: 'escala',
+          successMessage
+        }
+        openDisplayConfirmModal()
+      } else {
+        state.videoNotice = { tone: 'success', message: successMessage }
+      }
+    } catch (err) {
+      state.videoBusy = false
+      await reloadVideoData()
+      state.videoNotice = {
+        tone: 'danger',
+        message: videoErrorMessage(err, 'Não foi possível alterar a escala da tela. Tente novamente.')
+      }
+    }
+    renderVideo(panelOf('video'))
+  }
+
+  async function activatePowerPlan(plan) {
+    if (state.videoBusy || state.videoPending) return
+    state.videoBusy = true
+    state.videoNotice = null
+    renderVideo(panelOf('video'))
+    try {
+      const active = await call('system_video_power_plan_set', {
+        payload: { id: plan.id }
+      })
+      await reloadVideoData()
+      state.videoBusy = false
+      showToast(
+        'success',
+        `Plano de energia alterado para ${active?.name || plan.name}.`
+      )
+    } catch (err) {
+      state.videoBusy = false
+      await reloadVideoData()
+      showToast('error', videoErrorMessage(err, 'Não foi possível alterar o plano de energia.'))
+    }
+    renderVideo(panelOf('video'))
+  }
+
+  function updateVideoCountdown() {
+    const pending = state.videoPending
+    const element = state.videoCountdownEl
+    if (!pending || !element) return
+    const remainingMs = Math.max(0, Number(pending.deadline || 0) - Date.now())
+    if (remainingMs <= 0) {
+      element.textContent = 'Revertendo…'
+      return
+    }
+    element.textContent = `Voltando em ${Math.ceil(remainingMs / 1000)} s…`
+  }
+
+  function stopVideoCountdown() {
+    if (state.videoCountdownTimer !== null) {
+      try {
+        if (win && typeof win.clearTimeout === 'function') {
+          win.clearTimeout(state.videoCountdownTimer)
+        } else {
+          clearTimeout(state.videoCountdownTimer)
+        }
+      } catch {
+        // best-effort
+      }
+      state.videoCountdownTimer = null
+    }
+  }
+
+  function startVideoCountdown() {
+    stopVideoCountdown()
+    updateVideoCountdown()
+    const schedule = win && typeof win.setTimeout === 'function' ? win.setTimeout.bind(win) : setTimeout
+    const tick = () => {
+      if (!state.videoPending || !state.videoCountdownEl) return
+      updateVideoCountdown()
+      const remainingMs = Math.max(0, Number(state.videoPending?.deadline || 0) - Date.now())
+      if (remainingMs > 0) state.videoCountdownTimer = schedule(tick, 250)
+    }
+    state.videoCountdownTimer = schedule(tick, 250)
+  }
+
+  function openDisplayConfirmModal() {
+    const pending = state.videoPending
+    if (!pending) return
+    stopVideoCountdown()
+    const countdown = createEl(doc, 'p', 'kolnd-meu-pc__countdown', '')
+    countdown.setAttribute('role', 'timer')
+    countdown.setAttribute('aria-live', 'polite')
+    state.videoCountdownEl = countdown
+    startVideoCountdown()
+    const modal = openModal({
+      title: 'Manter estas configurações?',
+      description: `Aplicado em ${pending.subject}: ${pending.appliedLabel}.`,
+      closeLabel: 'Reverter alteração',
+      content: [
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__note',
+          `A ${pending.restoreTarget} voltará para ${pending.restoreLabel} em 10 s.`
+        ),
+        countdown
+      ],
+      actions: [
+        {
+          key: 'cancel',
+          label: 'Reverter agora',
+          variant: 'secondary',
+          cancel: true,
+          closeOnClick: false,
+          onClick: ({ close }) => {
+            void handleVideoRevert(close)
+          }
+        },
+        {
+          key: 'confirm',
+          label: 'Manter alteração',
+          variant: 'primary',
+          primary: true,
+          closeOnClick: false,
+          onClick: ({ close }) => {
+            void handleVideoConfirm(close)
+          }
+        }
+      ],
+      onClose: (info) => {
+        state.videoConfirmModal = null
+        state.videoCountdownEl = null
+        stopVideoCountdown()
+        const reason = info?.reason
+        if (reason === 'confirm' || reason === 'revert' || reason === 'timeout' || reason === 'destroy') {
+          return
+        }
+        if (state.videoPending) {
+          state.videoPending = null
+          void call('system_video_change_revert')
+            .catch(() => {})
+            .finally(async () => {
+              await reloadVideoData()
+              renderVideo(panelOf('video'))
+            })
+        }
+      }
+    })
+    state.videoConfirmModal = modal
+  }
+
+  async function handleVideoConfirm(close) {
+    const pending = state.videoPending
+    if (!pending || state.videoBusy) return
+    state.videoBusy = true
+    try {
+      const result = await call('system_video_change_confirm')
+      state.videoPending = null
+      state.videoBusy = false
+      if (typeof close === 'function') close('confirm')
+      await reloadVideoData()
+      state.videoNotice = result?.confirmed
+        ? { tone: 'success', message: pending.successMessage }
+        : {
+            tone: 'danger',
+            message: 'O tempo para confirmar terminou — a alteração foi revertida.'
+          }
+    } catch (err) {
+      state.videoBusy = false
+      state.videoNotice = {
+        tone: 'danger',
+        message: 'Não foi possível confirmar a alteração. Aguarde a reversão automática.'
+      }
+      showToast('error', errorMessage(err))
+    }
+    renderVideo(panelOf('video'))
+  }
+
+  async function handleVideoRevert(close) {
+    const pending = state.videoPending
+    if (!pending || state.videoBusy) return
+    state.videoBusy = true
+    try {
+      const result = await call('system_video_change_revert')
+      state.videoPending = null
+      state.videoBusy = false
+      if (typeof close === 'function') close('revert')
+      await reloadVideoData()
+      state.videoNotice =
+        result?.ok === false
+          ? {
+              tone: 'danger',
+              message:
+                result.error ||
+                'Não foi possível reverter a alteração. Verifique as configurações de tela.'
+            }
+          : { tone: 'success', message: 'Alteração revertida.' }
+    } catch (err) {
+      state.videoBusy = false
+      await reloadVideoData()
+      state.videoNotice = {
+        tone: 'danger',
+        message: 'Não foi possível reverter a alteração agora. Aguarde a reversão automática.'
+      }
+      showToast('error', errorMessage(err))
+    }
+    renderVideo(panelOf('video'))
+  }
+
+  function handleDisplayRevertedEvent(event) {
+    const payload = event?.payload ?? event ?? {}
+    const pending = state.videoPending
+    if (!pending || payload.changeId !== pending.id) return
+    state.videoPending = null
+    state.videoCountdownEl = null
+    stopVideoCountdown()
+    const modal = state.videoConfirmModal
+    state.videoConfirmModal = null
+    if (modal) {
+      try {
+        modal.close('timeout')
+      } catch {
+        // best-effort
+      }
+    }
+    void (async () => {
+      await reloadVideoData()
+      state.videoNotice = payload.ok
+        ? {
+            tone: 'success',
+            message: 'Nenhuma confirmação em 10 s — voltamos para a configuração anterior.'
+          }
+        : {
+            tone: 'danger',
+            message:
+              payload.error ||
+              'Não foi possível reverter a alteração. Verifique as configurações de tela.'
+          }
+      renderVideo(panelOf('video'))
+    })()
+  }
+
   // ── Atualizações (winget) ──────────────────────────────────────────────
+
+  const WINGET_OUTCOME_LABELS = Object.freeze({
+    aguardando: 'Aguardando…',
+    atualizando: 'Atualizando…',
+    concluido: 'Concluído',
+    erro: 'Erro',
+    cancelado: 'Cancelado'
+  })
 
   async function loadWinget(force = false) {
     const panel = panelOf('winget')
@@ -996,6 +1577,7 @@ export function createMeuPcScreen(options = {}) {
       state.winget = await call('system_winget_list', { force: Boolean(force) })
     } finally {
       state.wingetBusyId = null
+      state.wingetRunning = false
     }
     renderWinget(panel)
   }
@@ -1004,6 +1586,7 @@ export function createMeuPcScreen(options = {}) {
     clearNode(panel)
     const result = state.winget || {}
     const items = Array.isArray(result.items) ? result.items : []
+    const running = Boolean(state.wingetRunning)
     const headBar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
     const summary = createEl(doc, 'p', 'kolnd-meu-pc__note', describeWingetList(result))
     const checkGroup = createButton({
@@ -1022,11 +1605,13 @@ export function createMeuPcScreen(options = {}) {
         }
       }
     })
+    checkGroup.button.disabled = running
     const cancelGroup = createButton({
       doc,
       label: 'Cancelar atualização em andamento',
       variant: 'subtle-danger',
       onClick: async () => {
+        if (state.wingetRunning) state.wingetCancelRequested = true
         try {
           const cancelResult = await call('system_winget_cancel')
           if (cancelResult?.ok) showToast('info', 'Cancelamento solicitado ao winget.')
@@ -1037,7 +1622,32 @@ export function createMeuPcScreen(options = {}) {
       }
     })
     headBar.append(summary, checkGroup, cancelGroup)
+    if (result.ok && items.length > 0) {
+      const upgradeAllGroup = createButton({
+        doc,
+        label: `Atualizar todos (${items.length})`,
+        variant: 'secondary',
+        onClick: () => {
+          void upgradeAll()
+        }
+      })
+      upgradeAllGroup.button.disabled = running || Boolean(state.wingetBusyId)
+      headBar.append(upgradeAllGroup)
+    }
     panel.append(headBar)
+
+    if (state.wingetSummary) {
+      const tone = state.wingetSummary.tone || 'ok'
+      const banner = createEl(
+        doc,
+        'p',
+        `kolnd-meu-pc__notice kolnd-meu-pc__notice--${tone === 'ok' ? 'success' : tone === 'warning' ? 'warning' : 'danger'}`,
+        state.wingetSummary.text
+      )
+      banner.setAttribute('role', 'status')
+      panel.append(banner)
+    }
+
     if (!result.ok) {
       if (result.wingetMissing) {
         panel.append(
@@ -1048,6 +1658,16 @@ export function createMeuPcScreen(options = {}) {
             'Instale o Gerenciador de Aplicativos (winget) para listar e aplicar atualizações.'
           )
         )
+      } else {
+        const retry = createButton({
+          doc,
+          label: 'Tentar novamente',
+          variant: 'secondary',
+          onClick: () => {
+            void loadTab('winget', true)
+          }
+        })
+        panel.append(retry)
       }
       return
     }
@@ -1062,11 +1682,58 @@ export function createMeuPcScreen(options = {}) {
       )
       return
     }
+
+    if (running) {
+      const total = Math.max(1, Number(state.wingetTotal) || items.length)
+      const done = Math.min(total, Number(state.wingetDone) || 0)
+      const progressWrap = createEl(doc, 'div', 'kolnd-meu-pc__section')
+      const progress = createEl(doc, 'progress', 'kolnd-meu-pc__progress')
+      progress.setAttribute('max', String(total))
+      progress.value = done
+      progress.setAttribute('role', 'progressbar')
+      progress.setAttribute('aria-label', 'Progresso das atualizações')
+      progress.setAttribute('aria-valuemin', '0')
+      progress.setAttribute('aria-valuemax', String(total))
+      progress.setAttribute('aria-valuenow', String(done))
+      progress.setAttribute('aria-valuetext', `${done} de ${total} concluídos`)
+      const current = items.find((item) => item.id === state.wingetBusyId)
+      const status = createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta tnum',
+        current
+          ? `Atualizando: ${current.name || current.id} (${done + 1} de ${total})`
+          : `${done}/${total} concluídos`
+      )
+      status.setAttribute('role', 'status')
+      progressWrap.append(progress, status)
+      panel.append(progressWrap)
+    }
+
     const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
     for (const item of items) {
       const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
       const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
       head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', item.name || item.id))
+      const outcome = state.wingetOutcomes?.[item.id]
+      const busy = state.wingetBusyId === item.id
+      if (outcome) {
+        const tone =
+          outcome.status === 'concluido'
+            ? 'success'
+            : outcome.status === 'erro'
+              ? 'danger'
+              : outcome.status === 'cancelado' || outcome.status === 'aguardando'
+                ? 'warning'
+                : 'accent'
+        head.append(
+          createBadge(
+            doc,
+            WINGET_OUTCOME_LABELS[outcome.status] || outcome.status,
+            tone
+          )
+        )
+      }
       li.append(head)
       li.append(
         createEl(
@@ -1076,39 +1743,193 @@ export function createMeuPcScreen(options = {}) {
           `${item.id} • ${item.currentVersion || '?'} → ${item.availableVersion}`
         )
       )
-      const busy = state.wingetBusyId === item.id
       const upgradeGroup = createButton({
         doc,
         label: busy ? 'Atualizando…' : 'Atualizar',
         variant: 'secondary',
         size: 'sm',
-        onClick: async () => {
-          if (state.wingetBusyId) return
-          state.wingetBusyId = item.id
-          renderWinget(panel)
-          try {
-            const upgradeResult = await call('system_winget_upgrade', { payload: { id: item.id } })
-            if (upgradeResult?.ok)
-              showToast('success', `${item.name || item.id} atualizado com sucesso.`)
-            else
-              showToast('error', upgradeResult?.error || 'Não foi possível atualizar este pacote.')
-          } catch (err) {
-            showToast('error', errorMessage(err))
-          } finally {
-            state.wingetBusyId = null
-            try {
-              await loadWinget(true)
-            } catch {
-              renderWinget(panel)
-            }
-          }
+        onClick: () => {
+          void upgradeSingle(item)
         }
       })
-      upgradeGroup.button.disabled = Boolean(state.wingetBusyId)
+      upgradeGroup.button.disabled = Boolean(state.wingetBusyId) || running
       li.append(upgradeGroup)
+      if (
+        outcome &&
+        (outcome.status === 'erro' || outcome.status === 'cancelado') &&
+        (outcome.error || outcome.log)
+      ) {
+        const details = createEl(doc, 'details', 'kolnd-meu-pc__details')
+        const summaryNode = createEl(doc, 'summary', null, 'Detalhes')
+        details.append(summaryNode)
+        if (outcome.exitCode !== undefined && outcome.exitCode !== null) {
+          details.append(
+            createEl(doc, 'p', 'kolnd-meu-pc__meta', `Código de saída: ${outcome.exitCode}`)
+          )
+        }
+        if (outcome.error) {
+          details.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', outcome.error))
+        }
+        if (outcome.log) {
+          details.append(createEl(doc, 'pre', 'kolnd-meu-pc__log', outcome.log))
+        }
+        li.append(details)
+      }
       list.append(li)
     }
     panel.append(list)
+  }
+
+  async function upgradeSingle(item) {
+    if (state.wingetBusyId || state.wingetRunning) return
+    state.wingetBusyId = item.id
+    state.wingetOutcomes = {
+      ...state.wingetOutcomes,
+      [item.id]: { status: 'atualizando' }
+    }
+    renderWinget(panelOf('winget'))
+    try {
+      const upgradeResult = await call('system_winget_upgrade', { payload: { id: item.id } })
+      if (upgradeResult?.ok) {
+        state.wingetOutcomes = {
+          ...state.wingetOutcomes,
+          [item.id]: {
+            status: 'concluido',
+            exitCode: upgradeResult.exitCode ?? null,
+            log: upgradeResult.log || ''
+          }
+        }
+        showToast('success', `${item.name || item.id} atualizado com sucesso.`)
+      } else {
+        const cancelled = Boolean(upgradeResult?.cancelled)
+        const message = upgradeResult?.error || 'Não foi possível atualizar este pacote.'
+        state.wingetOutcomes = {
+          ...state.wingetOutcomes,
+          [item.id]: {
+            status: cancelled ? 'cancelado' : 'erro',
+            error: message,
+            exitCode: upgradeResult?.exitCode ?? null,
+            log: upgradeResult?.log || ''
+          }
+        }
+        showToast('error', message)
+      }
+    } catch (err) {
+      const message = errorMessage(err)
+      state.wingetOutcomes = {
+        ...state.wingetOutcomes,
+        [item.id]: { status: 'erro', error: message, exitCode: null, log: '' }
+      }
+      showToast('error', message)
+    } finally {
+      state.wingetBusyId = null
+      try {
+        await loadWinget(true)
+      } catch {
+        renderWinget(panelOf('winget'))
+      }
+    }
+  }
+
+  async function upgradeAll() {
+    if (state.wingetRunning || state.wingetBusyId) return
+    const current = state.winget || {}
+    const items = Array.isArray(current.items) ? current.items : []
+    if (items.length === 0) return
+    state.wingetRunning = true
+    state.wingetCancelRequested = false
+    state.wingetSummary = null
+    state.wingetTotal = items.length
+    state.wingetDone = 0
+    state.wingetOutcomes = Object.fromEntries(
+      items.map((item) => [item.id, { status: 'aguardando' }])
+    )
+    renderWinget(panelOf('winget'))
+
+    let okCount = 0
+    let errorCount = 0
+    let cancelledCount = 0
+    for (const item of items) {
+      if (state.wingetCancelRequested) break
+      state.wingetBusyId = item.id
+      state.wingetOutcomes = {
+        ...state.wingetOutcomes,
+        [item.id]: { status: 'atualizando' }
+      }
+      renderWinget(panelOf('winget'))
+      try {
+        const result = await call('system_winget_upgrade', { payload: { id: item.id } })
+        if (result?.ok) {
+          okCount += 1
+          state.wingetOutcomes = {
+            ...state.wingetOutcomes,
+            [item.id]: {
+              status: 'concluido',
+              exitCode: result.exitCode ?? null,
+              log: result.log || ''
+            }
+          }
+        } else if (result?.cancelled) {
+          cancelledCount += 1
+          state.wingetCancelRequested = true
+          state.wingetOutcomes = {
+            ...state.wingetOutcomes,
+            [item.id]: {
+              status: 'cancelado',
+              error: result.error,
+              exitCode: result.exitCode ?? null,
+              log: result.log || ''
+            }
+          }
+        } else {
+          errorCount += 1
+          state.wingetOutcomes = {
+            ...state.wingetOutcomes,
+            [item.id]: {
+              status: 'erro',
+              error: result?.error || 'Não foi possível atualizar este pacote.',
+              exitCode: result?.exitCode ?? null,
+              log: result?.log || ''
+            }
+          }
+        }
+      } catch (err) {
+        errorCount += 1
+        state.wingetOutcomes = {
+          ...state.wingetOutcomes,
+          [item.id]: { status: 'erro', error: errorMessage(err), exitCode: null, log: '' }
+        }
+      }
+      state.wingetDone += 1
+      state.wingetBusyId = null
+      renderWinget(panelOf('winget'))
+    }
+
+    state.wingetRunning = false
+    state.wingetCancelRequested = false
+    const parts = [`${okCount} atualizado(s)`]
+    if (cancelledCount > 0) parts.push(`${cancelledCount} cancelado(s)`)
+    if (errorCount > 0) parts.push(`${errorCount} com erro`)
+    const tone =
+      errorCount > 0 || cancelledCount > 0 ? (okCount > 0 ? 'warning' : 'error') : 'ok'
+    state.wingetSummary = { text: `Fila concluída: ${parts.join(', ')}.`, tone }
+    showToast(tone === 'ok' ? 'success' : tone === 'warning' ? 'info' : 'error', state.wingetSummary.text)
+    try {
+      await loadWinget(true)
+    } catch {
+      renderWinget(panelOf('winget'))
+    }
+    const remaining = new Set(
+      (Array.isArray(state.winget?.items) ? state.winget.items : []).map((item) => item.id)
+    )
+    const kept = {}
+    for (const [id, outcome] of Object.entries(state.wingetOutcomes)) {
+      if ((outcome.status === 'erro' || outcome.status === 'cancelado') && remaining.has(id)) {
+        kept[id] = outcome
+      }
+    }
+    state.wingetOutcomes = kept
+    renderWinget(panelOf('winget'))
   }
 
   // ── Rede/DNS ───────────────────────────────────────────────────────────
@@ -1252,9 +2073,22 @@ export function createMeuPcScreen(options = {}) {
 
   // ── Programas instalados ───────────────────────────────────────────────
 
+  function pruneProgramOutcomes() {
+    const ids = new Set(
+      (Array.isArray(state.programs) ? state.programs : []).map((program) => program?.id)
+    )
+    const kept = {}
+    for (const [id, outcome] of Object.entries(state.programsOutcomes || {})) {
+      if (ids.has(id)) kept[id] = outcome
+    }
+    state.programsOutcomes = kept
+  }
+
   async function loadPrograms() {
     const panel = panelOf('programs')
     state.programs = await call('system_programs_get')
+    state.programBusyId = null
+    pruneProgramOutcomes()
     renderPrograms(panel)
   }
 
@@ -1271,6 +2105,9 @@ export function createMeuPcScreen(options = {}) {
         renderProgramList()
       }
     })
+    if (state.programsQuery && typeof search.getInput === 'function') {
+      search.getInput().value = state.programsQuery
+    }
     const toolbar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
     toolbar.append(search.getElement())
     panel.append(toolbar)
@@ -1312,6 +2149,25 @@ export function createMeuPcScreen(options = {}) {
             program.uninstallerSupported ? 'success' : 'warning'
           )
         )
+        const busy = state.programBusyId === program.id
+        const anyBusy = Boolean(state.programBusyId)
+        const outcome = state.programsOutcomes?.[program.id]
+        if (outcome) {
+          if (outcome.ok) {
+            head.append(
+              createBadge(
+                doc,
+                `Concluído${outcome.needsReboot ? ' (reinicie)' : ''}`,
+                'success'
+              )
+            )
+          } else if (outcome.needsAdmin) {
+            head.append(createBadge(doc, 'Precisa de administrador', 'warning'))
+          } else {
+            head.append(createBadge(doc, 'Erro', 'danger'))
+          }
+        }
+        if (busy) head.append(createBadge(doc, 'Desinstalando…', 'accent'))
         li.append(head)
         const parts = []
         if (program.publisher) parts.push(program.publisher)
@@ -1319,6 +2175,54 @@ export function createMeuPcScreen(options = {}) {
         parts.push(program.scope === 'user' ? 'Usuário' : 'Máquina')
         if (program.architecture) parts.push(`${program.architecture} bits`)
         li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', parts.join(' • ')))
+
+        const actions = createEl(doc, 'div', 'kolnd-meu-pc__item-actions')
+        if (program.uninstallerSupported) {
+          const uninstallGroup = createButton({
+            doc,
+            label: busy ? 'Desinstalando…' : 'Desinstalar',
+            variant: 'subtle-danger',
+            size: 'sm',
+            onClick: () => openProgramUninstallModal(program, false)
+          })
+          uninstallGroup.button.setAttribute(
+            'aria-label',
+            `Desinstalar ${program.name || 'programa'}`
+          )
+          uninstallGroup.button.disabled = anyBusy
+          actions.append(uninstallGroup)
+        }
+        if (outcome?.needsAdmin && program.uninstallerSupported) {
+          const elevatedGroup = createButton({
+            doc,
+            label: 'Executar como administrador',
+            variant: 'secondary',
+            size: 'sm',
+            onClick: () => openProgramUninstallModal(program, true)
+          })
+          elevatedGroup.button.disabled = anyBusy
+          actions.append(elevatedGroup)
+        }
+        if (actions.childElementCount > 0) li.append(actions)
+        if (busy) {
+          const status = createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            `Desinstalando ${program.name || 'programa'}…`
+          )
+          status.setAttribute('role', 'status')
+          li.append(status)
+        }
+        if (outcome?.error) {
+          li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', outcome.error))
+        }
+        if (outcome?.detail) {
+          const details = createEl(doc, 'details', 'kolnd-meu-pc__details')
+          details.append(createEl(doc, 'summary', null, 'Detalhes'))
+          details.append(createEl(doc, 'pre', 'kolnd-meu-pc__log', outcome.detail))
+          li.append(details)
+        }
         list.append(li)
       }
       listHost.append(list)
@@ -1335,6 +2239,91 @@ export function createMeuPcScreen(options = {}) {
     }
 
     renderProgramList()
+  }
+
+  function openProgramUninstallModal(program, elevated) {
+    if (state.programBusyId) return
+    const name = program.name || 'Programa'
+    openModal({
+      title: elevated
+        ? 'Desinstalar com permissão de administrador?'
+        : 'Desinstalar programa?',
+      description: elevated
+        ? `"${name}" será removido com elevação (UAC).`
+        : `"${name}" será removido do computador.`,
+      destructive: true,
+      content: [
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__note',
+          elevated
+            ? 'O Windows vai pedir permissão de administrador (UAC). Se você recusar, nada será removido.'
+            : 'Feche o programa antes de continuar. Esta ação não pode ser desfeita. Desinstaladores MSI pedem permissão de administrador (UAC).'
+        ),
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta',
+          [program.publisher, program.version ? `v${program.version}` : null]
+            .filter(Boolean)
+            .join(' • ')
+        )
+      ],
+      actions: [
+        { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
+        {
+          key: 'uninstall',
+          label: 'Desinstalar agora',
+          variant: 'danger',
+          primary: true,
+          closeOnClick: true,
+          onClick: () => {
+            void uninstallProgram(program, elevated)
+          }
+        }
+      ]
+    })
+  }
+
+  async function uninstallProgram(program, elevated) {
+    if (state.programBusyId) return
+    const name = program.name || 'Programa'
+    state.programBusyId = program.id
+    renderPrograms(panelOf('programs'))
+    try {
+      const payload = elevated ? { id: program.id, elevated: true } : { id: program.id }
+      const result = await call('system_programs_uninstall', { payload })
+      state.programsOutcomes = { ...state.programsOutcomes, [program.id]: result }
+      const summary = summarizeProgramUninstall(result, name)
+      showToast(
+        summary.tone === 'success' ? 'success' : summary.tone === 'warning' ? 'info' : 'error',
+        summary.message
+      )
+    } catch (err) {
+      const message = errorMessage(err)
+      state.programsOutcomes = {
+        ...state.programsOutcomes,
+        [program.id]: {
+          id: program.id,
+          name,
+          ok: false,
+          needsAdmin: false,
+          exitCode: null,
+          error: message
+        }
+      }
+      showToast('error', message)
+    } finally {
+      state.programBusyId = null
+      try {
+        state.programs = await call('system_programs_get')
+        pruneProgramOutcomes()
+      } catch {
+        // Mantém a última lista conhecida; o toast/laudo do item explica o erro.
+      }
+      renderPrograms(panelOf('programs'))
+    }
   }
 
   // ── Saúde ──────────────────────────────────────────────────────────────
@@ -2222,6 +3211,14 @@ export function createMeuPcScreen(options = {}) {
   hudToggleUnlisten = listenTauriEvent(win, 'system:hud-toggle', () => {
     if (state.activeTab === 'hud' || state.hud) toggleHudOverlay()
   })
+  const displayRevertedUnlisten = listenTauriEvent(
+    win,
+    'system:display-reverted',
+    handleDisplayRevertedEvent
+  )
+  if (typeof displayRevertedUnlisten === 'function') {
+    destroyHandlers.push(displayRevertedUnlisten)
+  }
 
   // ── API do controlador ─────────────────────────────────────────────────
 
@@ -2244,6 +3241,8 @@ export function createMeuPcScreen(options = {}) {
     state.destroyed = true
     stopMonitor()
     stopHudOverlay()
+    stopVideoCountdown()
+    state.videoPending = null
     if (shortcutsCleanup) shortcutsCleanup()
     if (hudToggleUnlisten) hudToggleUnlisten()
     for (const modal of Array.from(ownedModals)) {
