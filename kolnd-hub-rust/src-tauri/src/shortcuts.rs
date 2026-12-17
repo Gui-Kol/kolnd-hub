@@ -666,7 +666,10 @@ pub fn dispatch_shortcut(app: &AppHandle, action: ShortcutAction) {
             let _ = app.emit("system:hud-toggle", ());
         }
         ShortcutAction::BigPicture => {
+            // Mantém o evento avisando o toggle e alterna o modo no backend
+            // (entrar se inativo, sair se ativo) fora da thread do atalho.
             let _ = app.emit("big-picture:toggle", ());
+            crate::big_picture::toggle_from_shortcut(app);
         }
         ShortcutAction::Focus => {
             let focus = app.state::<FocusModeState>();

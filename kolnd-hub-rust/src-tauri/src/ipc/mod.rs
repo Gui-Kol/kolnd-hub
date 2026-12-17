@@ -19,6 +19,7 @@
 #![allow(dead_code)]
 
 pub mod app;
+pub mod big_picture;
 pub mod chat;
 pub mod chat_errors;
 pub mod chat_media;

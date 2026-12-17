@@ -1116,7 +1116,7 @@ impl Default for BigPicturePrefs {
     }
 }
 
-fn is_monitor_id(value: &str) -> bool {
+pub(crate) fn is_monitor_id(value: &str) -> bool {
     if char_len(value) > 32 {
         return false;
     }

@@ -215,6 +215,8 @@ pub fn handle_page_load(app: &AppHandle, label: &str, event: PageLoadEvent) {
     if label != MAIN_WINDOW_LABEL || !matches!(event, PageLoadEvent::Finished) {
         return;
     }
+    // `--bigpicture`: a janela já carregou; alterna para o modo uma única vez.
+    crate::big_picture::maybe_enter_from_cli(app);
     if !app.state::<WindowLifecycle>().take_initial_show() {
         return;
     }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod absolem;
+mod big_picture;
 mod chat;
 mod first_run;
 mod focus_mode;
@@ -56,8 +57,16 @@ fn main() {
     let focus_state = focus_mode::FocusModeState::new(config_store.snapshot().modo_foco);
     // Registro de uso local (JSONL diário) com as preferências persistidas.
     let usage_service = usage_log::UsageLogService::open_default(prefs_store.snapshot().usage_log);
+    // `--bigpicture`: entra no modo automaticamente após a primeira carga da
+    // janela (a flag é consumida uma única vez no `page_load` concluído).
+    let big_picture_state = big_picture::BigPictureState::new();
+    let start_big_picture = std::env::args().any(|arg| {
+        arg.eq_ignore_ascii_case("--bigpicture") || arg.eq_ignore_ascii_case("--big-picture")
+    });
+    big_picture::set_cli_flag(start_big_picture, &big_picture_state);
 
     tauri::Builder::default()
+        .manage(big_picture_state)
         .manage(config_store)
         .manage(prefs_store)
         .manage(focus_state)
@@ -207,6 +216,12 @@ fn main() {
             ipc::updates::updates_install,
             ipc::updates::updates_cancel,
             ipc::updates::updates_open_release_page,
+            ipc::big_picture::big_picture_get_prefs,
+            ipc::big_picture::big_picture_set_prefs,
+            ipc::big_picture::big_picture_get_monitors,
+            ipc::big_picture::big_picture_enter,
+            ipc::big_picture::big_picture_exit,
+            ipc::big_picture::big_picture_status,
             ipc::chat::chat_webview_ensure,
             ipc::chat::chat_webview_set_bounds,
             ipc::chat::chat_webview_set_visible,

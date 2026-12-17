@@ -753,3 +753,20 @@ test('destroy fecha o modal aberto e remove listeners', async () => {
   assert.equal(doc.body.querySelector('[role="dialog"]'), null)
   assert.equal(chat.getState().destroyed, true)
 })
+
+test('resize não reexibe o WebView enquanto a página está inativa (Big Picture)', async () => {
+  const { chat, win, calls } = await createStartedScreen()
+  const fireResize = () => {
+    for (const handler of win.listeners.get('resize') ?? []) handler({})
+  }
+  const boundsBefore = callsFor(calls, 'chat_webview_set_bounds').length
+  chat.setPageActive(false)
+  fireResize()
+  await flushPromises()
+  assert.equal(callsFor(calls, 'chat_webview_set_bounds').length, boundsBefore)
+  chat.setPageActive(true)
+  fireResize()
+  await flushPromises()
+  assert.ok(callsFor(calls, 'chat_webview_set_bounds').length > boundsBefore)
+  chat.destroy()
+})

@@ -14,7 +14,7 @@ com tokens), em `src/`, e o entrypoint de desenvolvimento fica em `dist/`.
 | `src/styles/`                   | Tema base (Inter offline, tokens, reset, foco, reduced motion)            |
 | `src/components/`               | Componentes base (Button, Modal, Toast, SearchInput, ErrorState, ActionHelp) |
 | `src/navigation/`               | Topbar, mega menu, busca global e helpers de navegação                    |
-| `src/screens/`                  | Telas Biblioteca, Chat, Meu PC (`inicializacao`), IA e Configurações       |
+| `src/screens/`                  | Telas Biblioteca, Chat, Meu PC (`inicializacao`), IA, Configurações e Big Picture |
 | `src/screens/*/*-preview.html`  | Smokes manuais isolados de cada tela/componente                           |
 
 O shell carrega os módulos de `src/` via ES modules nativos, sem bundler e sem
@@ -106,5 +106,21 @@ retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
   habilitam `window.__TAURI__.event.listen`/`unlisten` usados pelos eventos do
   backend; comandos IPC via `__TAURI__.core.invoke`/`__TAURI_INTERNALS__.invoke`
   seguem funcionando normalmente.
+- **Big Picture** está disponível na topbar (botão "Big Picture"), no mega menu
+  (Ações) e pelo atalho global (seção Atalhos das Configurações) ou por
+  `?bigpicture=1`/`--bigpicture`. O backend Rust (`src-tauri/src/big_picture.rs`
+  e `ipc/big_picture.rs`) lista os monitores reais do Windows, guarda o
+  snapshot da janela e entra/sai em tela cheia no monitor resolvido
+  (preferido → primário → primeiro), restaurando a janela ao sair; o atalho
+  alterna o modo (entra/sai) e o frontend reage aos eventos
+  `big-picture:entered/exited/fullscreen-changed`. O overlay tem carrossel dos
+  jogos da biblioteca com capas/ícones do backend, navegação por teclado e
+  gamepad (Gamepad API, degradação sem controle), iniciar/encerrar jogo focado,
+  indicador de execução, tela de opções (monitor, botão do HUD 0..15, sons) com
+  preferências persistidas via `big_picture_set_prefs`, trap de foco e regiões
+  vivas. Em relação ao Electron ficaram simplificados: transição CSS leve (sem
+  WebGL/partículas/captura), SFX sintetizados via WebAudio, menu de opções sem
+  ações de energia/banner e sem toggle do HUD. Detalhes em
+  `src/screens/bigPicture/README.md`.
 - O build de produção (`frontendDist: "dist"`) ainda não empacota `src/` dentro
   de `dist/`; a execução completa da UI nesta etapa é via devUrl/servidor dev.

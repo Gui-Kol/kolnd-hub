@@ -106,6 +106,20 @@
   color: var(--text-primary);
 }
 
+.kolnd-topbar__action--bigpicture {
+  gap: 6px;
+}
+
+.kolnd-topbar__icon {
+  flex-shrink: 0;
+}
+
+@media (max-width: 1099px) {
+  .kolnd-topbar__bp-label {
+    display: none;
+  }
+}
+
 .kolnd-topbar__kbd {
   padding: 0 4px;
   border: 1px solid var(--border-subtle);
