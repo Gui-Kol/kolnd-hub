@@ -8,15 +8,17 @@ correspondente). O contrato do controle local do Electron é preservado:
 
 ## Arquivos
 
-| Arquivo               | Conteúdo                                                           |
-| --------------------- | ------------------------------------------------------------------ |
-| `navigation.mjs`      | Fonte única de dados/rotas puras, busca e continuidade do controle |
-| `topbar.mjs`          | `createTopbar` (navegação principal, Buscar… e Mais)               |
-| `megaMenu.mjs`        | `createMegaMenu` (Navegação · Ações · rodapé de versão)            |
-| `globalSearch.mjs`    | `createGlobalSearch` (overlay de busca com navegação por teclado)  |
-| `navigation.css`      | Estilos com tokens da Task 08 (sem cores literais)                 |
-| `navigation.test.mjs` | Testes de lógica pura (`node --test`, sem DOM)                     |
-| `README.md`           | Este documento                                                     |
+| Arquivo                | Conteúdo                                                                         |
+| ---------------------- | -------------------------------------------------------------------------------- |
+| `navigation.mjs`       | Fonte única de dados/rotas puras, busca e continuidade do controle               |
+| `topbar.mjs`           | `createTopbar` (navegação principal, Buscar… e Mais)                             |
+| `megaMenu.mjs`         | `createMegaMenu` (Navegação · Ações · rodapé de versão)                          |
+| `globalSearch.mjs`     | `createGlobalSearch` (overlay de busca com navegação por teclado)                |
+| `shellErrors.mjs`      | Tratamento genérico de falhas de `createX`/`start` do shell (ErrorState + retry) |
+| `navigation.css`       | Estilos com tokens da Task 08 (sem cores literais)                               |
+| `navigation.test.mjs`  | Testes de lógica pura (`node --test`, sem DOM)                                   |
+| `shellErrors.test.mjs` | Testes do estado de erro por página e de `runShellScreenStart`                   |
+| `README.md`            | Este documento                                                                   |
 
 ## Dados e helpers puros (`navigation.mjs`)
 
@@ -91,3 +93,16 @@ busca chama `onClose(reason)` ao fechar (`escape`, `backdrop`, `select`) e
 
 Estilos dependem de `../styles/index.css` e `../components/button.css` (para o
 tema/base), carregados antes de `navigation.css`.
+
+## Erros de inicialização do shell (`shellErrors.mjs`)
+
+`createShellPageErrors({ doc, win, pageHosts, showToast })` substitui o host da
+página por um `ErrorState` acessível (`role="alert"`, título pt-BR e mensagem do
+erro) com botão "Tentar novamente" que limpa o erro e repete `createX`/`start`;
+sem host (ou com host sem `replaceChildren`) cai em toast de erro.
+`runShellScreenStart({ screen, onStarted, onFailure })` executa `start()`
+(síncrono ou assíncrono), encadeia `onStarted` e encaminha qualquer falha a
+`onFailure` sem unhandled rejection. O shell (`dist/app.mjs`) usa os dois para
+`biblioteca`, `inicializacao`, `settings`, `ia` e `chat`, e para o `start()` do
+Big Picture (toast de erro). Testes em `shellErrors.test.mjs` com o fake DOM de
+`../test/fakeDom.mjs`.

@@ -14,7 +14,9 @@ tokens do tema. O backend Rust fica em `src-tauri/src/ipc/config.rs`,
 | `uninstallFlow.mjs`           | Helpers puros + modais do fluxo de desinstalação (Task 16)               |
 | `settingsScreen.css`          | Estilos com tokens da Task 08 + classes dos componentes base             |
 | `settingsScreen.test.mjs`     | Testes de lógica pura (`node --test`, sem DOM)                           |
+| `settingsScreenFlow.test.mjs` | Testes de fluxo da tela com fake DOM + invoke/eventos fake               |
 | `uninstallFlow.test.mjs`      | Testes de lógica pura do fluxo de desinstalação (`node --test`, sem DOM) |
+| `uninstallFlowFlow.test.mjs`  | Testes de fluxo dos modais de desinstalação (fake DOM + modais reais)    |
 | `settingsScreen-preview.html` | Smoke manual com `invoke`/eventos mockados (sem Tauri)                   |
 | `README.md`                   | Este documento                                                           |
 
@@ -124,6 +126,11 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 - Sem `innerHTML`: todo DOM é criado com `createElement`/`textContent`.
 - Abas com `role="tablist"`/`role="tab"`/`tabpanel`, `aria-selected`,
   `aria-controls` e navegação por setas/Home/End.
+- `start()` mostra a aba ativa imediatamente com placeholder `role="status"` +
+  `aria-live="polite"` e `aria-busy="true"` no painel enquanto o status do
+  fluxo (`config_flow_status`) e os dados da aba ainda não responderam; trocar
+  de aba também exibe o placeholder até a carga terminar. Falhas de carga
+  viram `ErrorState` (`role="alert"`) com "Tentar novamente".
 - Erros de campo com `role="alert"` e `aria-invalid`; toasts reutilizam o
   componente base (pausa em hover/foco, `role=alert` para erro).
 - Modal destrutivo usa `createModal` (foco inicial em Cancelar, foco preso,
@@ -136,7 +143,9 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 
 ```powershell
 node --test kolnd-hub-rust/src/screens/settings/settingsScreen.test.mjs `
-  kolnd-hub-rust/src/screens/settings/uninstallFlow.test.mjs
+  kolnd-hub-rust/src/screens/settings/settingsScreenFlow.test.mjs `
+  kolnd-hub-rust/src/screens/settings/uninstallFlow.test.mjs `
+  kolnd-hub-rust/src/screens/settings/uninstallFlowFlow.test.mjs
 ```
 
 Cobrem: constantes/allowlists, normalização/formatação de accelerator, conversão
@@ -148,7 +157,14 @@ resolução do `invoke` do Tauri 2 e, no fluxo de desinstalação: frases
 `KLOUD_GAMES`/`Kolnd Hub`, classificação de detecção parcial, descrição do status,
 habilitação dos botões/gate do Hub, montagem de `args`/payload de backup,
 normalização de progresso/relatório/resultado e as seis verificações do laudo.
-Os testes de DOM/modais são smoke ad-hoc (jsdom) e preview HTML — não rodam MSI/NSIS.
+Os testes de fluxo com fake DOM (`../../test/fakeDom.mjs`, sem jsdom) cobrem
+`start()` com placeholder antes do status, troca de abas por clique/teclado,
+carregamento de todas as seções com respostas realistas, salvar/validar/erros,
+captura de atalho, modo foco, registro de uso (filtros/exportação/limpeza),
+zona de perigo, eventos Tauri, bloqueio destrutivo, retry e `destroy`; nos
+modais de desinstalação cobrem confirmação digitada, progresso/log ao vivo,
+laudo, erro/cancelado/retry, escolha "só o Hub", backup opcional e wipe.
+Nenhum MSI/NSIS real é executado.
 
 ## Smoke manual
 

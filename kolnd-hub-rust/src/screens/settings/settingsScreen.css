@@ -126,6 +126,11 @@
   display: none;
 }
 
+.kolnd-settings__panel[aria-busy='true'] {
+  cursor: progress;
+}
+
+.kolnd-settings__loading,
 .kolnd-settings__empty {
   margin: 0;
   padding: 20px;

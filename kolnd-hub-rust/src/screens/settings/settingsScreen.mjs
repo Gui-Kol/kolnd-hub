@@ -608,8 +608,24 @@ export function createSettingsScreen(options = {}) {
     return modal
   }
 
+  function setPanelBusy(panel, busy) {
+    if (!panel) return
+    panel.setAttribute('aria-busy', busy ? 'true' : 'false')
+  }
+
+  function showPanelLoading(panel, tabId) {
+    clearNode(panel)
+    setPanelBusy(panel, true)
+    const tabLabel = TABS.find((tab) => tab.id === tabId)?.label ?? 'Configurações'
+    const loading = createEl(doc, 'p', 'kolnd-settings__loading', `Carregando ${tabLabel}…`)
+    loading.setAttribute('role', 'status')
+    loading.setAttribute('aria-live', 'polite')
+    panel.append(loading)
+  }
+
   function showPanelError(panel, message, retry) {
     clearNode(panel)
+    setPanelBusy(panel, false)
     const stateNode = createErrorState({
       doc,
       title: 'Não foi possível carregar Configurações',
@@ -739,11 +755,7 @@ export function createSettingsScreen(options = {}) {
     tabButtons.get(next.id)?.focus()
   }
 
-  function selectTab(tabId, { force = false } = {}) {
-    if (state.destroyed) return
-    if (!TABS.some((tab) => tab.id === tabId)) return
-    const previous = state.activeTab
-    state.activeTab = tabId
+  function syncTabSelection(tabId) {
     for (const tab of TABS) {
       const button = tabButtons.get(tab.id)
       const panel = panels.get(tab.id)
@@ -754,6 +766,14 @@ export function createSettingsScreen(options = {}) {
       panel.hidden = !active
       button.classList.toggle('kolnd-settings__tab--active', active)
     }
+  }
+
+  function selectTab(tabId, { force = false } = {}) {
+    if (state.destroyed) return
+    if (!TABS.some((tab) => tab.id === tabId)) return
+    const previous = state.activeTab
+    state.activeTab = tabId
+    syncTabSelection(tabId)
     if (force || previous !== tabId) loadTab(tabId)
   }
 
@@ -770,7 +790,8 @@ export function createSettingsScreen(options = {}) {
 
   async function loadTab(tabId) {
     const panel = panelOf(tabId)
-    if (!panel) return
+    if (!panel || state.destroyed) return
+    showPanelLoading(panel, tabId)
     try {
       if (tabId === 'general') {
         state.general = await call('config_general_get')
@@ -800,6 +821,7 @@ export function createSettingsScreen(options = {}) {
         await loadDangerStatuses()
         renderDanger(panel)
       }
+      setPanelBusy(panel, false)
     } catch (err) {
       showPanelError(panel, errorMessage(err), () => loadTab(tabId))
     }
@@ -813,6 +835,7 @@ export function createSettingsScreen(options = {}) {
     const active = state.activeTab
     const panel = panelOf(active)
     if (!panel) return
+    setPanelBusy(panel, false)
     if (active === 'general' && state.general) renderGeneral(panel)
     else if (active === 'shortcuts' && state.shortcuts) renderShortcuts(panel)
     else if (active === 'focus' && state.focus) renderFocus(panel)
@@ -1743,7 +1766,13 @@ export function createSettingsScreen(options = {}) {
     if (state.started) return
     state.started = true
     mount()
+    // Mostra a aba ativa com um placeholder acessível imediatamente; antes o
+    // `await refreshLockStatus` deixava o painel vazio enquanto o IPC não
+    // respondia. O carregamento de dados continua depois do status do fluxo.
+    syncTabSelection(state.activeTab)
+    showPanelLoading(panelOf(state.activeTab), state.activeTab)
     await refreshLockStatus({ render: false })
+    if (state.destroyed) return
     selectTab(state.activeTab, { force: true })
   }
 

@@ -16,6 +16,11 @@ import { createTopbar } from './src/navigation/topbar.mjs'
 import { createMegaMenu } from './src/navigation/megaMenu.mjs'
 import { createGlobalSearch } from './src/navigation/globalSearch.mjs'
 import { resolveNavigationTarget } from './src/navigation/navigation.mjs'
+import {
+  createShellPageErrors,
+  describeShellPageError,
+  runShellScreenStart
+} from './src/navigation/shellErrors.mjs'
 import { createLibraryScreen } from './src/screens/library/libraryScreen.mjs'
 import { createMeuPcScreen } from './src/screens/meuPc/meuPcScreen.mjs'
 import { createSettingsScreen } from './src/screens/settings/settingsScreen.mjs'
@@ -70,6 +75,23 @@ function boot() {
     } catch {
       // feedback visual é best-effort
     }
+  }
+
+  // Falhas de criação/inicialização das telas nunca são silenciadas: o host
+  // da página recebe um ErrorState acessível com "Tentar novamente" que
+  // descarta a tela quebrada e repete o createX/start.
+  const pageErrors = createShellPageErrors({
+    doc,
+    win,
+    pageHosts,
+    showToast: showShellToast
+  })
+  const PAGE_STATE_KEYS = {
+    biblioteca: 'library',
+    inicializacao: 'meuPc',
+    ia: 'ia',
+    settings: 'settings',
+    chat: 'chat'
   }
 
   // Titlebar custom (janela sem decorações nativas): marca, arraste e
@@ -180,7 +202,12 @@ function boot() {
       showShellToast('error', message)
     }
   })
-  Promise.resolve(state.bigPicture.start()).catch(() => {})
+  void runShellScreenStart({
+    screen: state.bigPicture,
+    onFailure: (error) => {
+      showShellToast('error', describeShellPageError(error))
+    }
+  })
 
   function invokeBackend(command, args) {
     const globalTauri = win.__TAURI__
@@ -274,46 +301,72 @@ function boot() {
     })
   }
 
+  function handlePageStartFailure(page, screen, error, target = {}) {
+    const key = PAGE_STATE_KEYS[page]
+    if (!key) return
+    if (screen && state[key] !== screen) return
+    if (screen) {
+      if (state[key] === screen) state[key] = null
+      try {
+        screen.destroy?.()
+      } catch {
+        // best-effort
+      }
+    }
+    pageErrors.show(page, error, {
+      autoFocus: state.currentPage === page,
+      onRetry: () => {
+        pageErrors.clear(page)
+        ensurePage(page, target ?? {})
+      }
+    })
+  }
+
+  function startPageScreen(page, screen, target, onStarted) {
+    return runShellScreenStart({
+      screen,
+      onStarted,
+      onFailure: (error) => {
+        if (state[PAGE_STATE_KEYS[page]] !== screen) return
+        handlePageStartFailure(page, screen, error, target)
+      }
+    })
+  }
+
   function ensurePage(page, target = {}) {
-    switch (page) {
-      case 'biblioteca': {
-        if (!state.library) {
-          state.library = createLibraryScreen({
+    const key = PAGE_STATE_KEYS[page]
+    if (!key) return null
+    if (state[key]) return state[key]
+    pageErrors.clear(page)
+    let screen = null
+    try {
+      switch (page) {
+        case 'biblioteca':
+          screen = createLibraryScreen({
             doc,
             win,
             container: pageHosts.get('biblioteca')
           })
-        }
-        return state.library
-      }
-      case 'inicializacao': {
-        if (!state.meuPc) {
-          state.meuPc = createMeuPcScreen({
+          break
+        case 'inicializacao':
+          screen = createMeuPcScreen({
             doc,
             win,
             container: pageHosts.get('inicializacao')
           })
-          Promise.resolve(state.meuPc.start()).catch(() => {})
-        }
-        return state.meuPc
-      }
-      case 'settings': {
-        if (!state.settings) {
-          state.settings = createSettingsScreen({
+          break
+        case 'settings':
+          screen = createSettingsScreen({
             doc,
             win,
             container: pageHosts.get('settings')
           })
-          Promise.resolve(state.settings.start()).catch(() => {})
-        }
-        return state.settings
-      }
-      case 'ia': {
-        if (!state.ia) {
+          break
+        case 'ia':
           // A sub-aba Absolem usa os comandos Rust `app_launch`/`app_stop`
           // (o backend resolve o executável seguro e monitora o processo) e
           // ouve `app:status` para refletir o estado real.
-          const ia = createIaPage({
+          screen = createIaPage({
             doc,
             win,
             container: pageHosts.get('ia'),
@@ -322,38 +375,48 @@ function boot() {
             onLaunchAbsolem: (args) => absolem.launch(args),
             onStopAbsolem: (appId) => absolem.stop(appId)
           })
-          state.ia = ia
-          syncAbsolemStatus(ia)
-        }
-        return state.ia
-      }
-      case 'chat': {
-        if (!state.chat) {
-          const chat = createChatScreen({
+          break
+        case 'chat':
+          screen = createChatScreen({
             doc,
             win,
             container: pageHosts.get('chat'),
             onError: () => {}
           })
-          state.chat = chat
-          Promise.resolve(chat.start())
-            .then(() => {
-              if (
-                state.chat === chat &&
-                state.currentPage === 'chat' &&
-                !chat.getState().destroyed
-              ) {
-                chat.setPageActive(true)
-                return chat.syncBounds(true)
-              }
-              return false
-            })
-            .catch(() => {})
-        }
-        return state.chat
+          break
+        default:
+          return null
       }
-      default:
-        return null
+      if (!screen) return null
+      state[key] = screen
+      if (page === 'ia') syncAbsolemStatus(screen)
+      if (page === 'chat') {
+        void startPageScreen(page, screen, target, () => {
+          if (
+            state.chat === screen &&
+            state.currentPage === 'chat' &&
+            !screen.getState().destroyed
+          ) {
+            screen.setPageActive(true)
+            return screen.syncBounds(true)
+          }
+          return false
+        })
+      } else if (typeof screen.start === 'function') {
+        void startPageScreen(page, screen, target)
+      }
+      return screen
+    } catch (error) {
+      if (screen) {
+        try {
+          screen.destroy?.()
+        } catch {
+          // best-effort
+        }
+      }
+      state[key] = null
+      handlePageStartFailure(page, null, error, target)
+      return null
     }
   }
 

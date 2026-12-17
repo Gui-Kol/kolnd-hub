@@ -11,13 +11,14 @@ sem log de valores do sistema. O motor PresentMon é **embarcado** em
 
 ## Arquivos
 
-| Arquivo                    | Conteúdo                                                     |
-| -------------------------- | ------------------------------------------------------------ |
-| `meuPcScreen.mjs`          | Helpers puros + `createMeuPcScreen` (controlador da tela)    |
-| `meuPcScreen.css`          | Estilos com tokens da Task 08 + classes dos componentes base |
-| `meuPcScreen.test.mjs`     | Testes de lógica pura (`node --test`, sem DOM)               |
-| `meuPcScreen-preview.html` | Smoke manual com `invoke` mockado (sem Tauri)                |
-| `README.md`                | Este documento                                               |
+| Arquivo                    | Conteúdo                                                       |
+| -------------------------- | -------------------------------------------------------------- |
+| `meuPcScreen.mjs`          | Helpers puros + `createMeuPcScreen` (controlador da tela)      |
+| `meuPcScreen.css`          | Estilos com tokens da Task 08 + classes dos componentes base   |
+| `meuPcScreen.test.mjs`     | Testes de lógica pura (`node --test`, sem DOM)                 |
+| `meuPcScreenFlow.test.mjs` | Testes de fluxo das 11 abas com fake DOM + invoke/eventos fake |
+| `meuPcScreen-preview.html` | Smoke manual com `invoke` mockado (sem Tauri)                  |
+| `README.md`                | Este documento                                                 |
 
 Dependências de estilo: `../../styles/index.css`, `../../components/button.css`,
 `../../components/actionHelp.css`, `../../components/modal.css`,
@@ -100,14 +101,22 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 ## Testes
 
 ```powershell
-node --test kolnd-hub-rust/src/screens/meuPc/meuPcScreen.test.mjs
+node --test kolnd-hub-rust/src/screens/meuPc/meuPcScreen.test.mjs `
+  kolnd-hub-rust/src/screens/meuPc/meuPcScreenFlow.test.mjs
 ```
 
 Cobrem: `normalizeSearchText`, `formatBytes`/`formatPercent`/`formatNumber`,
 `importanceLabel`, `unwrapIpcResponse`, `createTauriInvoke`, `listenTauriEvent`,
 resumos de temporários/winget/RAM, `filterPrograms`, normalização e formatação
 da leitura de FPS, `normalizeAccelerator`/`acceleratorFromKeyEvent`/
-`formatAcceleratorLabel` e `validateHudForm`.
+`formatAcceleratorLabel` e `validateHudForm`; e, nos testes de fluxo com fake
+DOM (`../../test/fakeDom.mjs`, sem jsdom), o carregamento acessível
+(`role="status"`/`aria-busy`) e as 11 abas (Início, Vídeo e energia,
+Atualizações, Rede/DNS, Limpeza, Programas, Saúde, Memória, Benchmark,
+Monitor e HUD FPS) com respostas realistas, ações, modais, erros/retry,
+eventos Tauri, fallback de polling do monitor, overlay do HUD e `destroy`.
+Abas com falha de IPC exibem `ErrorState` (`role="alert"`) com "Tentar
+novamente"; estados vazios e bloqueios ficam visíveis.
 
 ## Smoke manual
 

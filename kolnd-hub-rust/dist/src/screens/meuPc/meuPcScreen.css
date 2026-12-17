@@ -106,6 +106,10 @@
   display: none;
 }
 
+.kolnd-meu-pc__panel[aria-busy='true'] {
+  cursor: progress;
+}
+
 .kolnd-meu-pc__loading,
 .kolnd-meu-pc__empty {
   margin: 0;

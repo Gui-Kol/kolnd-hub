@@ -608,8 +608,21 @@ export function createMeuPcScreen(options = {}) {
     return modal
   }
 
+  function setPanelBusy(panel, busy) {
+    if (!panel) return
+    panel.setAttribute('aria-busy', busy ? 'true' : 'false')
+  }
+
+  function createLoadingNode(message) {
+    const loading = createEl(doc, 'p', 'kolnd-meu-pc__loading', message)
+    loading.setAttribute('role', 'status')
+    loading.setAttribute('aria-live', 'polite')
+    return loading
+  }
+
   function showPanelError(panel, message, retry) {
     clearNode(panel)
+    setPanelBusy(panel, false)
     const stateNode = createErrorState({
       doc,
       title: 'Não foi possível carregar',
@@ -694,6 +707,7 @@ export function createMeuPcScreen(options = {}) {
   // ── Navegação ──────────────────────────────────────────────────────────
 
   function selectTab(tabId) {
+    if (state.destroyed) return
     if (!TABS.some((tab) => tab.id === tabId)) return
     const previous = state.activeTab
     state.activeTab = tabId
@@ -734,9 +748,12 @@ export function createMeuPcScreen(options = {}) {
     loadTab(state.activeTab, true)
   }
 
+  const panelsLoaded = new Set()
+
   async function loadTab(tabId, force = false) {
     if (state.destroyed) return
     const panel = panelOf(tabId)
+    if (!panel) return
     if (!force && panel.childElementCount > 0 && panelsLoaded.has(tabId)) {
       return
     }
@@ -756,17 +773,17 @@ export function createMeuPcScreen(options = {}) {
     const loader = loaders[tabId]
     if (!loader) return
     clearNode(panel)
-    panel.append(createEl(doc, 'p', 'kolnd-meu-pc__loading', 'Carregando informações do PC…'))
+    setPanelBusy(panel, true)
+    panel.append(createLoadingNode('Carregando informações do PC…'))
     try {
       await loader(force)
       panelsLoaded.add(tabId)
+      setPanelBusy(panel, false)
     } catch (err) {
       panelsLoaded.delete(tabId)
       showPanelError(panel, errorMessage(err), () => loadTab(tabId, true))
     }
   }
-
-  const panelsLoaded = new Set()
 
   // ── Inicialização ──────────────────────────────────────────────────────
 
@@ -995,9 +1012,11 @@ export function createMeuPcScreen(options = {}) {
       variant: 'primary',
       onClick: async () => {
         clearNode(panel)
-        panel.append(createEl(doc, 'p', 'kolnd-meu-pc__loading', 'Consultando o winget…'))
+        setPanelBusy(panel, true)
+        panel.append(createLoadingNode('Consultando o winget…'))
         try {
           await loadWinget(true)
+          setPanelBusy(panel, false)
         } catch (err) {
           showPanelError(panel, errorMessage(err), () => loadTab('winget', true))
         }
@@ -1829,7 +1848,9 @@ export function createMeuPcScreen(options = {}) {
       )
     )
     if (monitor.error) {
-      panel.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', monitor.error))
+      const errorNode = createEl(doc, 'p', 'kolnd-meu-pc__empty', monitor.error)
+      errorNode.setAttribute('role', 'alert')
+      panel.append(errorNode)
     }
     if (!snapshot) {
       panel.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Sem amostra do monitor ainda.'))

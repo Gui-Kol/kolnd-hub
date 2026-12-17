@@ -6,16 +6,16 @@ com tokens), em `src/`, e o entrypoint de desenvolvimento fica em `dist/`.
 
 ## Estrutura do frontend
 
-| Caminho                         | Conteúdo                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------ |
-| `dist/index.html`               | Entrypoint do frontend (carrega CSS de `src/`, shell e `./app.mjs`)        |
-| `dist/app.mjs`                  | Shell: titlebar, topbar, mega menu, busca global, ajuda, banner e telas |
-| `dist/app.css`                  | Layout do shell (altura total, área principal rolável, mega menu)        |
-| `src/styles/`                   | Tema base (Inter offline, tokens, reset, foco, reduced motion)            |
-| `src/components/`               | Componentes base (Button, Modal, Toast, SearchInput, ErrorState, ActionHelp) |
-| `src/navigation/`               | Topbar, mega menu, busca global e helpers de navegação                    |
-| `src/screens/`                  | Telas Biblioteca, Chat, Meu PC (`inicializacao`), IA, Configurações e Big Picture |
-| `src/screens/*/*-preview.html`  | Smokes manuais isolados de cada tela/componente                           |
+| Caminho                        | Conteúdo                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------- |
+| `dist/index.html`              | Entrypoint do frontend (carrega CSS de `src/`, shell e `./app.mjs`)               |
+| `dist/app.mjs`                 | Shell: titlebar, topbar, mega menu, busca global, ajuda, banner e telas           |
+| `dist/app.css`                 | Layout do shell (altura total, área principal rolável, mega menu)                 |
+| `src/styles/`                  | Tema base (Inter offline, tokens, reset, foco, reduced motion)                    |
+| `src/components/`              | Componentes base (Button, Modal, Toast, SearchInput, ErrorState, ActionHelp)      |
+| `src/navigation/`              | Topbar, mega menu, busca global e helpers de navegação                            |
+| `src/screens/`                 | Telas Biblioteca, Chat, Meu PC (`inicializacao`), IA, Configurações e Big Picture |
+| `src/screens/*/*-preview.html` | Smokes manuais isolados de cada tela/componente                                   |
 
 O shell carrega os módulos de `src/` via ES modules nativos, sem bundler e sem
 npm/Node.js no fluxo de desenvolvimento.
@@ -66,12 +66,12 @@ contextual funcionam para inspeção visual.
 
 ## Mapeamento de URLs do `serve-dev.ps1`
 
-| URL requisitada      | Arquivo servido                        |
-| --------------------- | -------------------------------------- |
-| `/`                   | `dist/index.html`                      |
-| `/<arquivo>`          | `dist/<arquivo>` (ex.: `/app.mjs`)     |
-| `/dist/<arquivo>`     | `dist/<arquivo>`                       |
-| `/src/<arquivo>`      | `src/<arquivo>` (módulos ESM, CSS, fontes, sons) |
+| URL requisitada   | Arquivo servido                                  |
+| ----------------- | ------------------------------------------------ |
+| `/`               | `dist/index.html`                                |
+| `/<arquivo>`      | `dist/<arquivo>` (ex.: `/app.mjs`)               |
+| `/dist/<arquivo>` | `dist/<arquivo>`                                 |
+| `/src/<arquivo>`  | `src/<arquivo>` (módulos ESM, CSS, fontes, sons) |
 
 Arquivos inexistentes retornam `404`; métodos diferentes de `GET`/`HEAD`
 retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
@@ -80,7 +80,15 @@ retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
 
 - Telas **Biblioteca**, **Chat**, **Meu PC**, **IA** e **Configurações** são
   criadas sob demanda na primeira navegação e mantidas montadas (o Chat desativa
-  `setPageActive(false)` e oculta o WebView nativo ao sair).
+  `setPageActive(false)` e oculta o WebView nativo ao sair). Falhas síncronas de
+  criação ou rejeições de `start()` não são silenciadas: o host da página recebe
+  um `ErrorState` (`role="alert"`) com "Tentar novamente"
+  (`src/navigation/shellErrors.mjs`). Meu PC e Configurações exibem placeholder
+  acessível (`role="status"`/`aria-busy`) enquanto o IPC carrega cada aba e
+  `ErrorState` com retry quando a carga falha.
+- O frontend usa `src/test/fakeDom.mjs` (fake DOM próprio, sem jsdom) nos testes
+  de fluxo das telas; a suíte roda com `node --test kolnd-hub-rust/src` e a
+  cobertura com `node --test --experimental-test-coverage kolnd-hub-rust/src`.
 - A entrada **Ferramentas** do mega menu (`dashboard`) ainda não tem tela
   própria no frontend web; exibe um aviso dentro do shell.
 - A sub-aba **Absolem** usa o backend Rust (`app_launch`, `app_stop`,
