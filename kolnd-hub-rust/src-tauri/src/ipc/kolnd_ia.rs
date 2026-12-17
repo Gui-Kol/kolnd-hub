@@ -1,20 +1,25 @@
-//! Comandos IPC do terminal OpenCode / Kolnd-IA (Task 23).
+//! Comandos IPC do terminal OpenCode / Kolnd-IA (Tasks 23 e 24).
 //!
 //! Os nomes usam `_` porque o Tauri não aceita `:` no nome
-//! (`kolnd-ia:start` vira `kolnd_ia_start`). Comandos:
+//! (`kolnd-ia:start` vira `kolnd_ia_start`). Contrato consolidado na Task 24:
 //! - `kolnd_ia_start(args?)` — inicia (ou devolve) a sessão; `args` opcional
 //!   `{ cols?, rows? }` estrito;
-//! - `kolnd_ia_write(data)` — entrada no PTY (string ≤ 64 KiB, nunca logada);
-//! - `kolnd_ia_input(data)` — alias equivalente a `write` (contrato da Task 24);
+//! - `kolnd_ia_write(data)` / `kolnd_ia_input(data)` — entrada no PTY
+//!   (string não vazia ≤ 64 KiB UTF-8, nunca logada nem persistida);
 //! - `kolnd_ia_resize(args)` — objeto estrito `{ cols, rows }` em faixa válida;
 //! - `kolnd_ia_stop()` — encerra a sessão e a árvore do processo;
 //! - `kolnd_ia_state_get()` — snapshot para replay (status, logs, saída recente).
 //!
-//! Eventos emitidos para a janela principal: `kolnd-ia:data` (saída em tempo
-//! real), `kolnd-ia:status`, `kolnd-ia:exit` e `kolnd-ia:log`.
+//! Eventos emitidos para a janela principal: `kolnd-ia:data` (saída do PTY em
+//! tempo real), `kolnd-ia:status`, `kolnd-ia:exit` e `kolnd-ia:log`.
 //!
-//! Sem telemetria: nenhum conteúdo do terminal sai da máquina; erros de
-//! validação nunca ecoam o valor cru recebido do renderer.
+//! Todo argumento é validado (Task 04) antes de usar: ausência, tipo errado,
+//! tamanho acima do limite, campo extra ou faixa inválida viram
+//! `IpcResponse { success: false, error: { code, message } }`, nunca pânico e
+//! nunca ecoando o valor cru recebido. O histórico em disco (Task 24) é
+//! alimentado pelo gerenciador com logs de sistema e saída do PTY; a entrada do
+//! usuário nunca entra no histórico nem no logger global. Sem telemetria:
+//! nenhum conteúdo do terminal sai da máquina.
 
 #![allow(dead_code)]
 
@@ -138,14 +143,14 @@ pub fn kolnd_ia_start(app: AppHandle, args: Option<Value>) -> IpcResponse<KolndI
 
 /// Envia entrada do renderer para o stdin do PTY.
 #[tauri::command]
-pub fn kolnd_ia_write(app: AppHandle, data: Value) -> IpcResponse<()> {
-    handle_write(&app, data, "kolnd-ia:write")
+pub fn kolnd_ia_write(app: AppHandle, data: Option<Value>) -> IpcResponse<()> {
+    handle_write(&app, data.unwrap_or(Value::Null), "kolnd-ia:write")
 }
 
 /// Alias de `kolnd_ia_write` (nome `kolnd-ia:input` do contrato da Task 24).
 #[tauri::command]
-pub fn kolnd_ia_input(app: AppHandle, data: Value) -> IpcResponse<()> {
-    handle_write(&app, data, "kolnd-ia:input")
+pub fn kolnd_ia_input(app: AppHandle, data: Option<Value>) -> IpcResponse<()> {
+    handle_write(&app, data.unwrap_or(Value::Null), "kolnd-ia:input")
 }
 
 fn handle_write(app: &AppHandle, data: Value, command: &str) -> IpcResponse<()> {
@@ -165,9 +170,10 @@ fn handle_write(app: &AppHandle, data: Value, command: &str) -> IpcResponse<()> 
 
 /// Redimensiona o terminal (linhas/colunas) em faixa plausível.
 #[tauri::command]
-pub fn kolnd_ia_resize(app: AppHandle, args: Value) -> IpcResponse<()> {
+pub fn kolnd_ia_resize(app: AppHandle, args: Option<Value>) -> IpcResponse<()> {
     let flow = app.state::<IpcFlowState>();
     run_normal_command(&flow, || {
+        let args = args.unwrap_or(Value::Null);
         let (cols, rows) = match handle_resize_args(&args) {
             Ok(dimensions) => dimensions,
             Err(error) => return IpcResponse::fail(map_validation_error("kolnd-ia:resize", error)),

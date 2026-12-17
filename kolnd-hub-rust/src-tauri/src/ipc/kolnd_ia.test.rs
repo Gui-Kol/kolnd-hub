@@ -148,3 +148,60 @@ fn erro_de_validacao_vira_ipc_error_sem_detalhes_crus() {
     assert_eq!(mapped.message, text);
     assert!(!mapped.message.contains('1'));
 }
+
+#[test]
+fn entrada_aceita_controles_do_teclado_e_limita_por_bytes_utf8() {
+    // Controles legítimos do terminal (Ctrl+C, setas em modo aplicação).
+    assert_eq!(validate_write_input(&json!("\u{3}")).unwrap(), "\u{3}");
+    assert_eq!(
+        validate_write_input(&json!("\u{1b}[A\u{1b}[B")).unwrap(),
+        "\u{1b}[A\u{1b}[B"
+    );
+    // "é" tem 2 bytes em UTF-8: o limite é por bytes, não por caracteres.
+    let exact = "é".repeat(INPUT_MAX_BYTES / 2);
+    assert_eq!(exact.len(), INPUT_MAX_BYTES);
+    assert_eq!(validate_write_input(&json!(exact.clone())).unwrap(), exact);
+    let too_long = "é".repeat(INPUT_MAX_BYTES / 2 + 1);
+    assert!(validate_write_input(&json!(too_long)).is_err());
+    for invalid in [json!(true), json!([]), json!({ "data": "x" }), json!(null)] {
+        assert!(validate_write_input(&invalid).is_err());
+    }
+}
+
+#[test]
+fn resize_e_start_invalidos_viram_resposta_estruturada_sem_eco() {
+    let resize_cases = [
+        json!(null),
+        json!({}),
+        json!({ "cols": -5, "rows": 10 }),
+        json!({ "cols": 80, "rows": 24, "extra": "SEGREDO" }),
+        json!({ "cols": "SEGREDO", "rows": 24 }),
+    ];
+    for value in resize_cases {
+        let error = handle_resize_args(&value).unwrap_err();
+        let mapped = map_validation_error("kolnd-ia:resize", error);
+        assert_eq!(mapped.code, IpcErrorCode::InvalidArgument);
+        assert!(!mapped.message.is_empty());
+        assert!(!mapped.message.contains("SEGREDO"));
+    }
+    let error = handle_start_args(Some(&json!({ "cols": 99999 }))).unwrap_err();
+    let mapped = map_validation_error("kolnd-ia:start", error);
+    assert_eq!(mapped.code, IpcErrorCode::InvalidArgument);
+    assert!(!mapped.message.contains("99999"));
+}
+
+#[test]
+fn eventos_do_contrato_ipc_tem_nomes_estaveis() {
+    assert_eq!(crate::kolnd_ia::EVENT_DATA, "kolnd-ia:data");
+    assert_eq!(crate::kolnd_ia::EVENT_STATUS, "kolnd-ia:status");
+    assert_eq!(crate::kolnd_ia::EVENT_EXIT, "kolnd-ia:exit");
+    assert_eq!(crate::kolnd_ia::EVENT_LOG, "kolnd-ia:log");
+    // Payload da saída em tempo real (`kolnd-ia:data`).
+    assert_eq!(
+        serde_json::to_value(crate::kolnd_ia::bridge::KolndIaDataPayload {
+            data: "saida".to_owned(),
+        })
+        .unwrap(),
+        json!({ "data": "saida" })
+    );
+}

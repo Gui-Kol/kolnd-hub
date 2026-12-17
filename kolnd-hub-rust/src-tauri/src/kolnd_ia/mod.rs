@@ -6,10 +6,17 @@
 //! limpo (Job Object + ClosePseudoConsole). Nenhum conteúdo do terminal sai da
 //! máquina; o logger global só registra eventos de ciclo de vida (nunca o que
 //! foi digitado nem a saída do terminal).
+//!
+//! Histórico em disco (Task 24): `kolnd_ia::history` grava, de forma assíncrona
+//! e com rotação por dia/tamanho, somente logs de sistema e a saída do PTY em
+//! `%APPDATA%\kolnd-hub\kolnd-ia\logs\`. A entrada digitada pelo usuário
+//! (`kolnd-ia:input`/`kolnd-ia:write`) nunca é persistida nem copiada para o
+//! `kolnd-hub.log`.
 
 #![allow(dead_code)]
 
 pub mod bridge;
+pub mod history;
 pub mod manager;
 pub mod pty;
 

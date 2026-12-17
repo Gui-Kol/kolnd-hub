@@ -761,6 +761,73 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "smoke real de ConPTY + histórico em disco; executar manualmente com --ignored"]
+    fn smoke_conpty_grava_saida_e_logs_no_historico_em_disco() {
+        use crate::kolnd_ia::bridge::{KolndIaLogEntry, KolndIaLogLevel};
+        use crate::kolnd_ia::history::KolndIaHistory;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "kolnd-ia-history-smoke-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let history = KolndIaHistory::with_config(Some(dir.clone()), 2 * 1024 * 1024, 2, 100);
+        let (done_tx, done_rx) = mpsc::channel();
+        let history_out = history.clone();
+        let history_exit = history.clone();
+        let session = spawn(
+            PtySpawnOptions {
+                cols: 80,
+                rows: 24,
+                cwd: None,
+            },
+            Box::new(move |bytes| {
+                history_out.record_output(&String::from_utf8_lossy(bytes));
+            }),
+            Box::new(move |code| {
+                history_exit.record_system(&KolndIaLogEntry::new(
+                    KolndIaLogLevel::Info,
+                    "Processo encerrado no smoke de histórico.",
+                ));
+                let _ = done_tx.send(code);
+            }),
+        )
+        .expect("iniciar ConPTY");
+        session
+            .write(b"Write-Output 'KOLND_IA_HISTORY_SMOKE'; exit\r")
+            .expect("escrever no PTY");
+        let code = done_rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("processo encerrar");
+        assert!(code.is_some());
+        drop(session);
+        history.flush();
+
+        let mut contents = String::new();
+        for entry in fs::read_dir(&dir)
+            .expect("ler pasta do histórico")
+            .flatten()
+        {
+            contents.push_str(&fs::read_to_string(entry.path()).unwrap_or_default());
+            contents.push('\n');
+        }
+        assert!(
+            contents.contains("KOLND_IA_HISTORY_SMOKE"),
+            "saida gravada: {contents:?}"
+        );
+        assert!(contents.contains("[OUTPUT] [kolnd-ia]"));
+        assert!(contents.contains("Processo encerrado no smoke de histórico."));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     #[ignore = "smoke real de encerramento do ConPTY; executar manualmente com --ignored"]
     fn smoke_conpty_drop_encerra_processo_vivo() {
         let (done_tx, done_rx) = mpsc::channel();

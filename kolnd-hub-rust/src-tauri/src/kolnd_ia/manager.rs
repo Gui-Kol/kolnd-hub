@@ -8,6 +8,7 @@ use crate::kolnd_ia::bridge::{
     MSG_OPENCODE_MISSING, MSG_OPENCODE_READY, MSG_RESIZE_FAILED, MSG_SESSION_ENDED,
     MSG_START_FAILED, MSG_WRITE_FAILED, OUTPUT_RING_MAX_BYTES, TERMINAL_SCOPE,
 };
+use crate::kolnd_ia::history::KolndIaHistory;
 use crate::kolnd_ia::pty::{self, ExitCallback, OutputCallback, PtySpawnOptions};
 use crate::kolnd_ia::{EVENT_DATA, EVENT_EXIT, EVENT_LOG, EVENT_STATUS};
 use serde::Serialize;
@@ -27,7 +28,7 @@ pub enum KolndIaError {
     Resize,
 }
 
-/// Fila de escrita da entrada do PTY + ring buffers de log/saída.
+/// Fila de escrita da entrada do PTY + ring buffers de log/saída + histórico.
 struct Inner {
     session: Option<pty::PtySession>,
     status: KolndIaStatus,
@@ -39,10 +40,11 @@ struct Inner {
     logs: RingBuffer<KolndIaLogEntry>,
     output: ByteRing,
     generation: u64,
+    history: KolndIaHistory,
 }
 
 impl Inner {
-    fn new() -> Self {
+    fn new(history: KolndIaHistory) -> Self {
         Self {
             session: None,
             status: KolndIaStatus::Stopped,
@@ -54,6 +56,7 @@ impl Inner {
             logs: RingBuffer::new(LOG_RING_CAPACITY),
             output: ByteRing::new(OUTPUT_RING_MAX_BYTES),
             generation: 0,
+            history,
         }
     }
 
@@ -84,14 +87,25 @@ impl Default for KolndIaManager {
 }
 
 impl KolndIaManager {
+    /// Gerenciador com o histórico padrão em `%APPDATA%\kolnd-hub\kolnd-ia\logs`
+    /// (a thread de escrita só nasce no primeiro registro).
     pub fn new() -> Self {
+        Self::with_history(KolndIaHistory::open_default())
+    }
+
+    /// Gerenciador com um serviço de histórico específico (testes/injeção).
+    pub fn with_history(history: KolndIaHistory) -> Self {
         Self {
-            shared: Arc::new(Mutex::new(Inner::new())),
+            shared: Arc::new(Mutex::new(Inner::new(history))),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         lock_inner(&self.shared)
+    }
+
+    fn history(&self) -> KolndIaHistory {
+        self.lock().history.clone()
     }
 
     /// Inicia (ou devolve a sessão viva de) o terminal PowerShell com PTY real.
@@ -154,10 +168,12 @@ impl KolndIaManager {
             cwd: default_working_dir(),
         };
         let decoder = Arc::new(Mutex::new(Utf8StreamDecoder::new()));
+        let history = self.history();
 
         let decoder_output = Arc::clone(&decoder);
         let shared_output = Arc::clone(&self.shared);
         let app_output = app.clone();
+        let history_output = history.clone();
         let on_output: OutputCallback = Box::new(move |bytes: &[u8]| {
             let text = {
                 let mut guard = decoder_output
@@ -178,6 +194,8 @@ impl KolndIaManager {
                 }
             };
             if accepted {
+                // Histórico em disco: só a saída do PTY (nunca a entrada).
+                history_output.record_output(&text);
                 emit_event(&app_output, EVENT_DATA, &KolndIaDataPayload { data: text });
             }
         });
@@ -185,6 +203,7 @@ impl KolndIaManager {
         let decoder_exit = Arc::clone(&decoder);
         let shared_exit = Arc::clone(&self.shared);
         let app_exit = app.clone();
+        let history_exit = history.clone();
         let on_exit: ExitCallback = Box::new(move |code: Option<i32>| {
             let trailing = {
                 let mut guard = decoder_exit
@@ -203,6 +222,7 @@ impl KolndIaManager {
                     }
                 };
                 if accepted {
+                    history_exit.record_output(&trailing);
                     emit_event(
                         &app_exit,
                         EVENT_DATA,
@@ -237,6 +257,7 @@ impl KolndIaManager {
                 };
                 (entry, payload)
             };
+            history_exit.record_system(&entry);
             crate::logger::info(TERMINAL_SCOPE, &log_message);
             emit_event(&app_exit, EVENT_LOG, &entry);
             emit_event(&app_exit, EVENT_STATUS, &payload);
@@ -375,6 +396,7 @@ impl KolndIaManager {
 
     /// Encerra a sessão ativa (e a árvore do processo) de forma limpa. Idempotente.
     pub fn stop(&self, app: &AppHandle) -> KolndIaSnapshot {
+        let history = self.history();
         let (stale, emitted) = {
             let mut inner = self.lock();
             inner.generation = inner.generation.wrapping_add(1);
@@ -404,6 +426,7 @@ impl KolndIaManager {
             drop(session);
         }
         if let Some((entry, payload)) = emitted {
+            history.record_system(&entry);
             crate::logger::info(TERMINAL_SCOPE, "Sessão do terminal encerrada.");
             emit_event(app, EVENT_LOG, &entry);
             emit_event(app, EVENT_STATUS, &payload);
@@ -418,8 +441,9 @@ impl KolndIaManager {
     }
 
     /// Encerramento no shutdown do Hub: sem eventos, garante que nenhum
-    /// processo do terminal fique órfão.
+    /// processo do terminal fique órfão e drena o histórico em disco.
     pub fn shutdown(&self) {
+        let history = self.history();
         let stale = {
             let mut inner = self.lock();
             inner.generation = inner.generation.wrapping_add(1);
@@ -433,6 +457,12 @@ impl KolndIaManager {
         if let Some(session) = stale {
             drop(session);
         }
+        history.flush();
+    }
+
+    /// Entradas recentes do histórico em memória (ring buffer do histórico).
+    pub fn recent_history(&self) -> Vec<crate::kolnd_ia::history::HistoryRecord> {
+        self.lock().history.recent()
     }
 }
 
@@ -468,13 +498,15 @@ fn record_log(
     message: &str,
 ) {
     let entry = KolndIaLogEntry::new(level, message);
-    {
+    let history = {
         let mut inner = lock_inner(shared);
         if inner.generation != generation {
             return;
         }
         inner.logs.push(entry.clone());
-    }
+        inner.history.clone()
+    };
+    history.record_system(&entry);
     match level {
         KolndIaLogLevel::Info => crate::logger::info(TERMINAL_SCOPE, message),
         KolndIaLogLevel::Warn => crate::logger::warn(TERMINAL_SCOPE, message),
