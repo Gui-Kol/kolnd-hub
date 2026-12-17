@@ -36,6 +36,7 @@ import {
   shouldRecoverOnOnline,
   shouldShowOfflineBanner
 } from './chatErrors.mjs'
+import { createModal } from '../../components/modal.mjs'
 
 export const CHAT_PARTITION_GOLIVE = 'persist:golive'
 export const CHAT_PARTITION_WHATSAPP = 'persist:whatsapp'
@@ -71,7 +72,9 @@ export const CHAT_COMMANDS = Object.freeze({
   errorStateGet: 'chat_error_state_get',
   loadRetry: 'chat_load_retry',
   restart: 'chat_restart',
-  openInBrowser: 'chat_open_in_browser'
+  openInBrowser: 'chat_open_in_browser',
+  goHome: 'chat_go_home',
+  clearSession: 'chat_clear_session'
 })
 
 // Mesmo limite do backend (`CHAT_BOUNDS_LIMIT` em `ipc/chat.rs`).
@@ -97,8 +100,19 @@ export const CHAT_MUTE_LABELS = Object.freeze({
 export const CHAT_MENU_ITEMS = Object.freeze([
   Object.freeze({ id: 'reload', label: 'Recarregar' }),
   Object.freeze({ id: 'restart', label: 'Reiniciar Chat' }),
-  Object.freeze({ id: 'open-browser', label: 'Abrir no navegador' })
+  Object.freeze({ id: 'open-browser', label: 'Abrir no navegador' }),
+  Object.freeze({ id: 'clear-session', label: 'Limpar sessão do Chat', danger: true })
 ])
+
+// Barra de navegação do guest (equivalente ao cabeçalho do Electron):
+// recarregar a página e voltar ao início do serviço/aba.
+export const CHAT_NAV_GROUP_LABEL = 'Navegação do Chat'
+export const CHAT_NAV_LABELS = Object.freeze({
+  reload: 'Recarregar',
+  home: 'Início'
+})
+export const CHAT_RELOAD_LABEL = CHAT_NAV_LABELS.reload
+export const CHAT_HOME_LABEL = CHAT_NAV_LABELS.home
 
 // ── Lógica pura (testada em `chatScreen.test.mjs` e `chatAccessibility.test.mjs`)
 
@@ -199,6 +213,39 @@ export function chatLoadingMessage(tab, loadState) {
   if (loadState === 'loading') return `Carregando ${label}…`
   if (loadState === 'retrying') return `Tentando carregar ${label} novamente…`
   return ''
+}
+
+/**
+ * Ação do botão "Recarregar": após crash o guest precisa ser recriado
+ * (Restart Chat); nos demais estados recarrega a página atual ("Tentar
+ * novamente"). Espelha o `reload`/`goHome` do Transporte Electron.
+ */
+export function resolveChatReloadAction(error) {
+  return error && error.kind === 'crash' ? 'restart' : 'reload'
+}
+
+/** Ação do botão "Início": após crash recria o guest; senão navega ao início. */
+export function resolveChatHomeAction(error) {
+  return error && error.kind === 'crash' ? 'restart' : 'home'
+}
+
+/**
+ * Textos pt-BR do modal "Limpar sessão do Chat" para a aba ativa (Go Live ou
+ * WhatsApp Web). Nunca promete apagar mais do que a partição do serviço.
+ */
+export function resolveClearSessionCopy(tab) {
+  const isWhatsApp = tab?.id === 'whatsapp'
+  const service = isWhatsApp ? 'WhatsApp Web' : 'Go Live'
+  return {
+    title: 'Limpar sessão do Chat?',
+    lead: isWhatsApp
+      ? 'Você vai sair da conta do WhatsApp Web neste computador e desconectar este aparelho.'
+      : 'Você vai sair da conta do Go Live neste computador e perder a sala atual. Será preciso entrar de novo pelo Discord.',
+    detail: `Somente os cookies, o cache e os dados locais da sessão do ${service} serão apagados. O restante do Hub não é afetado. Esta ação não pode ser desfeita.`,
+    confirm: 'Limpar sessão',
+    busy: 'Limpando…',
+    errorFallback: 'Não foi possível limpar a sessão do Chat. Tente novamente.'
+  }
 }
 
 // ── Lógica pura (testada em `chatScreen.test.mjs`) ──────────────────────────
@@ -355,7 +402,8 @@ export function createChatScreen({
     zoom: 1,
     soundEnabled: soundEnabled !== false,
     screenActive: true,
-    menuOpen: false
+    menuOpen: false,
+    clearingSession: false
   }
 
   let root = null
@@ -363,6 +411,8 @@ export function createChatScreen({
   let headingEl = null
   let subtitleEl = null
   let toolbarEl = null
+  let reloadButton = null
+  let homeButton = null
   let muteButton = null
   let zoomOutButton = null
   let zoomResetButton = null
@@ -380,6 +430,7 @@ export function createChatScreen({
   const eventUnsubscribers = []
   let offlineBanner = null
   let offlineRecoveryUsed = false
+  let clearModal = null
   let statusEl = null
   let liveRegion = null
   let loadingStatus = null
@@ -570,9 +621,10 @@ export function createChatScreen({
     closeMenu(true)
     const tab = getChatTab(state.activeTabId)
     if (!tab || state.destroyed) return false
-    if (actionId === 'reload') return retryLoad(tab.partition)
+    if (actionId === 'reload') return reloadActiveChat(tab.partition)
     if (actionId === 'restart') return restartChat(tab.partition)
     if (actionId === 'open-browser') return openInBrowser(tab.partition)
+    if (actionId === 'clear-session') return openClearSessionModal(tab.id)
     return false
   }
 
@@ -793,6 +845,200 @@ export function createChatScreen({
     }
   }
 
+  async function ensurePartitionForAction(tab) {
+    if (state.created.has(tab.partition)) return true
+    const ensured = await ensureTab(tab)
+    if (!ensured) return false
+    if (state.destroyed) return false
+    await syncBounds(true)
+    return true
+  }
+
+  /** Botão "Recarregar": recarrega o guest ou reinicia após crash. */
+  async function reloadActiveChat(value) {
+    const tab = getChatTab(value ?? state.activeTabId)
+    if (!tab || state.destroyed) return false
+    if (!(await ensurePartitionForAction(tab))) return false
+    const error = state.errors.get(tab.partition) ?? null
+    if (resolveChatReloadAction(error) === 'restart') return restartChat(tab.partition)
+    return retryLoad(tab.partition)
+  }
+
+  /** Botão "Início": volta à página inicial do serviço/aba (ou reinicia crash). */
+  async function goHomeChat(value) {
+    const tab = getChatTab(value ?? state.activeTabId)
+    if (!tab || state.destroyed) return false
+    if (!(await ensurePartitionForAction(tab))) return false
+    const error = state.errors.get(tab.partition) ?? null
+    if (resolveChatHomeAction(error) === 'restart') return restartChat(tab.partition)
+    try {
+      const response = await resolveInvoke(CHAT_COMMANDS.goHome, {
+        partition: tab.partition
+      })
+      unwrapIpcResponse(response)
+    } catch (caught) {
+      reportError(errorMessage(caught, 'Não foi possível voltar ao início do Chat.'))
+      return false
+    }
+    if (state.destroyed) return false
+    clearPartitionError(tab.partition)
+    state.loadStates.set(tab.partition, 'loading')
+    syncLoadingStatus()
+    if (state.activeTabId === tab.id) {
+      await syncBounds(true)
+      if (!state.destroyed && state.activeTabId === tab.id) focusHeading()
+    }
+    return true
+  }
+
+  function renderClearBusy(modal, copy, busy) {
+    const confirm = modal?.getAction?.('confirm')
+    if (confirm) {
+      confirm.textContent = busy ? copy.busy : copy.confirm
+      confirm.disabled = busy
+    }
+    const cancel = modal?.getAction?.('cancel')
+    if (cancel) cancel.disabled = busy
+    const panel = modal?.getPanel?.()
+    const closeButton =
+      panel && typeof panel.querySelector === 'function'
+        ? panel.querySelector('.kolnd-modal__close')
+        : null
+    if (closeButton) closeButton.disabled = busy
+  }
+
+  function closeClearSessionModal() {
+    if (!clearModal) return false
+    const modal = clearModal
+    clearModal = null
+    try {
+      modal.destroy()
+    } catch {
+      // Modal já removido.
+    }
+    return true
+  }
+
+  async function confirmClearSession(modal, tab, copy, errorEl) {
+    if (!modal || state.clearingSession || state.destroyed) return false
+    state.clearingSession = true
+    renderClearBusy(modal, copy, true)
+    if (errorEl) {
+      errorEl.textContent = ''
+      errorEl.hidden = true
+    }
+    let ok = false
+    let message = ''
+    try {
+      const response = await resolveInvoke(CHAT_COMMANDS.clearSession, {
+        partition: tab.partition
+      })
+      unwrapIpcResponse(response)
+      ok = true
+    } catch (caught) {
+      message = errorMessage(caught, copy.errorFallback)
+    }
+    state.clearingSession = false
+    if (state.destroyed) return false
+    if (!ok) {
+      renderClearBusy(modal, copy, false)
+      if (errorEl) {
+        errorEl.textContent = message
+        errorEl.hidden = false
+      }
+      const confirm = modal.getAction?.('confirm')
+      if (confirm && typeof confirm.focus === 'function') {
+        try {
+          confirm.focus()
+        } catch {
+          // foco best-effort
+        }
+      }
+      return false
+    }
+    clearPartitionError(tab.partition)
+    state.loadStates.set(tab.partition, 'loading')
+    syncLoadingStatus()
+    if (clearModal === modal) {
+      clearModal = null
+      try {
+        modal.close('cleared')
+      } catch {
+        // já fechado
+      }
+      try {
+        modal.destroy()
+      } catch {
+        // já destruído
+      }
+    }
+    if (state.activeTabId === tab.id && state.created.has(tab.partition)) {
+      await syncBounds(true)
+      if (!state.destroyed && state.activeTabId === tab.id) focusHeading()
+    }
+    return true
+  }
+
+  /** Abre a confirmação de "Limpar sessão do Chat" para a aba ativa. */
+  function openClearSessionModal(value) {
+    const tab = getChatTab(value ?? state.activeTabId)
+    if (!tab || state.destroyed || state.clearingSession || clearModal) return false
+    const copy = resolveClearSessionCopy(tab)
+    const content = doc.createElement('div')
+    content.className = 'kolnd-chat-clear'
+    content.dataset.chatClearModal = ''
+    const lead = doc.createElement('p')
+    lead.className = 'kolnd-chat-clear__lead'
+    lead.textContent = copy.lead
+    const detail = doc.createElement('p')
+    detail.className = 'kolnd-chat-clear__detail'
+    detail.textContent = copy.detail
+    const errorEl = doc.createElement('p')
+    errorEl.className = 'kolnd-chat-clear__error'
+    errorEl.dataset.chatClearError = ''
+    errorEl.setAttribute('role', 'alert')
+    errorEl.hidden = true
+    content.append(lead, detail, errorEl)
+    let modal = null
+    modal = createModal({
+      doc,
+      title: copy.title,
+      content,
+      destructive: true,
+      actions: [
+        {
+          key: 'cancel',
+          label: 'Cancelar',
+          variant: 'secondary',
+          cancel: true,
+          autofocus: true,
+          onClick: () => !state.clearingSession
+        },
+        {
+          key: 'confirm',
+          label: copy.confirm,
+          variant: 'danger',
+          closeOnClick: false,
+          onClick: () => {
+            void confirmClearSession(modal, tab, copy, errorEl)
+            return false
+          }
+        }
+      ],
+      onClose: () => {
+        if (clearModal === modal) clearModal = null
+        try {
+          modal?.destroy()
+        } catch {
+          // já destruído
+        }
+      }
+    })
+    clearModal = modal
+    modal.open()
+    return true
+  }
+
   function onOffline() {
     state.offline = true
     offlineRecoveryUsed = false
@@ -897,8 +1143,10 @@ export function createChatScreen({
     }
   }
 
+  // Sempre esconde as outras partições, mesmo as que esta instância da tela
+  // ainda não criou: o WebView nativo pode ter ficado visível de uma montagem
+  // anterior (ex.: recarga da página principal), e precisa sair da frente.
   async function hidePartition(partition) {
-    if (!state.created.has(partition)) return true
     const payload = buildVisiblePayload(partition, false)
     if (!payload) return false
     try {
@@ -965,7 +1213,6 @@ export function createChatScreen({
     if (!tab || state.destroyed) return false
     const focusMode =
       options && (options.focus === 'tab' || options.focus === 'heading') ? options.focus : null
-    const previous = getChatTab(state.activeTabId)
     state.activeTabId = tab.id
     unread.setActivePartition(tab.id)
 
@@ -978,8 +1225,9 @@ export function createChatScreen({
     syncHeaderSubtitle()
     syncLoadingStatus()
 
-    if (previous && previous.id !== tab.id) {
-      await hidePartition(previous.partition)
+    for (const other of CHAT_TABS) {
+      if (other.id === tab.id) continue
+      await hidePartition(other.partition)
     }
     if (state.destroyed || state.activeTabId !== tab.id) return false
 
@@ -1043,6 +1291,39 @@ export function createChatScreen({
     toolbarEl = createElement('div', 'kolnd-chat-toolbar')
     toolbarEl.setAttribute('role', 'toolbar')
     toolbarEl.setAttribute('aria-label', CHAT_TOOLBAR_LABEL)
+
+    // Barra de navegação do guest (Recarregar/Início), como no cabeçalho do
+    // Electron: alvos >= 32×32 px e rótulo acessível em aria-label/title.
+    const navGroup = createElement('div', 'kolnd-chat-nav')
+    navGroup.setAttribute('role', 'group')
+    navGroup.setAttribute('aria-label', CHAT_NAV_GROUP_LABEL)
+
+    reloadButton = createElement('button', 'kolnd-chat-tool')
+    reloadButton.type = 'button'
+    reloadButton.dataset.chatAction = 'reload'
+    reloadButton.setAttribute('aria-label', CHAT_NAV_LABELS.reload)
+    reloadButton.title = CHAT_NAV_LABELS.reload
+    const reloadText = createElement('span', 'kolnd-chat-tool__text', CHAT_NAV_LABELS.reload)
+    reloadText.setAttribute('aria-hidden', 'true')
+    reloadButton.appendChild(reloadText)
+    reloadButton.addEventListener('click', () => {
+      void reloadActiveChat()
+    })
+    navGroup.appendChild(reloadButton)
+
+    homeButton = createElement('button', 'kolnd-chat-tool')
+    homeButton.type = 'button'
+    homeButton.dataset.chatAction = 'home'
+    homeButton.setAttribute('aria-label', CHAT_NAV_LABELS.home)
+    homeButton.title = CHAT_NAV_LABELS.home
+    const homeText = createElement('span', 'kolnd-chat-tool__text', CHAT_NAV_LABELS.home)
+    homeText.setAttribute('aria-hidden', 'true')
+    homeButton.appendChild(homeText)
+    homeButton.addEventListener('click', () => {
+      void goHomeChat()
+    })
+    navGroup.appendChild(homeButton)
+    toolbarEl.appendChild(navGroup)
 
     muteButton = createElement('button', 'kolnd-chat-tool')
     muteButton.type = 'button'
@@ -1119,7 +1400,13 @@ export function createChatScreen({
     optionsMenu.hidden = true
     optionsMenu.addEventListener('keydown', onMenuKeyDown)
     for (const spec of CHAT_MENU_ITEMS) {
-      const item = createElement('button', 'kolnd-chat-menu__item', spec.label)
+      const item = createElement(
+        'button',
+        spec.danger
+          ? 'kolnd-chat-menu__item kolnd-chat-menu__item--danger'
+          : 'kolnd-chat-menu__item',
+        spec.label
+      )
       item.type = 'button'
       item.setAttribute('role', 'menuitem')
       item.dataset.chatMenuItem = spec.id
@@ -1314,6 +1601,8 @@ export function createChatScreen({
     if (state.destroyed) return
     state.destroyed = true
     state.menuOpen = false
+    state.clearingSession = false
+    closeClearSessionModal()
     unread.destroy()
     if (rafId && typeof win.cancelAnimationFrame === 'function') {
       win.cancelAnimationFrame(rafId)
@@ -1347,9 +1636,10 @@ export function createChatScreen({
     errorPanels.clear()
     state.errors.clear()
     // Esconde os guests sem destruí-los: a sessão persistente continua no
-    // backend e é retomada na próxima montagem da tela.
-    for (const partition of state.created) {
-      const payload = buildVisiblePayload(partition, false)
+    // backend e é retomada na próxima montagem da tela. Esconde todas as
+    // partições (não só as criadas aqui) para não deixar guest órfão visível.
+    for (const tab of CHAT_TABS) {
+      const payload = buildVisiblePayload(tab.partition, false)
       if (!payload || typeof invoke !== 'function') continue
       try {
         Promise.resolve(invoke(CHAT_COMMANDS.setVisible, { args: payload })).catch(() => {})
@@ -1363,6 +1653,8 @@ export function createChatScreen({
     headingEl = null
     subtitleEl = null
     toolbarEl = null
+    reloadButton = null
+    homeButton = null
     muteButton = null
     zoomOutButton = null
     zoomResetButton = null
@@ -1439,6 +1731,8 @@ export function createChatScreen({
       muted: !state.soundEnabled,
       screenActive: state.screenActive,
       menuOpen: state.menuOpen,
+      clearingSession: state.clearingSession,
+      clearSessionOpen: Boolean(clearModal && clearModal.isOpen?.()),
       loadingMessage: chatLoadingMessage(tab, tab ? state.loadStates.get(tab.partition) : null),
       destroyed: state.destroyed
     }
@@ -1452,7 +1746,11 @@ export function createChatScreen({
     hidePartition,
     retryLoad,
     restartChat,
+    reload: reloadActiveChat,
+    goHome: goHomeChat,
     openInBrowser,
+    openClearSession: openClearSessionModal,
+    closeClearSession: closeClearSessionModal,
     handleLoadError: handleLoadErrorPayload,
     handleLoadState: handleLoadStatePayload,
     getError: (partition) => {

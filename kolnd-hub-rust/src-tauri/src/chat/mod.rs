@@ -20,6 +20,7 @@
 #![allow(dead_code)]
 
 pub mod adblock;
+pub mod effects;
 pub mod errors;
 pub mod load;
 pub mod media;

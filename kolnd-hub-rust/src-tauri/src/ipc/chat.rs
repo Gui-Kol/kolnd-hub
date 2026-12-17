@@ -20,8 +20,8 @@
 
 use crate::chat::origin::{inspect_element_allowed, ChatPartition, CHAT_PARTITION_IDS};
 use crate::chat::webview::{
-    ensure_chat_webview, set_chat_bounds, set_chat_visible, ChatBounds, ChatWebviewError,
-    ChatWebviewInfo, ChatWebviewState,
+    clear_chat_session, ensure_chat_webview, go_home_chat_webview, set_chat_bounds,
+    set_chat_visible, ChatBounds, ChatWebviewError, ChatWebviewInfo, ChatWebviewState,
 };
 use crate::ipc::validation::{
     validate_bool, validate_strict_object, ValidationError, ValidatorRule, Whitelist,
@@ -149,6 +149,36 @@ fn rejected(command: &str, error: &IpcError) {
     logger::warn("ipc", &format!("{command} rejeitado: {}", error.message));
 }
 
+fn join_error() -> IpcError {
+    IpcError::new(
+        IpcErrorCode::InvalidArgument,
+        "A operação do Chat foi interrompida antes de terminar. Tente novamente.",
+    )
+}
+
+/// Executa trabalho que toca no WebView2 fora da thread do handler IPC.
+///
+/// Comandos síncronos do Tauri rodam na thread principal (handler do WebView2).
+/// `Window::add_child`, `show/hide`, `set_position/set_size`, `reload`,
+/// `navigate`, `set_zoom` e `emit`/`eval` despacham para o event loop e esperam a
+/// thread principal — chamá-los de dentro do handler (que está na própria thread
+/// principal, durante um callback do WebView2) trava o loop e congela todos os
+/// invokes seguintes. `spawn_blocking` roda a tarefa em thread própria, deixando
+/// o event loop livre para processar o despacho e responder os demais IPCs.
+pub(crate) async fn run_chat_task<T, F>(task: F) -> Result<T, IpcError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, IpcError> + Send + 'static,
+{
+    match tauri::async_runtime::spawn_blocking(task).await {
+        Ok(result) => result,
+        Err(_) => {
+            logger::warn("chat", "tarefa do Chat interrompida antes de terminar");
+            Err(join_error())
+        }
+    }
+}
+
 fn map_webview_error(err: &ChatWebviewError) -> IpcError {
     let message = match err {
         ChatWebviewError::WindowUnavailable => {
@@ -181,7 +211,7 @@ fn log_webview_failure(command: &str, partition: Option<ChatPartition>, err: &Ch
 /// Cria (ou reaproveita) o WebView isolado da partição. Idempotente: a sessão
 /// persistente continua a mesma entre chamadas.
 #[tauri::command]
-pub fn chat_webview_ensure(app: AppHandle, partition: Value) -> IpcResponse<ChatWebviewInfo> {
+pub async fn chat_webview_ensure(app: AppHandle, partition: Value) -> IpcResponse<ChatWebviewInfo> {
     if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
         rejected("chat:webview-ensure", &error);
         return IpcResponse::fail(error);
@@ -194,19 +224,24 @@ pub fn chat_webview_ensure(app: AppHandle, partition: Value) -> IpcResponse<Chat
             return IpcResponse::fail(mapped);
         }
     };
-    let state = app.state::<ChatWebviewState>();
-    match ensure_chat_webview(&app, &state, partition) {
-        Ok(info) => IpcResponse::ok(info),
-        Err(err) => {
+    let app_task = app.clone();
+    match run_chat_task(move || {
+        let state = app_task.state::<ChatWebviewState>();
+        ensure_chat_webview(&app_task, &state, partition).map_err(|err| {
             log_webview_failure("chat:webview-ensure", Some(partition), &err);
-            IpcResponse::fail(map_webview_error(&err))
-        }
+            map_webview_error(&err)
+        })
+    })
+    .await
+    {
+        Ok(info) => IpcResponse::ok(info),
+        Err(error) => IpcResponse::fail(error),
     }
 }
 
 /// Atualiza posição/tamanho e mostra ou oculta o WebView da partição.
 #[tauri::command]
-pub fn chat_webview_set_bounds(app: AppHandle, args: Value) -> IpcResponse<()> {
+pub async fn chat_webview_set_bounds(app: AppHandle, args: Value) -> IpcResponse<()> {
     if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
         rejected("chat:webview-set-bounds", &error);
         return IpcResponse::fail(error);
@@ -219,24 +254,32 @@ pub fn chat_webview_set_bounds(app: AppHandle, args: Value) -> IpcResponse<()> {
             return IpcResponse::fail(mapped);
         }
     };
-    let state = app.state::<ChatWebviewState>();
-    match set_chat_bounds(
-        &app,
-        &state,
-        parsed.partition,
-        parsed.bounds,
-        parsed.visible,
-    ) {
-        Ok(()) => {
-            if let Some(zoom) = parsed.zoom {
-                apply_chat_zoom(&app, parsed.partition, zoom);
+    let app_task = app.clone();
+    match run_chat_task(move || {
+        let state = app_task.state::<ChatWebviewState>();
+        match set_chat_bounds(
+            &app_task,
+            &state,
+            parsed.partition,
+            parsed.bounds,
+            parsed.visible,
+        ) {
+            Ok(()) => {
+                if let Some(zoom) = parsed.zoom {
+                    apply_chat_zoom(&app_task, parsed.partition, zoom);
+                }
+                Ok(())
             }
-            IpcResponse::done()
+            Err(err) => {
+                log_webview_failure("chat:webview-set-bounds", Some(parsed.partition), &err);
+                Err(map_webview_error(&err))
+            }
         }
-        Err(err) => {
-            log_webview_failure("chat:webview-set-bounds", Some(parsed.partition), &err);
-            IpcResponse::fail(map_webview_error(&err))
-        }
+    })
+    .await
+    {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
     }
 }
 
@@ -256,7 +299,7 @@ fn apply_chat_zoom(app: &AppHandle, partition: ChatPartition, zoom: f64) {
 
 /// Mostra/oculta o WebView sem recriá-lo (troca de aba preserva a sessão).
 #[tauri::command]
-pub fn chat_webview_set_visible(app: AppHandle, args: Value) -> IpcResponse<()> {
+pub async fn chat_webview_set_visible(app: AppHandle, args: Value) -> IpcResponse<()> {
     if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
         rejected("chat:webview-set-visible", &error);
         return IpcResponse::fail(error);
@@ -269,13 +312,78 @@ pub fn chat_webview_set_visible(app: AppHandle, args: Value) -> IpcResponse<()> 
             return IpcResponse::fail(mapped);
         }
     };
-    let state = app.state::<ChatWebviewState>();
-    match set_chat_visible(&app, &state, parsed.partition, parsed.visible) {
-        Ok(()) => IpcResponse::done(),
-        Err(err) => {
+    let app_task = app.clone();
+    match run_chat_task(move || {
+        let state = app_task.state::<ChatWebviewState>();
+        set_chat_visible(&app_task, &state, parsed.partition, parsed.visible).map_err(|err| {
             log_webview_failure("chat:webview-set-visible", Some(parsed.partition), &err);
-            IpcResponse::fail(map_webview_error(&err))
+            map_webview_error(&err)
+        })
+    })
+    .await
+    {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+/// "Início": navega o guest para a página inicial da partição (`/groups` no
+/// Go Live, `web.whatsapp.com` no WhatsApp) sem recriar a sessão.
+#[tauri::command]
+pub async fn chat_go_home(app: AppHandle, partition: Value) -> IpcResponse<()> {
+    if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
+        rejected("chat:go-home", &error);
+        return IpcResponse::fail(error);
+    }
+    let partition = match validate_chat_partition(&partition) {
+        Ok(partition) => partition,
+        Err(error) => {
+            let mapped: IpcError = error.into();
+            rejected("chat:go-home", &mapped);
+            return IpcResponse::fail(mapped);
         }
+    };
+    let app_task = app.clone();
+    match run_chat_task(move || {
+        go_home_chat_webview(&app_task, partition).map_err(|err| {
+            log_webview_failure("chat:go-home", Some(partition), &err);
+            map_webview_error(&err)
+        })
+    })
+    .await
+    {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+/// "Limpar sessão do Chat": apaga cookies/cache/dados locais SOMENTE da
+/// partição informada (`data_directory` exclusivo) e volta à página inicial.
+#[tauri::command]
+pub async fn chat_clear_session(app: AppHandle, partition: Value) -> IpcResponse<()> {
+    if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
+        rejected("chat:clear-session", &error);
+        return IpcResponse::fail(error);
+    }
+    let partition = match validate_chat_partition(&partition) {
+        Ok(partition) => partition,
+        Err(error) => {
+            let mapped: IpcError = error.into();
+            rejected("chat:clear-session", &mapped);
+            return IpcResponse::fail(mapped);
+        }
+    };
+    let app_task = app.clone();
+    match run_chat_task(move || {
+        clear_chat_session(&app_task, partition).map_err(|err| {
+            log_webview_failure("chat:clear-session", Some(partition), &err);
+            map_webview_error(&err)
+        })
+    })
+    .await
+    {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
     }
 }
 
@@ -293,7 +401,7 @@ pub fn chat_inspect_allowed(app: AppHandle) -> IpcResponse<bool> {
 /// Abre o inspetor do WebView da partição somente quando a política de debug
 /// permite; em build empacotado/dev sem variável retorna `NotAllowed`.
 #[tauri::command]
-pub fn chat_open_devtools(app: AppHandle, partition: Value) -> IpcResponse<()> {
+pub async fn chat_open_devtools(app: AppHandle, partition: Value) -> IpcResponse<()> {
     if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
         rejected("chat:open-devtools", &error);
         return IpcResponse::fail(error);
@@ -314,30 +422,36 @@ pub fn chat_open_devtools(app: AppHandle, partition: Value) -> IpcResponse<()> {
         rejected("chat:open-devtools", &error);
         return IpcResponse::fail(error);
     }
+    let app_task = app.clone();
+    match run_chat_task(move || open_chat_devtools(&app_task, partition)).await {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+#[cfg(debug_assertions)]
+fn open_chat_devtools(app: &AppHandle, partition: ChatPartition) -> Result<(), IpcError> {
     let Some(webview) = app.get_webview(partition.webview_label()) else {
         let error = IpcError::new(
             IpcErrorCode::InvalidArgument,
             "O Chat ainda não foi iniciado.",
         );
         rejected("chat:open-devtools", &error);
-        return IpcResponse::fail(error);
+        return Err(error);
     };
-    #[cfg(debug_assertions)]
-    {
-        webview.open_devtools();
-        logger::info("chat", &format!("inspeção aberta ({})", partition.kind()));
-        IpcResponse::done()
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        let _ = webview;
-        let error = IpcError::new(
-            IpcErrorCode::NotAllowed,
-            "Inspeção indisponível em build empacotado.",
-        );
-        rejected("chat:open-devtools", &error);
-        IpcResponse::fail(error)
-    }
+    webview.open_devtools();
+    logger::info("chat", &format!("inspeção aberta ({})", partition.kind()));
+    Ok(())
+}
+
+#[cfg(not(debug_assertions))]
+fn open_chat_devtools(_app: &AppHandle, _partition: ChatPartition) -> Result<(), IpcError> {
+    let error = IpcError::new(
+        IpcErrorCode::NotAllowed,
+        "Inspeção indisponível em build empacotado.",
+    );
+    rejected("chat:open-devtools", &error);
+    Err(error)
 }
 
 // Testes co-localizados (validação dos argumentos e mapeamento de erro).

@@ -174,6 +174,61 @@ fn validate_visible_args_valida_objeto_estrito() {
 }
 
 #[test]
+fn run_chat_task_executa_fora_da_thread_chamadora() {
+    let caller = std::thread::current().id();
+    let worker =
+        tauri::async_runtime::block_on(run_chat_task(|| Ok(std::thread::current().id()))).unwrap();
+    assert_ne!(
+        worker, caller,
+        "o trabalho do Chat não pode rodar na thread do handler IPC"
+    );
+}
+
+#[test]
+fn run_chat_task_mantem_o_executor_async_livre_durante_trabalho_bloqueante() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    tauri::async_runtime::block_on(async {
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let ticks_task = Arc::clone(&ticks);
+        let ticker = tauri::async_runtime::spawn(async move {
+            for _ in 0..20 {
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(Duration::from_millis(5))
+                })
+                .await;
+                ticks_task.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        // Simula a operação síncrona do WebView que espera o event loop/outra
+        // thread: o executor async (que atende novos IPCs) precisa continuar
+        // despachando trabalho enquanto ela espera.
+        let _ = run_chat_task(|| {
+            std::thread::sleep(Duration::from_millis(80));
+            Ok(())
+        })
+        .await;
+        assert!(
+            ticks.load(Ordering::SeqCst) > 0,
+            "o runtime async deve continuar despachando enquanto o Chat espera"
+        );
+        let _ = ticker.await;
+    });
+}
+
+#[test]
+fn run_chat_task_propaga_erro_estruturado_da_tarefa() {
+    let response: IpcError = tauri::async_runtime::block_on(run_chat_task::<(), _>(|| {
+        Err(IpcError::new(IpcErrorCode::NotAllowed, "recusado"))
+    }))
+    .unwrap_err();
+    assert_eq!(response.code, IpcErrorCode::NotAllowed);
+    assert_eq!(response.message, "recusado");
+}
+
+#[test]
 fn map_webview_error_devolve_mensagens_fixas_sem_detalhes_crus() {
     let errors = [
         ChatWebviewError::WindowUnavailable,

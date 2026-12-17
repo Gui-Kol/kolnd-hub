@@ -89,22 +89,36 @@ chat.destroy() // esconde os guests e remove listeners/DOM (sessão persiste)
 
 ## Contrato com o backend (comandos Tauri)
 
+Todos os comandos que tocam no WebView2 (`ensure`, `set_bounds`, `set_visible`,
+`open_devtools`, `load_retry`, `restart`, `go_home`, `clear_session`) são
+`async fn` e executam o trabalho em `tauri::async_runtime::spawn_blocking`
+(`run_chat_task`). Comandos síncronos do Tauri rodam na thread do handler IPC
+(thread principal/WebView2); `Window::add_child`/operações do WebView despacham
+para o event loop e esperam — chamados ali travavam o loop e congelavam todo o
+IPC do app (deadlock que deixava Meu PC/Configurações em "Carregando"). Os
+efeitos originados de callbacks do WebView2 (`on_page_load`, título, permissão,
+popup) são enfileirados para a thread serial `kolnd-chat-effects`
+(`chat/effects.rs`) pelo mesmo motivo. Os contratos `IpcResponse`, validações
+da Task 04 e `IpcFlowState` foram preservados.
+
 Todos devolvem o envelope `{ success, data?, error? }`; o renderer valida o
 formato com `unwrapIpcResponse`.
 
-| Comando                           | Uso na tela                                                                                                                              |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `chat_webview_ensure(partition)`  | Cria/reaproveita o WebView isolado da partição (`{ partition, origin }`)                                                                 |
-| `chat_webview_set_bounds(args)`   | Objeto estrito `{ partition, x, y, width, height, visible, zoom? }` (pixels lógicos; `zoom` 0.5–2.0 opcional aplica `Webview::set_zoom`) |
-| `chat_webview_set_visible(args)`  | Objeto estrito `{ partition, visible }`; oculta/mostra sem destruir a sessão                                                             |
-| `chat_inspect_allowed()`          | `boolean`: se inspeção é permitida neste build                                                                                           |
-| `chat_open_devtools(partition)`   | Abre o inspetor do guest (só build não empacotado + log debug)                                                                           |
-| `chat_prefs_get()`                | `{ lastPath }` já normalizado (só pathname, ≤ 300, sem query/hash)                                                                       |
-| `chat_unread_get()`               | Snapshot `{ golive, whatsapp }` de `{ count, hasUnread }` (só sessão)                                                                    |
-| `chat_error_state_get(partition)` | Snapshot `{ partition, state, retries, error? }` da carga/erro (Task 20)                                                                 |
-| `chat_load_retry(partition)`      | "Tentar novamente": recarrega o guest e reinicia timeout/contador                                                                        |
-| `chat_restart(partition)`         | "Reiniciar Chat": recria o WebView na mesma partição/sessão                                                                              |
-| `chat_open_in_browser(partition)` | "Abrir no navegador": abre a URL fixa (sem query) no navegador padrão                                                                    |
+| Comando                           | Uso na tela                                                                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `chat_webview_ensure(partition)`  | Cria/reaproveita o WebView isolado da partição (`{ partition, origin }`)                                                                   |
+| `chat_webview_set_bounds(args)`   | Objeto estrito `{ partition, x, y, width, height, visible, zoom? }` (pixels lógicos; `zoom` 0.5–2.0 opcional aplica `Webview::set_zoom`)   |
+| `chat_webview_set_visible(args)`  | Objeto estrito `{ partition, visible }`; oculta/mostra sem destruir a sessão                                                               |
+| `chat_inspect_allowed()`          | `boolean`: se inspeção é permitida neste build                                                                                             |
+| `chat_open_devtools(partition)`   | Abre o inspetor do guest (só build não empacotado + log debug)                                                                             |
+| `chat_prefs_get()`                | `{ lastPath }` já normalizado (só pathname, ≤ 300, sem query/hash)                                                                         |
+| `chat_unread_get()`               | Snapshot `{ golive, whatsapp }` de `{ count, hasUnread }` (só sessão)                                                                      |
+| `chat_error_state_get(partition)` | Snapshot `{ partition, state, retries, error? }` da carga/erro (Task 20)                                                                   |
+| `chat_load_retry(partition)`      | "Tentar novamente": recarrega o guest e reinicia timeout/contador                                                                          |
+| `chat_restart(partition)`         | "Reiniciar Chat": recria o WebView na mesma partição/sessão                                                                                |
+| `chat_open_in_browser(partition)` | "Abrir no navegador": abre a URL fixa (sem query) no navegador padrão                                                                      |
+| `chat_go_home(partition)`         | "Início": navega o guest ativo para `/groups` (Go Live) ou `web.whatsapp.com` (WhatsApp) sem recriar a sessão                              |
+| `chat_clear_session(partition)`   | "Limpar sessão do Chat": apaga cookies/cache/dados locais SOMENTE da partição (`data_directory` exclusivo) e volta ao login/página inicial |
 
 ## Geometria do WebView
 
@@ -260,12 +274,15 @@ Detalhes, auditoria manual e roteiro NVDA em [`ACCESSIBILITY.md`](./ACCESSIBILIT
 - Cabeçalho com `<h1>` "Chat" (`tabindex="-1"`, foco programático) e subtítulo
   com o guest ativo; hosts com `role="region"` + `title`/`aria-label` "Chat do
   Go Live"/"Chat do WhatsApp Web" (sem `role="application"`).
-- Toolbar "Controles do Chat": **Mudo** (`aria-pressed`, alterna o som local e
+- Toolbar "Controles do Chat": **Recarregar** e **Início** (grupo
+  "Navegação do Chat", `aria-label`/`title` próprios; Recarregar usa
+  `chat_load_retry` ou `chat_restart` após crash; Início usa `chat_go_home` ou
+  `chat_restart` após crash), **Mudo** (`aria-pressed`, alterna o som local e
   anuncia na região viva), **Zoom** (50%–200%, passo 10%; valor atual no
   `aria-label`/`title` do botão central; aplicado no WebView2 via `zoom`
   opcional de `chat_webview_set_bounds`), **Mais opções** (`aria-haspopup="menu"`
   - `aria-expanded`, setas/Home/End/Enter/Espaço/Esc, foco devolvido ao gatilho;
-    itens Recarregar/Reiniciar Chat/Abrir no navegador).
+    itens Recarregar/Reiniciar Chat/Abrir no navegador/Limpar sessão do Chat).
 - Regiões vivas: carregamento/recarga `role="status"`/`aria-live="polite"`
   (`[data-chat-loading]`), erro `role="alert"` com foco na ação de recuperação
   (`ErrorState`), offline/online `role="status"` e anúncios curtos em
@@ -279,4 +296,40 @@ Detalhes, auditoria manual e roteiro NVDA em [`ACCESSIBILITY.md`](./ACCESSIBILIT
   decorativo com `aria-hidden`).
 - `setPageActive(false)` aplica `inert`/`aria-hidden` na raiz da tela (sem
   esconder por CSS de layout); `getState()` expõe `zoom`, `soundEnabled`,
-  `muted`, `screenActive`, `menuOpen` e `loadingMessage`.
+  `muted`, `screenActive`, `menuOpen`, `clearingSession`, `clearSessionOpen` e
+  `loadingMessage`.
+
+## Correção do deadlock do IPC e navegação/limpeza de sessão (2026-12-17)
+
+- **Deadlock eliminado**: comandos do Chat que tocam no WebView2 viraram
+  `async fn` com `run_chat_task` (`spawn_blocking`); efeitos de callbacks do
+  WebView2 vão para a thread serial `kolnd-chat-effects` (`chat/effects.rs`).
+  O IPC (`config_flow_status`, Meu PC, Configurações) continua respondendo
+  depois de abrir o Chat.
+- **Recarregar** (botão na toolbar e item do menu): `chat_load_retry` na
+  partição ativa; se o erro atual for `crash`, chama `chat_restart`.
+- **Início** (botão na toolbar): `chat_go_home` leva o guest ativo a
+  `https://golive.nemtudo.me/groups` ou `https://web.whatsapp.com/`, zerando
+  timeout/contador de recargas; se o erro atual for `crash`, chama
+  `chat_restart`.
+- **Limpar sessão do Chat** (item destrutivo do menu): abre modal de
+  confirmação (Modal da Task 11, `destructive: true`, foco inicial em
+  Cancelar, textos específicos do serviço da aba ativa); confirmar chama
+  `chat_clear_session(partition)`, que apaga cookies/cache/dados locais
+  SOMENTE daquela partição (`data_directory` exclusivo), zera o `lastPath` do
+  Go Live, zera as não lidas e volta à página inicial/login. Erros aparecem
+  dentro do modal, que permanece aberto; durante a operação os botões ficam
+  desabilitados ("Limpando…").
+- **Troca de aba/remoção robusta**: ao ativar uma aba, TODAS as outras
+  partições são escondidas via `chat_webview_set_visible(false)` (mesmo as que
+  esta instância da tela ainda não criou), e `destroy()` esconde as duas
+  partições — evita guest nativo órfão visível após recarregar a página
+  principal. Coberto por `chatControls.test.mjs` (10 testes com fake DOM).
+- **Itens do Electron deixados de fora** (dependem de APIs não expostas pelo
+  wry/Tauri 2.13): **Voltar/Avançar** (histórico do guest não é exposto),
+  **Copiar link da sala** (URL atual do guest não chega ao renderer),
+  **sair da sala com confirmação** (sem evento de caminho/áudio do guest) e
+  **bloqueador de anúncios/WhatsApp prefs** no menu (adblock já é aplicado na
+  sessão Go Live; sem toggle/contador IPC). Os controles de mídia da Task 18
+  (`chatMedia.mjs`) seguem prontos/testados, mas ainda não são montados pela
+  tela; microfone/câmera usam o prompt padrão do WebView2 (`prompt`).

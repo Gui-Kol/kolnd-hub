@@ -43,7 +43,9 @@ test('partições e abas seguem o contrato do backend', () => {
       errorStateGet: 'chat_error_state_get',
       loadRetry: 'chat_load_retry',
       restart: 'chat_restart',
-      openInBrowser: 'chat_open_in_browser'
+      openInBrowser: 'chat_open_in_browser',
+      goHome: 'chat_go_home',
+      clearSession: 'chat_clear_session'
     }
   )
   assert.equal(CHAT_BOUNDS_LIMIT, 100000)

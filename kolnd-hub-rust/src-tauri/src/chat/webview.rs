@@ -13,6 +13,7 @@
 #![allow(dead_code)]
 
 use super::adblock::{adblock_applies_to, chat_adblock_init_script};
+use super::effects::defer_chat_effect;
 use super::load::ChatLoadState;
 use super::media::{
     evaluate_permission_request, permission_kind_label, ChatMediaPermissionRequestPayload,
@@ -277,26 +278,27 @@ fn handle_navigation(partition: ChatPartition, raw_url: &str) -> bool {
 fn handle_new_window(partition: ChatPartition, app: &AppHandle, label: &str, raw_url: &str) {
     match classify_popup(partition, raw_url) {
         PopupDecision::Guest => match Url::parse(raw_url) {
-            Ok(url) => match app.get_webview(label) {
-                Some(webview) => {
-                    if let Err(err) = webview.navigate(url) {
-                        logger::warn(
-                            "chat",
-                            &format!(
-                                "falha ao navegar popup interno ({}): {err}",
-                                partition.kind()
-                            ),
-                        );
+            Ok(url) => {
+                let app = app.clone();
+                let label = label.to_owned();
+                let kind = partition.kind();
+                // Callback do WebView2 roda na thread principal: navegar para o
+                // popup interno é agendado fora dela (evita reentrância no evento).
+                defer_chat_effect(move || match app.get_webview(&label) {
+                    Some(webview) => {
+                        if let Err(err) = webview.navigate(url) {
+                            logger::warn(
+                                "chat",
+                                &format!("falha ao navegar popup interno ({kind}): {err}"),
+                            );
+                        }
                     }
-                }
-                None => logger::warn(
-                    "chat",
-                    &format!(
-                        "popup interno ignorado: WebView indisponível ({})",
-                        partition.kind()
+                    None => logger::warn(
+                        "chat",
+                        &format!("popup interno ignorado: WebView indisponível ({kind})"),
                     ),
-                ),
-            },
+                });
+            }
             Err(_) => logger::warn(
                 "chat",
                 &format!(
@@ -357,11 +359,15 @@ fn handle_permission_request(
             kind: requested,
             partition: partition.kind().to_owned(),
         };
-        let _ = webview.app_handle().emit_to(
-            crate::window::MAIN_WINDOW_LABEL,
-            CHAT_MEDIA_PERMISSION_EVENT,
-            payload,
-        );
+        let app = webview.app_handle().clone();
+        // `emit_to` faz `eval` no WebView; fora da thread principal do callback.
+        defer_chat_effect(move || {
+            let _ = app.emit_to(
+                crate::window::MAIN_WINDOW_LABEL,
+                CHAT_MEDIA_PERMISSION_EVENT,
+                payload,
+            );
+        });
         logger::info(
             "chat",
             &format!(
@@ -397,13 +403,18 @@ fn remember_chat_path_from_url(app: &AppHandle, raw_url: &str) {
 
 /// Título novo do guest: calcula só `{ count, hasUnread }` e publica se mudar.
 /// O título do site nunca é logado nem atravessa o IPC. Aproveita para lembrar
-/// a última sala (SPA pode mudar o caminho sem novo `on_navigation`).
-fn handle_document_title_changed(webview: &Webview, partition: ChatPartition, title: &str) {
-    let app = webview.app_handle();
+/// a última sala (SPA pode mudar o caminho sem novo `on_navigation`). Roda fora
+/// da thread principal (via `defer_chat_effect`) porque `emit_to` faz `eval`.
+fn handle_document_title_changed(
+    app: &AppHandle,
+    partition: ChatPartition,
+    title: &str,
+    current_url: Option<&str>,
+) {
     handle_chat_title(app, partition, title);
     if partition == ChatPartition::GoLive {
-        if let Ok(url) = webview.url() {
-            remember_chat_path_from_url(app, url.as_str());
+        if let Some(url) = current_url {
+            remember_chat_path_from_url(app, url);
         }
     }
 }
@@ -494,7 +505,15 @@ pub fn ensure_chat_webview(
             }
         })
         .on_document_title_changed(move |webview, title| {
-            handle_document_title_changed(&webview, partition, &title);
+            let app = webview.app_handle().clone();
+            let current_url = if partition == ChatPartition::GoLive {
+                webview.url().ok().map(|url| url.to_string())
+            } else {
+                None
+            };
+            defer_chat_effect(move || {
+                handle_document_title_changed(&app, partition, &title, current_url.as_deref());
+            });
         })
         .on_permission_request(move |webview, kind| {
             handle_permission_request(&webview, partition, kind, media_state.as_deref())
@@ -581,6 +600,11 @@ pub fn set_chat_visible(
     let label = partition.webview_label();
     let Some(webview) = app.get_webview(label) else {
         state.mark_missing(partition);
+        // Ocultar um guest que ainda não existe é um no-op (já está oculto):
+        // a tela esconde todas as outras partições ao ativar uma aba.
+        if !visible {
+            return Ok(());
+        }
         return Err(ChatWebviewError::NotCreated);
     };
 
@@ -672,6 +696,75 @@ pub fn restart_chat_webview(
         &format!("Chat reiniciado na mesma partição ({})", partition.kind()),
     );
     Ok(info)
+}
+
+/// "Início": navega o guest para a página inicial da partição (`/groups` no
+/// Go Live, `web.whatsapp.com` no WhatsApp), reiniciando timeout/contador de
+/// recargas como uma tentativa manual. Não recria o WebView nem a sessão.
+pub fn go_home_chat_webview(
+    app: &AppHandle,
+    partition: ChatPartition,
+) -> Result<(), ChatWebviewError> {
+    let label = partition.webview_label();
+    let Some(webview) = app.get_webview(label) else {
+        return Err(ChatWebviewError::NotCreated);
+    };
+    let url =
+        Url::parse(partition.initial_url()).map_err(|_| ChatWebviewError::WindowUnavailable)?;
+    webview
+        .navigate(url)
+        .map_err(|err| dispatch_error(partition, "navegar ao início", err))?;
+    if let Some(load_state) = app.try_state::<ChatLoadState>() {
+        load_state.begin_manual_retry(app, partition);
+    }
+    logger::info(
+        "chat",
+        &format!("Chat navegado ao início ({})", partition.kind()),
+    );
+    Ok(())
+}
+
+/// "Limpar sessão do Chat": apaga cookies/cache/dados locais SOMENTE da
+/// partição informada (`data_directory` exclusivo) e leva o guest de volta à
+/// página inicial (login). Se o WebView ainda não existe, remove os arquivos da
+/// sessão da partição no disco (recriando a pasta vazia). Zera o `lastPath` do
+/// Go Live e as não lidas. Nenhuma outra partição/sessão do Hub é tocada.
+pub fn clear_chat_session(
+    app: &AppHandle,
+    partition: ChatPartition,
+) -> Result<(), ChatWebviewError> {
+    let data_dir = default_partition_data_dir(partition)?;
+    if let Some(webview) = app.get_webview(partition.webview_label()) {
+        webview
+            .clear_all_browsing_data()
+            .map_err(|err| dispatch_error(partition, "limpar a sessão", err))?;
+        let url =
+            Url::parse(partition.initial_url()).map_err(|_| ChatWebviewError::WindowUnavailable)?;
+        webview
+            .navigate(url)
+            .map_err(|err| dispatch_error(partition, "voltar ao início", err))?;
+    } else {
+        if data_dir.exists() && std::fs::remove_dir_all(&data_dir).is_err() {
+            return Err(ChatWebviewError::DataDirCreateFailed);
+        }
+        if std::fs::create_dir_all(&data_dir).is_err() {
+            return Err(ChatWebviewError::DataDirCreateFailed);
+        }
+    }
+    if partition == ChatPartition::GoLive {
+        if let Some(prefs) = app.try_state::<ChatPrefsState>() {
+            prefs.clear();
+        }
+    }
+    reset_chat_unread(app, partition);
+    if let Some(load_state) = app.try_state::<ChatLoadState>() {
+        load_state.begin_manual_retry(app, partition);
+    }
+    logger::info(
+        "chat",
+        &format!("sessão do Chat limpa ({})", partition.kind()),
+    );
+    Ok(())
 }
 
 /// "Abrir no navegador" (Task 20): abre a URL FIXA e sem query da partição

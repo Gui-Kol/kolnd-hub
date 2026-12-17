@@ -130,8 +130,14 @@ test('menu Mais opções traz ações pt-BR reais do Chat', () => {
     [
       ['reload', 'Recarregar'],
       ['restart', 'Reiniciar Chat'],
-      ['open-browser', 'Abrir no navegador']
+      ['open-browser', 'Abrir no navegador'],
+      ['clear-session', 'Limpar sessão do Chat']
     ]
+  )
+  assert.equal(CHAT_MENU_ITEMS[3].danger, true)
+  assert.equal(
+    CHAT_MENU_ITEMS.slice(0, 3).some((item) => item.danger),
+    false
   )
 })
 

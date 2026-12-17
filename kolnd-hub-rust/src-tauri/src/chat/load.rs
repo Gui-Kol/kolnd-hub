@@ -24,6 +24,7 @@
 
 #![allow(dead_code)]
 
+use super::effects::defer_chat_effect;
 use super::errors::{
     chat_crash_payload, chat_load_error_payload, chat_page_timeout_error, chat_unknown_load_error,
     describe_chat_load_error_for, ChatErrorPayload, ChatFailureKind, CHAT_AUTO_RETRY_DELAY_MS,
@@ -313,19 +314,27 @@ impl ChatLoadState {
     /// Reinicia a máquina ao recriar o guest (mesma partição/sessão).
     pub fn reset_for_restart(&self, app: &AppHandle, partition: ChatPartition) {
         let action = self.transition(partition, |machine| machine.on_restart(partition));
-        emit_load_state(app, partition, ChatLoadPhase::Idle);
-        execute_action(app, partition, action);
+        let app = app.clone();
+        defer_chat_effect(move || {
+            emit_load_state(&app, partition, ChatLoadPhase::Idle);
+            execute_action(&app, partition, action);
+        });
     }
 
-    /// Hook `on_page_load(Started)`.
+    /// Hook `on_page_load(Started)`. Roda na thread principal do WebView2: a
+    /// transição é síncrona e os efeitos (emit/WebView) vão para a thread de
+    /// efeitos, mantendo o event loop livre.
     pub fn handle_page_started(&self, app: &AppHandle, partition: ChatPartition) {
         let action = self.transition(partition, |machine| {
             machine.on_navigation_started(partition)
         });
-        if matches!(action, LoadAction::StartTimeout { .. }) {
-            emit_load_state(app, partition, ChatLoadPhase::Loading);
-        }
-        execute_action(app, partition, action);
+        let app = app.clone();
+        defer_chat_effect(move || {
+            if matches!(action, LoadAction::StartTimeout { .. }) {
+                emit_load_state(&app, partition, ChatLoadPhase::Loading);
+            }
+            execute_action(&app, partition, action);
+        });
     }
 
     /// Hook `on_page_load(Finished)`: se a URL final não pertence à origem
@@ -341,7 +350,8 @@ impl ChatLoadState {
         } else {
             self.transition(partition, |machine| machine.on_unknown_failure(partition))
         };
-        execute_action(app, partition, action);
+        let app = app.clone();
+        defer_chat_effect(move || execute_action(&app, partition, action));
     }
 
     /// Falha classificada pelo código/descrição do Chromium.
@@ -356,35 +366,42 @@ impl ChatLoadState {
         let action = self.transition(partition, |machine| {
             machine.on_load_error(partition, error_code, error_description, is_main_frame)
         });
-        execute_action(app, partition, action);
+        let app = app.clone();
+        defer_chat_effect(move || execute_action(&app, partition, action));
     }
 
     /// Crash/travamento do guest (quando o runtime conseguir detectar).
     pub fn handle_crash(&self, app: &AppHandle, partition: ChatPartition) {
         let action = self.transition(partition, |machine| machine.on_crash(partition));
-        execute_action(app, partition, action);
+        let app = app.clone();
+        defer_chat_effect(move || execute_action(&app, partition, action));
     }
 
     /// "Tentar novamente": limpa o erro, zera o contador e inicia timeout. O
     /// chamador recarrega o WebView em seguida.
     pub fn begin_manual_retry(&self, app: &AppHandle, partition: ChatPartition) {
         let action = self.transition(partition, |machine| machine.on_manual_retry(partition));
-        if matches!(action, LoadAction::StartTimeout { .. }) {
-            emit_load_state(app, partition, ChatLoadPhase::Loading);
-        }
-        execute_action(app, partition, action);
+        let app = app.clone();
+        defer_chat_effect(move || {
+            if matches!(action, LoadAction::StartTimeout { .. }) {
+                emit_load_state(&app, partition, ChatLoadPhase::Loading);
+            }
+            execute_action(&app, partition, action);
+        });
     }
 
     /// Timeout interno (chamado pela thread do timer).
     pub fn handle_timeout(&self, app: &AppHandle, partition: ChatPartition, token: u64) {
         let action = self.transition(partition, |machine| machine.on_timeout(partition, token));
-        execute_action(app, partition, action);
+        let app = app.clone();
+        defer_chat_effect(move || execute_action(&app, partition, action));
     }
 
     /// Retry automático vencido (chamado pela thread do intervalo).
     pub fn handle_retry_due(&self, app: &AppHandle, partition: ChatPartition, token: u64) {
         let action = self.transition(partition, |machine| machine.on_retry_due(partition, token));
-        execute_action(app, partition, action);
+        let app = app.clone();
+        defer_chat_effect(move || execute_action(&app, partition, action));
     }
 }
 

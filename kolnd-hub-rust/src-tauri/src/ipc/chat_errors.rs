@@ -22,7 +22,7 @@ use crate::chat::webview::{
     open_chat_in_browser, reload_chat_webview, restart_chat_webview, ChatWebviewError,
     ChatWebviewInfo, ChatWebviewState,
 };
-use crate::ipc::chat::validate_chat_partition;
+use crate::ipc::chat::{run_chat_task, validate_chat_partition};
 use crate::ipc::{run_normal_command, IpcError, IpcErrorCode, IpcFlowState, IpcResponse};
 use crate::logger;
 use serde_json::Value;
@@ -92,68 +92,85 @@ pub fn chat_error_state_get(app: AppHandle, partition: Value) -> IpcResponse<Cha
 /// "Tentar novamente": recarrega o guest existente e reinicia o timeout de
 /// 45 s/contador de recargas. A sessão persistente continua a mesma.
 #[tauri::command]
-pub fn chat_load_retry(app: AppHandle, partition: Value) -> IpcResponse<()> {
-    let flow = app.state::<IpcFlowState>();
-    run_normal_command(&flow, || {
-        let partition = match validate_chat_partition(&partition) {
-            Ok(partition) => partition,
-            Err(error) => return IpcResponse::fail(invalid_partition("chat:load-retry", error)),
-        };
-        match reload_chat_webview(&app, partition) {
-            Ok(()) => IpcResponse::done(),
-            Err(err) => {
-                log_failure("chat:load-retry", partition, &err);
-                IpcResponse::fail(map_webview_error(&err))
-            }
-        }
+pub async fn chat_load_retry(app: AppHandle, partition: Value) -> IpcResponse<()> {
+    if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
+        rejected("chat:load-retry", &error);
+        return IpcResponse::fail(error);
+    }
+    let partition = match validate_chat_partition(&partition) {
+        Ok(partition) => partition,
+        Err(error) => return IpcResponse::fail(invalid_partition("chat:load-retry", error)),
+    };
+    let app_task = app.clone();
+    match run_chat_task(move || {
+        reload_chat_webview(&app_task, partition).map_err(|err| {
+            log_failure("chat:load-retry", partition, &err);
+            map_webview_error(&err)
+        })
     })
+    .await
+    {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
+    }
 }
 
 /// "Reiniciar Chat": encerra o WebView da partição e cria outro na mesma
 /// partição/sessão, preservando a geometria e a visibilidade anteriores.
 #[tauri::command]
-pub fn chat_restart(app: AppHandle, partition: Value) -> IpcResponse<ChatWebviewInfo> {
-    let flow = app.state::<IpcFlowState>();
-    run_normal_command(&flow, || {
-        let partition = match validate_chat_partition(&partition) {
-            Ok(partition) => partition,
-            Err(error) => return IpcResponse::fail(invalid_partition("chat:restart", error)),
-        };
-        let state = app.state::<ChatWebviewState>();
-        match restart_chat_webview(&app, &state, partition) {
-            Ok(info) => IpcResponse::ok(info),
-            Err(err) => {
-                log_failure("chat:restart", partition, &err);
-                IpcResponse::fail(map_webview_error(&err))
-            }
-        }
+pub async fn chat_restart(app: AppHandle, partition: Value) -> IpcResponse<ChatWebviewInfo> {
+    if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
+        rejected("chat:restart", &error);
+        return IpcResponse::fail(error);
+    }
+    let partition = match validate_chat_partition(&partition) {
+        Ok(partition) => partition,
+        Err(error) => return IpcResponse::fail(invalid_partition("chat:restart", error)),
+    };
+    let app_task = app.clone();
+    match run_chat_task(move || {
+        let state = app_task.state::<ChatWebviewState>();
+        restart_chat_webview(&app_task, &state, partition).map_err(|err| {
+            log_failure("chat:restart", partition, &err);
+            map_webview_error(&err)
+        })
     })
+    .await
+    {
+        Ok(info) => IpcResponse::ok(info),
+        Err(error) => IpcResponse::fail(error),
+    }
 }
 
 /// "Abrir no navegador": abre a URL fixa e sem query da partição no navegador
 /// padrão do sistema. O renderer nunca informa a URL.
 #[tauri::command]
-pub fn chat_open_in_browser(app: AppHandle, partition: Value) -> IpcResponse<()> {
-    let flow = app.state::<IpcFlowState>();
-    run_normal_command(&flow, || {
-        let partition = match validate_chat_partition(&partition) {
-            Ok(partition) => partition,
-            Err(error) => {
-                return IpcResponse::fail(invalid_partition("chat:open-in-browser", error))
-            }
-        };
-        match open_chat_in_browser(partition) {
-            Ok(()) => IpcResponse::done(),
-            Err(()) => {
-                let error = IpcError::new(
-                    IpcErrorCode::InvalidArgument,
-                    "Não foi possível abrir o Chat no navegador.",
-                );
-                rejected("chat:open-in-browser", &error);
-                IpcResponse::fail(error)
-            }
+pub async fn chat_open_in_browser(app: AppHandle, partition: Value) -> IpcResponse<()> {
+    if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
+        rejected("chat:open-in-browser", &error);
+        return IpcResponse::fail(error);
+    }
+    let partition = match validate_chat_partition(&partition) {
+        Ok(partition) => partition,
+        Err(error) => {
+            return IpcResponse::fail(invalid_partition("chat:open-in-browser", error));
         }
+    };
+    match run_chat_task(move || {
+        open_chat_in_browser(partition).map_err(|()| {
+            let error = IpcError::new(
+                IpcErrorCode::InvalidArgument,
+                "Não foi possível abrir o Chat no navegador.",
+            );
+            rejected("chat:open-in-browser", &error);
+            error
+        })
     })
+    .await
+    {
+        Ok(()) => IpcResponse::done(),
+        Err(error) => IpcResponse::fail(error),
+    }
 }
 
 // Testes co-localizados (mapeamento de erros, snapshot e travamento de fluxo).

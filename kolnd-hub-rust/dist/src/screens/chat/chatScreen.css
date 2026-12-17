@@ -64,6 +64,15 @@
   gap: 4px;
 }
 
+.kolnd-chat-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  margin-right: 2px;
+  border-right: 1px solid var(--border-subtle);
+}
+
 .kolnd-chat-zoom {
   display: inline-flex;
   align-items: center;
@@ -161,6 +170,51 @@
 .kolnd-chat-menu__item:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: calc(var(--focus-ring-offset) * -1);
+}
+
+.kolnd-chat-menu__item--danger {
+  color: var(--danger);
+}
+
+.kolnd-chat-menu__item--danger:hover,
+.kolnd-chat-menu__item--danger:focus-visible {
+  background: var(--danger-muted);
+}
+
+/* Modal "Limpar sessão do Chat": textos e erro (reusa o Modal da Task 11). */
+.kolnd-chat-clear {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kolnd-chat-clear__lead {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-chat-clear__detail {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-chat-clear__error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-control);
+  background: var(--danger-muted);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-chat-clear__error[hidden] {
+  display: none;
 }
 
 .kolnd-chat-tabs {

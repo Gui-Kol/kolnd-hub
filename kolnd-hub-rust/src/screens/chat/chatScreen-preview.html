@@ -164,6 +164,12 @@
         if (command === CHAT_COMMANDS.openInBrowser) {
           return { success: true }
         }
+        if (command === CHAT_COMMANDS.goHome) {
+          return { success: true }
+        }
+        if (command === CHAT_COMMANDS.clearSession) {
+          return { success: true }
+        }
         return {
           success: false,
           error: { code: 'invalid_argument', message: 'Comando desconhecido.' }

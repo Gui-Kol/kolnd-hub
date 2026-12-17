@@ -208,6 +208,8 @@ fn main() {
             ipc::chat::chat_webview_set_visible,
             ipc::chat::chat_inspect_allowed,
             ipc::chat::chat_open_devtools,
+            ipc::chat::chat_go_home,
+            ipc::chat::chat_clear_session,
             ipc::chat_media::chat_media_status,
             ipc::chat_media::chat_media_permission_get,
             ipc::chat_media::chat_media_permission_set,

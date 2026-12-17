@@ -191,14 +191,26 @@ pub fn chat_media_permission_set(
 
 /// Lista telas/janelas disponíveis (miniaturas estáticas 320×180, até 50) e
 /// abre um pedido pendente. Nada é capturado continuamente: a captura só pode
-/// começar depois da resposta explícita do usuário.
+/// começar depois da resposta explícita do usuário. A enumeração/captura Win32
+/// roda fora da thread principal (`spawn_blocking`), como os demais comandos
+/// do Chat.
 #[tauri::command]
-pub fn chat_media_list_sources(app: AppHandle) -> IpcResponse<ChatDisplayRequestPayload> {
+pub async fn chat_media_list_sources(app: AppHandle) -> IpcResponse<ChatDisplayRequestPayload> {
     if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
         rejected("chat:media-list-sources", &error);
         return IpcResponse::fail(error);
     }
     let state = media_state(&app);
+    match tauri::async_runtime::spawn_blocking(move || list_sources_for(&state)).await {
+        Ok(response) => response,
+        Err(_) => IpcResponse::fail(IpcError::new(
+            IpcErrorCode::InvalidArgument,
+            "Não foi possível listar telas e janelas agora. Tente novamente.",
+        )),
+    }
+}
+
+fn list_sources_for(state: &ChatMediaState) -> IpcResponse<ChatDisplayRequestPayload> {
     let sources = list_chat_display_sources(CHAT_DISPLAY_MAX_SOURCES);
     let audio_available = is_display_audio_available();
     let request_id = next_display_request_id();
