@@ -21,6 +21,7 @@ export function resolveTopbarActivePage(currentPage) {
  *   currentPage?: string,
  *   onNavigate?: ((page: string) => void) | null,
  *   onOpenSearch?: (() => void) | null,
+ *   onOpenOrganizer?: (() => void) | null,
  *   onEnterBigPicture?: (() => void) | null,
  *   onToggleMenu?: (() => void) | null,
  *   menuOpen?: boolean,
@@ -127,6 +128,24 @@ export function createTopbar(options = {}) {
     actions.append(searchButton)
   }
 
+  let organizerButton = null
+  if (typeof options.onOpenOrganizer === 'function') {
+    organizerButton = doc.createElement('button')
+    organizerButton.type = 'button'
+    organizerButton.className = 'kolnd-topbar__action kolnd-topbar__action--organizer'
+    organizerButton.dataset.topbarAction = 'organizador'
+    organizerButton.setAttribute('aria-label', 'Abrir Organizador')
+    organizerButton.title = 'Organizador — Kanban, plano e revisões'
+    organizerButton.textContent = 'Organizador'
+    const onOrganizerClick = () => {
+      if (state.destroyed) return
+      options.onOpenOrganizer()
+    }
+    organizerButton.addEventListener('click', onOrganizerClick)
+    listeners.push(() => organizerButton.removeEventListener('click', onOrganizerClick))
+    actions.append(organizerButton)
+  }
+
   let menuButton = null
   if (typeof options.onToggleMenu === 'function') {
     menuButton = doc.createElement('button')
@@ -156,6 +175,12 @@ export function createTopbar(options = {}) {
       if (active) button.setAttribute('aria-current', 'page')
       else button.removeAttribute('aria-current')
       button.classList.toggle('kolnd-topbar__item--active', active)
+    }
+    if (organizerButton) {
+      const active = state.currentPage === 'organizador'
+      if (active) organizerButton.setAttribute('aria-current', 'page')
+      else organizerButton.removeAttribute('aria-current')
+      organizerButton.classList.toggle('kolnd-topbar__action--active', active)
     }
     if (menuButton) {
       menuButton.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false')

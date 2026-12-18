@@ -19,14 +19,17 @@
 #![allow(dead_code)]
 
 pub mod app;
+pub mod app_config;
 pub mod big_picture;
 pub mod chat;
 pub mod chat_errors;
 pub mod chat_media;
 pub mod chat_prefs;
 pub mod config;
+pub mod dialog;
 pub mod games;
 pub mod kolnd_ia;
+pub mod shell;
 pub mod system;
 pub mod uninstall;
 pub mod updates;

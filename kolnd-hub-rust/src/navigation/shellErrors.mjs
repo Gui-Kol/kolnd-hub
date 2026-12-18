@@ -20,6 +20,7 @@ export const SHELL_PAGE_LABELS = Object.freeze({
   chat: 'Chat',
   inicializacao: 'Meu PC',
   ia: 'IA',
+  organizador: 'Organizador',
   settings: 'Configurações'
 })
 

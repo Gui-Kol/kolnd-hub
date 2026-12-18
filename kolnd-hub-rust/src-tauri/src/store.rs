@@ -400,9 +400,10 @@ impl ConfigSetResult {
     }
 }
 
-/// Canal IPC `config:get` (nome Tauri `config_get`): devolve o snapshot normalizado.
-#[tauri::command]
-pub fn config_get(store: tauri::State<'_, ConfigStore>) -> Config {
+/// Leitura do snapshot completo do config (sem atributo de comando: o canal
+/// IPC `config_get` vive em `ipc::app_config` com o formato do Electron
+/// `{ apps, startupImportance, sections }`).
+pub fn config_get(store: ConfigStore) -> Config {
     store.snapshot()
 }
 

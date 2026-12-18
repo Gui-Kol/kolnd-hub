@@ -26,11 +26,20 @@ import { createMeuPcScreen } from './src/screens/meuPc/meuPcScreen.mjs'
 import { createSettingsScreen } from './src/screens/settings/settingsScreen.mjs'
 import { createIaPage } from './src/screens/ia/iaPage.mjs'
 import { createAbsolemClient } from './src/screens/ia/absolemClient.mjs'
+import { createOrganizadorScreen } from './src/screens/organizer/organizador.mjs'
 import { createChatScreen } from './src/screens/chat/chatScreen.mjs'
 import { createUpdateBanner } from './src/screens/updates/updateBanner.mjs'
 
 const APP_VERSION = '1.5.0'
-const PAGE_IDS = ['biblioteca', 'chat', 'inicializacao', 'ia', 'settings', 'dashboard']
+const PAGE_IDS = [
+  'biblioteca',
+  'chat',
+  'inicializacao',
+  'ia',
+  'organizador',
+  'settings',
+  'dashboard'
+]
 
 function boot() {
   const doc = document
@@ -60,6 +69,7 @@ function boot() {
     meuPc: null,
     settings: null,
     ia: null,
+    organizer: null,
     chat: null,
     bigPicture: null
   }
@@ -90,6 +100,7 @@ function boot() {
     biblioteca: 'library',
     inicializacao: 'meuPc',
     ia: 'ia',
+    organizador: 'organizer',
     settings: 'settings',
     chat: 'chat'
   }
@@ -108,6 +119,9 @@ function boot() {
     },
     onOpenSearch: () => {
       openSearch()
+    },
+    onOpenOrganizer: () => {
+      navigate('organizador')
     },
     onEnterBigPicture: () => {
       closeMega()
@@ -385,6 +399,13 @@ function boot() {
             onStopAbsolem: (appId) => absolem.stop(appId)
           })
           break
+        case 'organizador':
+          screen = createOrganizadorScreen({
+            doc,
+            win,
+            container: pageHosts.get('organizador')
+          })
+          break
         case 'chat':
           screen = createChatScreen({
             doc,
@@ -560,6 +581,7 @@ function boot() {
         chat: Boolean(state.chat),
         inicializacao: Boolean(state.meuPc),
         ia: Boolean(state.ia),
+        organizador: Boolean(state.organizer),
         settings: Boolean(state.settings)
       }
     })

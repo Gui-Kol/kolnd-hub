@@ -21,6 +21,8 @@ import {
   resolveNavigationTarget,
   resolvePageTarget
 } from './navigation.mjs'
+import { createTopbar } from './topbar.mjs'
+import { createFakeDocument } from '../test/fakeDom.mjs'
 
 test('topbar mostra IA no lugar de Absolem e mantém a ordem das demais páginas', () => {
   assert.deepEqual(
@@ -38,7 +40,18 @@ test('topbar mostra IA no lugar de Absolem e mantém a ordem das demais páginas
 
 test('mega menu inclui IA no lugar de Absolem e aceita o nome do PC', () => {
   const ids = MEGA_MENU_NAV_ITEMS.map((item) => item.id)
-  assert.deepEqual(ids, ['dashboard', 'biblioteca', 'chat', 'inicializacao', 'ia', 'settings'])
+  assert.deepEqual(ids, [
+    'dashboard',
+    'biblioteca',
+    'chat',
+    'inicializacao',
+    'ia',
+    'organizador',
+    'settings'
+  ])
+  const organizador = MEGA_MENU_NAV_ITEMS.find((item) => item.id === 'organizador')
+  assert.equal(organizador.page, 'organizador')
+  assert.match(organizador.description, /Kanban/)
   const ia = MEGA_MENU_NAV_ITEMS.find((item) => item.id === 'ia')
   assert.equal(ia.label, 'IA')
   assert.equal(ia.description, 'Absolem e OpenCode')
@@ -59,10 +72,11 @@ test('resolvePageTarget mantém absolem como alias de IA + sub-aba Absolem', () 
     absolemTab: null
   })
   assert.deepEqual(resolvePageTarget('organizador'), {
-    page: 'ia',
-    iaTab: 'absolem',
-    absolemTab: 'tasks'
+    page: 'organizador',
+    iaTab: null,
+    absolemTab: null
   })
+  assert.equal(isMainPage('organizador'), true)
   assert.deepEqual(resolvePageTarget('ia'), { page: 'ia', iaTab: null, absolemTab: null })
   assert.deepEqual(resolvePageTarget('biblioteca'), {
     page: 'biblioteca',
@@ -112,9 +126,9 @@ test('resolveControlNavigation converte page.open absolem em IA > Absolem', () =
     absolemTab: null
   })
   assert.deepEqual(resolveControlNavigation({ kind: 'page.open', page: 'organizador' }), {
-    page: 'ia',
-    iaTab: 'absolem',
-    absolemTab: 'tasks'
+    page: 'organizador',
+    iaTab: null,
+    absolemTab: null
   })
   assert.deepEqual(resolveControlNavigation({ kind: 'page.open', page: 'biblioteca' }), {
     page: 'biblioteca',
@@ -171,6 +185,10 @@ test('busca acha IA, Absolem e OpenCode com destino correto', () => {
   assert.equal(config[0].id, 'settings')
   assert.equal(config[0].page, 'settings')
 
+  const organizer = filterNavigationSearch('kanban')
+  assert.equal(organizer[0].id, 'organizador')
+  assert.equal(organizer[0].page, 'organizador')
+
   const pcName = filterNavigationSearch('meu pc')
   assert.equal(
     pcName.some((result) => result.id === 'inicializacao'),
@@ -198,6 +216,38 @@ test('navigateToTarget aplica sub-aba no controlador da página IA', () => {
   assert.deepEqual(selected, [['opencode', { focus: false, source: 'ui' }]])
 })
 
+test('topbar mostra botão Organizador acessível, navega e marca a página ativa', () => {
+  const doc = createFakeDocument()
+  const container = doc.createElement('div')
+  const clicks = []
+  const topbar = createTopbar({
+    doc,
+    container,
+    currentPage: 'biblioteca',
+    onOpenOrganizer: () => clicks.push('organizador'),
+    onOpenSearch: () => clicks.push('search')
+  })
+  const button = topbar
+    .getElement()
+    .querySelectorAll('button')
+    .find((item) => item.getAttribute('data-topbar-action') === 'organizador')
+  assert.ok(button)
+  assert.equal(button.getAttribute('aria-label'), 'Abrir Organizador')
+  assert.match(button.title, /Organizador/)
+  button.click()
+  assert.deepEqual(clicks, ['organizador'])
+  assert.equal(button.getAttribute('aria-current'), null)
+  topbar.setCurrentPage('organizador')
+  assert.equal(button.getAttribute('aria-current'), 'page')
+  assert.equal(button.classList.contains('kolnd-topbar__action--active'), true)
+  topbar.setCurrentPage('biblioteca')
+  assert.equal(button.getAttribute('aria-current'), null)
+  assert.equal(button.classList.contains('kolnd-topbar__action--active'), false)
+  topbar.setMenuOpen(true)
+  topbar.setMenuOpen(false)
+  topbar.destroy()
+})
+
 test('pedido de aba do Absolem (controle) navega para IA e abre a sub-aba Absolem', () => {
   const calls = []
   const selected = []
@@ -221,11 +271,11 @@ test('pedido de aba do Absolem (controle) navega para IA e abre a sub-aba Absole
       iaPage: { selectTab: (tab) => organizerSelected.push(tab) }
     }
   )
-  assert.deepEqual(organizer, { page: 'ia', iaTab: 'absolem', absolemTab: 'tasks' })
+  assert.deepEqual(organizer, { page: 'organizador', iaTab: null, absolemTab: null })
   assert.deepEqual(organizerCalls, [
-    ['ia', { iaTab: 'absolem', absolemTab: 'tasks', source: 'control' }]
+    ['organizador', { iaTab: null, absolemTab: null, source: 'control' }]
   ])
-  assert.deepEqual(organizerSelected, ['absolem'])
+  assert.deepEqual(organizerSelected, [])
 
   // Páginas proibidas/inválidas não navegam nem trocam de sub-aba.
   let navigated = false

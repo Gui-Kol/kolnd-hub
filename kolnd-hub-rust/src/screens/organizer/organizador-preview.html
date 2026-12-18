@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Organizador — smoke (Kolnd Hub)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="../../components/button.css" />
+    <link rel="stylesheet" href="../../components/modal.css" />
+    <link rel="stylesheet" href="../../components/toast.css" />
+    <link rel="stylesheet" href="../../components/errorState.css" />
+    <link rel="stylesheet" href="../../components/actionHelp.css" />
+    <link rel="stylesheet" href="./organizador.css" />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        padding: 20px;
+        box-sizing: border-box;
+      }
+      .preview-note {
+        margin: 0 auto 12px;
+        max-width: 1180px;
+        color: #a8b3bd;
+        font:
+          12px/1.5 'Inter',
+          system-ui,
+          sans-serif;
+      }
+    </style>
+  </head>
+  <body>
+    <p class="preview-note">
+      Smoke isolado do Organizador (sem Tauri): o <code>invoke</code> e o evento
+      <code>organizador:changed</code> são simulados em memória.
+    </p>
+    <div id="app"></div>
+    <script type="module">
+      import { createOrganizadorScreen } from './organizador.mjs'
+      import {
+        KANBAN_COLUMNS,
+        defaultOrganizerState,
+        isOrganizerList,
+        normalizeOrganizerState,
+        normalizeOrganizerPlan,
+        normalizeOrganizerDailyReview,
+        normalizeOrganizerWeeklyReview
+      } from './organizadorModel.mjs'
+
+      const NOW = '2026-12-08T10:00:00.000Z'
+      let state = normalizeOrganizerState({
+        ...defaultOrganizerState(),
+        tarefas: [
+          {
+            id: 'task-1',
+            titulo: 'Preparar release do Hub',
+            descricao: 'Revisar changelog e gerar instalador assinado.',
+            lista: 'backlog',
+            ordem: 0,
+            frenteId: 'frente-trabalho',
+            prioridade: 'alta',
+            milestoneId: 'marco-1',
+            prazoEm: '2026-12-20',
+            tags: ['release', 'Hub'],
+            origem: 'manual',
+            versao: 1,
+            movidaEm: NOW,
+            criadaEm: NOW,
+            atualizadaEm: NOW
+          },
+          {
+            id: 'task-2',
+            titulo: 'Estudar Rust',
+            descricao: '',
+            lista: 'executando',
+            ordem: 0,
+            frenteId: 'frente-pessoal',
+            prioridade: 'media',
+            milestoneId: null,
+            prazoEm: null,
+            tags: ['estudo'],
+            origem: 'absolem',
+            versao: 2,
+            movidaEm: NOW,
+            criadaEm: NOW,
+            atualizadaEm: NOW
+          }
+        ],
+        marcos: [
+          {
+            id: 'marco-1',
+            frenteId: 'frente-trabalho',
+            titulo: 'Entrega 1.5.1',
+            status: 'aberto',
+            alvoEm: '2026-12-31',
+            criadoEm: NOW,
+            atualizadoEm: NOW
+          }
+        ]
+      })
+
+      const listeners = new Set()
+      let seq = 0
+      const clone = (value) => JSON.parse(JSON.stringify(value))
+      const ok = (data) => ({ success: true, data: clone(data) })
+      const fail = (message) => ({ success: false, error: { code: 'invalid_argument', message } })
+
+      function emitChanged() {
+        for (const handler of listeners) handler({ payload: clone(state) })
+      }
+
+      function task(id) {
+        return state.tarefas.find((item) => item.id === id)
+      }
+
+      async function invoke(command, args) {
+        const payload = args?.payload ?? {}
+        switch (command) {
+          case 'organizador_get':
+            return ok(state)
+          case 'organizador_task_create': {
+            const id = `task-${++seq}`
+            const lista = isOrganizerList(payload.lista) ? payload.lista : 'backlog'
+            const created = {
+              id,
+              titulo: payload.titulo,
+              descricao: payload.descricao ?? '',
+              lista,
+              ordem: state.tarefas.filter((item) => item.lista === lista).length,
+              frenteId: payload.frenteId,
+              prioridade: payload.prioridade ?? 'media',
+              milestoneId: payload.milestoneId ?? null,
+              prazoEm: payload.prazoEm ?? null,
+              tags: payload.tags ?? [],
+              origem: payload.origem ?? 'manual',
+              versao: 1,
+              movidaEm: NOW,
+              criadaEm: NOW,
+              atualizadaEm: NOW
+            }
+            state = normalizeOrganizerState({ ...state, tarefas: [...state.tarefas, created] })
+            emitChanged()
+            return ok(task(id))
+          }
+          case 'organizador_task_update': {
+            const current = task(payload.id)
+            if (!current) return fail('Tarefa não encontrada.')
+            if (current.versao !== payload.versaoEsperada) {
+              return fail('A tarefa foi alterada por outra sessão. Recarregue e tente novamente.')
+            }
+            const updated = {
+              ...current,
+              ...payload.patch,
+              id: current.id,
+              versao: current.versao + 1,
+              atualizadaEm: NOW
+            }
+            state = normalizeOrganizerState({
+              ...state,
+              tarefas: state.tarefas.map((item) => (item.id === current.id ? updated : item))
+            })
+            emitChanged()
+            return ok(task(current.id))
+          }
+          case 'organizador_task_move': {
+            const current = task(payload.id)
+            if (!current) return fail('Tarefa não encontrada.')
+            if (current.versao !== payload.versaoEsperada) {
+              return fail('A tarefa foi alterada por outra sessão. Recarregue e tente novamente.')
+            }
+            const remaining = state.tarefas.filter((item) => item.id !== current.id)
+            const destination = remaining
+              .filter((item) => item.lista === payload.lista)
+              .sort((a, b) => a.ordem - b.ordem)
+            const moved = { ...current, lista: payload.lista, versao: current.versao + 1 }
+            destination.splice(Math.min(payload.indice, destination.length), 0, moved)
+            const repositioned = destination.map((item, ordem) => ({ ...item, ordem }))
+            const without = remaining.filter((item) => item.lista !== payload.lista)
+            state = normalizeOrganizerState({
+              ...state,
+              tarefas: [...without, ...repositioned]
+            })
+            emitChanged()
+            return ok(task(current.id))
+          }
+          case 'organizador_task_remove': {
+            if (!task(payload.id)) return fail('Tarefa não encontrada.')
+            state = normalizeOrganizerState({
+              ...state,
+              tarefas: state.tarefas.filter((item) => item.id !== payload.id)
+            })
+            emitChanged()
+            return ok({ ok: true })
+          }
+          case 'organizador_frente_create': {
+            const id = `frente-${++seq}`
+            const created = {
+              id,
+              nome: payload.nome,
+              kind: payload.kind ?? 'pessoal',
+              ativa: payload.ativa ?? true,
+              wipLimit: payload.wipLimit ?? null,
+              cor: payload.cor ?? null
+            }
+            state = normalizeOrganizerState({ ...state, frentes: [...state.frentes, created] })
+            emitChanged()
+            return ok(state.frentes.find((item) => item.id === id))
+          }
+          case 'organizador_frente_update': {
+            const current = state.frentes.find((item) => item.id === payload.id)
+            if (!current) return fail('Frente não encontrada.')
+            const updated = { ...current, ...payload.patch, id: current.id }
+            state = normalizeOrganizerState({
+              ...state,
+              frentes: state.frentes.map((item) => (item.id === current.id ? updated : item))
+            })
+            emitChanged()
+            return ok(state.frentes.find((item) => item.id === current.id))
+          }
+          case 'organizador_frente_remove': {
+            const id = payload.id
+            if (state.tarefas.some((item) => item.frenteId === id)) {
+              return fail('A frente ainda tem tarefas; mova-as antes de remover.')
+            }
+            if (state.marcos.some((item) => item.frenteId === id)) {
+              return fail('A frente ainda tem marcos; remova-os antes de remover.')
+            }
+            state = normalizeOrganizerState({
+              ...state,
+              frentes: state.frentes.filter((item) => item.id !== id)
+            })
+            emitChanged()
+            return ok({ ok: true })
+          }
+          case 'organizador_milestone_create': {
+            const id = `marco-${++seq}`
+            const created = {
+              id,
+              frenteId: payload.frenteId,
+              titulo: payload.titulo,
+              status: payload.status ?? 'aberto',
+              alvoEm: payload.alvoEm ?? null,
+              criadoEm: NOW,
+              atualizadoEm: NOW
+            }
+            state = normalizeOrganizerState({ ...state, marcos: [...state.marcos, created] })
+            emitChanged()
+            return ok(state.marcos.find((item) => item.id === id))
+          }
+          case 'organizador_milestone_update': {
+            const current = state.marcos.find((item) => item.id === payload.id)
+            if (!current) return fail('Marco não encontrado.')
+            if (
+              payload.patch?.status === 'congelado' &&
+              current.status !== 'congelado' &&
+              payload.confirmado !== true
+            ) {
+              return fail('Congelar marco exige confirmação explícita.')
+            }
+            const updated = { ...current, ...payload.patch, id: current.id, atualizadoEm: NOW }
+            state = normalizeOrganizerState({
+              ...state,
+              marcos: state.marcos.map((item) => (item.id === current.id ? updated : item))
+            })
+            emitChanged()
+            return ok(state.marcos.find((item) => item.id === current.id))
+          }
+          case 'organizador_milestone_remove': {
+            if (!state.marcos.some((item) => item.id === payload.id)) {
+              return fail('Marco não encontrado.')
+            }
+            state = normalizeOrganizerState({
+              ...state,
+              marcos: state.marcos.filter((item) => item.id !== payload.id),
+              tarefas: state.tarefas.map((item) =>
+                item.milestoneId === payload.id ? { ...item, milestoneId: null } : item
+              )
+            })
+            emitChanged()
+            return ok({ ok: true })
+          }
+          case 'organizador_plan_save': {
+            const plan = normalizeOrganizerPlan(args?.payload?.plano)
+            if (!plan) return fail('Plano diário inválido.')
+            const existing = state.planos.find((item) => item.data === plan.data)
+            const saved = {
+              ...plan,
+              criadoEm: existing?.criadoEm ?? NOW,
+              atualizadoEm: NOW
+            }
+            state = normalizeOrganizerState({
+              ...state,
+              planos: [...state.planos.filter((item) => item.data !== saved.data), saved]
+            })
+            emitChanged()
+            return ok(state.planos.find((item) => item.data === saved.data))
+          }
+          case 'organizador_review_daily_save': {
+            const review = normalizeOrganizerDailyReview(args?.payload?.revisao)
+            if (!review) return fail('Revisão diária inválida.')
+            const existing = state.revisoesDiarias.find((item) => item.data === review.data)
+            const saved = { ...review, criadoEm: existing?.criadoEm ?? NOW }
+            state = normalizeOrganizerState({
+              ...state,
+              revisoesDiarias: [
+                ...state.revisoesDiarias.filter((item) => item.data !== saved.data),
+                saved
+              ]
+            })
+            emitChanged()
+            return ok(state.revisoesDiarias.find((item) => item.data === saved.data))
+          }
+          case 'organizador_review_weekly_save': {
+            const review = normalizeOrganizerWeeklyReview(args?.payload?.revisao)
+            if (!review) return fail('Revisão semanal inválida.')
+            const existing = state.revisoesSemanais.find(
+              (item) => item.semanaInicio === review.semanaInicio
+            )
+            const saved = { ...review, criadoEm: existing?.criadoEm ?? NOW }
+            state = normalizeOrganizerState({
+              ...state,
+              revisoesSemanais: [
+                ...state.revisoesSemanais.filter(
+                  (item) => item.semanaInicio !== saved.semanaInicio
+                ),
+                saved
+              ]
+            })
+            emitChanged()
+            return ok(
+              state.revisoesSemanais.find((item) => item.semanaInicio === saved.semanaInicio)
+            )
+          }
+          default:
+            return fail('Comando não simulado no preview.')
+        }
+      }
+
+      const screen = createOrganizadorScreen({
+        doc: document,
+        win: window,
+        container: document.getElementById('app'),
+        invoke,
+        listenEvent: (_name, handler) => {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        }
+      })
+      void screen.start()
+      window.__organizadorPreview = { screen, getState: () => state, columns: KANBAN_COLUMNS }
+    </script>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod absolem;
+mod app_icon;
 mod big_picture;
 mod chat;
 mod first_run;
@@ -10,6 +11,8 @@ mod ipc;
 mod kolnd_ia;
 mod logger;
 mod migration;
+mod organizador;
+mod path_utils;
 mod shortcuts;
 mod single_instance;
 mod store;
@@ -157,12 +160,25 @@ fn main() {
             ram_auto.start();
             app.manage(ram_auto);
 
+            // Organizador Kanban (arquivo próprio `organizador.json`, fora do
+            // ConfigStore): domínio com store + emissão de `organizador:changed`.
+            app.manage(organizador::ipc::open_domain(app.handle().clone()));
+
             logger::info("app", "Janela principal e bandeja inicializadas");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            store::config_get,
             store::config_set,
+            ipc::app_config::config_get,
+            ipc::app_config::config_set_apps,
+            ipc::app_config::config_set_sections,
+            ipc::app_config::config_set_startup_importance,
+            ipc::app_config::config_migrate,
+            ipc::shell::shell_open_external,
+            ipc::shell::shell_open_path,
+            ipc::shell::clipboard_write,
+            ipc::shell::shell_open_logs_folder,
+            ipc::dialog::dialog_pick_path,
             ipc::shell_validate_external_url,
             ipc::games_validate_id,
             ipc::games_validate_exe_path,
@@ -291,6 +307,23 @@ fn main() {
             ipc::app::app_launch,
             ipc::app::app_stop,
             ipc::app::app_status,
+            ipc::app::app_preview_icon,
+            ipc::app::app_all_status,
+            ipc::app::app_logs,
+            organizador::ipc::organizador_get,
+            organizador::ipc::organizador_task_create,
+            organizador::ipc::organizador_task_update,
+            organizador::ipc::organizador_task_move,
+            organizador::ipc::organizador_task_remove,
+            organizador::ipc::organizador_frente_create,
+            organizador::ipc::organizador_frente_update,
+            organizador::ipc::organizador_frente_remove,
+            organizador::ipc::organizador_milestone_create,
+            organizador::ipc::organizador_milestone_update,
+            organizador::ipc::organizador_milestone_remove,
+            organizador::ipc::organizador_plan_save,
+            organizador::ipc::organizador_review_daily_save,
+            organizador::ipc::organizador_review_weekly_save,
             window::app_shutdown,
             window::window_minimize,
             window::window_toggle_maximize,

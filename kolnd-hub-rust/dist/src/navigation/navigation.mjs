@@ -26,6 +26,7 @@ export const MAIN_PAGE_IDS = Object.freeze([
   'chat',
   'inicializacao',
   'ia',
+  'organizador',
   'settings'
 ])
 
@@ -76,6 +77,13 @@ export const MEGA_MENU_NAV_ITEMS = Object.freeze([
     description: 'Absolem e OpenCode',
     icon: 'bot',
     page: 'ia'
+  }),
+  Object.freeze({
+    id: 'organizador',
+    label: 'Organizador',
+    description: 'Kanban, plano diário e revisões',
+    icon: 'list-checks',
+    page: 'organizador'
   }),
   Object.freeze({
     id: 'settings',
@@ -143,6 +151,23 @@ export const SEARCH_TARGETS = Object.freeze([
   }),
   Object.freeze({
     kind: 'page',
+    id: 'organizador',
+    label: 'Organizador',
+    subtitle: 'Kanban, plano diário e revisões',
+    page: 'organizador',
+    iaTab: null,
+    keywords: Object.freeze([
+      'organizador',
+      'kanban',
+      'tarefas',
+      'frentes',
+      'marcos',
+      'plano diário',
+      'revisões'
+    ])
+  }),
+  Object.freeze({
+    kind: 'page',
     id: 'dashboard',
     label: 'Ferramentas',
     subtitle: 'Programas do ecossistema',
@@ -189,7 +214,7 @@ export function isMainPage(value) {
 /**
  * Resolve uma página/alias para o destino canônico:
  * - `'absolem'` → `{ page: 'ia', iaTab: 'absolem' }`
- * - `'organizador'` → `{ page: 'ia', iaTab: 'absolem', absolemTab: 'tasks' }`
+ * - `'organizador'` → `{ page: 'organizador', iaTab: null }` (página própria)
  * - `'ia'` → `{ page: 'ia', iaTab: null }` (mantém a sub-aba atual)
  * - demais páginas principais → `{ page, iaTab: null, absolemTab: null }`
  */
@@ -197,7 +222,7 @@ export function resolvePageTarget(value) {
   if (typeof value !== 'string') return null
   const id = value.trim().toLowerCase()
   if (id === 'absolem') return { page: 'ia', iaTab: IA_DEFAULT_TAB, absolemTab: null }
-  if (id === 'organizador') return { page: 'ia', iaTab: IA_DEFAULT_TAB, absolemTab: 'tasks' }
+  if (id === 'organizador') return { page: 'organizador', iaTab: null, absolemTab: null }
   if (id === 'ia') return { page: 'ia', iaTab: null, absolemTab: null }
   if (MAIN_PAGE_IDS.includes(id)) return { page: id, iaTab: null, absolemTab: null }
   return null
@@ -222,19 +247,14 @@ export function resolveNavigationTarget(input) {
 
 /**
  * Resolve um comando de controle local (`{ kind: 'page.open', page }`) para o
- * destino canônico no novo Hub. `'absolem'`/`'organizador'` caem em IA com a
- * sub-aba Absolem; páginas inválidas ou proibidas (`chat`) retornam `null`.
+ * destino canônico no novo Hub. `'absolem'` cai em IA com a sub-aba Absolem;
+ * `'organizador'` abre a página própria do Organizador; páginas inválidas ou
+ * proibidas (`chat`) retornam `null`.
  */
 export function resolveControlNavigation(payload) {
   if (!isRecord(payload) || payload.kind !== 'page.open') return null
   if (!isControlPage(payload.page)) return null
-  const target = resolvePageTarget(payload.page)
-  if (!target) return null
-  // Absolem/Organizador pedem explicitamente a sub-aba Absolem.
-  if (payload.page === 'absolem' || payload.page === 'organizador') {
-    return { page: 'ia', iaTab: IA_DEFAULT_TAB, absolemTab: target.absolemTab }
-  }
-  return target
+  return resolvePageTarget(payload.page)
 }
 
 function navigationSearchRank(target, label, query) {
@@ -319,8 +339,8 @@ export function navigateToTarget(input, options = {}) {
 }
 
 /**
- * Continuidade do controle local: um `page.open` para `'absolem'` (ou
- * `'organizador'`) navega para IA e abre a sub-aba Absolem.
+ * Continuidade do controle local: um `page.open` para `'absolem'` navega para
+ * IA e abre a sub-aba Absolem; `'organizador'` abre a página do Organizador.
  */
 export function handleControlPageOpen(payload, options = {}) {
   const target = resolveControlNavigation(payload)

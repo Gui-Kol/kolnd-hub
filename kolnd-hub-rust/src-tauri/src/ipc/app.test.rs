@@ -172,3 +172,108 @@ fn run_app_task_propaga_erro_estruturado() {
     assert_eq!(error.message, "recusado");
     assert!(!TASK_ABORTED_MESSAGE.is_empty());
 }
+
+#[test]
+fn validate_preview_icon_args_valida_tipos_e_limites() {
+    let args = validate_preview_icon_args(&json!(" Absolem.exe "), None).unwrap();
+    assert_eq!(args.command, " Absolem.exe ");
+    assert_eq!(args.cwd, "");
+
+    let args = validate_preview_icon_args(
+        &json!("\"C:\\Program Files\\App\\app.exe\" --x"),
+        Some(&json!("  C:\\Apps  ")),
+    )
+    .unwrap();
+    assert_eq!(args.cwd, "C:\\Apps");
+
+    let null_cwd = validate_preview_icon_args(&json!("app.exe"), Some(&json!(null))).unwrap();
+    assert_eq!(null_cwd.cwd, "");
+
+    for value in [json!(""), json!("   "), json!(null), json!(42)] {
+        let error = validate_preview_icon_args(&value, None).unwrap_err();
+        assert!(error.to_string().contains("command"));
+    }
+    let too_long =
+        validate_preview_icon_args(&json!("x".repeat(COMMAND_MAX_LENGTH + 1)), None).unwrap_err();
+    assert!(too_long.to_string().contains("4096"));
+    let bad_cwd = validate_preview_icon_args(&json!("app.exe"), Some(&json!(5))).unwrap_err();
+    assert!(bad_cwd.to_string().contains("cwd"));
+    let long_cwd = validate_preview_icon_args(
+        &json!("app.exe"),
+        Some(&json!("c".repeat(CWD_MAX_LENGTH + 1))),
+    )
+    .unwrap_err();
+    assert!(long_cwd.to_string().contains("cwd"));
+}
+
+#[test]
+fn resultado_de_preview_icon_e_status_serializam_contrato_do_electron() {
+    assert_eq!(
+        serde_json::to_value(AppPreviewIconResult::ok(
+            "data:image/png;base64,AA".to_owned()
+        ))
+        .unwrap(),
+        json!({ "success": true, "dataUrl": "data:image/png;base64,AA" })
+    );
+    assert_eq!(
+        serde_json::to_value(AppPreviewIconResult::failed(MSG_APP_ICON_UNAVAILABLE)).unwrap(),
+        json!({ "success": false, "error": MSG_APP_ICON_UNAVAILABLE })
+    );
+
+    let mut state = AbsolemState::stopped();
+    state.status = crate::absolem::AppStatus::Running;
+    state.started_at = Some("2026-12-18T12:00:00.000Z".to_owned());
+    let map = all_managed_statuses(&state);
+    assert_eq!(
+        serde_json::to_value(&map).unwrap(),
+        json!({
+            "absolem": {
+                "status": "running",
+                "startedAt": "2026-12-18T12:00:00.000Z"
+            }
+        })
+    );
+}
+
+#[test]
+fn app_log_file_name_sanitiza_sem_path_traversal() {
+    assert_eq!(app_log_file_name("absolem"), "absolem.log");
+    assert_eq!(app_log_file_name("app.1_a-b"), "app.1_a-b.log");
+    assert_eq!(
+        app_log_file_name("..\\..\\evil/name"),
+        ".._.._evil_name.log"
+    );
+    assert_eq!(app_log_file_name("app id"), "app_id.log");
+}
+
+#[test]
+fn read_app_log_le_arquivo_e_devolve_vazio_quando_ausente() {
+    let dir = std::env::temp_dir().join(format!(
+        "kolnd-hub-rust-app-logs-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(
+        read_app_log_from_dir(&dir, ABSOLEM_APP_ID, APP_LOG_MAX_READ_BYTES).unwrap(),
+        ""
+    );
+
+    let path = dir.join(app_log_file_name(ABSOLEM_APP_ID));
+    fs::write(&path, "linha 1\nlinha 2\n").unwrap();
+    assert_eq!(
+        read_app_log_from_dir(&dir, ABSOLEM_APP_ID, APP_LOG_MAX_READ_BYTES).unwrap(),
+        "linha 1\nlinha 2\n"
+    );
+
+    // Lê apenas a cauda quando excede o limite.
+    fs::write(&path, "0123456789").unwrap();
+    assert_eq!(
+        read_app_log_from_dir(&dir, ABSOLEM_APP_ID, 4).unwrap(),
+        "6789"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
