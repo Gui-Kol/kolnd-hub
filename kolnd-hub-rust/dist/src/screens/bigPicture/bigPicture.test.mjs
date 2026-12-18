@@ -22,7 +22,9 @@ import {
   formatPlaytime,
   gameInitials,
   isValidHudButton,
+  isAllowedSteamBannerUrl,
   listenTauriEvent,
+  listenTauriEventReady,
   monitorOptions,
   nextHudButton,
   nextMonitorValue,
@@ -30,6 +32,8 @@ import {
   prefetchRange,
   readGamepadSnapshot,
   resolveGamepadAction,
+  steamAppIdOf,
+  steamBannerUrls,
   stepIndex,
   unwrapIpcResponse
 } from './bigPicture.mjs'
@@ -1696,6 +1700,356 @@ test('sem jogo focado o fundo fica sem arte e os scrims somem; fallback usa grad
   }
   assert.deepEqual(noArt.controller.getState().background, { kind: 'fallback', gameId: 'x' })
   noArt.controller.destroy()
+})
+
+test('helpers do banner online da Steam (appid, urls e allowlist)', () => {
+  assert.equal(steamAppIdOf({ steamAppId: 239140 }), 239140)
+  assert.equal(steamAppIdOf({ steamAppId: '239140' }), null)
+  assert.equal(steamAppIdOf({ steamAppId: 0 }), null)
+  assert.equal(steamAppIdOf({ steamAppId: -1 }), null)
+  assert.equal(steamAppIdOf({ steamAppId: 1.5 }), null)
+  assert.equal(steamAppIdOf({ steamAppId: null }), null)
+  assert.equal(steamAppIdOf({}), null)
+  assert.equal(steamAppIdOf(null), null)
+
+  assert.deepEqual(steamBannerUrls({ steamAppId: 250900 }), [
+    'https://cdn.cloudflare.steamstatic.com/steam/apps/250900/library_hero.jpg',
+    'https://cdn.cloudflare.steamstatic.com/steam/apps/250900/header.jpg'
+  ])
+  assert.deepEqual(steamBannerUrls({ steamAppId: 0 }), [])
+  assert.deepEqual(steamBannerUrls({}), [])
+
+  const hero = 'https://cdn.cloudflare.steamstatic.com/steam/apps/239140/library_hero.jpg'
+  const header = 'https://cdn.cloudflare.steamstatic.com/steam/apps/239140/header.jpg'
+  assert.equal(isAllowedSteamBannerUrl(hero), true)
+  assert.equal(isAllowedSteamBannerUrl(header), true)
+  for (const bad of [
+    null,
+    42,
+    '',
+    hero.replace('https:', 'http:'),
+    hero.replace('cdn.cloudflare.steamstatic.com', 'evil.example'),
+    hero.replace('library_hero.jpg', 'library_hero.jpg?x=1'),
+    hero.replace('239140', 'abc'),
+    hero.replace('239140', '1234567890123'),
+    'https://cdn.cloudflare.steamstatic.com/steam/apps/239140/logo.png'
+  ]) {
+    assert.equal(isAllowedSteamBannerUrl(bad), false, `deveria recusar ${String(bad)}`)
+  }
+})
+
+test('listenTauriEventReady aguarda o registro e cancela com segurança', async () => {
+  const absent = listenTauriEventReady(null, 'evt', () => {})
+  assert.equal(await absent.ready, false)
+  absent.cancel()
+
+  let unlistenCount = 0
+  const sync = listenTauriEventReady(
+    {
+      __TAURI__: {
+        event: {
+          listen: () => () => {
+            unlistenCount += 1
+          }
+        }
+      }
+    },
+    'evt',
+    () => {}
+  )
+  assert.equal(await sync.ready, true)
+  sync.cancel()
+  sync.cancel()
+  assert.equal(unlistenCount, 1)
+
+  // Cancelar antes da promise resolver chama o unlisten quando ele chega.
+  let resolvePending
+  let lateUnlisten = 0
+  const late = listenTauriEventReady(
+    {
+      __TAURI__: {
+        event: {
+          listen: () =>
+            new Promise((resolve) => {
+              resolvePending = resolve
+            })
+        }
+      }
+    },
+    'evt',
+    () => {}
+  )
+  late.cancel()
+  resolvePending(() => {
+    lateUnlisten += 1
+  })
+  assert.equal(await late.ready, false)
+  assert.equal(lateUnlisten, 1)
+
+  // Promise que resolve algo que não é função, rejeita ou lança.
+  assert.equal(
+    await listenTauriEventReady(
+      { __TAURI__: { event: { listen: () => Promise.resolve(null) } } },
+      'evt',
+      () => {}
+    ).ready,
+    false
+  )
+  assert.equal(
+    await listenTauriEventReady(
+      { __TAURI__: { event: { listen: () => Promise.reject(new Error('x')) } } },
+      'evt',
+      () => {}
+    ).ready,
+    false
+  )
+  assert.equal(
+    await listenTauriEventReady(
+      {
+        __TAURI__: {
+          event: {
+            listen: () => {
+              throw new Error('boom')
+            }
+          }
+        }
+      },
+      'evt',
+      () => {}
+    ).ready,
+    false
+  )
+})
+
+test('fundo usa banner online da Steam entre a capa e o ícone (com fallback header)', async () => {
+  const ctx = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
+      success: true,
+      data: [
+        {
+          id: 's1',
+          name: 'Steam Game',
+          origin: 'steam',
+          steamAppId: 239140,
+          iconPath: 'C:\\s1.png',
+          coverPath: null
+        }
+      ]
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetIcon]: () => ({
+      success: true,
+      data: 'data:image/png;base64,ICON-S1'
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetCover]: () => ({ success: true, data: null })
+  })
+  await settle(6)
+  const bg = query(ctx.doc, '.kolnd-bp__bg')
+  // Enquanto o banner não carrega, o ícone desfocado cobre o fundo.
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'icon')
+  const heroUrl =
+    'https://cdn.cloudflare.steamstatic.com/steam/apps/239140/library_hero.jpg'
+  const headerUrl =
+    'https://cdn.cloudflare.steamstatic.com/steam/apps/239140/header.jpg'
+  const probes = ctx.doc.created.filter((node) => node.tagName === 'IMG' && node.src.startsWith('https://'))
+  assert.equal(probes.length, 1)
+  assert.equal(probes[0].src, heroUrl)
+  assert.equal(probes[0].getAttribute('referrerpolicy'), 'no-referrer')
+  assert.equal(probes[0].getAttribute('draggable'), 'false')
+  // Remove o fallback inicial (crossfade) antes de simular o banner.
+  ctx.win._flushTimeouts()
+
+  // library_hero falhou → tenta header.jpg.
+  probes[0].dispatch('error')
+  const nextProbes = ctx.doc.created.filter((node) => node.tagName === 'IMG' && node.src === headerUrl)
+  assert.equal(nextProbes.length, 1)
+
+  // header carregou: vira a camada atual com a classe de banner (arte de tela
+  // cheia) e a camada de ícone permanece como saída do crossfade.
+  nextProbes[0].dispatch('load')
+  await settle(2)
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'banner')
+  assert.equal(ctx.controller.getState().background.kind, 'banner')
+  assert.equal(ctx.controller.getState().background.gameId, 's1')
+  const current = query(ctx.doc, '.kolnd-bp__bg-layer--current')
+  const bgImg = current.querySelector('.kolnd-bp__bg-art--banner')
+  assert.ok(bgImg)
+  assert.equal(bgImg.src, headerUrl)
+  assert.equal(current.querySelector('.kolnd-bp__bg-art--banner').alt, '')
+  assert.equal(queryAll(ctx.doc, '.kolnd-bp__bg-layer--leaving').length, 1)
+  ctx.win._flushTimeouts()
+  assert.equal(bg.children.length, 1)
+
+  // Re-render com mesmo foco não refaz a sonda do banner (o único <img> novo
+  // com a URL é a própria camada de fundo, ligada ao DOM).
+  ctx.win._flushIntervals()
+  await settle(2)
+  const headerProbes = ctx.doc.created.filter(
+    (node) => node.tagName === 'IMG' && node.src === headerUrl && node.parentNode === null
+  )
+  assert.equal(headerProbes.length, 1)
+  ctx.controller.destroy()
+})
+
+test('capa escolhida continua tendo prioridade sobre o banner online', async () => {
+  const ctx = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
+      success: true,
+      data: [
+        {
+          id: 's2',
+          name: 'Steam Com Capa',
+          origin: 'steam',
+          steamAppId: 250900,
+          iconPath: 'C:\\s2.png',
+          coverPath: 'C:\\s2-cover.png'
+        }
+      ]
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetIcon]: () => ({
+      success: true,
+      data: 'data:image/png;base64,ICON-S2'
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetCover]: () => ({
+      success: true,
+      data: 'data:image/png;base64,COVER-S2'
+    })
+  })
+  await settle(6)
+  const bg = query(ctx.doc, '.kolnd-bp__bg')
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'cover')
+  const probe = ctx.doc.created.find(
+    (node) =>
+      node.tagName === 'IMG' &&
+      node.src === 'https://cdn.cloudflare.steamstatic.com/steam/apps/250900/library_hero.jpg'
+  )
+  assert.ok(probe)
+  probe.dispatch('load')
+  await settle(2)
+  // A capa local ganha do banner mesmo depois de ele carregar.
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'cover')
+  assert.equal(ctx.controller.getState().background.kind, 'cover')
+  const current = query(ctx.doc, '.kolnd-bp__bg-layer--current')
+  assert.ok(current.querySelector('.kolnd-bp__bg-art--cover'))
+  ctx.controller.destroy()
+})
+
+test('banner que falha nas duas URLs cai no ícone e não repete a busca', async () => {
+  const ctx = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
+      success: true,
+      data: [
+        {
+          id: 's3',
+          name: 'Sem Banner',
+          origin: 'steam',
+          steamAppId: 883710,
+          iconPath: 'C:\\s3.png',
+          coverPath: null
+        },
+        { id: 's4', name: 'Sem Appid', origin: 'steam', iconPath: null, coverPath: null }
+      ]
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetIcon]: (args) => ({
+      success: true,
+      data: args.id === 's3' ? 'data:image/png;base64,ICON-S3' : null
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetCover]: () => ({ success: true, data: null })
+  })
+  await settle(6)
+  const probeUrl = (suffix) =>
+    `https://cdn.cloudflare.steamstatic.com/steam/apps/883710/${suffix}`
+  const hero = ctx.doc.created.find((node) => node.tagName === 'IMG' && node.src === probeUrl('library_hero.jpg'))
+  assert.ok(hero)
+  hero.dispatch('error')
+  const header = ctx.doc.created.find((node) => node.tagName === 'IMG' && node.src === probeUrl('header.jpg'))
+  assert.ok(header)
+  header.dispatch('error')
+  await settle(2)
+  const bg = query(ctx.doc, '.kolnd-bp__bg')
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'icon')
+
+  // Sem appid: nenhuma sonda de rede é criada para o jogo s4.
+  assert.equal(
+    ctx.doc.created.filter((node) => node.tagName === 'IMG' && node.src.startsWith('https://')).length,
+    2
+  )
+
+  // Voltar o foco e recarregar não repete as sondas já falhadas.
+  ctx.win.dispatch('keydown', { key: 'ArrowRight' })
+  await settle(3)
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'fallback')
+  ctx.win.dispatch('keydown', { key: 'ArrowLeft' })
+  await settle(3)
+  ctx.win._flushIntervals()
+  await settle(2)
+  assert.equal(
+    ctx.doc.created.filter((node) => node.tagName === 'IMG' && node.src.startsWith('https://')).length,
+    2
+  )
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'icon')
+  ctx.controller.destroy()
+})
+
+test('banner ignorado depois de destroy e para appid inválido', async () => {
+  const ctx = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
+      success: true,
+      data: [
+        {
+          id: 's5',
+          name: 'Appid Estranho',
+          origin: 'steam',
+          steamAppId: '239140/../x?y=1',
+          iconPath: 'C:\\s5.png',
+          coverPath: null
+        }
+      ]
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetIcon]: () => ({
+      success: true,
+      data: 'data:image/png;base64,ICON-S5'
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetCover]: () => ({ success: true, data: null })
+  })
+  await settle(5)
+  assert.equal(
+    ctx.doc.created.filter((node) => node.tagName === 'IMG' && node.src.startsWith('https://')).length,
+    0
+  )
+  ctx.controller.destroy()
+
+  const ctx2 = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
+      success: true,
+      data: [
+        {
+          id: 's6',
+          name: 'Steam Tarde',
+          origin: 'steam',
+          steamAppId: 993090,
+          iconPath: 'C:\\s6.png',
+          coverPath: null
+        }
+      ]
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetIcon]: () => ({
+      success: true,
+      data: 'data:image/png;base64,ICON-S6'
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetCover]: () => ({ success: true, data: null })
+  })
+  await settle(5)
+  const probe = ctx2.doc.created.find(
+    (node) =>
+      node.tagName === 'IMG' &&
+      node.src === 'https://cdn.cloudflare.steamstatic.com/steam/apps/993090/library_hero.jpg'
+  )
+  assert.ok(probe)
+  ctx2.controller.destroy()
+  // Resposta tardia após destroy não quebra nem recria o overlay.
+  probe.dispatch('load')
+  await settle(2)
+  assert.equal(query(ctx2.doc, '#big-picture-overlay'), null)
 })
 
 test('refreshRunning via polling atualiza jogos em execução e ignora falhas', async () => {

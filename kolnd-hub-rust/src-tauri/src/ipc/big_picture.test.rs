@@ -157,3 +157,67 @@ fn flow_error_bloqueia_quando_desinstalacao_destrutiva_esta_ativa() {
 fn campos_do_patch_documentados_batem_com_o_validador() {
     assert_eq!(prefs_patch_fields(), &["monitorId", "hudButton", "sounds"]);
 }
+
+#[test]
+fn run_big_picture_task_executa_fora_da_thread_chamadora() {
+    let caller = std::thread::current().id();
+    let worker = tauri::async_runtime::block_on(run_big_picture_task(|| {
+        IpcResponse::ok(std::thread::current().id())
+    }))
+    .data
+    .expect("id da thread de trabalho");
+    assert_ne!(
+        worker, caller,
+        "o trabalho do Big Picture não pode rodar na thread do handler IPC"
+    );
+}
+
+#[test]
+fn run_big_picture_task_mantem_o_executor_async_livre_durante_trabalho_bloqueante() {
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    tauri::async_runtime::block_on(async {
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let ticks_task = Arc::clone(&ticks);
+        let ticker = tauri::async_runtime::spawn(async move {
+            for _ in 0..20 {
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(Duration::from_millis(5))
+                })
+                .await;
+                ticks_task.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let _ = run_big_picture_task(|| {
+            std::thread::sleep(Duration::from_millis(80));
+            IpcResponse::ok(())
+        })
+        .await;
+        assert!(
+            ticks.load(Ordering::SeqCst) > 0,
+            "o runtime async deve continuar despachando enquanto o Big Picture espera"
+        );
+        let _ = ticker.await;
+    });
+}
+
+#[test]
+fn run_big_picture_task_propaga_resposta_de_sucesso() {
+    let response = tauri::async_runtime::block_on(run_big_picture_task(|| {
+        IpcResponse::ok(BigPictureStatus {
+            active: true,
+            monitor_id: Some("-456".to_owned()),
+        })
+    }));
+    assert!(response.success);
+    assert_eq!(
+        response.data,
+        Some(BigPictureStatus {
+            active: true,
+            monitor_id: Some("-456".to_owned()),
+        })
+    );
+    assert!(response.error.is_none());
+}

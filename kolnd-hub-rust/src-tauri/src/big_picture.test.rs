@@ -550,6 +550,26 @@ fn exit_with_sem_janela_ou_com_falha_de_restauracao() {
 }
 
 #[test]
+fn entering_guard_libera_a_trava_mesmo_em_retorno_antecipado() {
+    let state = BigPictureState::new();
+    assert!(!state
+        .entering
+        .swap(true, std::sync::atomic::Ordering::AcqRel));
+    {
+        let _guard = EnteringGuard(&state.entering);
+        assert!(state.entering.load(std::sync::atomic::Ordering::Acquire));
+    }
+    assert!(!state.entering.load(std::sync::atomic::Ordering::Acquire));
+    // Depois de liberado, uma nova entrada não encontra a trava presa.
+    assert!(!state
+        .entering
+        .swap(true, std::sync::atomic::Ordering::AcqRel));
+    state
+        .entering
+        .store(false, std::sync::atomic::Ordering::Release);
+}
+
+#[test]
 fn plan_restore_respeita_maximizada_e_tela_cheia_anterior() {
     let normal = plan_restore(&base_snapshot());
     assert!(normal.leave_fullscreen);

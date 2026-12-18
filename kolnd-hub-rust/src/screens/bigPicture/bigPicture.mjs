@@ -3,7 +3,9 @@
 // Paridade razoável com o `components/bigPicture/*` do Electron:
 // - overlay em tela cheia (role=dialog) sobre o shell, com carrossel dos jogos
 //   da biblioteca (capas/ícones do backend, foco em destaque, nome/origem/tempo
-//   de jogo, indicador de jogo em execução);
+//   de jogo, indicador de jogo em execução) e fundo com a arte real do jogo
+//   em foco (capa escolhida → banner online da Steam por appid → ícone
+//   desfocado → gradiente) com blur, scrims e crossfade;
 // - navegação por teclado (←/→/Home/End/Enter/Esc/B/M), gamepad via Gamepad
 //   API quando presente (degrada sem quebrar) e mouse;
 // - tela de opções (Continuar / Configurações do Big Picture / Sair) com
@@ -82,6 +84,14 @@ const AUTOMATIC_MONITOR_LABEL = 'Monitor principal (automático)'
 const UNAVAILABLE_MONITOR_LABEL = 'Indisponível (monitor salvo não conectado)'
 // Duração do crossfade do fundo (alinhada à transição de 0,4 s do Electron).
 const BACKGROUND_FADE_MS = 400
+// Banner online: só a arte horizontal da Steam por appid numérico, espelhando
+// o `main/games/banners.ts` do Electron (`library_hero.jpg` → `header.jpg`).
+// A URL é sempre montada aqui a partir do appid inteiro (nunca vem do
+// renderer) e o host é fixo; nenhum outro domínio é consultado.
+const STEAM_CDN_ORIGIN = 'https://cdn.cloudflare.steamstatic.com'
+const STEAM_BANNER_FILES = Object.freeze(['library_hero.jpg', 'header.jpg'])
+const STEAM_BANNER_URL_RE =
+  /^https:\/\/cdn\.cloudflare\.steamstatic\.com\/steam\/apps\/(\d{1,12})\/(?:library_hero|header)\.jpg$/
 
 // Rótulos dos botões do gamepad no perfil padrão/Xbox (0–15).
 const HUD_BUTTON_LABELS = Object.freeze([
@@ -180,6 +190,29 @@ export function formatGameMeta(game) {
     }
   }
   return meta
+}
+
+/** Appid Steam inteiro e positivo (único dado do jogo que entra na URL). */
+export function steamAppIdOf(game) {
+  const value = game?.steamAppId
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 999999999999
+    ? value
+    : null
+}
+
+/**
+ * URLs candidatas do banner online (Steam CDN por appid): `library_hero.jpg`
+ * (arte horizontal ideal) e `header.jpg` (plano B). Sem appid válido → [].
+ */
+export function steamBannerUrls(game) {
+  const appId = steamAppIdOf(game)
+  if (!appId) return []
+  return STEAM_BANNER_FILES.map((file) => `${STEAM_CDN_ORIGIN}/steam/apps/${appId}/${file}`)
+}
+
+/** Aceita somente uma URL exata de banner da Steam (defesa em profundidade). */
+export function isAllowedSteamBannerUrl(url) {
+  return typeof url === 'string' && STEAM_BANNER_URL_RE.test(url)
 }
 
 export function isValidHudButton(value) {
@@ -357,6 +390,77 @@ export function resolveGamepadAction(previous, next, context = {}) {
   return { action: null, state: next }
 }
 
+/**
+ * Inscreve em evento Tauri 2 quando disponível e devolve `{ cancel, ready }`.
+ * `ready` resolve quando o backend confirmou o ouvinte (ou falha em silêncio):
+ * aguardar antes de sincronizar o estado elimina a corrida em que o backend
+ * emite `big-picture:entered` (ex.: `--bigpicture`/atalho no boot) antes de o
+ * listener existir e o overlay não abre.
+ */
+export function listenTauriEventReady(win, name, handler) {
+  const listen = win?.__TAURI__?.event?.listen
+  if (typeof listen !== 'function') {
+    return { cancel: () => {}, ready: Promise.resolve(false) }
+  }
+  let unlisten = null
+  let cancelled = false
+  let settled = false
+  let resolveReady
+  const ready = new Promise((resolve) => {
+    resolveReady = resolve
+  })
+  const finish = (ok) => {
+    if (settled) return
+    settled = true
+    resolveReady(ok)
+  }
+  try {
+    const pending = listen.call(win.__TAURI__.event, name, handler)
+    if (pending && typeof pending.then === 'function') {
+      pending
+        .then((fn) => {
+          if (typeof fn !== 'function') {
+            finish(false)
+            return
+          }
+          if (cancelled) {
+            try {
+              fn()
+            } catch {
+              // best-effort
+            }
+            finish(false)
+            return
+          }
+          unlisten = fn
+          finish(true)
+        })
+        .catch(() => {
+          finish(false)
+        })
+    } else if (typeof pending === 'function') {
+      unlisten = pending
+      finish(true)
+    } else {
+      finish(false)
+    }
+  } catch {
+    finish(false)
+  }
+  const cancel = () => {
+    cancelled = true
+    if (typeof unlisten === 'function') {
+      try {
+        unlisten()
+      } catch {
+        // best-effort
+      }
+      unlisten = null
+    }
+  }
+  return { cancel, ready }
+}
+
 /** Inscreve em evento Tauri 2 quando disponível; devolve cancelar ou `null`. */
 export function listenTauriEvent(win, name, handler) {
   const listen = win?.__TAURI__?.event?.listen
@@ -512,10 +616,13 @@ export function createBigPicture(options = {}) {
     error: null,
     icons: new Map(),
     covers: new Map(),
+    banners: new Map(),
     failedIcons: new Set(),
     failedCovers: new Set(),
+    failedBanners: new Set(),
     pendingIcons: new Set(),
     pendingCovers: new Set(),
+    pendingBanners: new Set(),
     running: new Set(),
     index: 0,
     busy: false,
@@ -558,6 +665,7 @@ export function createBigPicture(options = {}) {
   let optionButtons = []
   let previousFocus = null
   let keydownHandler = null
+  let focusHandler = null
   let gamepadPrev = null
   let gamepadPollHandle = 0
   let gamepadPollKind = null
@@ -706,13 +814,86 @@ export function createBigPicture(options = {}) {
     return setIndex(stepIndex(state.index, delta, state.games.length))
   }
 
+  /**
+   * Testa uma imagem fora do DOM (preload) e chama `onLoad`/`onError` uma
+   * única vez. Nunca lança: falha de rede vira `onError`.
+   */
+  function probeImage(url, { onLoad, onError }) {
+    let settled = false
+    const img = doc.createElement('img')
+    const cleanup = () => {
+      img.removeEventListener('load', handleLoad)
+      img.removeEventListener('error', handleError)
+    }
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (ok) onLoad()
+      else onError()
+    }
+    const handleLoad = () => finish(true)
+    const handleError = () => finish(false)
+    img.addEventListener('load', handleLoad)
+    img.addEventListener('error', handleError)
+    img.alt = ''
+    img.decoding = 'async'
+    img.setAttribute('draggable', 'false')
+    img.setAttribute('referrerpolicy', 'no-referrer')
+    img.referrerPolicy = 'no-referrer'
+    img.src = url
+  }
+
+  /**
+   * Busca o banner online (arte da Steam por appid) em segundo plano. Tenta
+   * `library_hero.jpg` e cai para `header.jpg` em erro; só entra no estado se
+   * a URL for exatamente a esperada. Nunca quebra o overlay por falha de rede.
+   */
+  function requestBanner(game) {
+    if (!game || typeof game !== 'object' || typeof game.id !== 'string') return
+    const id = game.id
+    if (
+      state.banners.has(id) ||
+      state.failedBanners.has(id) ||
+      state.pendingBanners.has(id)
+    ) {
+      return
+    }
+    const urls = steamBannerUrls(game)
+    if (urls.length === 0) return
+    state.pendingBanners.add(id)
+    let attempt = 0
+    const fail = () => {
+      if (state.destroyed) return
+      state.pendingBanners.delete(id)
+      state.failedBanners.add(id)
+    }
+    const succeed = (url) => {
+      if (state.destroyed) return
+      state.pendingBanners.delete(id)
+      state.banners.set(id, url)
+      if (state.open) renderBackground()
+    }
+    const tryNext = () => {
+      if (state.destroyed) return
+      const url = urls[attempt]
+      attempt += 1
+      probeImage(url, {
+        onLoad: () => succeed(url),
+        onError: () => (attempt < urls.length ? tryNext() : fail())
+      })
+    }
+    tryNext()
+  }
+
   function ensureArtwork(game) {
     if (!game || typeof game !== 'object' || typeof game.id !== 'string') return
     const id = game.id
     // Capa e ícone vêm do backend pelo id (o backend resolve o caminho do
     // store, extrai do .exe ou gera o SVG): busca sempre, mesmo quando o
-    // jogo ainda não tem `coverPath`/`iconPath` persistidos. A prioridade do
-    // fundo/card é capa → ícone → fallback (ver `backgroundSpecFor`).
+    // jogo ainda não tem `coverPath`/`iconPath` persistidos. O banner online
+    // (arte da Steam por appid) entra entre a capa e o ícone; a prioridade do
+    // fundo/card é capa → banner → ícone → fallback (ver `backgroundSpecFor`).
     if (
       !state.covers.has(id) &&
       !state.failedCovers.has(id) &&
@@ -757,6 +938,7 @@ export function createBigPicture(options = {}) {
           }
         })
     }
+    requestBanner(game)
   }
 
   function prefetchAround() {
@@ -1111,13 +1293,20 @@ export function createBigPicture(options = {}) {
     if (container && typeof container.append === 'function') container.append(root)
   }
 
-  /** Decide a arte do fundo do jogo em foco: capa → ícone → gradiente → nada. */
+  /**
+   * Decide a arte do fundo do jogo em foco, espelhando o Electron:
+   * capa escolhida → banner online (Steam) → ícone → gradiente → nada.
+   */
   function backgroundSpecFor(game) {
     if (!game || typeof game.id !== 'string') {
       return { kind: 'none', gameId: null, url: null }
     }
     const cover = state.covers.get(game.id) || null
     if (cover) return { kind: 'cover', gameId: game.id, url: cover }
+    const banner = state.banners.get(game.id) || null
+    if (banner && isAllowedSteamBannerUrl(banner)) {
+      return { kind: 'banner', gameId: game.id, url: banner }
+    }
     const icon = state.icons.get(game.id) || null
     if (icon) return { kind: 'icon', gameId: game.id, url: icon }
     return { kind: 'fallback', gameId: game.id, url: null }
@@ -1149,7 +1338,7 @@ export function createBigPicture(options = {}) {
     const layer = createElement('div', 'kolnd-bp__bg-layer kolnd-bp__bg-layer--current')
     layer.setAttribute('data-bp-bg-layer', spec.gameId ?? '')
     layer.setAttribute('data-bp-bg-kind', spec.kind)
-    if (spec.kind === 'cover' || spec.kind === 'icon') {
+    if (spec.kind === 'cover' || spec.kind === 'banner' || spec.kind === 'icon') {
       // Capa/banner são arte de tela cheia: blur leve (2 px), opacidade alta
       // (85%) e escala 1.02. O ícone é arte pequena: blur forte (34 px),
       // opacidade 35% e escala 1.15, como no Electron.
@@ -1160,6 +1349,7 @@ export function createBigPicture(options = {}) {
       img.setAttribute('draggable', 'false')
       img.setAttribute('loading', 'lazy')
       img.setAttribute('decoding', 'async')
+      img.setAttribute('referrerpolicy', 'no-referrer')
       layer.append(img)
     } else {
       layer.append(createElement('div', 'kolnd-bp__bg-fallback'))
@@ -2087,11 +2277,30 @@ export function createBigPicture(options = {}) {
     }
   }
 
+  /**
+   * Reconciliação barata ao ganhar foco: se o backend entrou/saiu do modo
+   * (atalho global, `--bigpicture` ou saída detectada pelo sistema) sem o
+   * evento chegar, o overlay se alinha ao status real.
+   */
+  function bindFocusSync() {
+    if (focusHandler || !win || typeof win.addEventListener !== 'function') return
+    focusHandler = () => {
+      if (state.destroyed) return
+      void syncStatus()
+    }
+    win.addEventListener('focus', focusHandler)
+  }
+
+  /**
+   * Inscreve nos eventos do backend e devolve uma Promise que resolve quando
+   * todos os ouvintes estão registrados (ou falharam em silêncio). O
+   * `start()` espera essa Promise antes de sincronizar o status: assim não
+   * existe a janela em que o backend entra/sai (atalho global ou
+   * `--bigpicture`) antes de o listener existir e nem o evento nem o status
+   * chegam ao overlay.
+   */
   function subscribeEvents() {
-    const subscribe =
-      typeof options.listenEvent === 'function'
-        ? options.listenEvent
-        : (name, handler) => listenTauriEvent(win, name, handler)
+    const waiters = []
     const entries = [
       [BIG_PICTURE_EVENTS.entered, (event) => handleEntered(eventPayload(event))],
       [BIG_PICTURE_EVENTS.exited, () => handleExited()],
@@ -2102,13 +2311,43 @@ export function createBigPicture(options = {}) {
       [BIG_PICTURE_EVENTS.enterRequested, () => handleEntered({ monitorId: null })]
     ]
     for (const [name, handler] of entries) {
-      try {
-        const unsubscribe = subscribe(name, handler)
-        if (typeof unsubscribe === 'function') eventUnsubscribers.push(unsubscribe)
-      } catch {
-        // sem barramento de eventos: segue pelos retornos de IPC/status
+      if (typeof options.listenEvent === 'function') {
+        try {
+          const result = options.listenEvent(name, handler)
+          if (typeof result === 'function') {
+            eventUnsubscribers.push(result)
+          } else if (result && typeof result.then === 'function') {
+            let cancelled = false
+            eventUnsubscribers.push(() => {
+              cancelled = true
+            })
+            waiters.push(
+              Promise.resolve(result)
+                .then((unsubscribe) => {
+                  if (typeof unsubscribe !== 'function') return
+                  if (cancelled || state.destroyed) {
+                    try {
+                      unsubscribe()
+                    } catch {
+                      // best-effort
+                    }
+                  } else {
+                    eventUnsubscribers.push(unsubscribe)
+                  }
+                })
+                .catch(() => {})
+            )
+          }
+        } catch {
+          // sem barramento de eventos: segue pelos retornos de IPC/status
+        }
+        continue
       }
+      const subscription = listenTauriEventReady(win, name, handler)
+      eventUnsubscribers.push(subscription.cancel)
+      waiters.push(subscription.ready)
     }
+    return Promise.all(waiters).then(() => undefined)
   }
 
   async function syncStatus() {
@@ -2129,20 +2368,32 @@ export function createBigPicture(options = {}) {
 
   function start() {
     if (state.destroyed) return Promise.resolve()
-    subscribeEvents()
+    const subscribed = subscribeEvents()
+    bindFocusSync()
     void loadPrefs()
     const queryFlag = bigPictureRequestedByQuery(win)
-    return Promise.resolve(syncStatus()).then(async () => {
-      if (queryFlag && !state.open && !state.destroyed) {
-        await enter()
-      }
-    })
+    return subscribed
+      .catch(() => {})
+      .then(() => syncStatus())
+      .then(async () => {
+        if (queryFlag && !state.open && !state.destroyed) {
+          await enter()
+        }
+      })
   }
 
   function destroy() {
     if (state.destroyed) return
     if (state.open) closeOverlay()
     state.destroyed = true
+    if (focusHandler && win && typeof win.removeEventListener === 'function') {
+      try {
+        win.removeEventListener('focus', focusHandler)
+      } catch {
+        // best-effort
+      }
+    }
+    focusHandler = null
     for (const unsubscribe of eventUnsubscribers) {
       try {
         unsubscribe()

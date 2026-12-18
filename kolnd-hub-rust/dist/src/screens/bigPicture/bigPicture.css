@@ -59,11 +59,14 @@
   user-select: none;
 }
 
-/* Capa/banner: arte de tela cheia — blur leve e opacidade alta. */
-.kolnd-bp__bg-art--cover {
+/* Capa/banner online: arte horizontal de tela cheia — blur leve, opacidade
+   alta e um derivado lento de escala para dar vida ao fundo. */
+.kolnd-bp__bg-art--cover,
+.kolnd-bp__bg-art--banner {
   opacity: 0.85;
   filter: blur(2px);
   transform: scale(1.02);
+  animation: kolnd-bp-bg-drift 18s var(--ease-out) infinite alternate;
 }
 
 /* Ícone: arte pequena — blur forte, opacidade baixa e ampliação 1.15×. */
@@ -116,6 +119,15 @@
   }
   to {
     opacity: 0;
+  }
+}
+
+@keyframes kolnd-bp-bg-drift {
+  from {
+    transform: scale(1.02);
+  }
+  to {
+    transform: scale(1.06);
   }
 }
 
@@ -734,6 +746,11 @@
   .kolnd-bp--entering,
   .kolnd-bp__bg-layer,
   .kolnd-bp__bg-layer--leaving {
+    animation: none;
+  }
+
+  .kolnd-bp__bg-art--cover,
+  .kolnd-bp__bg-art--banner {
     animation: none;
   }
 
