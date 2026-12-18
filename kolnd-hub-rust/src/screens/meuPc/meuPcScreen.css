@@ -922,6 +922,10 @@
   background: var(--warning);
 }
 
+.kolnd-monitor-bar__fill--danger {
+  background: var(--danger);
+}
+
 .kolnd-bench-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -1078,6 +1082,14 @@
   stroke: var(--success);
 }
 
+.kolnd-monitor-spark--disk .kolnd-monitor-spark__path {
+  stroke: var(--accent-hover, var(--accent));
+}
+
+.kolnd-monitor-spark--net .kolnd-monitor-spark__path {
+  stroke: var(--success);
+}
+
 .kolnd-monitor-process-list {
   display: flex;
   flex-direction: column;
@@ -1089,7 +1101,7 @@
 
 .kolnd-monitor-process {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
@@ -1097,6 +1109,16 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   font-size: var(--font-size-caption, 12px);
+}
+
+.kolnd-monitor-process--head {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .kolnd-monitor-process__name {
@@ -1109,7 +1131,8 @@
 
 .kolnd-monitor-process__pid,
 .kolnd-monitor-process__memory,
-.kolnd-monitor-process__cpu {
+.kolnd-monitor-process__cpu,
+.kolnd-monitor-process__time {
   color: var(--text-secondary);
   font-family: var(--font-mono, ui-monospace, Consolas, monospace);
   white-space: nowrap;
@@ -1126,12 +1149,18 @@
   text-align: right;
 }
 
+.kolnd-monitor-process__time {
+  min-width: 64px;
+  text-align: right;
+}
+
 @media (max-width: 680px) {
   .kolnd-monitor-process {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
-  .kolnd-monitor-process__pid {
+  .kolnd-monitor-process__pid,
+  .kolnd-monitor-process__time {
     display: none;
   }
 
@@ -1227,6 +1256,92 @@
 
 .kolnd-monitor-spark--gpu .kolnd-monitor-spark__path {
   stroke: var(--warning, #e2a33f);
+}
+
+/* Cards extras do Monitor (modelos, temperatura, energia, bateria) */
+.kolnd-monitor-info--model .kolnd-meu-pc__stat-value {
+  overflow-wrap: anywhere;
+}
+
+.kolnd-monitor-info--danger {
+  border-color: var(--danger-border, rgba(240, 96, 72, 0.3));
+}
+
+.kolnd-monitor-info--warning {
+  border-color: var(--warning-border, rgba(245, 215, 110, 0.3));
+}
+
+.kolnd-monitor-info--success {
+  border-color: var(--success-border, var(--border-subtle));
+}
+
+.kolnd-monitor-energy {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.kolnd-monitor-energy__head,
+.kolnd-monitor-energy__row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kolnd-monitor-energy__total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+
+.kolnd-monitor-energy__total-value {
+  color: var(--text-primary);
+  font-size: 30px;
+  font-weight: var(--font-weight-bold, 700);
+  line-height: 1;
+}
+
+.kolnd-monitor-energy__total-label {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.kolnd-monitor-energy__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kolnd-monitor-energy__row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kolnd-monitor-energy__value {
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-size: 12px;
+}
+
+.kolnd-monitor-energy__hint {
+  margin: 0;
+}
+
+.kolnd-monitor-notice {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warning-border, var(--border-subtle));
+  border-radius: var(--radius-sm, 8px);
+  background: var(--warning-muted, rgba(245, 215, 110, 0.12));
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .kolnd-meu-pc__stat--gpu .kolnd-meu-pc__stat-value {

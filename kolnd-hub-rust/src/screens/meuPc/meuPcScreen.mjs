@@ -1082,6 +1082,17 @@ export const BENCHMARK_PROFILE_LABELS = Object.freeze({
 })
 export const MONITOR_HISTORY_LIMIT = 40
 export const MONITOR_PROCESS_LIMIT = 8
+export const CPU_TEMP_SOURCES = Object.freeze(['measured', 'acpi', 'unavailable'])
+export const POWER_SOURCE_LABELS = Object.freeze({
+  measured: 'Medido',
+  estimated: 'Estimado',
+  unavailable: 'Indisponível'
+})
+export const MONITOR_TEMP_WARNING_C = 75
+export const MONITOR_TEMP_DANGER_C = 88
+export const MONITOR_TEMP_SCALE_C = 110
+export const MONITOR_USAGE_WARNING_PERCENT = 70
+export const MONITOR_USAGE_DANGER_PERCENT = 90
 
 /** `true` para uma entrada de benchmark plausível (cpu/gpu + score finito). */
 export function isValidBenchmarkEntry(entry) {
@@ -1183,20 +1194,62 @@ function normalizeMonitorProcesses(raw) {
     .filter((item) => item.pid > 0 && item.name)
 }
 
+function positiveIntegerOrNull(value) {
+  return Number.isInteger(value) && value > 0 && value <= 1024 ? value : null
+}
+
+function nonNegativeIntegerOrNull(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null
+}
+
+function percentOrNull(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+    ? value
+    : null
+}
+
+function tempOrNull(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 150
+    ? value
+    : null
+}
+
+function boolOrNull(value) {
+  return typeof value === 'boolean' ? value : null
+}
+
+function normalizeCpuTempSource(value, tempC) {
+  if (tempC === null) return 'unavailable'
+  return typeof value === 'string' && CPU_TEMP_SOURCES.includes(value) ? value : 'acpi'
+}
+
 /** Valida/normaliza uma amostra do Monitor (nunca confia no IPC). */
 export function normalizeHwmonSnapshot(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const capturedAt = textOrNull(input.capturedAt)
   if (!capturedAt) return null
+  const cpuTempC = tempOrNull(input.cpuTempC)
   return {
     capturedAt,
     cpuUsagePercent: finiteNumberOrNull(input.cpuUsagePercent),
     cpuModel: textOrNull(input.cpuModel),
+    cpuCores: positiveIntegerOrNull(input.cpuCores),
+    cpuTempC,
+    cpuTempSource: normalizeCpuTempSource(input.cpuTempSource, cpuTempC),
+    cpuPowerEstimatedW: nonNegativeNumberOrNull(input.cpuPowerEstimatedW),
     gpuModel: textOrNull(input.gpuModel),
     gpuUsagePercent: finiteNumberOrNull(input.gpuUsagePercent),
     gpuVramUsedMb: finiteNumberOrNull(input.gpuVramUsedMb),
     gpuVramTotalMb: finiteNumberOrNull(input.gpuVramTotalMb),
-    gpuTempC: finiteNumberOrNull(input.gpuTempC),
+    gpuTempC: tempOrNull(input.gpuTempC),
+    gpuPowerW: nonNegativeNumberOrNull(input.gpuPowerW),
+    platformPowerEstimatedW: nonNegativeNumberOrNull(input.platformPowerEstimatedW),
+    totalPowerEstimatedW: nonNegativeNumberOrNull(input.totalPowerEstimatedW),
+    batteryPresent: input.batteryPresent === true,
+    batteryPercent: percentOrNull(input.batteryPercent),
+    batteryCharging: boolOrNull(input.batteryCharging),
+    batteryAcOnline: boolOrNull(input.batteryAcOnline),
+    uptimeSeconds: nonNegativeIntegerOrNull(input.uptimeSeconds),
     ramUsedPercent: finiteNumberOrNull(input.ramUsedPercent),
     ramUsedBytes: finiteNumberOrNull(input.ramUsedBytes),
     ramTotalBytes: finiteNumberOrNull(input.ramTotalBytes),
@@ -1211,9 +1264,13 @@ export function normalizeHwmonSnapshot(input) {
 }
 
 /** Adiciona a amostra ao histórico dos gráficos (limite `limit` pontos). */
-export function pushMonitorHistory(history, snapshot, limit = MONITOR_HISTORY_LIMIT) {
-  const target =
-    history && typeof history === 'object' ? history : { cpu: [], ram: [] }
+export function pushMonitorHistory(
+  history,
+  snapshot,
+  limit = MONITOR_HISTORY_LIMIT,
+  netRate = null
+) {
+  const target = history && typeof history === 'object' ? history : { cpu: [], ram: [] }
   if (!Array.isArray(target.cpu)) target.cpu = []
   if (!Array.isArray(target.ram)) target.ram = []
   if (snapshot && typeof snapshot.cpuUsagePercent === 'number') {
@@ -1226,11 +1283,27 @@ export function pushMonitorHistory(history, snapshot, limit = MONITOR_HISTORY_LI
     if (!Array.isArray(target.gpu)) target.gpu = []
     target.gpu.push(Math.min(100, Math.max(0, snapshot.gpuUsagePercent)))
   }
+  if (
+    snapshot &&
+    typeof snapshot.systemDiskFreePercent === 'number' &&
+    Number.isFinite(snapshot.systemDiskFreePercent)
+  ) {
+    if (!Array.isArray(target.disk)) target.disk = []
+    target.disk.push(Math.min(100, Math.max(0, 100 - snapshot.systemDiskFreePercent)))
+  }
+  const rx = finiteNumberOrNull(netRate?.rxBytesPerSec)
+  const tx = finiteNumberOrNull(netRate?.txBytesPerSec)
+  if (rx !== null && tx !== null && rx >= 0 && tx >= 0) {
+    if (!Array.isArray(target.net)) target.net = []
+    target.net.push(rx + tx)
+  }
   const safeLimit = Math.max(1, Number(limit) || MONITOR_HISTORY_LIMIT)
   while (target.cpu.length > safeLimit) target.cpu.shift()
   while (target.ram.length > safeLimit) target.ram.shift()
-  if (Array.isArray(target.gpu)) {
-    while (target.gpu.length > safeLimit) target.gpu.shift()
+  for (const key of ['gpu', 'disk', 'net']) {
+    if (Array.isArray(target[key])) {
+      while (target[key].length > safeLimit) target[key].shift()
+    }
   }
   return target
 }
@@ -1262,6 +1335,168 @@ export function describeMonitorGpu(snapshot) {
     usageAvailable,
     vram,
     detail: vram ? `${usageText} · VRAM ${vram}` : usageText
+  }
+}
+
+/** Cor de barra por percentual de uso (verde/amarelo/vermelho). */
+export function usageTone(percent) {
+  if (typeof percent !== 'number' || !Number.isFinite(percent)) return 'accent'
+  if (percent >= MONITOR_USAGE_DANGER_PERCENT) return 'danger'
+  if (percent >= MONITOR_USAGE_WARNING_PERCENT) return 'warning'
+  return 'success'
+}
+
+/** Cor de barra/estado por temperatura (°C). */
+export function temperatureTone(tempC) {
+  if (typeof tempC !== 'number' || !Number.isFinite(tempC)) return 'accent'
+  if (tempC >= MONITOR_TEMP_DANGER_C) return 'danger'
+  if (tempC >= MONITOR_TEMP_WARNING_C) return 'warning'
+  return 'success'
+}
+
+/** Percentual (0–100) da barra de temperatura na escala de 110 °C. */
+export function temperatureBarPercent(tempC) {
+  if (typeof tempC !== 'number' || !Number.isFinite(tempC) || tempC < 0) return null
+  return Math.min(100, Math.max(0, (tempC / MONITOR_TEMP_SCALE_C) * 100))
+}
+
+/** Texto de temperatura em pt-BR (`48,2 °C` ou `—`). */
+export function formatTempC(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  return `${formatDecimal(value, 1)} °C`
+}
+
+/** Texto de potência em pt-BR (`26,5 W` ou `—`). */
+export function formatWatts(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—'
+  return `${formatDecimal(value, 1)} W`
+}
+
+/** Tempo de atividade resumido (`2 d 3 h 5 min`, `4 h 12 min`, `45 s`). */
+export function formatUptime(seconds) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '—'
+  const total = Math.floor(seconds)
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  const parts = []
+  if (days > 0) parts.push(`${days} d`)
+  if (hours > 0) parts.push(`${hours} h`)
+  if (minutes > 0) parts.push(`${minutes} min`)
+  if (parts.length === 0) parts.push(`${secs} s`)
+  return parts.join(' ')
+}
+
+/** Tempo de CPU acumulado de um processo (`1:02:03` ou `12:34`), ou `—`. */
+export function formatCpuTime(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—'
+  const totalSeconds = Math.floor(ms / 1000)
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  const pad = (value) => String(value).padStart(2, '0')
+  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`
+  return `${minutes}:${pad(seconds)}`
+}
+
+/** Descrição do card de bateria (só exibido quando há bateria). */
+export function describeMonitorBattery(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || snapshot.batteryPresent !== true) {
+    return { available: false, value: '—', detail: 'Sem bateria detectada', tone: 'neutral' }
+  }
+  const percent = percentOrNull(snapshot.batteryPercent)
+  const charging = snapshot.batteryCharging
+  let detail = 'Estado desconhecido'
+  if (charging === true) detail = 'Carregando'
+  else if (charging === false)
+    detail = snapshot.batteryAcOnline === true ? 'Na tomada' : 'Descarregando'
+  else if (snapshot.batteryAcOnline === true) detail = 'Na tomada'
+  let tone = 'accent'
+  if (charging === true) tone = 'success'
+  else if (percent !== null && percent <= 15) tone = 'danger'
+  else if (percent !== null && percent <= 30) tone = 'warning'
+  return {
+    available: true,
+    value: percent === null ? '—' : formatPercent(percent, 0),
+    detail,
+    tone,
+    percent
+  }
+}
+
+function describeMonitorTemperature(tempC, source, measuredLabel) {
+  const available = typeof tempC === 'number' && Number.isFinite(tempC)
+  const normalizedSource = available ? (source === 'measured' ? 'measured' : 'acpi') : 'unavailable'
+  const sourceLabel =
+    normalizedSource === 'measured'
+      ? (measuredLabel ?? 'Medida (driver)')
+      : normalizedSource === 'acpi'
+        ? 'ACPI (aproximada)'
+        : 'Indisponível'
+  return {
+    available,
+    tempC: available ? tempC : null,
+    value: formatTempC(tempC),
+    source: normalizedSource,
+    sourceLabel,
+    tone: temperatureTone(tempC),
+    percent: temperatureBarPercent(tempC)
+  }
+}
+
+/** Temperaturas da CPU (ACPI/driver) e da GPU (NVML) para cards e barras. */
+export function describeMonitorTemperatures(snapshot) {
+  const source = snapshot && typeof snapshot === 'object' ? snapshot : null
+  const cpuTemp = tempOrNull(source?.cpuTempC)
+  const gpuTemp = tempOrNull(source?.gpuTempC)
+  return {
+    cpu: describeMonitorTemperature(cpuTemp, source?.cpuTempSource, 'Medida (driver)'),
+    gpu: describeMonitorTemperature(
+      gpuTemp,
+      gpuTemp === null ? 'unavailable' : 'measured',
+      'NVML (medida)'
+    )
+  }
+}
+
+/** Uso de energia em W: CPU/plataforma estimadas e GPU medida (NVML). */
+export function describeMonitorEnergy(snapshot) {
+  const source = snapshot && typeof snapshot === 'object' ? snapshot : null
+  const cpuW = nonNegativeNumberOrNull(source?.cpuPowerEstimatedW)
+  const gpuW = nonNegativeNumberOrNull(source?.gpuPowerW)
+  const platformW = nonNegativeNumberOrNull(source?.platformPowerEstimatedW)
+  const totalW = nonNegativeNumberOrNull(source?.totalPowerEstimatedW)
+  const maxW = Math.max(cpuW ?? 0, gpuW ?? 0, platformW ?? 0, 1)
+  const row = (id, label, watts, kind) => {
+    const available = watts !== null
+    const rowSource = available ? kind : 'unavailable'
+    return {
+      id,
+      label,
+      watts,
+      value: formatWatts(watts),
+      available,
+      source: rowSource,
+      sourceLabel: POWER_SOURCE_LABELS[rowSource],
+      percent: available ? Math.min(100, Math.max(0, (watts / maxW) * 100)) : 0
+    }
+  }
+  const totalSource = totalW === null ? 'unavailable' : 'estimated'
+  return {
+    maxW,
+    total: {
+      watts: totalW,
+      value: formatWatts(totalW),
+      available: totalW !== null,
+      source: totalSource,
+      sourceLabel: POWER_SOURCE_LABELS[totalSource]
+    },
+    rows: [
+      row('cpu', 'CPU (pacote)', cpuW, 'estimated'),
+      row('gpu', 'GPU (placa)', gpuW, 'measured'),
+      row('platform', 'Plataforma (placa, RAM, SSDs)', platformW, 'estimated')
+    ]
   }
 }
 
@@ -1307,6 +1542,29 @@ export function buildSparklinePath(values, width = 200, height = 48) {
   const w = Math.max(1, Number(width) || 200)
   const h = Math.max(1, Number(height) || 48)
   const toY = (value) => h - (Math.min(100, Math.max(0, value)) / 100) * h
+  if (list.length === 1) {
+    const y = toY(list[0]).toFixed(2)
+    return `M 0 ${y} L ${w} ${y}`
+  }
+  return list
+    .map((value, index) => {
+      const x = ((index / (list.length - 1)) * w).toFixed(2)
+      const y = toY(value).toFixed(2)
+      return `${index === 0 ? 'M' : 'L'} ${x} ${y}`
+    })
+    .join(' ')
+}
+
+/** Caminho SVG auto-escalado pelo máximo (para séries sem teto fixo, ex.: rede). */
+export function buildSparklinePathScaled(values, width = 200, height = 48) {
+  const list = (Array.isArray(values) ? values : []).filter(
+    (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0
+  )
+  if (list.length === 0) return ''
+  const w = Math.max(1, Number(width) || 200)
+  const h = Math.max(1, Number(height) || 48)
+  const max = Math.max(...list)
+  const toY = (value) => (max > 0 ? h - (Math.min(max, value) / max) * h : h)
   if (list.length === 1) {
     const y = toY(list[0]).toFixed(2)
     return `M 0 ${y} L ${w} ${y}`
@@ -6177,29 +6435,39 @@ export function createMeuPcScreen(options = {}) {
     monitor.processCpuTimes = new Map(
       snapshot.processes.map((process) => [process.pid, process.cpuTimeMs])
     )
-    pushMonitorHistory(monitor.history, snapshot, MONITOR_HISTORY_LIMIT)
+    pushMonitorHistory(monitor.history, snapshot, MONITOR_HISTORY_LIMIT, monitor.netRate)
     monitor.previousSnapshot = previous
     monitor.snapshot = snapshot
     monitor.error = null
     return snapshot
   }
 
-  function createMonitorBar(label, percent, tone = 'accent') {
-    const wrap = createEl(doc, 'div', 'kolnd-monitor-bar')
+  function createMonitorBar(label, percent, tone = 'accent', options = {}) {
+    const wrap = createEl(
+      doc,
+      'div',
+      options.className ? `kolnd-monitor-bar ${options.className}` : 'kolnd-monitor-bar'
+    )
     const head = createEl(doc, 'div', 'kolnd-monitor-bar__head')
     head.append(
       createEl(doc, 'span', 'kolnd-monitor-bar__label', label),
-      createEl(doc, 'span', 'kolnd-monitor-bar__value tnum', formatPercent(percent, 1))
+      createEl(
+        doc,
+        'span',
+        'kolnd-monitor-bar__value tnum',
+        options.valueText ?? formatPercent(percent, 1)
+      )
     )
     const track = createEl(doc, 'div', 'kolnd-monitor-bar__track')
     const safe = typeof percent === 'number' && Number.isFinite(percent)
       ? Math.min(100, Math.max(0, percent))
       : 0
     track.setAttribute('role', 'progressbar')
-    track.setAttribute('aria-label', `${label}: uso`)
+    track.setAttribute('aria-label', options.ariaLabel ?? `${label}: uso`)
     track.setAttribute('aria-valuemin', '0')
     track.setAttribute('aria-valuemax', '100')
     track.setAttribute('aria-valuenow', String(Math.round(safe)))
+    if (options.ariaValueText) track.setAttribute('aria-valuetext', options.ariaValueText)
     const fill = createEl(doc, 'div', `kolnd-monitor-bar__fill kolnd-monitor-bar__fill--${tone}`)
     fill.style.width = `${safe}%`
     track.append(fill)
@@ -6207,7 +6475,7 @@ export function createMeuPcScreen(options = {}) {
     return wrap
   }
 
-  function createSparkline(label, values, className) {
+  function createSparkline(label, values, className, options = {}) {
     const box = createEl(doc, 'div', `kolnd-monitor-spark ${className ?? ''}`.trim())
     box.append(createEl(doc, 'span', 'kolnd-monitor-spark__label', label))
     const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -6217,7 +6485,9 @@ export function createMeuPcScreen(options = {}) {
     svg.setAttribute('aria-label', `Histórico de ${label}`)
     svg.setAttribute('class', 'kolnd-monitor-spark__svg')
     const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path')
-    const d = buildSparklinePath(values, 200, 48)
+    const d = options.scaled
+      ? buildSparklinePathScaled(values, 200, 48)
+      : buildSparklinePath(values, 200, 48)
     path.setAttribute('d', d || 'M 0 48 L 200 48')
     path.setAttribute('fill', 'none')
     path.setAttribute('stroke-width', '2')
@@ -6334,7 +6604,7 @@ export function createMeuPcScreen(options = {}) {
         doc,
         'p',
         'kolnd-meu-pc__meta',
-        `Intervalo ${monitor.intervalMs} ms • ${monitor.running ? (monitor.paused ? 'pausado' : 'ao vivo') : 'parado'} • dados locais`
+        `Intervalo ${monitor.intervalMs} ms • ${monitor.running ? (monitor.paused ? 'pausado' : 'ao vivo') : 'parado'} • dados locais${snapshot.uptimeSeconds !== null ? ` • ligado há ${formatUptime(snapshot.uptimeSeconds)}` : ''}`
       )
     )
     const statusBadge = createEl(
@@ -6347,14 +6617,30 @@ export function createMeuPcScreen(options = {}) {
     panel.append(header)
 
     const gpuInfo = describeMonitorGpu(snapshot)
+    const temps = describeMonitorTemperatures(snapshot)
+    const battery = describeMonitorBattery(snapshot)
+    const energy = describeMonitorEnergy(snapshot)
+    const cpuDetailParts = []
+    if (snapshot.cpuCores) {
+      cpuDetailParts.push(`${snapshot.cpuCores} ${snapshot.cpuCores === 1 ? 'núcleo' : 'núcleos'}`)
+    }
+    if (temps.cpu.available) cpuDetailParts.push(temps.cpu.value)
+    const cpuDetail = cpuDetailParts.join(' • ') || snapshot.cpuModel || undefined
+    const cpuModelDetail = snapshot.cpuCores
+      ? `${snapshot.cpuCores} ${snapshot.cpuCores === 1 ? 'núcleo' : 'núcleos'}`
+      : 'Modelo identificado localmente'
+    const gpuModelDetail = snapshot.gpuVramTotalMb
+      ? `VRAM total ${formatVramGb(snapshot.gpuVramTotalMb)}`
+      : 'Modelo identificado localmente'
+    const cpuTempDetail = temps.cpu.available
+      ? temps.cpu.sourceLabel
+      : snapshot.sensorsInstalled
+        ? 'Driver não devolveu leitura nesta amostra'
+        : 'Requer sensores avançados (PawnIO)'
+    const gpuTempDetail = temps.gpu.available ? temps.gpu.sourceLabel : 'Indisponível (requer NVML)'
     const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
     stats.append(
-      createInfoCard(
-        doc,
-        'CPU',
-        formatPercent(snapshot.cpuUsagePercent, 1),
-        snapshot.cpuModel || 'Modelo não detectado'
-      ),
+      createInfoCard(doc, 'CPU', formatPercent(snapshot.cpuUsagePercent, 1), cpuDetail),
       createInfoCard(
         doc,
         'RAM',
@@ -6369,10 +6655,51 @@ export function createMeuPcScreen(options = {}) {
           ? `${formatBytes(snapshot.systemDiskFreeBytes)} livres de ${formatBytes(snapshot.systemDiskTotalBytes)}`
           : undefined
       ),
-      createInfoCard(doc, 'GPU', snapshot.gpuModel || 'GPU não detectada', gpuInfo.detail, {
+      createInfoCard(doc, 'GPU', gpuInfo.usage, gpuInfo.detail, {
         className: 'kolnd-meu-pc__stat--gpu',
         attrs: { 'data-gpu-usage': gpuInfo.usageAvailable ? 'available' : 'unavailable' }
       }),
+      createInfoCard(doc, 'Modelo da CPU', snapshot.cpuModel || 'Não detectado', cpuModelDetail, {
+        className: 'kolnd-monitor-info kolnd-monitor-info--model',
+        attrs: { 'data-monitor-info': 'cpu-model' }
+      }),
+      createInfoCard(
+        doc,
+        'Modelo da GPU',
+        snapshot.gpuModel || 'GPU não detectada',
+        gpuModelDetail,
+        {
+          className: 'kolnd-monitor-info kolnd-monitor-info--model',
+          attrs: { 'data-monitor-info': 'gpu-model' }
+        }
+      ),
+      createInfoCard(
+        doc,
+        'Tempo de atividade',
+        formatUptime(snapshot.uptimeSeconds),
+        snapshot.uptimeSeconds === null ? 'Indisponível' : 'Desde o último boot',
+        { className: 'kolnd-monitor-info', attrs: { 'data-monitor-info': 'uptime' } }
+      ),
+      createInfoCard(doc, 'Temperatura da CPU', temps.cpu.value, cpuTempDetail, {
+        className: `kolnd-monitor-info kolnd-monitor-info--temp kolnd-monitor-info--${temps.cpu.tone}`,
+        attrs: {
+          'data-monitor-info': 'cpu-temp',
+          'data-temp-available': temps.cpu.available ? 'true' : 'false'
+        }
+      }),
+      createInfoCard(doc, 'Temperatura da GPU', temps.gpu.value, gpuTempDetail, {
+        className: `kolnd-monitor-info kolnd-monitor-info--temp kolnd-monitor-info--${temps.gpu.tone}`,
+        attrs: {
+          'data-monitor-info': 'gpu-temp',
+          'data-temp-available': temps.gpu.available ? 'true' : 'false'
+        }
+      }),
+      createInfoCard(
+        doc,
+        'Sensores (PawnIO)',
+        snapshot.sensorsInstalled ? 'Instalado' : 'Não instalado',
+        describeSensors(snapshot.sensorsInstalled)
+      ),
       createInfoCard(
         doc,
         'Rede',
@@ -6380,30 +6707,36 @@ export function createMeuPcScreen(options = {}) {
         monitor.netRate
           ? `Download • Envio ${formatDataRate(monitor.netRate.txBytesPerSec)}`
           : 'Aguardando segunda amostra para calcular a taxa'
-      ),
-      createInfoCard(
-        doc,
-        'Sensores (PawnIO)',
-        snapshot.sensorsInstalled ? 'Instalado' : 'Não instalado',
-        describeSensors(snapshot.sensorsInstalled)
       )
     )
+    if (battery.available) {
+      stats.append(
+        createInfoCard(doc, 'Bateria', battery.value, battery.detail, {
+          className: `kolnd-monitor-info kolnd-monitor-info--battery kolnd-monitor-info--${battery.tone}`,
+          attrs: { 'data-monitor-info': 'battery', 'data-battery-tone': battery.tone }
+        })
+      )
+    }
     panel.append(stats)
 
+    const diskUsed =
+      snapshot.systemDiskFreePercent === null
+        ? null
+        : 100 - Math.min(100, Math.max(0, snapshot.systemDiskFreePercent))
     const bars = createEl(doc, 'div', 'kolnd-monitor-bars surface-card')
     bars.append(
-      createMonitorBar('Uso da CPU', snapshot.cpuUsagePercent, 'accent'),
-      createMonitorBar('Uso da RAM', snapshot.ramUsedPercent, 'success'),
-      createMonitorBar(
-        'Disco ocupado',
-        snapshot.systemDiskFreePercent === null
-          ? null
-          : 100 - snapshot.systemDiskFreePercent,
-        'warning'
-      )
+      createMonitorBar('Uso da CPU', snapshot.cpuUsagePercent, usageTone(snapshot.cpuUsagePercent)),
+      createMonitorBar('Uso da RAM', snapshot.ramUsedPercent, usageTone(snapshot.ramUsedPercent)),
+      createMonitorBar('Disco ocupado', diskUsed, usageTone(diskUsed))
     )
     if (gpuInfo.usageAvailable) {
-      bars.append(createMonitorBar('Uso da GPU', snapshot.gpuUsagePercent, 'accent'))
+      bars.append(
+        createMonitorBar(
+          'Uso da GPU',
+          snapshot.gpuUsagePercent,
+          usageTone(snapshot.gpuUsagePercent)
+        )
+      )
     } else {
       const unavailable = createEl(
         doc,
@@ -6414,7 +6747,116 @@ export function createMeuPcScreen(options = {}) {
       unavailable.setAttribute('role', 'status')
       bars.append(unavailable)
     }
+    if (temps.cpu.available) {
+      bars.append(
+        createMonitorBar('Temperatura da CPU', temps.cpu.percent, temps.cpu.tone, {
+          valueText: temps.cpu.value,
+          ariaLabel: 'Temperatura da CPU',
+          ariaValueText: temps.cpu.value
+        })
+      )
+    }
+    if (temps.gpu.available) {
+      bars.append(
+        createMonitorBar('Temperatura da GPU', temps.gpu.percent, temps.gpu.tone, {
+          valueText: temps.gpu.value,
+          ariaLabel: 'Temperatura da GPU',
+          ariaValueText: temps.gpu.value
+        })
+      )
+    }
+    if (battery.available && battery.percent !== null) {
+      bars.append(
+        createMonitorBar('Bateria', battery.percent, battery.tone, {
+          valueText: battery.value,
+          ariaLabel: 'Nível da bateria',
+          ariaValueText: `${battery.value} • ${battery.detail}`
+        })
+      )
+    }
+    if (!temps.cpu.available) {
+      const notice = createEl(
+        doc,
+        'p',
+        'kolnd-monitor-notice',
+        snapshot.sensorsInstalled
+          ? 'Temperatura da CPU indisponível nesta leitura: o driver de sensores não devolveu temperatura (leitura elevada ativa?).'
+          : 'Temperatura e potência da CPU dependem dos sensores avançados (PawnIO) com leitura elevada; sem eles a potência é estimada.'
+      )
+      notice.setAttribute('role', 'status')
+      bars.append(notice)
+    }
     panel.append(bars)
+
+    const energySection = createEl(doc, 'section', 'kolnd-monitor-energy surface-card')
+    energySection.setAttribute('aria-label', 'Uso de energia')
+    const energyHead = createEl(doc, 'div', 'kolnd-monitor-energy__head')
+    energyHead.append(
+      createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Uso de energia'),
+      createEl(
+        doc,
+        'span',
+        `kolnd-meu-pc__badge kolnd-meu-pc__badge--${energy.total.available ? 'warning' : 'neutral'}`,
+        energy.total.sourceLabel
+      )
+    )
+    energySection.append(energyHead)
+    const energyTotal = createEl(doc, 'p', 'kolnd-monitor-energy__total')
+    energyTotal.append(
+      createEl(doc, 'strong', 'kolnd-monitor-energy__total-value tnum', energy.total.value),
+      createEl(
+        doc,
+        'span',
+        'kolnd-monitor-energy__total-label',
+        energy.total.available ? 'W no total (estimado)' : 'Total indisponível sem GPU medida'
+      )
+    )
+    energySection.append(energyTotal)
+    const energyRows = createEl(doc, 'div', 'kolnd-monitor-energy__rows')
+    for (const row of energy.rows) {
+      const rowNode = createEl(doc, 'div', 'kolnd-monitor-energy__row')
+      rowNode.setAttribute('data-power-row', row.id)
+      const rowHead = createEl(doc, 'div', 'kolnd-monitor-energy__row-head')
+      rowHead.append(
+        createEl(doc, 'span', 'kolnd-monitor-bar__label', row.label),
+        createEl(doc, 'span', 'kolnd-monitor-energy__value tnum', row.value),
+        createEl(
+          doc,
+          'span',
+          `kolnd-meu-pc__badge kolnd-meu-pc__badge--${row.source === 'measured' ? 'success' : row.available ? 'warning' : 'neutral'}`,
+          row.sourceLabel
+        )
+      )
+      rowNode.append(rowHead)
+      if (row.available) {
+        const track = createEl(doc, 'div', 'kolnd-monitor-bar__track')
+        track.setAttribute('role', 'progressbar')
+        track.setAttribute('aria-label', `${row.label}: potência`)
+        track.setAttribute('aria-valuemin', '0')
+        track.setAttribute('aria-valuemax', '100')
+        track.setAttribute('aria-valuenow', String(Math.round(row.percent)))
+        track.setAttribute('aria-valuetext', row.value)
+        const fill = createEl(
+          doc,
+          'div',
+          `kolnd-monitor-bar__fill kolnd-monitor-bar__fill--${row.source === 'measured' ? 'success' : 'accent'}`
+        )
+        fill.style.width = `${row.percent}%`
+        track.append(fill)
+        rowNode.append(track)
+      }
+      energyRows.append(rowNode)
+    }
+    energySection.append(energyRows)
+    energySection.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta kolnd-monitor-energy__hint',
+        'A GPU é medida pela NVML (NVIDIA). A CPU e a plataforma são estimadas pelo modelo fixo (classe térmica × uso + 30 W fixos) — não são medições.'
+      )
+    )
+    panel.append(energySection)
 
     const graphs = createEl(doc, 'div', 'kolnd-monitor-graphs surface-card')
     const graphsHead = createEl(doc, 'div', 'kolnd-monitor-graphs__head')
@@ -6436,6 +6878,22 @@ export function createMeuPcScreen(options = {}) {
     if (Array.isArray(monitor.history.gpu) && monitor.history.gpu.length > 0) {
       graphGrid.append(
         createSparkline('GPU (%)', monitor.history.gpu, 'kolnd-monitor-spark--gpu')
+      )
+    }
+    if (Array.isArray(monitor.history.disk) && monitor.history.disk.length > 0) {
+      graphGrid.append(
+        createSparkline('Disco usado (%)', monitor.history.disk, 'kolnd-monitor-spark--disk')
+      )
+    }
+    if (Array.isArray(monitor.history.net) && monitor.history.net.length > 0) {
+      const peak = Math.max(...monitor.history.net)
+      graphGrid.append(
+        createSparkline(
+          `Rede (pico ${formatDataRate(peak)})`,
+          monitor.history.net,
+          'kolnd-monitor-spark--net',
+          { scaled: true }
+        )
       )
     }
     graphs.append(graphGrid)
@@ -6478,10 +6936,27 @@ export function createMeuPcScreen(options = {}) {
       )
     } else {
       const list = createEl(doc, 'ul', 'kolnd-monitor-process-list')
+      const headRow = createEl(doc, 'li', 'kolnd-monitor-process kolnd-monitor-process--head')
+      headRow.setAttribute('aria-hidden', 'true')
+      headRow.append(
+        createEl(doc, 'span', 'kolnd-monitor-process__name', 'Processo'),
+        createEl(doc, 'span', 'kolnd-monitor-process__pid', 'PID'),
+        createEl(doc, 'span', 'kolnd-monitor-process__memory', 'Memória'),
+        createEl(doc, 'span', 'kolnd-monitor-process__cpu', 'CPU'),
+        createEl(doc, 'span', 'kolnd-monitor-process__time', 'Tempo de CPU')
+      )
+      list.append(headRow)
       for (const process of sorted) {
         const row = createEl(doc, 'li', 'kolnd-monitor-process')
         const name = createEl(doc, 'span', 'kolnd-monitor-process__name', process.name)
         name.title = `${process.name} (PID ${process.pid})`
+        const cpuTime = createEl(
+          doc,
+          'span',
+          'kolnd-monitor-process__time tnum',
+          formatCpuTime(process.cpuTimeMs)
+        )
+        cpuTime.title = 'Tempo de CPU acumulado'
         row.append(
           name,
           createEl(doc, 'span', 'kolnd-monitor-process__pid tnum', `PID ${process.pid}`),
@@ -6496,7 +6971,8 @@ export function createMeuPcScreen(options = {}) {
             'span',
             'kolnd-monitor-process__cpu tnum',
             `${formatPercent(monitor.processCpu.get(process.pid) ?? 0, 1)} CPU`
-          )
+          ),
+          cpuTime
         )
         list.append(row)
       }
@@ -6508,8 +6984,8 @@ export function createMeuPcScreen(options = {}) {
       createEl(
         doc,
         'p',
-        'kolnd-meu-pc__meta',
-        'Temperatura, tensão e potência dependem dos sensores avançados (PawnIO) com leitura elevada; sem eles, o Monitor mostra apenas o que o Windows expõe sem elevação.'
+        'kolnd-meu-pc__meta kolnd-monitor-footnote',
+        'Temperatura e potência da CPU dependem dos sensores avançados (PawnIO) com leitura elevada; sem eles, a temperatura exibida é a leitura ACPI aproximada do firmware e a potência da CPU é estimada. Disco e rede são lidos sem elevação.'
       )
     )
   }

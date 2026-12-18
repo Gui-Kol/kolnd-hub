@@ -75,6 +75,17 @@ import {
   validateHudForm,
   validateRamAutoForm,
   describeMonitorGpu,
+  describeMonitorBattery,
+  describeMonitorEnergy,
+  describeMonitorTemperatures,
+  buildSparklinePathScaled,
+  formatCpuTime,
+  formatTempC,
+  formatUptime,
+  formatWatts,
+  temperatureBarPercent,
+  temperatureTone,
+  usageTone,
   formatShutdownClock,
   formatShutdownCountdown,
   formatShutdownRemaining,
@@ -1443,4 +1454,269 @@ test('rede/dns: backup, status, resultado de teste e acao normalizados', () => {
   assert.equal(falha.error, 'Falhou')
   assert.equal(falha.backup, null)
   assert.deepEqual(falha.servers, [])
+})
+
+test('monitor: campos aditivos (energia, temperatura, bateria, uptime) são normalizados', () => {
+  const completo = normalizeHwmonSnapshot({
+    capturedAt: '2026-12-16T12:00:00.000Z',
+    cpuUsagePercent: 42,
+    cpuModel: 'Ryzen 7 5700X',
+    cpuCores: 8,
+    cpuTempC: 61.5,
+    cpuTempSource: 'measured',
+    cpuPowerEstimatedW: 44.2,
+    gpuModel: 'RTX 5060 Ti',
+    gpuTempC: 55,
+    gpuPowerW: 26.5,
+    platformPowerEstimatedW: 30,
+    totalPowerEstimatedW: 100.7,
+    batteryPresent: true,
+    batteryPercent: 73,
+    batteryCharging: true,
+    batteryAcOnline: true,
+    uptimeSeconds: 93_784,
+    ramUsedPercent: 50,
+    ramUsedBytes: 1024,
+    ramTotalBytes: 2048,
+    systemDiskFreePercent: 70,
+    processes: []
+  })
+  assert.equal(completo.cpuCores, 8)
+  assert.equal(completo.cpuTempC, 61.5)
+  assert.equal(completo.cpuTempSource, 'measured')
+  assert.equal(completo.cpuPowerEstimatedW, 44.2)
+  assert.equal(completo.gpuTempC, 55)
+  assert.equal(completo.gpuPowerW, 26.5)
+  assert.equal(completo.platformPowerEstimatedW, 30)
+  assert.equal(completo.totalPowerEstimatedW, 100.7)
+  assert.equal(completo.batteryPresent, true)
+  assert.equal(completo.batteryPercent, 73)
+  assert.equal(completo.batteryCharging, true)
+  assert.equal(completo.batteryAcOnline, true)
+  assert.equal(completo.uptimeSeconds, 93_784)
+
+  const invalidos = normalizeHwmonSnapshot({
+    capturedAt: '2026-12-16T12:00:00.000Z',
+    cpuCores: 0,
+    cpuTempC: 999,
+    cpuTempSource: 'desconhecida',
+    cpuPowerEstimatedW: -1,
+    gpuTempC: -5,
+    gpuPowerW: Number.NaN,
+    platformPowerEstimatedW: 'x',
+    totalPowerEstimatedW: null,
+    batteryPresent: 'sim',
+    batteryPercent: 130,
+    batteryCharging: 'sim',
+    batteryAcOnline: 1,
+    uptimeSeconds: -2
+  })
+  assert.equal(invalidos.cpuCores, null)
+  assert.equal(invalidos.cpuTempC, null)
+  assert.equal(invalidos.cpuTempSource, 'unavailable')
+  assert.equal(invalidos.cpuPowerEstimatedW, null)
+  assert.equal(invalidos.gpuTempC, null)
+  assert.equal(invalidos.gpuPowerW, null)
+  assert.equal(invalidos.platformPowerEstimatedW, null)
+  assert.equal(invalidos.totalPowerEstimatedW, null)
+  assert.equal(invalidos.batteryPresent, false)
+  assert.equal(invalidos.batteryPercent, null)
+  assert.equal(invalidos.batteryCharging, null)
+  assert.equal(invalidos.batteryAcOnline, null)
+  assert.equal(invalidos.uptimeSeconds, null)
+
+  // Temperatura numérica sem origem declarada cai em ACPI; origem válida é mantida.
+  const semOrigem = normalizeHwmonSnapshot({
+    capturedAt: '2026-12-16T12:00:00.000Z',
+    cpuTempC: 48.2,
+    cpuTempSource: 'x'
+  })
+  assert.equal(semOrigem.cpuTempSource, 'acpi')
+  const acpi = normalizeHwmonSnapshot({
+    capturedAt: '2026-12-16T12:00:00.000Z',
+    cpuTempC: 48.2,
+    cpuTempSource: 'acpi'
+  })
+  assert.equal(acpi.cpuTempSource, 'acpi')
+  const semLeitura = normalizeHwmonSnapshot({
+    capturedAt: '2026-12-16T12:00:00.000Z',
+    cpuTempSource: 'measured'
+  })
+  assert.equal(semLeitura.cpuTempSource, 'unavailable')
+})
+
+test('monitor: histórico de disco e rede, sparkline escalado e formatação', () => {
+  const history = pushMonitorHistory(undefined, { cpuUsagePercent: 10, ramUsedPercent: 20 }, 2)
+  pushMonitorHistory(
+    history,
+    { cpuUsagePercent: 30, ramUsedPercent: 40, systemDiskFreePercent: 70 },
+    2,
+    { rxBytesPerSec: 1000, txBytesPerSec: 500 }
+  )
+  pushMonitorHistory(
+    history,
+    { cpuUsagePercent: 50, ramUsedPercent: 60, systemDiskFreePercent: 25 },
+    2,
+    { rxBytesPerSec: 3000, txBytesPerSec: 1000 }
+  )
+  assert.deepEqual(history.cpu, [30, 50])
+  assert.deepEqual(history.disk, [30, 75])
+  assert.deepEqual(history.net, [1500, 4000])
+  // Taxa inválida não entra no histórico; snapshot inválido devolve null nas taxas.
+  pushMonitorHistory(history, { systemDiskFreePercent: 150 }, 2, {
+    rxBytesPerSec: null,
+    txBytesPerSec: 10
+  })
+  assert.deepEqual(history.net, [1500, 4000])
+  assert.deepEqual(history.disk, [75, 0])
+
+  assert.equal(buildSparklinePathScaled([], 200, 48), '')
+  assert.equal(buildSparklinePathScaled([0], 200, 48), 'M 0 48.00 L 200 48.00')
+  assert.equal(buildSparklinePathScaled([100], 200, 48), 'M 0 0.00 L 200 0.00')
+  assert.equal(
+    buildSparklinePathScaled([0, 50, 100], 200, 48),
+    'M 0.00 48.00 L 100.00 24.00 L 200.00 0.00'
+  )
+  assert.equal(buildSparklinePathScaled([-5, 'x', Number.NaN]), '')
+
+  assert.equal(usageTone(10), 'success')
+  assert.equal(usageTone(70), 'warning')
+  assert.equal(usageTone(90), 'danger')
+  assert.equal(usageTone(null), 'accent')
+  assert.equal(temperatureTone(60), 'success')
+  assert.equal(temperatureTone(75), 'warning')
+  assert.equal(temperatureTone(88), 'danger')
+  assert.equal(temperatureTone(undefined), 'accent')
+  assert.equal(temperatureBarPercent(55), 50)
+  assert.equal(temperatureBarPercent(200), 100)
+  assert.equal(temperatureBarPercent(-1), null)
+  assert.equal(temperatureBarPercent(null), null)
+
+  assert.equal(formatTempC(48.24), '48,2 °C')
+  assert.equal(formatTempC(null), '—')
+  assert.equal(formatWatts(26.54), '26,5 W')
+  assert.equal(formatWatts(-1), '—')
+  assert.equal(formatWatts(Number.NaN), '—')
+  assert.equal(formatUptime(0), '0 s')
+  assert.equal(formatUptime(45), '45 s')
+  assert.equal(formatUptime(3720), '1 h 2 min')
+  assert.equal(formatUptime(90_061), '1 d 1 h 1 min')
+  assert.equal(formatUptime(-1), '—')
+  assert.equal(formatUptime(null), '—')
+  assert.equal(formatCpuTime(0), '0:00')
+  assert.equal(formatCpuTime(12_340), '0:12')
+  assert.equal(formatCpuTime(3_723_000), '1:02:03')
+  assert.equal(formatCpuTime(-1), '—')
+  assert.equal(formatCpuTime('x'), '—')
+})
+
+test('monitor: descrição de bateria, temperatura e energia', () => {
+  assert.deepEqual(describeMonitorBattery(null), {
+    available: false,
+    value: '—',
+    detail: 'Sem bateria detectada',
+    tone: 'neutral'
+  })
+  assert.equal(
+    describeMonitorBattery({ batteryPresent: false, batteryPercent: 50 }).available,
+    false
+  )
+  const carregando = describeMonitorBattery({
+    batteryPresent: true,
+    batteryPercent: 73.4,
+    batteryCharging: true,
+    batteryAcOnline: true
+  })
+  assert.equal(carregando.available, true)
+  assert.equal(carregando.value, '73%')
+  assert.equal(carregando.detail, 'Carregando')
+  assert.equal(carregando.tone, 'success')
+  const descarregando = describeMonitorBattery({
+    batteryPresent: true,
+    batteryPercent: 20,
+    batteryCharging: false,
+    batteryAcOnline: false
+  })
+  assert.equal(descarregando.detail, 'Descarregando')
+  assert.equal(descarregando.tone, 'warning')
+  const critica = describeMonitorBattery({
+    batteryPresent: true,
+    batteryPercent: 10,
+    batteryCharging: false
+  })
+  assert.equal(critica.tone, 'danger')
+  const naTomada = describeMonitorBattery({
+    batteryPresent: true,
+    batteryPercent: 100,
+    batteryCharging: false,
+    batteryAcOnline: true
+  })
+  assert.equal(naTomada.detail, 'Na tomada')
+  const desconhecida = describeMonitorBattery({
+    batteryPresent: true,
+    batteryPercent: null,
+    batteryCharging: null,
+    batteryAcOnline: null
+  })
+  assert.equal(desconhecida.value, '—')
+  assert.equal(desconhecida.detail, 'Estado desconhecido')
+  assert.equal(desconhecida.tone, 'accent')
+  const soTomada = describeMonitorBattery({
+    batteryPresent: true,
+    batteryPercent: 90,
+    batteryCharging: null,
+    batteryAcOnline: true
+  })
+  assert.equal(soTomada.detail, 'Na tomada')
+
+  const semDados = describeMonitorTemperatures(null)
+  assert.equal(semDados.cpu.available, false)
+  assert.equal(semDados.cpu.source, 'unavailable')
+  assert.equal(semDados.gpu.available, false)
+  const temps = describeMonitorTemperatures({
+    cpuTempC: 80,
+    cpuTempSource: 'acpi',
+    gpuTempC: 90
+  })
+  assert.equal(temps.cpu.available, true)
+  assert.equal(temps.cpu.value, '80,0 °C')
+  assert.equal(temps.cpu.source, 'acpi')
+  assert.equal(temps.cpu.sourceLabel, 'ACPI (aproximada)')
+  assert.equal(temps.cpu.tone, 'warning')
+  assert.equal(temps.gpu.available, true)
+  assert.equal(temps.gpu.source, 'measured')
+  assert.equal(temps.gpu.sourceLabel, 'NVML (medida)')
+  assert.equal(temps.gpu.tone, 'danger')
+  const medida = describeMonitorTemperatures({ cpuTempC: 50, cpuTempSource: 'measured' })
+  assert.equal(medida.cpu.sourceLabel, 'Medida (driver)')
+  assert.equal(medida.cpu.tone, 'success')
+
+  const semEnergia = describeMonitorEnergy(null)
+  assert.equal(semEnergia.total.available, false)
+  assert.equal(semEnergia.total.value, '—')
+  assert.equal(semEnergia.total.sourceLabel, 'Indisponível')
+  assert.equal(semEnergia.rows.length, 3)
+  assert.equal(
+    semEnergia.rows.every((row) => row.available === false),
+    true
+  )
+
+  const energia = describeMonitorEnergy({
+    cpuPowerEstimatedW: 40.9,
+    gpuPowerW: 26.5,
+    platformPowerEstimatedW: 30,
+    totalPowerEstimatedW: 97.4
+  })
+  assert.equal(energia.total.value, '97,4 W')
+  assert.equal(energia.total.sourceLabel, 'Estimado')
+  assert.equal(energia.maxW, 40.9)
+  assert.equal(energia.rows[0].sourceLabel, 'Estimado')
+  assert.equal(energia.rows[1].sourceLabel, 'Medido')
+  assert.ok(Math.abs(energia.rows[1].percent - 64.79) < 0.05)
+  assert.equal(energia.rows[2].value, '30,0 W')
+  const parcial = describeMonitorEnergy({ cpuPowerEstimatedW: 40 })
+  assert.equal(parcial.rows[1].available, false)
+  assert.equal(parcial.rows[1].sourceLabel, 'Indisponível')
+  assert.equal(parcial.rows[1].percent, 0)
+  assert.equal(parcial.total.available, false)
 })

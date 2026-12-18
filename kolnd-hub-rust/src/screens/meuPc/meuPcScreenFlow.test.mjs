@@ -4381,3 +4381,189 @@ test('Rede/DNS: status, aplicar/desfazer, teste de conexão, validações e falh
   assert.match(panel.textContent, /Testar rede e DNS/)
   fixture.screen.destroy()
 })
+
+test('Monitor completo: bateria, temperatura, energia, modelos, uptime, sparklines e tempo de CPU', async () => {
+  const first = {
+    ...defaultHwmon(),
+    cpuCores: 8,
+    cpuTempC: 61.5,
+    cpuTempSource: 'measured',
+    cpuPowerEstimatedW: 40.9,
+    gpuPowerW: 26.5,
+    platformPowerEstimatedW: 30,
+    totalPowerEstimatedW: 97.4,
+    batteryPresent: true,
+    batteryPercent: 73,
+    batteryCharging: true,
+    batteryAcOnline: true,
+    uptimeSeconds: 90_061,
+    sensorsInstalled: true,
+    netRxBytesTotal: 1000,
+    netTxBytesTotal: 500,
+    processes: [
+      { pid: 11, name: 'a.exe', workingSetBytes: 2 * 1024 * 1024, cpuTimeMs: 12_000 },
+      { pid: 12, name: 'b.exe', workingSetBytes: 1 * 1024 * 1024, cpuTimeMs: 3_723_000 }
+    ]
+  }
+  const fixture = createMeuPcFixture({ data: { hwmon: first } })
+  await startScreen(fixture)
+  clickTab(fixture, 'monitor')
+  await flushPromises()
+  let panel = panelOf(fixture, 'monitor')
+
+  // Cards de modelo, uptime, temperatura e bateria.
+  assert.match(panel.textContent, /Modelo da CPU/)
+  assert.match(panel.textContent, /CPU Exemplo/)
+  assert.match(panel.textContent, /8 núcleos/)
+  assert.match(panel.textContent, /Modelo da GPU/)
+  assert.match(panel.textContent, /GPU Exemplo/)
+  assert.match(panel.textContent, /VRAM total 8,0 GB/)
+  assert.match(panel.textContent, /Tempo de atividade/)
+  assert.match(panel.textContent, /1 d 1 h 1 min/)
+  assert.match(panel.textContent, /ligado há 1 d 1 h 1 min/)
+  assert.match(panel.textContent, /Temperatura da CPU/)
+  assert.match(panel.textContent, /61,5 °C/)
+  assert.match(panel.textContent, /Medida \(driver\)/)
+  assert.match(panel.textContent, /Temperatura da GPU/)
+  assert.match(panel.textContent, /45,0 °C/)
+  assert.match(panel.textContent, /NVML \(medida\)/)
+  const batteryCard = panel.querySelector('[data-monitor-info="battery"]')
+  assert.ok(batteryCard)
+  assert.match(batteryCard.textContent, /Bateria/)
+  assert.match(batteryCard.textContent, /73%/)
+  assert.match(batteryCard.textContent, /Carregando/)
+  assert.equal(batteryCard.getAttribute('data-battery-tone'), 'success')
+
+  // Energia: total estimado, linhas com selos e barra medida da GPU.
+  assert.match(panel.textContent, /Uso de energia/)
+  assert.match(panel.textContent, /97,4 W/)
+  assert.match(panel.textContent, /W no total \(estimado\)/)
+  assert.match(panel.textContent, /CPU \(pacote\)/)
+  assert.match(panel.textContent, /40,9 W/)
+  assert.match(panel.textContent, /26,5 W/)
+  assert.match(panel.textContent, /30,0 W/)
+  assert.match(panel.textContent, /Medido/)
+  assert.match(panel.textContent, /Estimado/)
+  assert.ok(panel.querySelector('[data-power-row="gpu"]'))
+  const bars = panel.querySelectorAll('[role="progressbar"]')
+  const barByLabel = (label) =>
+    bars.find((bar) => (bar.getAttribute('aria-label') ?? '').includes(label))
+  assert.ok(barByLabel('Temperatura da CPU'))
+  assert.equal(barByLabel('Temperatura da CPU').getAttribute('aria-valuetext'), '61,5 °C')
+  assert.ok(barByLabel('Temperatura da GPU'))
+  assert.ok(barByLabel('Nível da bateria'))
+  assert.ok(barByLabel('GPU (placa): potência'))
+  assert.ok(barByLabel('CPU (pacote): potência'))
+  assert.ok(panel.querySelector('.kolnd-monitor-bar__fill--success'))
+
+  // Processos com PID, memória, CPU e tempo de CPU (cabeçalho incluso).
+  assert.ok(panel.querySelector('.kolnd-monitor-process--head'))
+  assert.match(panel.textContent, /Tempo de CPU/)
+  assert.match(panel.textContent, /PID 11/)
+  assert.match(panel.textContent, /0:12/)
+  assert.match(panel.textContent, /1:02:03/)
+
+  // Segunda amostra: usar 75%/95% força tons warning/danger e alimenta disco/rede.
+  const second = {
+    ...first,
+    capturedAt: '2026-12-16T12:34:57.000Z',
+    cpuUsagePercent: 75,
+    ramUsedPercent: 95,
+    systemDiskFreePercent: 5,
+    cpuTempC: 82,
+    gpuTempC: 95,
+    batteryPercent: 10,
+    batteryCharging: false,
+    batteryAcOnline: false,
+    netRxBytesTotal: 3048,
+    netTxBytesTotal: 1524
+  }
+  fixture.overrides.system_hwmon_sample = () => Promise.resolve(ok(second))
+  buttonByText(panel, 'Amostrar agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  assert.match(panel.textContent, /Uso da CPU/)
+  assert.match(panel.textContent, /82,0 °C/)
+  assert.match(panel.textContent, /95,0 °C/)
+  assert.match(panel.textContent, /Descarregando/)
+  assert.match(panel.textContent, /10%/)
+  assert.equal(
+    panel.querySelector('[data-monitor-info="battery"]').getAttribute('data-battery-tone'),
+    'danger'
+  )
+  assert.ok(panel.querySelector('.kolnd-monitor-bar__fill--warning'))
+  assert.ok(panel.querySelector('.kolnd-monitor-bar__fill--danger'))
+  assert.ok(panel.querySelector('.kolnd-monitor-spark--disk'))
+  const netSpark = panel.querySelector('.kolnd-monitor-spark--net')
+  assert.ok(netSpark)
+  assert.match(netSpark.textContent, /Rede \(pico/)
+  assert.equal(panel.querySelectorAll('.kolnd-monitor-spark__svg').length >= 4, true)
+
+  fixture.screen.destroy()
+  await flushPromises()
+})
+
+test('Monitor: sem bateria, temperatura/GPU indisponíveis, aviso PawnIO e retry', async () => {
+  const semSensores = {
+    ...defaultHwmon(),
+    gpuUsagePercent: null,
+    gpuTempC: null,
+    gpuVramUsedMb: null,
+    sensorsInstalled: false
+  }
+  const fixture = createMeuPcFixture({ data: { hwmon: semSensores } })
+  await startScreen(fixture)
+  clickTab(fixture, 'monitor')
+  await flushPromises()
+  let panel = panelOf(fixture, 'monitor')
+  assert.equal(panel.querySelector('[data-monitor-info="battery"]'), null)
+  assert.match(panel.textContent, /Requer sensores avançados \(PawnIO\)/)
+  assert.match(panel.textContent, /Indisponível \(requer NVML\)/)
+  assert.match(panel.textContent, /Tempo de atividade/)
+  assert.match(panel.textContent, /Indisponível/)
+  const notice = panel.querySelector('.kolnd-monitor-notice')
+  assert.ok(notice)
+  assert.equal(notice.getAttribute('role'), 'status')
+  assert.match(notice.textContent, /dependem dos sensores avançados \(PawnIO\)/)
+  // Sem temperatura não há barra de temperatura; sem GPU não há barra de GPU.
+  const labels = panel
+    .querySelectorAll('[role="progressbar"]')
+    .map((bar) => bar.getAttribute('aria-label') ?? '')
+  assert.equal(
+    labels.some((label) => label.includes('Temperatura')),
+    false
+  )
+  assert.equal(
+    labels.some((label) => label.includes('GPU')),
+    false
+  )
+
+  // PawnIO instalado mas sem leitura: aviso específico de driver.
+  fixture.overrides.system_hwmon_sample = () =>
+    Promise.resolve(ok({ ...semSensores, sensorsInstalled: true }))
+  buttonByText(panel, 'Amostrar agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  assert.match(panel.textContent, /Driver não devolveu leitura/)
+  assert.match(
+    panelOf(fixture, 'monitor').querySelector('.kolnd-monitor-notice').textContent,
+    /leitura elevada ativa/
+  )
+
+  // Erro na amostra mantém a leitura anterior com role=alert e retry funcional.
+  fixture.overrides.system_hwmon_sample = () => Promise.reject(new Error('falha monitor'))
+  buttonByText(panel, 'Amostrar agora').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  assert.match(panel.querySelector('[role="alert"]').textContent, /falha monitor/)
+  fixture.overrides.system_hwmon_sample = () =>
+    Promise.resolve(ok({ ...semSensores, cpuTempC: 48.2, cpuTempSource: 'acpi' }))
+  buttonByText(panel, 'Tentar novamente').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'monitor')
+  assert.equal(panel.querySelector('[role="alert"]'), null)
+  assert.match(panel.textContent, /48,2 °C/)
+  assert.match(panel.textContent, /ACPI \(aproximada\)/)
+  fixture.screen.destroy()
+  await flushPromises()
+})

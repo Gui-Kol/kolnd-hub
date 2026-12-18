@@ -50,6 +50,8 @@ pub struct GpuReading {
     pub vram_used_mb: Option<u64>,
     pub temp_c: Option<f64>,
     pub fan_percent: Option<f64>,
+    /// Potência medida pela NVML (`nvmlDeviceGetPowerUsage` em mW → W).
+    pub power_watts: Option<f64>,
 }
 
 /// Métricas lidas da NVML (quando disponível).
@@ -61,6 +63,19 @@ pub struct NvmlMetrics {
     pub vram_total_mb: Option<u64>,
     pub temp_c: Option<f64>,
     pub fan_percent: Option<f64>,
+    pub power_watts: Option<f64>,
+}
+
+/// Teto de sanidade para a potência da GPU (2 kW cobre qualquer placa de
+/// consumidor; acima disso a leitura é ruído do driver).
+pub const MAX_PLAUSIBLE_GPU_POWER_MW: u32 = 2_000_000;
+
+/// Converte a leitura da NVML (mW) em watts arredondados a 0,1 W.
+pub fn nvml_power_mw_to_watts(milliwatts: u32) -> Option<f64> {
+    if milliwatts > MAX_PLAUSIBLE_GPU_POWER_MW {
+        return None;
+    }
+    Some(((f64::from(milliwatts) / 1000.0) * 10.0).round() / 10.0)
 }
 
 /// `true` para adaptadores que não são uma GPU real (mesma lista do Electron).
@@ -200,6 +215,7 @@ pub fn read_gpu() -> GpuReading {
         vram_used_mb: nvml.as_ref().and_then(|metrics| metrics.vram_used_mb),
         temp_c: nvml.as_ref().and_then(|metrics| metrics.temp_c),
         fan_percent: nvml.as_ref().and_then(|metrics| metrics.fan_percent),
+        power_watts: nvml.as_ref().and_then(|metrics| metrics.power_watts),
     }
 }
 
@@ -453,6 +469,14 @@ mod nvml {
                 None
             }
         });
+        let power_watts = api.power.and_then(|read| {
+            let mut milliwatts = 0u32;
+            if unsafe { read(api.device, &mut milliwatts) } == 0 {
+                super::nvml_power_mw_to_watts(milliwatts)
+            } else {
+                None
+            }
+        });
         NvmlMetrics {
             name: read_name(api),
             usage_percent: usage,
@@ -460,6 +484,7 @@ mod nvml {
             vram_total_mb,
             temp_c,
             fan_percent,
+            power_watts,
         }
     }
 

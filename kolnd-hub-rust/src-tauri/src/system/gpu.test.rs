@@ -104,6 +104,18 @@ fn bytes_em_mib_arredondam() {
 }
 
 #[test]
+fn potencia_nvml_em_mw_vira_watts_plausiveis() {
+    assert_eq!(nvml_power_mw_to_watts(0), Some(0.0));
+    assert_eq!(nvml_power_mw_to_watts(26_540), Some(26.5));
+    assert_eq!(nvml_power_mw_to_watts(150_000), Some(150.0));
+    assert_eq!(
+        nvml_power_mw_to_watts(MAX_PLAUSIBLE_GPU_POWER_MW),
+        Some(2000.0)
+    );
+    assert_eq!(nvml_power_mw_to_watts(MAX_PLAUSIBLE_GPU_POWER_MW + 1), None);
+}
+
+#[test]
 fn leitura_real_da_gpu_nao_quebra_e_nao_mostra_virtual() {
     let reading = read_gpu();
     if let Some(model) = reading.model.as_deref() {

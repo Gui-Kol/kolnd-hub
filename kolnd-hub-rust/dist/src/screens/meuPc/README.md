@@ -179,13 +179,22 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   `%APPDATA%\kolnd-hub\system\benchmark.json`.
 - **Monitor**: amostragem leve de CPU/RAM/disco/GPU/rede/processos; usa o
   evento `system:hwmon` quando o Tauri está disponível e cai em polling de
-  `system_hwmon_sample` no preview/fallback. Mostra barras acessíveis
-  (`role="progressbar"`), gráficos sparkline SVG de CPU e RAM (últimas 40
-  amostras), taxa de rede (bytes/s) a partir dos contadores Win32
-  `GetIfTable`, lista dos 8 maiores processos por memória ou CPU aproximada
-  (variação de `GetProcessTimes`), status do PawnIO (sensores avançados
-  indicados como indisponíveis quando não instalados), pausar/retomar,
-  intervalo, erro com "Tentar novamente" e estado vazio.
+  `system_hwmon_sample` no preview/fallback. Mostra cartões de CPU, RAM, disco
+  do sistema livre, GPU (uso/VRAM), **Modelo da CPU**, **Modelo da GPU**,
+  **Tempo de atividade** (`uptimeSeconds`), **Temperatura da CPU** (ACPI
+  aproximada sem elevação, ou driver quando houver), **Temperatura da GPU**
+  (NVML), **Bateria** (só quando há bateria, com % e estado) e status do
+  PawnIO; cartão **Uso de energia** com total estimado e linhas CPU/GPU/
+  plataforma em W, cada uma com selo de origem (`Medido`/`Estimado`/
+  `Indisponível`). Barras acessíveis (`role="progressbar"`) coloridas por
+  estado (verde/amarelo/vermelho) para CPU, RAM, disco ocupado, GPU,
+  temperatura (escala 0–110 °C) e bateria; gráficos sparkline SVG de CPU, RAM,
+  GPU, Disco usado e Rede (pico, escala automática) com as últimas 40 amostras;
+  taxa de rede (bytes/s) a partir dos contadores Win32 `GetIfTable`; lista dos
+  8 maiores processos por memória ou CPU aproximada (variação de
+  `GetProcessTimes`) com PID, memória, CPU e **Tempo de CPU** acumulado
+  (`formatCpuTime`); avisos de dependência de sensores avançados (PawnIO) e
+  NVML; pausar/retomar, intervalo, erro com "Tentar novamente" e estado vazio.
 - **HUD FPS**: motor PresentMon 2.6.0 embarcado em `resources/fps` (cópia
   versionada de `kolnd-hub/resources/fps`, SHA-256 conferido; nunca baixado em
   runtime) e PawnIO em `resources/pawnio`. O backend (`hud/capture.rs`) mantém
@@ -264,7 +273,9 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
 8. **Benchmark** executa CPU e GPU (WebGL no Edge) e adiciona resultados.
 9. **Monitor** inicia/para a amostragem e atualiza os cartões; o cartão da
    GPU mostra o modelo real (adaptador virtual descartado), uso em tempo real
-   via NVML (ou "Uso indisponível" quando não há leitura), VRAM e gráfico.
+   via NVML (ou "Uso indisponível" quando não há leitura), VRAM e gráfico;
+   também exibe modelos de CPU/GPU, temperatura, energia (W com origem),
+   bateria, uptime, sparklines de disco/rede e processos com tempo de CPU.
 10. **HUD FPS** mostra motor embarcado, FPS `live`, salvar configuração,
     capturar atalho, seleção de itens do overlay (FPS, frametime, processo,
     CPU/GPU/RAM/hora — refletida em tempo real), mostrar/ocultar (destrói a
@@ -296,9 +307,23 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
 - O modelo vem de `system/gpu.rs` (registro `DriverDesc` filtrado: adaptadores
   virtuais/Parsec/Basic Display/Remote são descartados; prioridade NVIDIA >
   AMD > Intel > outros; VRAM de `HardwareInformation.qwMemorySize` em MiB).
-- Uso %, VRAM em uso e temperatura vêm da NVML (`nvml.dll`, modo usuário,
-  carregada dinamicamente via `LoadLibraryW`/`GetProcAddress`, sem shell nem
-  elevação); sem NVML os campos ficam ausentes e a UI mostra "Uso
-  indisponível" e `data-gpu-usage="unavailable"`. O snapshot `system:hwmon`
-  ganhou os campos aditivos `gpuUsagePercent`, `gpuVramUsedMb`,
-  `gpuVramTotalMb` e `gpuTempC`; o histórico ganhou a série GPU.
+- Uso %, VRAM em uso, temperatura e potência (`nvmlDeviceGetPowerUsage`, mW →
+  W arredondado a 0,1 W, teto de sanidade 2.000.000 mW) vêm da NVML
+  (`nvml.dll`, modo usuário, carregada dinamicamente via
+  `LoadLibraryW`/`GetProcAddress`, sem shell nem elevação); sem NVML os campos
+  ficam ausentes e a UI mostra "Uso indisponível" e
+  `data-gpu-usage="unavailable"`. O snapshot `system:hwmon` ganhou os campos
+  aditivos `gpuUsagePercent`, `gpuVramUsedMb`, `gpuVramTotalMb`, `gpuTempC` e
+  `gpuPowerW`; o histórico ganhou as séries GPU, Disco e Rede.
+- Campos aditivos novos do snapshot (`system/hwmon.rs`): `cpuTempC`/
+  `cpuTempSource` (ACPI aproximada via PowerShell local — `MSAcpi_ThermalZoneTemperature`
+  e `Win32_PerfFormattedData_Counters_ThermalZoneInformation`, décimos de Kelvin
+  → °C com plausibilidade 15–110 °C e cache de 10 s), `cpuCores` (núcleos
+  físicos via `GetLogicalProcessorInformationEx`, fallback lógicos),
+  `cpuPowerEstimatedW` (modelo fixo do Electron: classe térmica
+  `35 + 4,5 × núcleos` limitada a 45–150 W × `0,25 + 0,75 × uso^1,2`),
+  `platformPowerEstimatedW` (30 W fixos), `totalPowerEstimatedW` (só existe com
+  GPU medida), `batteryPresent`/`batteryPercent`/`batteryCharging`/
+  `batteryAcOnline` (`GetSystemPowerStatus`) e `uptimeSeconds`
+  (`GetTickCount64 / 1000`). Sem dependências novas; CPU/plataforma são sempre
+  rotuladas como estimadas e a temperatura ACPI como aproximada.

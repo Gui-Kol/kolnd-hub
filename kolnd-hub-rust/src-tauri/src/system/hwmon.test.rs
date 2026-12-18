@@ -141,6 +141,176 @@ fn coleta_amostra_real_com_campos_plausiveis() {
         let json = serde_json::to_value(&snapshot).unwrap();
         assert!(json.get("gpuUsagePercent").is_some());
     }
+    // Campos aditivos do Monitor (energia, bateria, uptime, temperatura/núcleos).
+    assert_eq!(
+        snapshot.platform_power_estimated_w,
+        Some(PLATFORM_ESTIMATED_W)
+    );
+    if let Some(seconds) = snapshot.uptime_seconds {
+        assert!(seconds > 0);
+    }
+    if let Some(cores) = snapshot.cpu_cores {
+        assert!(cores > 0);
+    }
+    if let Some(watts) = snapshot.cpu_power_estimated_w {
+        assert!((0.0..=TDP_MAX_W).contains(&watts));
+    }
+    if let Some(temp) = snapshot.cpu_temp_c {
+        assert!((MIN_PLAUSIBLE_CPU_TEMP_C..=MAX_PLAUSIBLE_CPU_TEMP_C).contains(&temp));
+        assert_eq!(
+            snapshot.cpu_temp_source.as_deref(),
+            Some(CPU_TEMP_SOURCE_ACPI)
+        );
+    }
+    if snapshot.battery_present {
+        if let Some(percent) = snapshot.battery_percent {
+            assert!((0.0..=100.0).contains(&percent));
+        }
+    }
+    if let Some(watts) = snapshot.gpu_power_w {
+        assert!((0.0..=2000.0).contains(&watts));
+    }
+}
+
+#[test]
+fn bateria_interpreta_flags_e_percentual() {
+    let absent = parse_battery_status(1, 128, 255);
+    assert!(!absent.present);
+    assert_eq!(absent.ac_online, Some(true));
+    assert_eq!(absent.percent, None);
+    assert_eq!(absent.charging, None);
+
+    let unknown = parse_battery_status(255, 255, 50);
+    assert!(!unknown.present);
+    assert_eq!(unknown.ac_online, None);
+
+    let charging = parse_battery_status(1, 8, 80);
+    assert_eq!(
+        charging,
+        BatteryStatus {
+            present: true,
+            percent: Some(80.0),
+            charging: Some(true),
+            ac_online: Some(true),
+        }
+    );
+    let discharging = parse_battery_status(0, 0, 42);
+    assert_eq!(
+        discharging,
+        BatteryStatus {
+            present: true,
+            percent: Some(42.0),
+            charging: Some(false),
+            ac_online: Some(false),
+        }
+    );
+    let unknown_percent = parse_battery_status(1, 8, 255);
+    assert_eq!(unknown_percent.percent, None);
+    assert_eq!(unknown_percent.charging, Some(true));
+}
+
+#[test]
+fn potencia_estimada_segue_modelo_fixo() {
+    assert_eq!(tdp_class_watts(0), None);
+    assert_eq!(tdp_class_watts(2), Some(45.0));
+    assert_eq!(tdp_class_watts(8), Some(71.0));
+    assert_eq!(tdp_class_watts(64), Some(150.0));
+
+    assert_eq!(estimate_cpu_watts(None, Some(50.0)), None);
+    assert_eq!(estimate_cpu_watts(Some(8), None), None);
+    assert_eq!(estimate_cpu_watts(Some(8), Some(f64::NAN)), None);
+    let half = estimate_cpu_watts(Some(8), Some(50.0)).unwrap();
+    let expected = ((71.0 * (0.25 + 0.75 * 0.5_f64.powf(1.2))) * 10.0).round() / 10.0;
+    assert_eq!(half, expected);
+    assert_eq!(estimate_cpu_watts(Some(8), Some(0.0)), Some(17.8));
+    assert_eq!(estimate_cpu_watts(Some(8), Some(150.0)), Some(71.0));
+
+    assert_eq!(
+        estimate_total_watts(Some(40.0), Some(25.0), Some(30.0)),
+        Some(95.0)
+    );
+    assert_eq!(estimate_total_watts(Some(40.0), None, Some(30.0)), None);
+    assert_eq!(estimate_total_watts(None, Some(25.0), Some(30.0)), None);
+    assert_eq!(
+        estimate_total_watts(Some(-1.0), Some(25.0), Some(30.0)),
+        None
+    );
+    assert_eq!(
+        estimate_total_watts(Some(40.0), Some(f64::NAN), Some(30.0)),
+        None
+    );
+}
+
+#[test]
+fn temperatura_acpi_converte_e_escolhe_a_maior_valida() {
+    assert_eq!(acpi_tenths_kelvin_to_celsius(0), None);
+    assert_eq!(acpi_tenths_kelvin_to_celsius(-5), None);
+    assert_eq!(acpi_tenths_kelvin_to_celsius(2731), None);
+    assert_eq!(acpi_tenths_kelvin_to_celsius(4000), None);
+    assert_eq!(acpi_tenths_kelvin_to_celsius(3182), Some(45.1));
+    assert_eq!(acpi_tenths_kelvin_to_celsius(3282), Some(55.1));
+    assert_eq!(
+        select_cpu_temp_from_acpi(&[3182, 3282], &[3200]),
+        Some(55.1)
+    );
+    assert_eq!(select_cpu_temp_from_acpi(&[], &[]), None);
+    assert_eq!(select_cpu_temp_from_acpi(&[2731], &[4000]), None);
+    assert_eq!(
+        parse_acpi_temp_json(r#"{"acpi":[3182],"thermal":[3282]}"#),
+        Some(55.1)
+    );
+    assert_eq!(parse_acpi_temp_json("aviso\n{\"acpi\":3182}\n"), Some(45.1));
+    assert_eq!(
+        parse_acpi_temp_json(r#"{"acpi":["3182"],"thermal":[]}"#),
+        Some(45.1)
+    );
+    assert_eq!(parse_acpi_temp_json(r#"{"thermal":[]}"#), None);
+    assert_eq!(parse_acpi_temp_json("{}"), None);
+    assert_eq!(parse_acpi_temp_json("lixo"), None);
+    assert_eq!(parse_acpi_temp_json(""), None);
+}
+
+#[test]
+fn uptime_e_nucleos_fisicos_sao_calculados() {
+    assert_eq!(uptime_seconds_from_ticks(0), 0);
+    assert_eq!(uptime_seconds_from_ticks(1_999), 1);
+    assert_eq!(uptime_seconds_from_ticks(86_400_000 + 5_500), 86_405);
+
+    let now = Instant::now();
+    assert!(cpu_temp_cache_is_fresh(now, now, Duration::from_secs(10)));
+    assert!(cpu_temp_cache_is_fresh(
+        now,
+        now + Duration::from_secs(9),
+        Duration::from_secs(10)
+    ));
+    assert!(!cpu_temp_cache_is_fresh(
+        now,
+        now + Duration::from_secs(10),
+        Duration::from_secs(10)
+    ));
+
+    // Buffer sintético de `GetLogicalProcessorInformationEx`: core, cache, core, group.
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&[0u8; 8]);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&8u32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&24u32.to_le_bytes());
+    bytes.extend_from_slice(&[0u8; 16]);
+    bytes.extend_from_slice(&4u32.to_le_bytes());
+    bytes.extend_from_slice(&8u32.to_le_bytes());
+    assert_eq!(count_processor_cores_from_ex(&bytes), Some(2));
+    assert_eq!(count_processor_cores_from_ex(&[]), None);
+    assert_eq!(count_processor_cores_from_ex(&[0u8; 8]), None);
+    let mut truncated = bytes.clone();
+    truncated.truncate(truncated.len() - 3);
+    assert_eq!(count_processor_cores_from_ex(&truncated), None);
+    let mut one = Vec::new();
+    one.extend_from_slice(&0u32.to_le_bytes());
+    one.extend_from_slice(&8u32.to_le_bytes());
+    assert_eq!(count_processor_cores_from_ex(&one), Some(1));
 }
 
 #[cfg(windows)]
