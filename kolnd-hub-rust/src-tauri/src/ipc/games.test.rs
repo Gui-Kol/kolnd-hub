@@ -468,6 +468,76 @@ fn get_icon_troca_svg_gerado_pelo_icone_real_do_exe() {
     assert!(!generated.exists(), "SVG gerado antigo deve ser removido");
 }
 
+#[cfg(windows)]
+#[test]
+fn get_icon_reextrai_png_128_antigo_para_256() {
+    let Some(exe) = real_exe_for_icon_test() else {
+        panic!("nenhum executável real do Windows encontrado para o teste");
+    };
+    let fixture = Fixture::new("upgrade-legacy-icon");
+    let legacy_png = crate::chat::sources::encode_png_rgba(128, 128, &vec![0u8; 128 * 128 * 4])
+        .expect("PNG 128");
+    let legacy_path = write_managed_icon(&fixture.dirs.icons_dir, "g1", ".png", &legacy_png)
+        .expect("gravar PNG 128 antigo");
+    let input = NewGame {
+        id: "g1".to_owned(),
+        name: "Jogo Antigo".to_owned(),
+        exe_path: exe.to_string_lossy().into_owned(),
+        icon_path: Some(legacy_path.to_string_lossy().into_owned()),
+        cover_path: None,
+        icon_origin: Some(IconOrigin::Derived),
+        origin: GameOrigin::Custom,
+        steam_app_id: None,
+        added_at: None,
+        favorite: None,
+        collections: None,
+        playtime_seconds: None,
+    };
+    library::add_game(
+        &fixture.store,
+        input,
+        &fixture.dirs.icons_dir,
+        &fixture.dirs.covers_dir,
+    )
+    .expect("adicionar jogo com ícone 128");
+
+    let icon = handle_games_get_icon(&fixture.store, &fixture.dirs, &json!("g1"));
+    assert!(icon.success);
+    let url = icon.data.expect("data URL").expect("ícone PNG");
+    let payload = url
+        .strip_prefix("data:image/png;base64,")
+        .expect("data URL PNG");
+    let bytes = decode_base64(payload).expect("base64 válido");
+    assert_eq!(
+        crate::games::icons::png_dimensions(&bytes),
+        Some((256, 256))
+    );
+
+    let saved = library::get_game(&fixture.store, "g1").expect("jogo salvo");
+    assert_eq!(saved.icon_origin, Some(IconOrigin::Derived));
+    let upgraded = fs::read(legacy_path).expect("ler PNG atualizado");
+    assert_eq!(
+        crate::games::icons::png_dimensions(&upgraded),
+        Some((256, 256))
+    );
+}
+
+#[test]
+fn icone_manual_nao_e_reextraido_mesmo_em_resolucao_menor() {
+    let fixture = Fixture::new("manual-icon-kept");
+    fixture.add_game("g1", "Manual");
+    let legacy_png = crate::chat::sources::encode_png_rgba(128, 128, &vec![0u8; 128 * 128 * 4])
+        .expect("PNG 128");
+    let url = format!("data:image/png;base64,{}", encode_base64(&legacy_png));
+    let saved = handle_games_set_icon(&fixture.store, &fixture.dirs, &json!("g1"), &json!(url));
+    assert!(saved.success);
+    let saved = saved.data.expect("jogo");
+    assert_eq!(saved.icon_origin, Some(IconOrigin::Manual));
+    let icon = handle_games_get_icon(&fixture.store, &fixture.dirs, &json!("g1"));
+    assert!(icon.success);
+    assert_eq!(icon.data.expect("ícone"), Some(url));
+}
+
 #[test]
 fn get_icon_gera_svg_quando_exe_nao_existe() {
     let fixture = Fixture::new("generated-fallback");

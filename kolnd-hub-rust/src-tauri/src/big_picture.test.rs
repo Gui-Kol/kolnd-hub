@@ -41,6 +41,7 @@ enum Call {
     Unmaximize,
     Enter(String),
     Restore(WindowSnapshot),
+    Show,
 }
 
 struct FakeWindow {
@@ -48,6 +49,7 @@ struct FakeWindow {
     enter_result: Result<(), String>,
     restore_result: Result<(), String>,
     unmaximize_result: Result<(), String>,
+    visible: bool,
     calls: RefCell<Vec<Call>>,
 }
 
@@ -58,6 +60,7 @@ impl FakeWindow {
             enter_result: Ok(()),
             restore_result: Ok(()),
             unmaximize_result: Ok(()),
+            visible: true,
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -88,6 +91,15 @@ impl BigPictureWindowOps for FakeWindow {
     fn exit_fullscreen_restore(&self, snapshot: &WindowSnapshot) -> Result<(), String> {
         self.calls.borrow_mut().push(Call::Restore(*snapshot));
         self.restore_result.clone()
+    }
+
+    fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    fn ensure_visible(&self) -> Result<(), String> {
+        self.calls.borrow_mut().push(Call::Show);
+        Ok(())
     }
 }
 
@@ -383,6 +395,51 @@ fn enter_with_desmaximiza_quando_janela_estava_maximizada() {
             Call::Enter("-456".to_owned())
         ]
     );
+}
+
+#[test]
+fn enter_with_exibe_janela_oculta_ou_minimizada_antes_de_tela_cheia() {
+    let mut runtime = BigPictureRuntime::default();
+    let monitors = sample_monitors();
+    let mut hidden = FakeWindow::new(base_snapshot());
+    hidden.visible = false;
+    let result = enter_with(&hidden, &monitors, &sample_prefs(None), &mut runtime).unwrap();
+    assert!(result.ok);
+    assert_eq!(result.monitor_id.as_deref(), Some("-456"));
+    assert_eq!(
+        hidden.take_calls(),
+        vec![Call::Show, Call::Snapshot, Call::Enter("-456".to_owned())]
+    );
+    assert!(runtime.is_active());
+}
+
+#[test]
+fn should_heal_active_state_reentra_sem_tela_cheia() {
+    assert!(should_heal_active_state(false));
+    assert!(!should_heal_active_state(true));
+}
+
+#[test]
+fn big_picture_state_hint_acompanha_entrada_e_saida() {
+    let state = BigPictureState::new();
+    assert!(!state.is_active());
+    assert!(!state.is_active_hint());
+
+    assert!(state.begin_enter(base_snapshot(), "-1".to_owned(), 1920, 1080));
+    assert!(state.is_active());
+    assert!(state.is_active_hint());
+    assert!(!state.begin_enter(base_snapshot(), "-2".to_owned(), 800, 600));
+    assert!(state.is_active_hint());
+
+    assert_eq!(state.take_snapshot_on_exit(), Some(base_snapshot()));
+    assert!(!state.is_active());
+    assert!(!state.is_active_hint());
+
+    assert!(state.begin_enter(base_snapshot(), "-1".to_owned(), 1920, 1080));
+    assert!(state.clear_if_active());
+    assert!(!state.is_active_hint());
+    assert!(!state.clear_if_active());
+    assert!(!state.status().active);
 }
 
 #[test]

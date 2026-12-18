@@ -709,31 +709,11 @@ export function createBigPicture(options = {}) {
   function ensureArtwork(game) {
     if (!game || typeof game !== 'object' || typeof game.id !== 'string') return
     const id = game.id
+    // Capa e ícone vêm do backend pelo id (o backend resolve o caminho do
+    // store, extrai do .exe ou gera o SVG): busca sempre, mesmo quando o
+    // jogo ainda não tem `coverPath`/`iconPath` persistidos. A prioridade do
+    // fundo/card é capa → ícone → fallback (ver `backgroundSpecFor`).
     if (
-      game.iconPath &&
-      !state.icons.has(id) &&
-      !state.failedIcons.has(id) &&
-      !state.pendingIcons.has(id) &&
-      typeof invoke === 'function'
-    ) {
-      state.pendingIcons.add(id)
-      Promise.resolve()
-        .then(() => callIpc(BIG_PICTURE_COMMANDS.gamesGetIcon, { id }))
-        .then((url) => {
-          if (typeof url === 'string' && url) state.icons.set(id, url)
-          else state.failedIcons.add(id)
-        })
-        .catch(() => state.failedIcons.add(id))
-        .finally(() => {
-          state.pendingIcons.delete(id)
-          if (state.open) {
-            renderBackground()
-            renderCarousel()
-          }
-        })
-    }
-    if (
-      game.coverPath &&
       !state.covers.has(id) &&
       !state.failedCovers.has(id) &&
       !state.pendingCovers.has(id) &&
@@ -749,6 +729,28 @@ export function createBigPicture(options = {}) {
         .catch(() => state.failedCovers.add(id))
         .finally(() => {
           state.pendingCovers.delete(id)
+          if (state.open) {
+            renderBackground()
+            renderCarousel()
+          }
+        })
+    }
+    if (
+      !state.icons.has(id) &&
+      !state.failedIcons.has(id) &&
+      !state.pendingIcons.has(id) &&
+      typeof invoke === 'function'
+    ) {
+      state.pendingIcons.add(id)
+      Promise.resolve()
+        .then(() => callIpc(BIG_PICTURE_COMMANDS.gamesGetIcon, { id }))
+        .then((url) => {
+          if (typeof url === 'string' && url) state.icons.set(id, url)
+          else state.failedIcons.add(id)
+        })
+        .catch(() => state.failedIcons.add(id))
+        .finally(() => {
+          state.pendingIcons.delete(id)
           if (state.open) {
             renderBackground()
             renderCarousel()
@@ -2028,8 +2030,8 @@ export function createBigPicture(options = {}) {
         return false
       }
       const data = await callIpc(BIG_PICTURE_COMMANDS.enter)
-      if (data && data.ok === false) {
-        throw new Error(data.error || 'Não foi possível abrir o Big Picture.')
+      if (!data || data.ok !== true) {
+        throw new Error(data?.error || 'Não foi possível abrir o Big Picture.')
       }
       if (!state.open && !state.destroyed) {
         openOverlay({ monitorId: data?.monitorId ?? null })
@@ -2063,6 +2065,7 @@ export function createBigPicture(options = {}) {
 
   function handleEntered(payload) {
     if (state.destroyed) return
+    if (payload?.active === false) return
     if (!state.open) {
       openOverlay({ monitorId: payload?.monitorId ?? null })
     } else if (payload && typeof payload.monitorId === 'string') {

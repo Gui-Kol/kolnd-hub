@@ -358,8 +358,9 @@ fn extract_icon_from_exe_devolve_png_valido_de_executavel_real() {
     assert!(!png.is_empty());
     assert!(png.len() as u64 <= ICON_MAX_BYTES);
     let (width, height) = png_dimensions(&png).expect("PNG com assinatura/IHDR válidos");
-    assert!(width > 0 && height > 0);
-    assert!(width <= 256 && height <= 256);
+    assert_eq!((width, height), (256, 256));
+    assert_eq!(png_dimensions(&png), Some((256, 256)));
+    assert_eq!(EXTRACTED_ICON_SIZE, 256);
     assert_eq!(width as i32, EXTRACTED_ICON_SIZE);
     assert_eq!(height as i32, EXTRACTED_ICON_SIZE);
 
@@ -370,4 +371,32 @@ fn extract_icon_from_exe_devolve_png_valido_de_executavel_real() {
     assert_eq!(extract_icon_from_exe(&text), None);
     assert_eq!(extract_icon_from_exe(Path::new("notepad.exe")), None);
     assert_eq!(extract_icon_from_exe(&temp.path.join("ausente.exe")), None);
+}
+
+#[test]
+fn png_dimensions_e_baixa_resolucao_identificam_icones_antigos() {
+    use crate::chat::sources::encode_png_rgba;
+
+    let old = encode_png_rgba(128, 128, &vec![0u8; 128 * 128 * 4]).expect("PNG 128");
+    assert_eq!(png_dimensions(&old), Some((128, 128)));
+    let current = encode_png_rgba(256, 256, &vec![0u8; 256 * 256 * 4]).expect("PNG 256");
+    assert_eq!(png_dimensions(&current), Some((256, 256)));
+
+    assert_eq!(png_dimensions(b""), None);
+    assert_eq!(png_dimensions(&PNG_BYTES), None);
+    let mut bad_ihdr = old.clone();
+    bad_ihdr[12] = b'X';
+    assert_eq!(png_dimensions(&bad_ihdr), None);
+
+    let temp = TempDir::new("png-dims");
+    let old_path = temp.path.join("old.png");
+    let current_path = temp.path.join("current.png");
+    fs::write(&old_path, &old).expect("gravar PNG 128");
+    fs::write(&current_path, &current).expect("gravar PNG 256");
+    assert_eq!(file_png_dimensions(&old_path), Some((128, 128)));
+    assert!(png_is_lower_resolution_than_target(&old_path));
+    assert!(!png_is_lower_resolution_than_target(&current_path));
+    assert!(!png_is_lower_resolution_than_target(
+        &temp.path.join("ausente.png")
+    ));
 }

@@ -26,9 +26,9 @@ use crate::games::compatibilidade;
 use crate::games::icons::{
     default_game_icons_dir, encode_base64, ensure_generated_icon, extract_icon_from_exe,
     game_covers_dir_in, generated_icon_svg, image_extension_of, parse_raster_data_url,
-    read_cover_data_url, read_icon_data_url, resolve_cover_inside_game_covers,
-    resolve_icon_inside_game_icons, write_managed_cover, write_managed_icon, COVER_MAX_BYTES,
-    ICON_MAX_BYTES,
+    png_is_lower_resolution_than_target, read_cover_data_url, read_icon_data_url,
+    resolve_cover_inside_game_covers, resolve_icon_inside_game_icons, write_managed_cover,
+    write_managed_icon, COVER_MAX_BYTES, ICON_MAX_BYTES,
 };
 use crate::games::import::{
     import_games_from_sources, select_sources, GameImportReport, ImportState, IMPORT_SOURCES,
@@ -157,6 +157,27 @@ fn is_generated_svg_icon(game: &StoredGame) -> bool {
         .map(Path::new)
         .and_then(image_extension_of)
         .is_some_and(|extension| extension == ".svg")
+}
+
+/// Ícone derivado/gerado em resolução antiga (ex.: PNG 128×128 de versões
+/// anteriores) e que deve ser reextraído do `.exe` em 256×256. Ícones manuais
+/// (e de origem `legacy`/`online`) nunca são trocados automaticamente.
+fn is_low_res_auto_icon(game: &StoredGame, icons_dir: &Path) -> bool {
+    let auto_origin = matches!(
+        game.icon_origin,
+        None | Some(IconOrigin::Derived) | Some(IconOrigin::Generated)
+    );
+    if !auto_origin {
+        return false;
+    }
+    let Some(path) = game
+        .icon_path
+        .as_deref()
+        .and_then(|raw| resolve_icon_inside_game_icons(raw, icons_dir))
+    else {
+        return false;
+    };
+    png_is_lower_resolution_than_target(&path)
 }
 
 fn png_data_url_from_bytes(bytes: &[u8]) -> String {
@@ -591,8 +612,12 @@ pub fn handle_games_get_icon(
         return IpcResponse::ok(None);
     };
     let stored_url = read_icon_data_url(&dirs.icons_dir, game.icon_path.as_deref());
-    // Ícone ausente/ilegível ou SVG gerado antigo: tenta o ícone real do .exe.
-    if stored_url.is_none() || is_generated_svg_icon(&game) {
+    // Ícone ausente/ilegível, SVG gerado antigo ou PNG de baixa resolução
+    // (128×128 de versões anteriores): tenta o ícone real do .exe em 256×256.
+    if stored_url.is_none()
+        || is_generated_svg_icon(&game)
+        || is_low_res_auto_icon(&game, &dirs.icons_dir)
+    {
         if let Some((_, url)) = extract_and_store_game_icon(store, dirs, &game) {
             return IpcResponse::ok(Some(url));
         }

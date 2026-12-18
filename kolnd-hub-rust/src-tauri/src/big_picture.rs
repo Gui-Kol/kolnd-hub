@@ -597,6 +597,18 @@ pub trait BigPictureWindowOps {
     fn unmaximize(&self) -> Result<(), String>;
     fn enter_fullscreen_on(&self, monitor: &BigPictureMonitor) -> Result<(), String>;
     fn exit_fullscreen_restore(&self, snapshot: &WindowSnapshot) -> Result<(), String>;
+
+    /// `false` quando a janela está oculta (bandeja) ou minimizada. Ao entrar
+    /// no Big Picture com a janela nesse estado ela precisa ser exibida de
+    /// novo, senão o modo "abre" na tela cheia sem nada visível.
+    fn is_visible(&self) -> bool {
+        true
+    }
+
+    /// Exibe/restaura/foca a janela principal (best-effort).
+    fn ensure_visible(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Estado interno do modo (protegido por Mutex em `BigPictureState`).
@@ -666,11 +678,29 @@ impl BigPictureRuntime {
 }
 
 /// Estado global gerenciado no `main.rs`.
+///
+/// IMPORTANTE: o `Mutex` de `inner` nunca deve ser mantido durante operações
+/// de janela (`TauriWindowOps`). No Windows os getters de janela enviam uma
+/// mensagem ao event loop (thread principal) e esperam a resposta; se um
+/// callback de evento de janela (`verify_fullscreen_still_active`) tentar o
+/// mesmo `Mutex` na thread principal, acontece deadlock. `active_hint` reflete
+/// o estado sem lock para uso nesses callbacks.
 #[derive(Debug, Default)]
 pub struct BigPictureState {
     inner: Mutex<BigPictureRuntime>,
+    active_hint: AtomicBool,
+    entering: AtomicBool,
     listener_installed: AtomicBool,
     cli_flag: AtomicBool,
+}
+
+/// Guarda RAII que libera `entering` ao sair (inclusive em erro/retorno cedo).
+struct EnteringGuard<'a>(&'a AtomicBool);
+
+impl Drop for EnteringGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl BigPictureState {
@@ -688,13 +718,92 @@ impl BigPictureState {
         self.lock().is_active()
     }
 
+    /// Estado ativo sem travar o Mutex (seguro na thread de eventos da janela).
+    pub fn is_active_hint(&self) -> bool {
+        self.active_hint.load(Ordering::Acquire)
+    }
+
     pub fn status(&self) -> BigPictureStatus {
-        self.lock().status()
+        let status = self.lock().status();
+        self.active_hint.store(status.active, Ordering::Release);
+        status
+    }
+
+    /// Marca a sessão como ativa preservando o snapshot; atualiza o hint.
+    pub fn begin_enter(
+        &self,
+        snapshot: WindowSnapshot,
+        monitor_id: String,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        let mut runtime = self.lock();
+        let started = runtime.begin_enter(snapshot, monitor_id, width, height);
+        self.active_hint
+            .store(runtime.is_active(), Ordering::Release);
+        started
+    }
+
+    /// Encerra a sessão ativa e devolve o snapshot guardado (sem lock extra).
+    pub fn take_snapshot_on_exit(&self) -> Option<WindowSnapshot> {
+        let snapshot = self.lock().take_snapshot_on_exit();
+        self.active_hint.store(false, Ordering::Release);
+        snapshot
     }
 
     pub fn clear_if_active(&self) -> bool {
-        self.lock().clear_if_active()
+        let cleared = self.lock().clear_if_active();
+        if cleared {
+            self.active_hint.store(false, Ordering::Release);
+        }
+        cleared
     }
+}
+
+/// Estado ativo reportado pelo runtime mas janela fora de tela cheia (estado
+/// travado após fechar/minimizar/restaurar): deve ser reconciliado reentrando.
+pub fn should_heal_active_state(window_is_fullscreen: bool) -> bool {
+    !window_is_fullscreen
+}
+
+/// Plano de entrada já aplicado na janela (antes de marcar o runtime ativo).
+struct EnterPlan {
+    monitor_id: String,
+    snapshot: WindowSnapshot,
+    width: u32,
+    height: u32,
+}
+
+/// Aplica as operações de janela da entrada (sem tocar no runtime): exibe a
+/// janela se estiver oculta/minimizada, guarda snapshot e entra em tela cheia
+/// no monitor resolvido, com rollback em falha. Pura sobre `BigPictureWindowOps`.
+fn prepare_enter(
+    window: &impl BigPictureWindowOps,
+    monitors: &[BigPictureMonitor],
+    prefs: &BigPicturePrefs,
+) -> Result<EnterPlan, BigPictureError> {
+    let monitor =
+        resolve_monitor(monitors, prefs.monitor_id.as_deref()).ok_or(BigPictureError::NoMonitor)?;
+    if !window.is_visible() {
+        let _ = window.ensure_visible();
+    }
+    let snapshot = window
+        .snapshot()
+        .map_err(|_| BigPictureError::WindowUnavailable)?;
+    if snapshot.maximized {
+        let _ = window.unmaximize();
+    }
+    if window.enter_fullscreen_on(monitor).is_err() {
+        // Rollback: nunca deixar a janela presa em tela cheia/posição errada.
+        let _ = window.exit_fullscreen_restore(&snapshot);
+        return Err(BigPictureError::EnterFailed);
+    }
+    Ok(EnterPlan {
+        monitor_id: monitor.id.clone(),
+        snapshot,
+        width: monitor.width,
+        height: monitor.height,
+    })
 }
 
 /// Executa a entrada usando ops abstratas (testável sem janela real).
@@ -709,21 +818,14 @@ pub fn enter_with(
             runtime.status().monitor_id,
         ));
     }
-    let monitor =
-        resolve_monitor(monitors, prefs.monitor_id.as_deref()).ok_or(BigPictureError::NoMonitor)?;
-    let snapshot = window
-        .snapshot()
-        .map_err(|_| BigPictureError::WindowUnavailable)?;
-    if snapshot.maximized {
-        let _ = window.unmaximize();
-    }
-    if window.enter_fullscreen_on(monitor).is_err() {
-        // Rollback: nunca deixar a janela presa em tela cheia/posição errada.
-        let _ = window.exit_fullscreen_restore(&snapshot);
-        return Err(BigPictureError::EnterFailed);
-    }
-    runtime.begin_enter(snapshot, monitor.id.clone(), monitor.width, monitor.height);
-    Ok(BigPictureEnterResult::entered(monitor.id.clone()))
+    let plan = prepare_enter(window, monitors, prefs)?;
+    runtime.begin_enter(
+        plan.snapshot,
+        plan.monitor_id.clone(),
+        plan.width,
+        plan.height,
+    );
+    Ok(BigPictureEnterResult::entered(plan.monitor_id))
 }
 
 /// Resultado da saída (testável).
@@ -827,6 +929,20 @@ impl BigPictureWindowOps for TauriWindowOps<'_> {
             .map_err(|err| err.to_string())
     }
 
+    fn is_visible(&self) -> bool {
+        let visible = self.window.is_visible().unwrap_or(true);
+        let minimized = self.window.is_minimized().unwrap_or(false);
+        visible && !minimized
+    }
+
+    fn ensure_visible(&self) -> Result<(), String> {
+        if let Ok(true) = self.window.is_minimized() {
+            let _ = self.window.unminimize();
+        }
+        self.window.show().map_err(|err| err.to_string())?;
+        self.window.set_focus().map_err(|err| err.to_string())
+    }
+
     fn exit_fullscreen_restore(&self, snapshot: &WindowSnapshot) -> Result<(), String> {
         let plan = plan_restore(snapshot);
         let mut first_error: Option<String> = None;
@@ -911,66 +1027,103 @@ pub fn enter_big_picture(
     };
     let monitors = list_monitors();
     let state = app.state::<BigPictureState>();
-    let entered = {
-        let mut runtime = state.lock();
-        if runtime.is_active() {
-            return Ok(BigPictureEnterResult::already_active(
-                runtime.status().monitor_id,
-            ));
-        }
-        if monitors.is_empty() {
-            return Err(BigPictureError::NoMonitor.into_ipc_error());
-        }
-        let ops = TauriWindowOps { window: &window };
-        match enter_with(&ops, &monitors, &prefs, &mut runtime) {
-            Ok(result) => result,
-            Err(error) => {
-                logger::warn(
-                    "big-picture",
-                    &format!("falha ao entrar no Big Picture: {}", error.user_message()),
-                );
-                return Err(error.into_ipc_error());
+
+    // 1) Checagem rápida do estado, SEM segurar o Mutex em operações de janela.
+    let reported = state.status();
+    if reported.active {
+        let window_fullscreen = window.is_fullscreen().unwrap_or(true);
+        if should_heal_active_state(window_fullscreen) {
+            // Estado travado como ativo sem a janela em tela cheia: limpa e
+            // segue para uma entrada real (não devolve "already_active" mudo).
+            state.clear_if_active();
+            logger::warn(
+                "big-picture",
+                "estado ativo sem tela cheia detectado; reentrando no Big Picture",
+            );
+        } else {
+            let ops = TauriWindowOps { window: &window };
+            if !ops.is_visible() {
+                let _ = ops.ensure_visible();
             }
+            return Ok(BigPictureEnterResult::already_active(reported.monitor_id));
+        }
+    }
+    if monitors.is_empty() {
+        logger::warn(
+            "big-picture",
+            "nenhum monitor disponível para o Big Picture",
+        );
+        return Err(BigPictureError::NoMonitor.into_ipc_error());
+    }
+    if state.entering.swap(true, Ordering::AcqRel) {
+        return Err(IpcError::busy(
+            "O Big Picture já está sendo aberto. Aguarde.",
+        ));
+    }
+    let entering_guard = EnteringGuard(&state.entering);
+
+    // 2) Operações de janela fora do lock (evita deadlock com eventos de janela).
+    let ops = TauriWindowOps { window: &window };
+    let plan = match prepare_enter(&ops, &monitors, &prefs) {
+        Ok(plan) => plan,
+        Err(error) => {
+            logger::warn(
+                "big-picture",
+                &format!("falha ao entrar no Big Picture: {}", error.user_message()),
+            );
+            return Err(error.into_ipc_error());
         }
     };
 
-    ensure_fullscreen_listener(app, &window);
-    emit_entered(app, entered.monitor_id.as_deref(), from_shortcut);
-    crate::hud::overlay::refresh_from_store(app);
-    logger::info(
-        "big-picture",
-        &format!(
-            "modo Big Picture ativado no monitor {}",
-            entered.monitor_id.as_deref().unwrap_or("desconhecido")
-        ),
-    );
-    Ok(entered)
+    // 3) Só marca o runtime ativo depois de a janela ter entrado em tela cheia.
+    if state.begin_enter(
+        plan.snapshot,
+        plan.monitor_id.clone(),
+        plan.width,
+        plan.height,
+    ) {
+        let entered = BigPictureEnterResult::entered(plan.monitor_id.clone());
+        drop(entering_guard);
+        ensure_fullscreen_listener(app, &window);
+        emit_entered(app, entered.monitor_id.as_deref(), from_shortcut);
+        crate::hud::overlay::refresh_from_store(app);
+        logger::info(
+            "big-picture",
+            &format!(
+                "modo Big Picture ativado no monitor {}",
+                entered.monitor_id.as_deref().unwrap_or("desconhecido")
+            ),
+        );
+        return Ok(entered);
+    }
+
+    // Alguém marcou ativo entre a checagem e a entrada: mantém o já existente.
+    let current = state.status();
+    Ok(BigPictureEnterResult::already_active(current.monitor_id))
 }
 
 /// Sai do Big Picture e restaura a janela ao estado anterior. Idempotente.
 pub fn exit_big_picture(app: &AppHandle) -> Result<BigPictureStatus, IpcError> {
     let window = main_window(app);
     let state = app.state::<BigPictureState>();
-    let outcome = {
-        let mut runtime = state.lock();
-        match window.as_ref() {
-            Some(window) => {
-                let ops = TauriWindowOps { window };
-                exit_with(Some(&ops), &mut runtime)
-            }
-            None => exit_with::<TauriWindowOps<'_>>(None, &mut runtime),
-        }
-    };
-    if !outcome.was_active {
+    if !state.is_active() {
         return Ok(BigPictureStatus {
             active: false,
             monitor_id: None,
         });
     }
-
+    // Tira o snapshot sob lock e restaura a janela FORA do lock.
+    let snapshot = state.take_snapshot_on_exit();
+    let restore_ok = match (window.as_ref(), snapshot) {
+        (Some(window), Some(snapshot)) => {
+            let ops = TauriWindowOps { window };
+            ops.exit_fullscreen_restore(&snapshot).is_ok()
+        }
+        _ => true,
+    };
     emit_exited(app);
     crate::hud::overlay::refresh_from_store(app);
-    if !outcome.restore_ok {
+    if !restore_ok {
         logger::warn("big-picture", "falha ao restaurar a janela principal");
         return Err(BigPictureError::ExitFailed.into_ipc_error());
     }
@@ -995,7 +1148,8 @@ fn ensure_fullscreen_listener(app: &AppHandle, window: &Window) {
             return;
         }
         let state = handle.state::<BigPictureState>();
-        if !state.is_active() {
+        // Na thread de eventos da janela: usa o hint atômico, nunca o Mutex.
+        if !state.is_active_hint() {
             return;
         }
         let app_handle = handle.clone();
@@ -1007,7 +1161,7 @@ fn ensure_fullscreen_listener(app: &AppHandle, window: &Window) {
 
 fn verify_fullscreen_still_active(app: &AppHandle) {
     let state = app.state::<BigPictureState>();
-    if !state.is_active() {
+    if !state.is_active_hint() {
         return;
     }
     let Some(window) = main_window(app) else {

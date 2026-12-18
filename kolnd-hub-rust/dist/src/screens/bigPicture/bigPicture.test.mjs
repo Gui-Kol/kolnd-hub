@@ -1031,6 +1031,8 @@ test('enter chama big_picture_enter, monta o overlay e carrega biblioteca/prefs'
   assert.equal(state.prefs.hudButton, 11)
   const overlay = query(ctx.doc, '#big-picture-overlay')
   assert.ok(overlay)
+  // Classe de animação de entrada aplicada ao abrir.
+  assert.ok(overlay.className.includes('kolnd-bp--entering'))
   assert.equal(overlay.getAttribute('role'), 'dialog')
   assert.equal(overlay.getAttribute('aria-modal'), 'true')
   assert.equal(overlay.getAttribute('aria-label'), BIG_PICTURE_LABELS.dialog)
@@ -1088,6 +1090,17 @@ test('enter com ok:false no payload também falha', async () => {
   const result = await ctx.controller.enter()
   assert.equal(result, false)
   assert.match(ctx.errors[ctx.errors.length - 1], /Falhou no backend/)
+  ctx.controller.destroy()
+})
+
+test('enter com resposta sem ok:true também falha e não abre overlay', async () => {
+  const ctx = await started({
+    [BIG_PICTURE_COMMANDS.enter]: () => ({ success: true, data: { active: false } })
+  })
+  const result = await ctx.controller.enter()
+  assert.equal(result, false)
+  assert.equal(ctx.controller.getState().open, false)
+  assert.match(ctx.errors[ctx.errors.length - 1], /não foi possível abrir o big picture/i)
   ctx.controller.destroy()
 })
 
@@ -1500,6 +1513,31 @@ test('arte carrega sob demanda, tolera falha e atualiza capa/ícone', async () =
   // Camadas antigas saem no timeout do crossfade.
   ctx.win._flushTimeouts()
   assert.equal(bg.children.length, 1)
+  ctx.controller.destroy()
+})
+
+test('jogo sem coverPath/iconPath persistidos ainda busca capa/ícone no backend', async () => {
+  const ctx = await openedOverlay({
+    [BIG_PICTURE_COMMANDS.gamesGet]: () => ({
+      success: true,
+      data: [{ id: 'novo', name: 'Jogo Novo', origin: 'custom', iconPath: null, coverPath: null }]
+    }),
+    [BIG_PICTURE_COMMANDS.gamesGetCover]: () => ({ success: true, data: null }),
+    [BIG_PICTURE_COMMANDS.gamesGetIcon]: () => ({
+      success: true,
+      data: 'data:image/png;base64,ICON-NOVO'
+    })
+  })
+  await settle(6)
+  assert.ok(callsFor(ctx.calls, BIG_PICTURE_COMMANDS.gamesGetCover).some((c) => c.args.id === 'novo'))
+  assert.ok(callsFor(ctx.calls, BIG_PICTURE_COMMANDS.gamesGetIcon).some((c) => c.args.id === 'novo'))
+  const card = query(ctx.doc, '.kolnd-bp__card')
+  const iconImg = card.querySelector('.kolnd-bp__art-icon')
+  assert.ok(iconImg)
+  assert.equal(iconImg.src, 'data:image/png;base64,ICON-NOVO')
+  const bg = query(ctx.doc, '.kolnd-bp__bg')
+  assert.equal(bg.getAttribute('data-bp-bg-kind'), 'icon')
+  assert.equal(bg.getAttribute('data-bp-bg-game'), 'novo')
   ctx.controller.destroy()
 })
 

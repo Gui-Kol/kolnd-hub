@@ -300,8 +300,9 @@ pub fn read_icon_data_url(icons_dir: &Path, icon_path: Option<&str>) -> Option<S
     read_image_data_url(&resolved, ICON_MAX_BYTES, &ICON_EXTENSIONS)
 }
 
-/// Lado (em pixels) do ícone extraído do `.exe` (teto de 256×256).
-pub const EXTRACTED_ICON_SIZE: i32 = 128;
+/// Lado (em pixels) do ícone extraído do `.exe` (256×256, compatível com o
+/// Electron). Ícones menores ficam pixelados quando ampliados na biblioteca.
+pub const EXTRACTED_ICON_SIZE: i32 = 256;
 
 /// Aceita apenas caminhos absolutos, existentes, com extensão `.exe` (sem NUL).
 /// O caminho nunca vem cru do renderer: o handler re-resolve o `exePath` do
@@ -411,6 +412,23 @@ mod win {
             file_info_size: u32,
             flags: u32,
         ) -> usize;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        // API documentada de extração de ícones em tamanho arbitrário (256×256
+        // quando o executável traz esse recurso); preferida a `ExtractIconExW`,
+        // que devolve o ícone "large" padrão (32×32) e fica borrado ao ampliar.
+        fn PrivateExtractIconsW(
+            file_name: *const u16,
+            icon_index: i32,
+            cx_icon: i32,
+            cy_icon: i32,
+            icon: *mut Hicon,
+            icon_id: *mut u32,
+            icons: u32,
+            flags: u32,
+        ) -> u32;
     }
 
     #[link(name = "user32")]
@@ -534,7 +552,36 @@ mod win {
             .chain(std::iter::once(0))
             .collect();
 
-        // Primeiro o ícone embutido no PE (o mesmo que o Explorer usa).
+        // Primeiro o ícone embutido no PE no tamanho final (256×256) via
+        // `PrivateExtractIconsW`, que escolhe a melhor imagem do recurso.
+        let mut sized: Hicon = ptr::null_mut();
+        let mut sized_id: u32 = 0;
+        // SAFETY: `path_wide` é UTF-16 terminado em NUL, os out-params são
+        // locais e informamos exatamente 1 ícone a extrair.
+        let extracted = unsafe {
+            PrivateExtractIconsW(
+                path_wide.as_ptr(),
+                0,
+                EXTRACTED_ICON_SIZE,
+                EXTRACTED_ICON_SIZE,
+                &mut sized,
+                &mut sized_id,
+                1,
+                0,
+            )
+        };
+        if extracted > 0 && !sized.is_null() {
+            let rendered = render_hicon_png(sized);
+            // SAFETY: HICON devolvido por PrivateExtractIconsW pertence ao chamador.
+            unsafe {
+                DestroyIcon(sized);
+            }
+            if rendered.is_some() {
+                return rendered;
+            }
+        }
+
+        // Segundo: ícone embutido no PE (o mesmo que o Explorer usa).
         let mut large: Hicon = ptr::null_mut();
         // SAFETY: `path_wide` é UTF-16 terminado em NUL e o out-param é local.
         let extracted =
@@ -653,6 +700,36 @@ pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
 
 fn has_png_signature(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+}
+
+/// Dimensões (largura, altura) de um PNG válido pelo bloco IHDR.
+/// `None` para assinatura inválida, arquivo curto ou IHDR ausente.
+pub fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if !has_png_signature(bytes) || bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
+}
+
+/// Dimensões de um PNG em disco lendo somente o cabeçalho (24 bytes).
+pub fn file_png_dimensions(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).ok()?;
+    let mut header = [0u8; 24];
+    file.read_exact(&mut header).ok()?;
+    png_dimensions(&header)
+}
+
+/// `true` quando o arquivo é um PNG menor que o lado extraído atual (ícones
+/// 128×128 gravados por versões antigas) e deve ser reextraído do `.exe`.
+pub fn png_is_lower_resolution_than_target(path: &Path) -> bool {
+    let target = EXTRACTED_ICON_SIZE.max(0) as u32;
+    file_png_dimensions(path).is_some_and(|(width, height)| width < target || height < target)
 }
 
 fn has_jpeg_signature(bytes: &[u8]) -> bool {
