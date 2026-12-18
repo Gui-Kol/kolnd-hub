@@ -12,7 +12,7 @@
 
 #![allow(dead_code)]
 
-use super::adblock::{adblock_applies_to, chat_adblock_init_script};
+use super::adblock::{adblock_applies_to, chat_adblock_init_script_with, ChatAdBlockState};
 use super::effects::defer_chat_effect;
 use super::load::ChatLoadState;
 use super::media::{
@@ -23,8 +23,9 @@ use super::origin::{
     classify_navigation, classify_popup, inspect_element_allowed, is_allowed_url_for,
     is_golive_url, redact_chat_url, ChatNavigationDecision, ChatPartition, PopupDecision,
 };
+use super::preferences::ChatPreferencesState;
 use super::prefs::{golive_start_url, ChatPrefsState};
-use super::unread::{handle_chat_title, reset_chat_unread};
+use super::unread::{handle_chat_title_with_focus, reset_chat_unread};
 use crate::ipc::validation::is_allowed_external_url;
 use crate::logger;
 use serde::{Deserialize, Serialize};
@@ -391,6 +392,7 @@ fn handle_permission_request(
 
 /// Lembra a última sala do Go Live a partir de uma URL (só host exato do site;
 /// login/OAuth/convite e hosts externos são ignorados sem apagar o valor atual).
+/// Espelha o caminho também nas preferências (`chat/prefs.json`).
 fn remember_chat_path_from_url(app: &AppHandle, raw_url: &str) {
     if !is_golive_url(raw_url) {
         return;
@@ -398,20 +400,27 @@ fn remember_chat_path_from_url(app: &AppHandle, raw_url: &str) {
     let Some(prefs) = app.try_state::<ChatPrefsState>() else {
         return;
     };
-    let _ = prefs.remember_url(raw_url);
+    let Some(path) = prefs.remember_url(raw_url) else {
+        return;
+    };
+    if let Some(compat) = app.try_state::<ChatPreferencesState>() {
+        let _ = compat.set_last_path(&path);
+    }
 }
 
-/// Título novo do guest: calcula só `{ count, hasUnread }` e publica se mudar.
-/// O título do site nunca é logado nem atravessa o IPC. Aproveita para lembrar
-/// a última sala (SPA pode mudar o caminho sem novo `on_navigation`). Roda fora
-/// da thread principal (via `defer_chat_effect`) porque `emit_to` faz `eval`.
+/// Título novo do guest: calcula só `{ count, hasUnread }` (+ `increased`/
+/// `focused` no WhatsApp) e publica se mudar. O título do site nunca é logado
+/// nem atravessa o IPC. Aproveita para lembrar a última sala (SPA pode mudar o
+/// caminho sem novo `on_navigation`). Roda fora da thread principal (via
+/// `defer_chat_effect`) porque `emit_to` faz `eval`.
 fn handle_document_title_changed(
     app: &AppHandle,
     partition: ChatPartition,
     title: &str,
     current_url: Option<&str>,
+    focused: bool,
 ) {
-    handle_chat_title(app, partition, title);
+    handle_chat_title_with_focus(app, partition, title, focused);
     if partition == ChatPartition::GoLive {
         if let Some(url) = current_url {
             remember_chat_path_from_url(app, url);
@@ -511,8 +520,20 @@ pub fn ensure_chat_webview(
             } else {
                 None
             };
+            // Foco do guest: usado apenas no payload de `chat:whatsapp-unread`.
+            let focused = if partition == ChatPartition::WhatsApp {
+                webview.window().is_focused().unwrap_or(false)
+            } else {
+                false
+            };
             defer_chat_effect(move || {
-                handle_document_title_changed(&app, partition, &title, current_url.as_deref());
+                handle_document_title_changed(
+                    &app,
+                    partition,
+                    &title,
+                    current_url.as_deref(),
+                    focused,
+                );
             });
         })
         .on_permission_request(move |webview, kind| {
@@ -521,9 +542,14 @@ pub fn ensure_chat_webview(
     // Bloqueador de anúncios: script local gerado da mesma lista estática do
     // Rust, injetado SOMENTE no guest do Go Live (equivalente ao
     // `webRequest.onBeforeRequest` registrado só na sessão do Chat no
-    // Electron). Nenhum download remoto acontece.
+    // Electron). Nenhum download remoto acontece. O estado inicial vem do
+    // `ChatAdBlockState` (sincronizado com `chat/prefs.json`).
     if adblock_applies_to(partition) {
-        builder = builder.initialization_script(chat_adblock_init_script());
+        let enabled = app
+            .try_state::<ChatAdBlockState>()
+            .map(|state| state.is_enabled())
+            .unwrap_or(true);
+        builder = builder.initialization_script(chat_adblock_init_script_with(enabled));
     }
 
     let webview = window

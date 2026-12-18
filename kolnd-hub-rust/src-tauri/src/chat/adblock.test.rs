@@ -198,3 +198,50 @@ fn script_de_inicializacao_e_local_e_traz_as_listas_curadas() {
     // Segunda chamada é determinística (same order/JSON).
     assert_eq!(script, chat_adblock_init_script());
 }
+
+#[test]
+fn script_com_toggle_reflete_estado_e_toggle_runtime_e_local() {
+    assert!(
+        chat_adblock_init_script_with(true).starts_with("window.__kolndChatAdBlockEnabled = true;")
+    );
+    assert!(chat_adblock_init_script_with(false)
+        .starts_with("window.__kolndChatAdBlockEnabled = false;"));
+    assert!(chat_adblock_init_script_with(false)
+        .contains("if (window.__kolndChatAdBlockEnabled === false) return false;"));
+    assert_eq!(
+        chat_adblock_toggle_script(true),
+        "window.__kolndChatAdBlockEnabled = true;"
+    );
+    assert_eq!(
+        chat_adblock_toggle_script(false),
+        "window.__kolndChatAdBlockEnabled = false;"
+    );
+    // Determinístico e sem chamadas de rede.
+    assert_eq!(
+        chat_adblock_init_script_with(false),
+        chat_adblock_init_script_with(false)
+    );
+    assert!(!chat_adblock_toggle_script(false).contains("http"));
+}
+
+#[test]
+fn estado_em_memoria_guarda_toggle_e_contador() {
+    let state = ChatAdBlockState::new();
+    assert!(state.is_enabled());
+    assert_eq!(state.blocked(), 0);
+    assert_eq!(state.stats(), ChatAdBlockStats { blocked: 0 });
+
+    state.set_enabled(false);
+    assert!(!state.is_enabled());
+    assert_eq!(state.record_blocked(), 1);
+    assert_eq!(state.record_blocked(), 2);
+    assert_eq!(state.stats(), ChatAdBlockStats { blocked: 2 });
+
+    state.set_enabled(true);
+    assert_eq!(state.record_blocked(), 3);
+    state.reset_stats();
+    assert_eq!(state.stats(), ChatAdBlockStats { blocked: 0 });
+
+    let custom = ChatAdBlockState::with_enabled(false);
+    assert!(!custom.is_enabled());
+}

@@ -68,6 +68,11 @@ fn main() {
     let prefs_store = ipc::config::GeneralPrefsStore::open_default();
     // Registro de uso local (JSONL diário) com as preferências persistidas.
     let usage_service = usage_log::UsageLogService::open_default(prefs_store.snapshot().usage_log);
+    // Preferências do Chat (`%APPDATA%\kolnd-hub\chat\prefs.json`: adBlock,
+    // whatsapp e lastPath) e estado em memória do bloqueador (toggle/contador).
+    let chat_preferences = chat::preferences::ChatPreferencesState::open_default();
+    let chat_ad_block_state =
+        chat::adblock::ChatAdBlockState::with_enabled(chat_preferences.snapshot().ad_block);
     // `--bigpicture`: entra no modo automaticamente após a primeira carga da
     // janela (a flag é consumida uma única vez no `page_load` concluído).
     let big_picture_state = big_picture::BigPictureState::new();
@@ -123,6 +128,9 @@ fn main() {
         .manage(Arc::new(chat::media::ChatMediaState::new()))
         // Sessão do Chat: última sala (arquivo próprio, fora do ConfigStore).
         .manage(chat::prefs::ChatPrefsState::open_default())
+        // Preferências do Chat e estado em memória do bloqueador de anúncios.
+        .manage(chat_preferences)
+        .manage(chat_ad_block_state)
         // Não lidas do Chat: estado só de sessão (memória do processo).
         .manage(chat::unread::ChatUnreadState::new())
         // Carga/erro/recarga controlada do Chat (timeout de 45 s, até 2 retries).
@@ -338,7 +346,12 @@ fn main() {
             ipc::chat::chat_inspect_allowed,
             ipc::chat::chat_open_devtools,
             ipc::chat::chat_go_home,
-            ipc::chat::chat_clear_session,
+            chat::ipc::chat_get_preferences,
+            chat::ipc::chat_set_adblock,
+            chat::ipc::chat_set_whatsapp_prefs,
+            chat::ipc::chat_adblock_stats,
+            chat::ipc::chat_clear_session,
+            chat::ipc::window_set_full_screen,
             ipc::chat_media::chat_media_status,
             ipc::chat_media::chat_media_permission_get,
             ipc::chat_media::chat_media_permission_set,

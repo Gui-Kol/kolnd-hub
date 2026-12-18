@@ -26,6 +26,14 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::webview::{PermissionKind, PermissionResponse};
+use tauri::{AppHandle, Emitter};
+
+/// Evento enviado à janela principal com o pedido normalizado do seletor de
+/// tela (`chat:display-request`, equivalente ao Electron).
+pub const CHAT_DISPLAY_REQUEST_EVENT: &str = "chat:display-request";
+/// Evento enviado à janela principal quando o pedido é resolvido/cancelado
+/// (`chat:respond-display-request`).
+pub const CHAT_DISPLAY_RESPONSE_EVENT: &str = "chat:respond-display-request";
 
 /// Teto de fontes exibidas no seletor (miniaturas de janelas podem ser pesadas).
 pub const CHAT_DISPLAY_MAX_SOURCES: usize = 50;
@@ -677,6 +685,39 @@ pub fn evaluate_permission_request(
             granted: false,
             request_to_renderer: None,
         },
+    }
+}
+
+/// Publica o pedido do seletor de tela para a janela principal. Falha de
+/// emissão é apenas logada (o renderer ainda recebe a resposta do comando).
+pub fn emit_display_request(app: &AppHandle, payload: &ChatDisplayRequestPayload) {
+    if app
+        .emit_to(
+            crate::window::MAIN_WINDOW_LABEL,
+            CHAT_DISPLAY_REQUEST_EVENT,
+            payload.clone(),
+        )
+        .is_err()
+    {
+        logger::warn("chat", "falha ao emitir pedido de compartilhamento de tela");
+    }
+}
+
+/// Publica a resolução do pedido de compartilhamento de tela para a janela
+/// principal. Nunca inclui nomes/títulos de janela — só o id opaco da fonte.
+pub fn emit_display_response(app: &AppHandle, payload: &ChatDisplayResolution) {
+    if app
+        .emit_to(
+            crate::window::MAIN_WINDOW_LABEL,
+            CHAT_DISPLAY_RESPONSE_EVENT,
+            payload.clone(),
+        )
+        .is_err()
+    {
+        logger::warn(
+            "chat",
+            "falha ao emitir resposta do compartilhamento de tela",
+        );
     }
 }
 

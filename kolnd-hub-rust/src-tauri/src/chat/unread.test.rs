@@ -197,3 +197,119 @@ fn parse_nunca_devolve_o_titulo() {
     assert!(!serialized.contains("Grupo"));
     assert!(!serialized.contains("Go Live"));
 }
+
+#[test]
+fn primeiro_titulo_do_whatsapp_e_baseline_e_depois_aumento_marca_increased() {
+    let state = ChatUnreadState::new();
+
+    // Primeiro título depois do attach: baseline, nunca aumento.
+    let first = state
+        .record_whatsapp_title(unread(3, true), true)
+        .expect("primeiro título publica o baseline");
+    assert_eq!(
+        first,
+        ChatWhatsAppUnreadEvent {
+            count: 3,
+            has_unread: true,
+            increased: false,
+            focused: true
+        }
+    );
+    assert_eq!(state.current(ChatPartition::WhatsApp), unread(3, true));
+
+    // Título igual não reemite.
+    assert_eq!(state.record_whatsapp_title(unread(3, true), false), None);
+
+    // Contagem maior: increased true e foco propagado.
+    let increased = state
+        .record_whatsapp_title(unread(5, true), false)
+        .expect("aumento reemite");
+    assert_eq!(
+        increased,
+        ChatWhatsAppUnreadEvent {
+            count: 5,
+            has_unread: true,
+            increased: true,
+            focused: false
+        }
+    );
+
+    // Contagem menor (lida) reemite sem marcar aumento.
+    let decreased = state
+        .record_whatsapp_title(unread(2, true), true)
+        .expect("mudança reemite");
+    assert!(!decreased.increased);
+    assert_eq!(decreased.count, 2);
+
+    // Bullet (count 0 + hasUnread) vindo de count > 0 não é aumento.
+    let bullet = state
+        .record_whatsapp_title(unread(0, true), false)
+        .expect("hasUnread mudou");
+    assert!(!bullet.increased);
+
+    // Limpar (NONE) reemite e volta ao snapshot.
+    let cleared = state
+        .record_whatsapp_title(ChatUnread::NONE, false)
+        .expect("zerar reemite");
+    assert_eq!(cleared, ChatWhatsAppUnreadEvent::NONE);
+    assert_eq!(state.current(ChatPartition::WhatsApp), ChatUnread::NONE);
+}
+
+#[test]
+fn reset_do_whatsapp_zera_baseline_e_evento() {
+    let state = ChatUnreadState::new();
+    let _ = state.record_whatsapp_title(unread(4, true), true);
+    let reset = state.reset_whatsapp();
+    assert_eq!(reset, ChatWhatsAppUnreadEvent::NONE);
+    assert_eq!(state.current(ChatPartition::WhatsApp), ChatUnread::NONE);
+
+    // Depois do reset, o próximo título vira baseline de novo (sem aumento).
+    let next = state
+        .record_whatsapp_title(unread(2, true), false)
+        .expect("baseline novo");
+    assert!(!next.increased);
+    assert_eq!(next.count, 2);
+}
+
+#[test]
+fn aumento_do_whatsapp_compara_com_teto_e_baseline() {
+    assert!(!did_whatsapp_unread_increase(None, unread(9, true)));
+    assert!(!did_whatsapp_unread_increase(
+        Some(unread(5, true)),
+        unread(3, true)
+    ));
+    assert!(!did_whatsapp_unread_increase(
+        Some(unread(5, true)),
+        unread(5, true)
+    ));
+    assert!(did_whatsapp_unread_increase(
+        Some(unread(5, true)),
+        unread(6, true)
+    ));
+    // Contadores acima do teto são normalizados antes de comparar.
+    assert!(!did_whatsapp_unread_increase(
+        Some(unread(99, true)),
+        unread(400, true)
+    ));
+}
+
+#[test]
+fn evento_do_whatsapp_serializa_contagem_increased_e_focused() {
+    let event = ChatWhatsAppUnreadEvent {
+        count: 3,
+        has_unread: true,
+        increased: true,
+        focused: false,
+    };
+    assert_eq!(
+        serde_json::to_value(event).unwrap(),
+        serde_json::json!({
+            "count": 3,
+            "hasUnread": true,
+            "increased": true,
+            "focused": false
+        })
+    );
+    let serialized = serde_json::to_string(&ChatWhatsAppUnreadEvent::NONE).unwrap();
+    assert!(!serialized.contains("Sala"));
+}

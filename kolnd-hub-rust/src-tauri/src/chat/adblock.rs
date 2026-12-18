@@ -17,7 +17,12 @@
 #![allow(dead_code)]
 
 use super::origin::{ChatPartition, GOLIVE_HOST};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// Estado padrão do bloqueador (ligado, mesmo contrato do Electron).
+pub const CHAT_AD_BLOCK_DEFAULT_ENABLED: bool = true;
 
 /// Domínios de anúncio/rastreamento conhecidos (mesma lista curada do
 /// Electron). Só entram domínios cujo único papel é anúncio/tracking —
@@ -264,14 +269,22 @@ pub fn should_block_chat_request(input: &ChatAdBlockRequest<'_>) -> bool {
 /// cancela `fetch`, `XMLHttpRequest` e `sendBeacon` para domínios de
 /// anúncio/rastreamento e neutraliza elementos de anúncio inseridos depois
 /// (`script`, `img`, `iframe`, `link`, mídia). A allowlist sempre vence e nada
-/// é baixado da rede.
+/// é baixado da rede. A flag `window.__kolndChatAdBlockEnabled` reflete o
+/// estado atual (o toggle em runtime usa `chat_adblock_toggle_script`).
 pub fn chat_adblock_init_script() -> String {
+    chat_adblock_init_script_with(CHAT_AD_BLOCK_DEFAULT_ENABLED)
+}
+
+/// Variante do script de inicialização com o estado inicial do bloqueador.
+pub fn chat_adblock_init_script_with(enabled: bool) -> String {
     let blocklist = serde_json::to_string(CHAT_AD_BLOCKLIST).unwrap_or_else(|_| "[]".to_owned());
     let allowlist = serde_json::to_string(CHAT_AD_ALLOWLIST).unwrap_or_else(|_| "[]".to_owned());
     let resource_types =
         serde_json::to_string(CHAT_AD_BLOCKED_RESOURCE_TYPES).unwrap_or_else(|_| "[]".to_owned());
+    let enabled_flag = if enabled { "true" } else { "false" };
     format!(
-        r#"(function () {{
+        r#"window.__kolndChatAdBlockEnabled = {enabled_flag};
+(function () {{
   if (window.__kolndChatAdBlockInstalled) return;
   window.__kolndChatAdBlockInstalled = true;
   var blocklist = {blocklist};
@@ -302,6 +315,7 @@ pub fn chat_adblock_init_script() -> String {
   }}
   function shouldBlock(raw, type) {{
     try {{
+      if (window.__kolndChatAdBlockEnabled === false) return false;
       if (!blockedTypes.has(type)) return false;
       var host = hostFromUrl(raw);
       if (!host || isIp(host)) return false;
@@ -390,6 +404,88 @@ pub fn chat_adblock_init_script() -> String {
   }}
 }})();"#
     )
+}
+
+/// Script curto aplicado ao guest Go Live já montado para ligar/desligar o
+/// bloqueador em runtime (sem recriar o WebView nem tocar na sessão).
+pub fn chat_adblock_toggle_script(enabled: bool) -> String {
+    format!(
+        "window.__kolndChatAdBlockEnabled = {};",
+        if enabled { "true" } else { "false" }
+    )
+}
+
+/// Contador agregado de requisições bloqueadas nesta execução do Hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ChatAdBlockStats {
+    pub blocked: u64,
+}
+
+/// Estado de sessão do bloqueador do Chat: toggle e contador só em memória
+/// (nunca persistidos no disco).
+#[derive(Debug)]
+pub struct ChatAdBlockState {
+    enabled: AtomicBool,
+    blocked: AtomicU64,
+}
+
+impl Default for ChatAdBlockState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChatAdBlockState {
+    pub fn new() -> Self {
+        Self::with_enabled(CHAT_AD_BLOCK_DEFAULT_ENABLED)
+    }
+
+    pub fn with_enabled(enabled: bool) -> Self {
+        Self {
+            enabled: AtomicBool::new(enabled),
+            blocked: AtomicU64::new(0),
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Release);
+    }
+
+    /// Incrementa o contador agregado (satura no teto de `u64`).
+    pub fn record_blocked(&self) -> u64 {
+        let mut previous = self.blocked.load(Ordering::Relaxed);
+        loop {
+            let next = previous.saturating_add(1);
+            match self.blocked.compare_exchange_weak(
+                previous,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return next,
+                Err(actual) => previous = actual,
+            }
+        }
+    }
+
+    pub fn blocked(&self) -> u64 {
+        self.blocked.load(Ordering::Acquire)
+    }
+
+    /// Zera o contador (limpeza da sessão/recriação do guest).
+    pub fn reset_stats(&self) {
+        self.blocked.store(0, Ordering::Release);
+    }
+
+    pub fn stats(&self) -> ChatAdBlockStats {
+        ChatAdBlockStats {
+            blocked: self.blocked(),
+        }
+    }
 }
 
 // Testes co-localizados (lista curada, allowlist, bloqueio e script local).

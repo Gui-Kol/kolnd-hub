@@ -70,6 +70,38 @@ pub struct ChatUnreadSnapshot {
     pub whatsapp: ChatUnread,
 }
 
+/// Evento de não lidas do WhatsApp Web enviado à janela principal
+/// (`chat:whatsapp-unread`): contagem + `increased`/`focused`, nunca o título.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatWhatsAppUnreadEvent {
+    pub count: u32,
+    pub has_unread: bool,
+    /// `true` só quando a contagem aumentou em relação ao título anterior.
+    pub increased: bool,
+    /// `true` quando o guest do WhatsApp estava focado no momento do evento.
+    pub focused: bool,
+}
+
+impl ChatWhatsAppUnreadEvent {
+    pub const NONE: Self = Self {
+        count: 0,
+        has_unread: false,
+        increased: false,
+        focused: false,
+    };
+}
+
+/// `true` quando a não lida do WhatsApp aumentou. O primeiro título depois do
+/// attach (`previous === None`) é baseline e nunca conta como aumento; contagem
+/// igual ou menor também não.
+pub fn did_whatsapp_unread_increase(previous: Option<ChatUnread>, next: ChatUnread) -> bool {
+    match previous {
+        Some(previous) => next.normalized().count > previous.normalized().count,
+        None => false,
+    }
+}
+
 fn unread_with_count(count: u32) -> ChatUnread {
     if count == 0 {
         return ChatUnread::NONE;
@@ -225,10 +257,17 @@ pub const fn chat_unread_event_name(partition: ChatPartition) -> &'static str {
     }
 }
 
+/// Estado interno: snapshot emitido + baseline do título do WhatsApp.
+#[derive(Debug, Default)]
+struct ChatUnreadInner {
+    snapshot: ChatUnreadSnapshot,
+    whatsapp_baseline: Option<ChatUnread>,
+}
+
 /// Último valor emitido por partição (estado só de sessão, nunca persistido).
 #[derive(Debug, Default)]
 pub struct ChatUnreadState {
-    inner: Mutex<ChatUnreadSnapshot>,
+    inner: Mutex<ChatUnreadInner>,
 }
 
 impl ChatUnreadState {
@@ -236,7 +275,7 @@ impl ChatUnreadState {
         Self::default()
     }
 
-    fn lock(&self) -> MutexGuard<'_, ChatUnreadSnapshot> {
+    fn lock(&self) -> MutexGuard<'_, ChatUnreadInner> {
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -253,8 +292,8 @@ impl ChatUnreadState {
     /// mudou em relação ao último emitido.
     pub fn record_change(&self, partition: ChatPartition, next: ChatUnread) -> Option<ChatUnread> {
         let next = next.normalized();
-        let mut guard = self.lock();
-        let current = Self::slot(&mut guard, partition);
+        let mut inner = self.lock();
+        let current = Self::slot(&mut inner.snapshot, partition);
         if *current == next {
             return None;
         }
@@ -262,13 +301,46 @@ impl ChatUnreadState {
         Some(next)
     }
 
+    /// Processa um título do WhatsApp: primeiro título é baseline (sem som),
+    /// só reemite quando `count`/`has_unread` muda e calcula `increased` contra
+    /// o título anterior do WhatsApp.
+    pub fn record_whatsapp_title(
+        &self,
+        next: ChatUnread,
+        focused: bool,
+    ) -> Option<ChatWhatsAppUnreadEvent> {
+        let next = next.normalized();
+        let mut inner = self.lock();
+        let previous = inner.whatsapp_baseline;
+        if previous == Some(next) {
+            return None;
+        }
+        let increased = did_whatsapp_unread_increase(previous, next);
+        inner.whatsapp_baseline = Some(next);
+        inner.snapshot.whatsapp = next;
+        Some(ChatWhatsAppUnreadEvent {
+            count: next.count,
+            has_unread: next.has_unread,
+            increased,
+            focused,
+        })
+    }
+
+    /// Novo attach/reset do WhatsApp: zera baseline e contador.
+    pub fn reset_whatsapp(&self) -> ChatWhatsAppUnreadEvent {
+        let mut inner = self.lock();
+        inner.whatsapp_baseline = None;
+        inner.snapshot.whatsapp = ChatUnread::NONE;
+        ChatWhatsAppUnreadEvent::NONE
+    }
+
     pub fn current(&self, partition: ChatPartition) -> ChatUnread {
-        let mut guard = self.lock();
-        *Self::slot(&mut guard, partition)
+        let mut inner = self.lock();
+        *Self::slot(&mut inner.snapshot, partition)
     }
 
     pub fn snapshot(&self) -> ChatUnreadSnapshot {
-        *self.lock()
+        self.lock().snapshot
     }
 }
 
@@ -292,21 +364,63 @@ fn emit_chat_unread(app: &AppHandle, partition: ChatPartition, unread: ChatUnrea
     }
 }
 
+fn emit_whatsapp_unread(app: &AppHandle, event: ChatWhatsAppUnreadEvent) {
+    if app
+        .emit_to(
+            crate::window::MAIN_WINDOW_LABEL,
+            CHAT_WHATSAPP_UNREAD_EVENT,
+            event,
+        )
+        .is_err()
+    {
+        logger::warn("chat", "falha ao emitir contador de não lidas do WhatsApp");
+    }
+}
+
 /// Publica a não lida da partição só quando o valor muda. O título nunca é
-/// recebido aqui — só o `ChatUnread` já calculado.
+/// recebido aqui — só o `ChatUnread` já calculado. Para o WhatsApp usa o
+/// baseline/foco do título (comportamento do Electron).
 pub fn publish_chat_unread(app: &AppHandle, partition: ChatPartition, next: ChatUnread) {
-    let Some(state) = app.try_state::<ChatUnreadState>() else {
-        return;
-    };
-    let Some(change) = state.record_change(partition, next) else {
-        return;
-    };
-    emit_chat_unread(app, partition, change);
+    match partition {
+        ChatPartition::WhatsApp => {
+            publish_whatsapp_unread(app, next, false);
+        }
+        ChatPartition::GoLive => {
+            let Some(state) = app.try_state::<ChatUnreadState>() else {
+                return;
+            };
+            let Some(change) = state.record_change(partition, next) else {
+                return;
+            };
+            emit_chat_unread(app, partition, change);
+        }
+    }
+}
+
+/// Publica a não lida do WhatsApp com `increased`/`focused`; o título em si
+/// nunca sai desta função.
+pub fn publish_whatsapp_unread(
+    app: &AppHandle,
+    next: ChatUnread,
+    focused: bool,
+) -> Option<ChatWhatsAppUnreadEvent> {
+    let state = app.try_state::<ChatUnreadState>()?;
+    let event = state.record_whatsapp_title(next, focused)?;
+    emit_whatsapp_unread(app, event);
+    Some(event)
 }
 
 /// Zera o contador da partição (novo attach do guest, ex.: após recriação).
 pub fn reset_chat_unread(app: &AppHandle, partition: ChatPartition) {
-    publish_chat_unread(app, partition, ChatUnread::NONE);
+    match partition {
+        ChatPartition::WhatsApp => {
+            if let Some(state) = app.try_state::<ChatUnreadState>() {
+                let event = state.reset_whatsapp();
+                emit_whatsapp_unread(app, event);
+            }
+        }
+        ChatPartition::GoLive => publish_chat_unread(app, partition, ChatUnread::NONE),
+    }
 }
 
 /// Processa uma mudança de título do guest: calcula o contador e publica só se
@@ -314,6 +428,22 @@ pub fn reset_chat_unread(app: &AppHandle, partition: ChatPartition) {
 pub fn handle_chat_title(app: &AppHandle, partition: ChatPartition, title: &str) {
     let next = parse_chat_unread(title);
     publish_chat_unread(app, partition, next);
+}
+
+/// Variante que informa se o guest estava focado (usada no evento do WhatsApp).
+pub fn handle_chat_title_with_focus(
+    app: &AppHandle,
+    partition: ChatPartition,
+    title: &str,
+    focused: bool,
+) {
+    let next = parse_chat_unread(title);
+    match partition {
+        ChatPartition::WhatsApp => {
+            publish_whatsapp_unread(app, next, focused);
+        }
+        ChatPartition::GoLive => publish_chat_unread(app, partition, next),
+    }
 }
 
 // Testes co-localizados (detecção de não lidas, estado e emissão só na mudança).

@@ -22,10 +22,13 @@
 pub mod adblock;
 pub mod effects;
 pub mod errors;
+pub mod ipc;
 pub mod load;
 pub mod media;
 pub mod origin;
+pub mod preferences;
 pub mod prefs;
+pub mod session;
 pub mod sources;
 pub mod unread;
 pub mod webview;

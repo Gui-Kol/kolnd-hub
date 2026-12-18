@@ -23,11 +23,12 @@
 #![allow(dead_code)]
 
 use crate::chat::media::{
-    is_display_audio_available, list_chat_display_sources, next_display_request_id,
-    ChatDisplayRequestPayload, ChatDisplayResolution, ChatMediaKind, ChatMediaPermissionSnapshot,
-    ChatMediaState, ChatMediaStatus, DisplayRespondOutcome, MediaPermissionState,
-    CHAT_DISPLAY_MAX_REQUEST_ID, CHAT_DISPLAY_MAX_SOURCES, CHAT_DISPLAY_MAX_SOURCE_ID,
-    CHAT_MEDIA_KINDS, CHAT_MEDIA_PERMISSION_STATES,
+    emit_display_request, emit_display_response, is_display_audio_available,
+    list_chat_display_sources, next_display_request_id, ChatDisplayRequestPayload,
+    ChatDisplayResolution, ChatMediaKind, ChatMediaPermissionSnapshot, ChatMediaState,
+    ChatMediaStatus, DisplayRespondOutcome, MediaPermissionState, CHAT_DISPLAY_MAX_REQUEST_ID,
+    CHAT_DISPLAY_MAX_SOURCES, CHAT_DISPLAY_MAX_SOURCE_ID, CHAT_MEDIA_KINDS,
+    CHAT_MEDIA_PERMISSION_STATES,
 };
 use crate::ipc::validation::{
     validate_bool, validate_strict_object, BoundedString, ValidationError, ValidatorRule, Whitelist,
@@ -201,7 +202,16 @@ pub async fn chat_media_list_sources(app: AppHandle) -> IpcResponse<ChatDisplayR
         return IpcResponse::fail(error);
     }
     let state = media_state(&app);
-    match tauri::async_runtime::spawn_blocking(move || list_sources_for(&state)).await {
+    let app_task = app.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        let response = list_sources_for(&state);
+        if let Some(payload) = response.data.as_ref() {
+            emit_display_request(&app_task, payload);
+        }
+        response
+    })
+    .await
+    {
         Ok(response) => response,
         Err(_) => IpcResponse::fail(IpcError::new(
             IpcErrorCode::InvalidArgument,
@@ -248,9 +258,11 @@ fn list_sources_for(state: &ChatMediaState) -> IpcResponse<ChatDisplayRequestPay
 }
 
 /// Resolve o pedido pendente com a fonte escolhida (`sourceId: null` cancela).
-/// Devolve apenas o id escolhido e o áudio efetivamente autorizado.
+/// Devolve apenas o id escolhido e o áudio efetivamente autorizado. Emite a
+/// resposta para a janela principal (`chat:respond-display-request`) fora da
+/// thread do handler IPC (`spawn_blocking`).
 #[tauri::command]
-pub fn chat_media_respond_display(
+pub async fn chat_media_respond_display(
     app: AppHandle,
     args: Value,
 ) -> IpcResponse<ChatDisplayResolution> {
@@ -266,19 +278,38 @@ pub fn chat_media_respond_display(
             return IpcResponse::fail(mapped);
         }
     };
-    let state = media_state(&app);
+    let app_task = app.clone();
+    match tauri::async_runtime::spawn_blocking(move || respond_display_for(&app_task, parsed)).await
+    {
+        Ok(response) => response,
+        Err(_) => IpcResponse::fail(IpcError::new(
+            IpcErrorCode::InvalidArgument,
+            "Não foi possível responder ao pedido de compartilhamento de tela.",
+        )),
+    }
+}
+
+fn respond_display_for(
+    app: &AppHandle,
+    parsed: DisplayResponseArgs,
+) -> IpcResponse<ChatDisplayResolution> {
+    let state = media_state(app);
     let now = Instant::now();
     match state.respond_display(&parsed.request_id, parsed.source_id, parsed.audio, now) {
         DisplayRespondOutcome::Resolved {
             source_id,
             audio,
             cancelled,
-        } => IpcResponse::ok(ChatDisplayResolution {
-            request_id: parsed.request_id,
-            source_id,
-            audio,
-            cancelled,
-        }),
+        } => {
+            let resolution = ChatDisplayResolution {
+                request_id: parsed.request_id,
+                source_id,
+                audio,
+                cancelled,
+            };
+            emit_display_response(app, &resolution);
+            IpcResponse::ok(resolution)
+        }
         DisplayRespondOutcome::UnknownRequest => {
             let error = IpcError::new(
                 IpcErrorCode::InvalidArgument,

@@ -20,8 +20,8 @@
 
 use crate::chat::origin::{inspect_element_allowed, ChatPartition, CHAT_PARTITION_IDS};
 use crate::chat::webview::{
-    clear_chat_session, ensure_chat_webview, go_home_chat_webview, set_chat_bounds,
-    set_chat_visible, ChatBounds, ChatWebviewError, ChatWebviewInfo, ChatWebviewState,
+    ensure_chat_webview, go_home_chat_webview, set_chat_bounds, set_chat_visible, ChatBounds,
+    ChatWebviewError, ChatWebviewInfo, ChatWebviewState,
 };
 use crate::ipc::validation::{
     validate_bool, validate_strict_object, ValidationError, ValidatorRule, Whitelist,
@@ -179,7 +179,7 @@ where
     }
 }
 
-fn map_webview_error(err: &ChatWebviewError) -> IpcError {
+pub(crate) fn map_webview_error(err: &ChatWebviewError) -> IpcError {
     let message = match err {
         ChatWebviewError::WindowUnavailable => {
             "A janela principal não está disponível para exibir o Chat."
@@ -198,7 +198,11 @@ fn map_webview_error(err: &ChatWebviewError) -> IpcError {
     IpcError::new(IpcErrorCode::InvalidArgument, message)
 }
 
-fn log_webview_failure(command: &str, partition: Option<ChatPartition>, err: &ChatWebviewError) {
+pub(crate) fn log_webview_failure(
+    command: &str,
+    partition: Option<ChatPartition>,
+    err: &ChatWebviewError,
+) {
     match partition {
         Some(partition) => logger::warn(
             "chat",
@@ -347,36 +351,6 @@ pub async fn chat_go_home(app: AppHandle, partition: Value) -> IpcResponse<()> {
     match run_chat_task(move || {
         go_home_chat_webview(&app_task, partition).map_err(|err| {
             log_webview_failure("chat:go-home", Some(partition), &err);
-            map_webview_error(&err)
-        })
-    })
-    .await
-    {
-        Ok(()) => IpcResponse::done(),
-        Err(error) => IpcResponse::fail(error),
-    }
-}
-
-/// "Limpar sessão do Chat": apaga cookies/cache/dados locais SOMENTE da
-/// partição informada (`data_directory` exclusivo) e volta à página inicial.
-#[tauri::command]
-pub async fn chat_clear_session(app: AppHandle, partition: Value) -> IpcResponse<()> {
-    if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
-        rejected("chat:clear-session", &error);
-        return IpcResponse::fail(error);
-    }
-    let partition = match validate_chat_partition(&partition) {
-        Ok(partition) => partition,
-        Err(error) => {
-            let mapped: IpcError = error.into();
-            rejected("chat:clear-session", &mapped);
-            return IpcResponse::fail(mapped);
-        }
-    };
-    let app_task = app.clone();
-    match run_chat_task(move || {
-        clear_chat_session(&app_task, partition).map_err(|err| {
-            log_webview_failure("chat:clear-session", Some(partition), &err);
             map_webview_error(&err)
         })
     })
