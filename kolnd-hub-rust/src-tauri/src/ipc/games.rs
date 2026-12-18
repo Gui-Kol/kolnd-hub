@@ -24,9 +24,11 @@ use crate::games::can_run::{
 };
 use crate::games::compatibilidade;
 use crate::games::icons::{
-    default_game_icons_dir, game_covers_dir_in, parse_raster_data_url, read_cover_data_url,
-    read_icon_data_url, resolve_cover_inside_game_covers, resolve_icon_inside_game_icons,
-    write_managed_cover, write_managed_icon, COVER_MAX_BYTES, ICON_MAX_BYTES,
+    default_game_icons_dir, encode_base64, ensure_generated_icon, extract_icon_from_exe,
+    game_covers_dir_in, generated_icon_svg, image_extension_of, parse_raster_data_url,
+    read_cover_data_url, read_icon_data_url, resolve_cover_inside_game_covers,
+    resolve_icon_inside_game_icons, write_managed_cover, write_managed_icon, COVER_MAX_BYTES,
+    ICON_MAX_BYTES,
 };
 use crate::games::import::{
     import_games_from_sources, select_sources, GameImportReport, ImportState, IMPORT_SOURCES,
@@ -47,7 +49,8 @@ use crate::store_schema::{
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use tauri::Manager;
 
 /// Tamanho máximo do nome de um jogo no IPC.
 pub const GAME_NAME_MAX_LENGTH: usize = 120;
@@ -144,6 +147,83 @@ fn map_launch_error(err: crate::games::launch::LaunchError) -> IpcError {
 
 fn log_rejected(command: &str, error: &IpcError) {
     logger::warn("ipc", &format!("{command} rejeitado: {}", error.message));
+}
+
+// ── Ícone derivado do executável do jogo ─────────────────────────────────
+
+fn is_generated_svg_icon(game: &StoredGame) -> bool {
+    game.icon_path
+        .as_deref()
+        .map(Path::new)
+        .and_then(image_extension_of)
+        .is_some_and(|extension| extension == ".svg")
+}
+
+fn png_data_url_from_bytes(bytes: &[u8]) -> String {
+    format!("data:image/png;base64,{}", encode_base64(bytes))
+}
+
+fn apply_icon_patch(
+    store: &ConfigStore,
+    dirs: &GameDirs,
+    id: &str,
+    path: &Path,
+    origin: IconOrigin,
+) -> Option<StoredGame> {
+    let patch = GamePatch {
+        icon_path: Some(Some(path.to_string_lossy().into_owned())),
+        icon_origin: Some(Some(origin)),
+        ..Default::default()
+    };
+    library::update_game(store, id, patch, &dirs.icons_dir, &dirs.covers_dir).ok()
+}
+
+/// Extrai o ícone do `.exe` do jogo (caminho vindo do store), grava em
+/// `game-icons/<id>.png` e atualiza o `iconPath`/`iconOrigin` no store.
+/// Devolve o game atualizado (ou o original se a persistência falhar) e o
+/// data URL PNG para exibição imediata.
+fn extract_and_store_game_icon(
+    store: &ConfigStore,
+    dirs: &GameDirs,
+    game: &StoredGame,
+) -> Option<(StoredGame, String)> {
+    let png = extract_icon_from_exe(Path::new(game.exe_path.trim()))?;
+    let data_url = png_data_url_from_bytes(&png);
+    let updated = write_managed_icon(&dirs.icons_dir, &game.id, ".png", &png)
+        .and_then(|path| apply_icon_patch(store, dirs, &game.id, &path, IconOrigin::Derived))
+        .unwrap_or_else(|| game.clone());
+    Some((updated, data_url))
+}
+
+/// Garante o ícone SVG de iniciais em `game-icons/<id>.svg` e persiste o
+/// caminho no store (quando ainda não era o ícone gerado salvo).
+fn store_generated_icon(
+    store: &ConfigStore,
+    dirs: &GameDirs,
+    game: &StoredGame,
+) -> Option<StoredGame> {
+    let path = ensure_generated_icon(&dirs.icons_dir, &game.id, &game.name)?;
+    let path_text = path.to_string_lossy().into_owned();
+    if game.icon_path.as_deref() == Some(path_text.as_str()) {
+        return Some(game.clone());
+    }
+    Some(
+        apply_icon_patch(store, dirs, &game.id, &path, IconOrigin::Generated)
+            .unwrap_or_else(|| game.clone()),
+    )
+}
+
+/// Completa o ícone de um jogo recém-cadastrado: mantém ícone manual; para
+/// ícone ausente ou SVG gerado antigo, tenta extrair do `.exe` e, em falha,
+/// garante o SVG de iniciais.
+fn hydrate_game_icon(store: &ConfigStore, dirs: &GameDirs, game: StoredGame) -> StoredGame {
+    if game.icon_path.is_some() && !is_generated_svg_icon(&game) {
+        return game;
+    }
+    if let Some((updated, _)) = extract_and_store_game_icon(store, dirs, &game) {
+        return updated;
+    }
+    store_generated_icon(store, dirs, &game).unwrap_or(game)
 }
 
 // ── Validação de argumentos ──────────────────────────────────────────────
@@ -434,7 +514,7 @@ pub fn handle_games_add(
         }
     };
     match library::add_game(store, parsed, &dirs.icons_dir, &dirs.covers_dir) {
-        Ok(saved) => IpcResponse::ok(saved),
+        Ok(saved) => IpcResponse::ok(hydrate_game_icon(store, dirs, saved)),
         Err(err) => {
             let error = map_library_error(err);
             log_rejected("games:add", &error);
@@ -510,7 +590,28 @@ pub fn handle_games_get_icon(
     let Some(game) = library::get_game(store, &id) else {
         return IpcResponse::ok(None);
     };
-    let data_url = read_icon_data_url(&dirs.icons_dir, game.icon_path.as_deref());
+    let stored_url = read_icon_data_url(&dirs.icons_dir, game.icon_path.as_deref());
+    // Ícone ausente/ilegível ou SVG gerado antigo: tenta o ícone real do .exe.
+    if stored_url.is_none() || is_generated_svg_icon(&game) {
+        if let Some((_, url)) = extract_and_store_game_icon(store, dirs, &game) {
+            return IpcResponse::ok(Some(url));
+        }
+    }
+    if stored_url.is_some() {
+        return IpcResponse::ok(stored_url);
+    }
+    // Sem ícone salvo e sem ícone extraível: SVG determinístico de iniciais.
+    let generated = store_generated_icon(store, dirs, &game);
+    let data_url = generated
+        .as_ref()
+        .and_then(|saved| read_icon_data_url(&dirs.icons_dir, saved.icon_path.as_deref()))
+        .or_else(|| {
+            let svg = generated_icon_svg(&game.name, &game.id);
+            Some(format!(
+                "data:image/svg+xml;base64,{}",
+                encode_base64(svg.as_bytes())
+            ))
+        });
     IpcResponse::ok(data_url)
 }
 
@@ -889,6 +990,31 @@ pub fn handle_games_can_run_catalog() -> IpcResponse<Vec<String>> {
 
 // ── Comandos Tauri registrados em main.rs ────────────────────────────────
 
+/// Executa um comando da biblioteca fora da thread do IPC (extração de ícone,
+/// disco e store não podem bloquear a janela/WebView).
+async fn spawn_games_command<T, F>(app: tauri::AppHandle, task: F) -> IpcResponse<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&tauri::AppHandle, &ConfigStore) -> IpcResponse<T> + Send + 'static,
+{
+    if let Err(error) = app.state::<IpcFlowState>().ensure_unlocked() {
+        return IpcResponse::fail(error);
+    }
+    match tauri::async_runtime::spawn_blocking(move || {
+        let flow = app.state::<IpcFlowState>();
+        let store = app.state::<ConfigStore>();
+        run_normal_command(&flow, || task(&app, &store))
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(_) => IpcResponse::fail(IpcError::new(
+            IpcErrorCode::InvalidArgument,
+            "Não foi possível concluir a operação.",
+        )),
+    }
+}
+
 #[tauri::command]
 pub fn games_get(
     flow: tauri::State<'_, IpcFlowState>,
@@ -898,15 +1024,12 @@ pub fn games_get(
 }
 
 #[tauri::command]
-pub fn games_add(
-    flow: tauri::State<'_, IpcFlowState>,
-    store: tauri::State<'_, ConfigStore>,
-    input: Value,
-) -> IpcResponse<StoredGame> {
-    run_normal_command(&flow, || match resolve_default_dirs() {
-        Ok(dirs) => handle_games_add(&store, &dirs, &input),
+pub async fn games_add(app: tauri::AppHandle, input: Value) -> IpcResponse<StoredGame> {
+    spawn_games_command(app, move |_app, store| match resolve_default_dirs() {
+        Ok(dirs) => handle_games_add(store, &dirs, &input),
         Err(error) => IpcResponse::fail(error),
     })
+    .await
 }
 
 #[tauri::command]
@@ -935,15 +1058,12 @@ pub fn games_remove(
 }
 
 #[tauri::command]
-pub fn games_get_icon(
-    flow: tauri::State<'_, IpcFlowState>,
-    store: tauri::State<'_, ConfigStore>,
-    id: Value,
-) -> IpcResponse<Option<String>> {
-    run_normal_command(&flow, || match resolve_default_dirs() {
-        Ok(dirs) => handle_games_get_icon(&store, &dirs, &id),
+pub async fn games_get_icon(app: tauri::AppHandle, id: Value) -> IpcResponse<Option<String>> {
+    spawn_games_command(app, move |_app, store| match resolve_default_dirs() {
+        Ok(dirs) => handle_games_get_icon(store, &dirs, &id),
         Err(error) => IpcResponse::fail(error),
     })
+    .await
 }
 
 #[tauri::command]
@@ -1022,28 +1142,30 @@ pub fn games_collections(
 }
 
 #[tauri::command]
-pub fn games_import_all(
-    flow: tauri::State<'_, IpcFlowState>,
-    store: tauri::State<'_, ConfigStore>,
-    import_state: tauri::State<'_, ImportState>,
-) -> IpcResponse<GameImportReport> {
-    run_normal_command(&flow, || match resolve_default_dirs() {
-        Ok(dirs) => handle_games_import_all(&store, &dirs, &import_state),
-        Err(error) => IpcResponse::fail(error),
+pub async fn games_import_all(app: tauri::AppHandle) -> IpcResponse<GameImportReport> {
+    spawn_games_command(app, move |app, store| {
+        let import_state = app.state::<ImportState>();
+        match resolve_default_dirs() {
+            Ok(dirs) => handle_games_import_all(store, &dirs, &import_state),
+            Err(error) => IpcResponse::fail(error),
+        }
     })
+    .await
 }
 
 #[tauri::command]
-pub fn games_import_source(
-    flow: tauri::State<'_, IpcFlowState>,
-    store: tauri::State<'_, ConfigStore>,
-    import_state: tauri::State<'_, ImportState>,
+pub async fn games_import_source(
+    app: tauri::AppHandle,
     source: Value,
 ) -> IpcResponse<GameImportReport> {
-    run_normal_command(&flow, || match resolve_default_dirs() {
-        Ok(dirs) => handle_games_import_source(&store, &dirs, &import_state, &source),
-        Err(error) => IpcResponse::fail(error),
+    spawn_games_command(app, move |app, store| {
+        let import_state = app.state::<ImportState>();
+        match resolve_default_dirs() {
+            Ok(dirs) => handle_games_import_source(store, &dirs, &import_state, &source),
+            Err(error) => IpcResponse::fail(error),
+        }
     })
+    .await
 }
 
 #[tauri::command]

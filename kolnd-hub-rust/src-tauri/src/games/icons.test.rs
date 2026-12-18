@@ -300,3 +300,74 @@ fn ensure_generated_icon_grava_svg_na_pasta_de_icones() {
     let again = ensure_generated_icon(&icons_dir, "steam-10-abc", "Meu Jogo").expect("ícone");
     assert_eq!(path, again);
 }
+
+#[test]
+fn is_extractable_exe_path_exige_absoluto_exe_e_arquivo_existente() {
+    let temp = TempDir::new("exe-path");
+    let fake_exe = temp.path.join("jogo.exe");
+    fs::write(&fake_exe, b"MZ").expect("escrever fake exe");
+    assert!(is_extractable_exe_path(&fake_exe));
+
+    let upper = temp.path.join("JOGO.EXE");
+    fs::write(&upper, b"MZ").expect("escrever fake exe maiúsculo");
+    assert!(is_extractable_exe_path(&upper));
+
+    let text = temp.path.join("jogo.txt");
+    fs::write(&text, b"oi").expect("escrever texto");
+    assert!(!is_extractable_exe_path(&text));
+    assert!(!is_extractable_exe_path(Path::new("jogo.exe")));
+    assert!(!is_extractable_exe_path(&temp.path.join("ausente.exe")));
+    assert!(!is_extractable_exe_path(&temp.path));
+}
+
+#[cfg(windows)]
+fn real_exe_for_icon_test() -> Option<PathBuf> {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    [
+        root.join("System32").join("notepad.exe"),
+        root.join("System32").join("cmd.exe"),
+        root.join("explorer.exe"),
+        root.join("System32").join("calc.exe"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+}
+
+#[cfg(windows)]
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if !bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) || bytes.len() < 24 {
+        return None;
+    }
+    if &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    Some((width, height))
+}
+
+#[cfg(windows)]
+#[test]
+fn extract_icon_from_exe_devolve_png_valido_de_executavel_real() {
+    let Some(exe) = real_exe_for_icon_test() else {
+        panic!("nenhum executável real do Windows encontrado para o teste");
+    };
+    let png = extract_icon_from_exe(&exe).expect("ícone PNG do executável real");
+    assert!(!png.is_empty());
+    assert!(png.len() as u64 <= ICON_MAX_BYTES);
+    let (width, height) = png_dimensions(&png).expect("PNG com assinatura/IHDR válidos");
+    assert!(width > 0 && height > 0);
+    assert!(width <= 256 && height <= 256);
+    assert_eq!(width as i32, EXTRACTED_ICON_SIZE);
+    assert_eq!(height as i32, EXTRACTED_ICON_SIZE);
+
+    // Extensão errada, caminho relativo ou fracasso não geram ícone.
+    let temp = TempDir::new("exe-real");
+    let text = temp.path.join("nao-e-exe.txt");
+    fs::write(&text, b"nao e executavel").expect("escrever texto");
+    assert_eq!(extract_icon_from_exe(&text), None);
+    assert_eq!(extract_icon_from_exe(Path::new("notepad.exe")), None);
+    assert_eq!(extract_icon_from_exe(&temp.path.join("ausente.exe")), None);
+}

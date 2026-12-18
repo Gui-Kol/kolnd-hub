@@ -22,7 +22,7 @@
 }
 
 .kolnd-bp--entering {
-  animation: kolnd-bp-enter var(--motion-screen) var(--ease-out);
+  animation: kolnd-bp-enter var(--motion-base) var(--ease-out) both;
 }
 
 /* ── Fundo do jogo em foco (paridade com BigPictureCarousel.tsx) ────────────

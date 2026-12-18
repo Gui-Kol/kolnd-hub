@@ -169,15 +169,26 @@ fn import_one_source(
     let scan = (source.scan)(&existing);
     let mut report = GameSourceImportReport::from(&scan);
     for game in scan.games {
-        let icon_path = icons::ensure_generated_icon(icons_dir, &game.id, &game.name)
-            .map(|path| path.to_string_lossy().into_owned());
+        // Preferência: ícone real embutido no `.exe`; se a extração falhar
+        // (exe ausente/sem ícone), cai no SVG determinístico de iniciais.
+        let extracted = icons::extract_icon_from_exe(Path::new(&game.exe_path))
+            .and_then(|png| icons::write_managed_icon(icons_dir, &game.id, ".png", &png))
+            .map(|path| (path.to_string_lossy().into_owned(), IconOrigin::Derived));
+        let (icon_path, icon_origin) = match extracted {
+            Some((path, origin)) => (Some(path), origin),
+            None => (
+                icons::ensure_generated_icon(icons_dir, &game.id, &game.name)
+                    .map(|path| path.to_string_lossy().into_owned()),
+                IconOrigin::Generated,
+            ),
+        };
         let input = NewGame {
             id: game.id.clone(),
             name: game.name.clone(),
             exe_path: game.exe_path,
             icon_path,
             cover_path: None,
-            icon_origin: Some(IconOrigin::Generated),
+            icon_origin: Some(icon_origin),
             origin: game.origin,
             steam_app_id: game.steam_app_id,
             added_at: None,

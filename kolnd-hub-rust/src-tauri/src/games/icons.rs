@@ -300,6 +300,281 @@ pub fn read_icon_data_url(icons_dir: &Path, icon_path: Option<&str>) -> Option<S
     read_image_data_url(&resolved, ICON_MAX_BYTES, &ICON_EXTENSIONS)
 }
 
+/// Lado (em pixels) do ícone extraído do `.exe` (teto de 256×256).
+pub const EXTRACTED_ICON_SIZE: i32 = 128;
+
+/// Aceita apenas caminhos absolutos, existentes, com extensão `.exe` (sem NUL).
+/// O caminho nunca vem cru do renderer: o handler re-resolve o `exePath` do
+/// store a partir do id opaco do jogo antes de chamar esta função.
+pub fn is_extractable_exe_path(exe_path: &Path) -> bool {
+    if !exe_path.is_absolute() {
+        return false;
+    }
+    let Some(extension) = exe_path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    if !extension.eq_ignore_ascii_case("exe") {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        if exe_path.as_os_str().encode_wide().any(|unit| unit == 0) {
+            return false;
+        }
+    }
+    exe_path.is_file()
+}
+
+/// Extrai o primeiro ícone embutido no executável e devolve os bytes em PNG
+/// (RGBA 8-bit, no máximo `EXTRACTED_ICON_SIZE`×`EXTRACTED_ICON_SIZE`).
+/// Usa apenas Win32 via FFI (`ExtractIconExW`, com fallback `SHGetFileInfoW`),
+/// sem dependências externas e sem rede. Fora do Windows devolve `None`.
+pub fn extract_icon_from_exe(exe_path: &Path) -> Option<Vec<u8>> {
+    if !is_extractable_exe_path(exe_path) {
+        return None;
+    }
+    extract_icon_from_exe_platform(exe_path)
+}
+
+#[cfg(windows)]
+fn extract_icon_from_exe_platform(exe_path: &Path) -> Option<Vec<u8>> {
+    win::extract_icon_png(exe_path)
+}
+
+#[cfg(not(windows))]
+fn extract_icon_from_exe_platform(_exe_path: &Path) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(windows)]
+mod win {
+    use super::EXTRACTED_ICON_SIZE;
+    use crate::chat::sources::{bgra_to_rgba_icon, encode_png_rgba};
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use std::ptr;
+
+    type Hicon = *mut c_void;
+    type Hbitmap = *mut c_void;
+    type Hdc = *mut c_void;
+
+    const SHGFI_ICON: u32 = 0x0000_0100;
+    const SHGFI_LARGEICON: u32 = 0x0000_0000;
+    const DI_NORMAL: u32 = 0x0003;
+    const DIB_RGB_COLORS: u32 = 0;
+
+    #[repr(C)]
+    struct ShFileInfoW {
+        h_icon: Hicon,
+        i_icon: i32,
+        dw_attributes: u32,
+        sz_display_name: [u16; 260],
+        sz_type_name: [u16; 80],
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+
+    #[repr(C)]
+    struct BitmapInfo {
+        bmi_header: BitmapInfoHeader,
+        bmi_colors: [u32; 1],
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ExtractIconExW(
+            file: *const u16,
+            icon_index: i32,
+            icon_large: *mut Hicon,
+            icon_small: *mut Hicon,
+            icons: u32,
+        ) -> u32;
+        fn SHGetFileInfoW(
+            path: *const u16,
+            file_attributes: u32,
+            file_info: *mut ShFileInfoW,
+            file_info_size: u32,
+            flags: u32,
+        ) -> usize;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn DestroyIcon(icon: Hicon) -> i32;
+        fn GetDC(hwnd: *mut c_void) -> Hdc;
+        fn ReleaseDC(hwnd: *mut c_void, hdc: Hdc) -> i32;
+        fn DrawIconEx(
+            hdc: Hdc,
+            x: i32,
+            y: i32,
+            icon: Hicon,
+            width: i32,
+            height: i32,
+            step: u32,
+            flicker: *mut c_void,
+            flags: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateCompatibleDC(hdc: Hdc) -> Hdc;
+        fn DeleteDC(hdc: Hdc) -> i32;
+        fn CreateDIBSection(
+            hdc: Hdc,
+            bmi: *const BitmapInfo,
+            usage: u32,
+            bits: *mut *mut c_void,
+            section: *mut c_void,
+            offset: u32,
+        ) -> Hbitmap;
+        fn SelectObject(hdc: Hdc, obj: *mut c_void) -> *mut c_void;
+        fn DeleteObject(obj: *mut c_void) -> i32;
+    }
+
+    fn render_hicon_png(icon: Hicon) -> Option<Vec<u8>> {
+        if icon.is_null() {
+            return None;
+        }
+        // SAFETY: handles GDI criados/liberados neste bloco; `DrawIconEx` lê o
+        // HICON recebido e escreve no DIB de tamanho fixo `EXTRACTED_ICON_SIZE`.
+        unsafe {
+            let screen_dc = GetDC(ptr::null_mut());
+            if screen_dc.is_null() {
+                return None;
+            }
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc.is_null() {
+                ReleaseDC(ptr::null_mut(), screen_dc);
+                return None;
+            }
+            let bmi = BitmapInfo {
+                bmi_header: BitmapInfoHeader {
+                    bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                    bi_width: EXTRACTED_ICON_SIZE,
+                    bi_height: -EXTRACTED_ICON_SIZE, // top-down
+                    bi_planes: 1,
+                    bi_bit_count: 32,
+                    bi_compression: 0, // BI_RGB
+                    bi_size_image: 0,
+                    bi_x_pels_per_meter: 0,
+                    bi_y_pels_per_meter: 0,
+                    bi_clr_used: 0,
+                    bi_clr_important: 0,
+                },
+                bmi_colors: [0],
+            };
+            let mut bits: *mut c_void = ptr::null_mut();
+            let dib = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+            if dib.is_null() || bits.is_null() {
+                if !dib.is_null() {
+                    DeleteObject(dib);
+                }
+                DeleteDC(mem_dc);
+                ReleaseDC(ptr::null_mut(), screen_dc);
+                return None;
+            }
+            let old = SelectObject(mem_dc, dib);
+            let drawn = DrawIconEx(
+                mem_dc,
+                0,
+                0,
+                icon,
+                EXTRACTED_ICON_SIZE,
+                EXTRACTED_ICON_SIZE,
+                0,
+                ptr::null_mut(),
+                DI_NORMAL,
+            ) != 0;
+            SelectObject(mem_dc, old);
+            let result = if drawn {
+                let size = EXTRACTED_ICON_SIZE as usize;
+                let len = size * size * 4;
+                // SAFETY: o DIB foi criado com exatamente `len` bytes e é lido
+                // enquanto ainda está selecionado/ativo.
+                let bgra = std::slice::from_raw_parts(bits as *const u8, len);
+                let rgba = bgra_to_rgba_icon(bgra);
+                encode_png_rgba(
+                    EXTRACTED_ICON_SIZE as u32,
+                    EXTRACTED_ICON_SIZE as u32,
+                    &rgba,
+                )
+            } else {
+                None
+            };
+            DeleteObject(dib);
+            DeleteDC(mem_dc);
+            ReleaseDC(ptr::null_mut(), screen_dc);
+            result
+        }
+    }
+
+    pub fn extract_icon_png(exe_path: &Path) -> Option<Vec<u8>> {
+        if !exe_path.is_file() {
+            return None;
+        }
+        let path_wide: Vec<u16> = exe_path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+
+        // Primeiro o ícone embutido no PE (o mesmo que o Explorer usa).
+        let mut large: Hicon = ptr::null_mut();
+        // SAFETY: `path_wide` é UTF-16 terminado em NUL e o out-param é local.
+        let extracted =
+            unsafe { ExtractIconExW(path_wide.as_ptr(), 0, &mut large, ptr::null_mut(), 1) };
+        if extracted > 0 && !large.is_null() {
+            let rendered = render_hicon_png(large);
+            // SAFETY: HICON devolvido por ExtractIconExW pertence ao chamador.
+            unsafe {
+                DestroyIcon(large);
+            }
+            if rendered.is_some() {
+                return rendered;
+            }
+        }
+
+        // Fallback: ícone do shell para o arquivo (inclui o genérico de .exe).
+        // SAFETY: struct POD local zerada; todos os campos são escalares/arrays.
+        let mut info: ShFileInfoW = unsafe { std::mem::zeroed() };
+        // SAFETY: struct local zerada, caminho válido e tamanho real informado.
+        let ok = unsafe {
+            SHGetFileInfoW(
+                path_wide.as_ptr(),
+                0,
+                &mut info,
+                std::mem::size_of::<ShFileInfoW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            )
+        };
+        if ok == 0 || info.h_icon.is_null() {
+            return None;
+        }
+        let rendered = render_hicon_png(info.h_icon);
+        // SAFETY: HICON devolvido por SHGetFileInfoW pertence ao chamador.
+        unsafe {
+            DestroyIcon(info.h_icon);
+        }
+        rendered
+    }
+}
+
 /// Data URL da capa persistida do jogo, somente se o caminho estiver dentro de
 /// `covers_dir`. Caminho ausente/inválido/ilegível → `None`.
 pub fn read_cover_data_url(covers_dir: &Path, cover_path: Option<&str>) -> Option<String> {

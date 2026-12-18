@@ -1,7 +1,9 @@
 //! Testes co-localizados dos handlers IPC da biblioteca de jogos.
 
 use super::*;
-use crate::games::icons::{encode_base64, generated_icon_svg, write_managed_icon};
+use crate::games::icons::{
+    decode_base64, encode_base64, ensure_generated_icon, generated_icon_svg, write_managed_icon,
+};
 use crate::games::scanners::SourceScan;
 use crate::store_schema::now_iso8601_utc;
 use serde_json::json;
@@ -371,6 +373,141 @@ fn get_icon_e_cover_devolvem_data_url_dentro_do_diretorio() {
     assert!(unknown.success);
     assert_eq!(unknown.data.expect("capa"), None);
     assert!(!handle_games_get_icon(&fixture.store, &fixture.dirs, &json!("")).success);
+}
+
+#[cfg(windows)]
+fn real_exe_for_icon_test() -> Option<PathBuf> {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    [
+        root.join("System32").join("notepad.exe"),
+        root.join("System32").join("cmd.exe"),
+        root.join("explorer.exe"),
+        root.join("System32").join("calc.exe"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+}
+
+#[cfg(windows)]
+#[test]
+fn add_extrai_icone_do_exe_real_e_get_icon_devolve_png() {
+    let Some(exe) = real_exe_for_icon_test() else {
+        panic!("nenhum executável real do Windows encontrado para o teste");
+    };
+    let fixture = Fixture::new("add-real-icon");
+    let response = handle_games_add(
+        &fixture.store,
+        &fixture.dirs,
+        &json!({
+            "id": "app-notepad",
+            "name": "Bloco de Notas",
+            "exePath": exe.to_string_lossy(),
+        }),
+    );
+    assert!(response.success, "{:?}", response.error);
+    let saved = response.data.expect("jogo adicionado");
+    assert_eq!(saved.icon_origin, Some(IconOrigin::Derived));
+    let icon_path = saved.icon_path.clone().expect("iconPath extraído do exe");
+    assert!(icon_path.to_ascii_lowercase().ends_with(".png"));
+    assert!(resolve_icon_inside_game_icons(&icon_path, &fixture.dirs.icons_dir).is_some());
+    let bytes = fs::read(&icon_path).expect("ler PNG extraído");
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
+
+    let icon = handle_games_get_icon(&fixture.store, &fixture.dirs, &json!("app-notepad"));
+    assert!(icon.success);
+    let url = icon.data.expect("data URL").expect("ícone PNG");
+    let payload = url
+        .strip_prefix("data:image/png;base64,")
+        .expect("data URL PNG");
+    assert_eq!(decode_base64(payload).expect("base64 válido"), bytes);
+}
+
+#[cfg(windows)]
+#[test]
+fn get_icon_troca_svg_gerado_pelo_icone_real_do_exe() {
+    let Some(exe) = real_exe_for_icon_test() else {
+        panic!("nenhum executável real do Windows encontrado para o teste");
+    };
+    let fixture = Fixture::new("swap-generated-icon");
+    let generated =
+        ensure_generated_icon(&fixture.dirs.icons_dir, "g1", "Jogo").expect("SVG gerado");
+    let input = NewGame {
+        id: "g1".to_owned(),
+        name: "Jogo".to_owned(),
+        exe_path: exe.to_string_lossy().into_owned(),
+        icon_path: Some(generated.to_string_lossy().into_owned()),
+        cover_path: None,
+        icon_origin: Some(IconOrigin::Generated),
+        origin: GameOrigin::Custom,
+        steam_app_id: None,
+        added_at: None,
+        favorite: None,
+        collections: None,
+        playtime_seconds: None,
+    };
+    library::add_game(
+        &fixture.store,
+        input,
+        &fixture.dirs.icons_dir,
+        &fixture.dirs.covers_dir,
+    )
+    .expect("adicionar jogo com SVG gerado");
+
+    let icon = handle_games_get_icon(&fixture.store, &fixture.dirs, &json!("g1"));
+    assert!(icon.success);
+    let url = icon.data.expect("data URL").expect("ícone");
+    assert!(url.starts_with("data:image/png;base64,"));
+
+    let saved = library::get_game(&fixture.store, "g1").expect("jogo salvo");
+    assert_eq!(saved.icon_origin, Some(IconOrigin::Derived));
+    let icon_path = saved.icon_path.expect("iconPath PNG");
+    assert!(icon_path.to_ascii_lowercase().ends_with(".png"));
+    assert!(PathBuf::from(&icon_path).exists());
+    assert!(!generated.exists(), "SVG gerado antigo deve ser removido");
+}
+
+#[test]
+fn get_icon_gera_svg_quando_exe_nao_existe() {
+    let fixture = Fixture::new("generated-fallback");
+    let input = NewGame {
+        id: "sumido".to_owned(),
+        name: "Jogo Sumido".to_owned(),
+        exe_path: r"C:\Games\NaoExiste\jogo.exe".to_owned(),
+        icon_path: None,
+        cover_path: None,
+        icon_origin: None,
+        origin: GameOrigin::Custom,
+        steam_app_id: None,
+        added_at: None,
+        favorite: None,
+        collections: None,
+        playtime_seconds: None,
+    };
+    library::add_game(
+        &fixture.store,
+        input,
+        &fixture.dirs.icons_dir,
+        &fixture.dirs.covers_dir,
+    )
+    .expect("adicionar jogo sem ícone");
+
+    let icon = handle_games_get_icon(&fixture.store, &fixture.dirs, &json!("sumido"));
+    assert!(icon.success);
+    let url = icon.data.expect("data URL").expect("SVG de iniciais");
+    assert!(url.starts_with("data:image/svg+xml;base64,"));
+    let svg_bytes = decode_base64(url.trim_start_matches("data:image/svg+xml;base64,"))
+        .expect("SVG base64 válido");
+    let svg = String::from_utf8(svg_bytes).expect("SVG UTF-8");
+    assert!(svg.starts_with("<svg "));
+    assert_eq!(svg, generated_icon_svg("Jogo Sumido", "sumido"));
+
+    let saved = library::get_game(&fixture.store, "sumido").expect("jogo salvo");
+    assert_eq!(saved.icon_origin, Some(IconOrigin::Generated));
+    let icon_path = saved.icon_path.expect("SVG persistido");
+    assert!(icon_path.to_ascii_lowercase().ends_with(".svg"));
+    assert!(PathBuf::from(&icon_path).exists());
 }
 
 #[test]
