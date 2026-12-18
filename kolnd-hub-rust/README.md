@@ -157,6 +157,25 @@ retornam `405`; travessia de diretório (`..`, `\`, `:`) é bloqueada.
   usados pelos eventos do backend; comandos IPC via
   `__TAURI__.core.invoke`/`__TAURI_INTERNALS__.invoke` seguem funcionando
   normalmente.
+- **Eventos compatíveis com o preload do Electron**: `src-tauri/src/events.rs`
+  centraliza os 27 canais `app:status-changed`, `app:output`,
+  `chat:display-request`, `chat:unread`, `chat:whatsapp-unread`,
+  `saude-windows:progress`, `saude:open`, `analise-espaco:progress`,
+  `winget:upgrade-progress`, `speedtest:progress`, `hwmon:update`,
+  `display:change-reverted`, `hud:status`, `hud:update`, `focus:changed`,
+  `game-suspension:change`, `programas:progress`, `uninstall:progress/log/complete`,
+  `benchmark:progress`, `benchmark:stress-progress`, `firstRun:progress/log/complete`,
+  `organizador:changed` e `bigPicture:enter-requested`. A emissão usa
+  `window::main_window` + `emit_to("main", ...)`; os comandos `events_emit_*`
+  (todos registrados em `main.rs`) são `async` + `spawn_blocking`, conferem
+  `IpcFlowState`, validam o payload com as regras da Task 04 e respondem
+  `IpcResponse` pt-BR. Os fluxos que já tinham nome próprio (`system:hwmon`,
+  `system:speedtest-progress`, `system:display-reverted`, `first_run:*`,
+  `app:status`, `big-picture:enter-requested`) continuam emitindo o nome antigo
+  e também o alias do Electron; `--bigpicture` e o atalho global publicam
+  `bigPicture:enter-requested`. Eventos cujo fluxo nativo ainda não existe no
+  Hub Rust (`saude:open`, `analise-espaco:progress`, `game-suspension:change`,
+  `focus:changed`, `app:output`) ficam disponíveis pelos comandos de emissão.
 - **Big Picture** está disponível na topbar (botão "Big Picture"), no mega menu
   (Ações) e pelo atalho global (seção Atalhos das Configurações) ou por
   `?bigpicture=1`/`--bigpicture`. O backend Rust (`src-tauri/src/big_picture.rs`

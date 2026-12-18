@@ -875,13 +875,17 @@ fn emit_entered(app: &AppHandle, monitor_id: Option<&str>, from_shortcut: bool) 
         serde_json::json!({ "active": true }),
     );
     if from_shortcut {
-        let _ = app.emit(
-            EVENT_ENTER_REQUESTED,
-            serde_json::json!({
-                "captureDataUrl": Value::Null,
-                "captureWidth": Value::Null,
-                "captureHeight": Value::Null,
-            }),
+        let request = serde_json::json!({
+            "captureDataUrl": Value::Null,
+            "captureWidth": Value::Null,
+            "captureHeight": Value::Null,
+        });
+        let _ = app.emit(EVENT_ENTER_REQUESTED, request.clone());
+        // Alias com o canal do preload do Electron (`bigPicture:enter-requested`).
+        let _ = crate::events::emit_to_main(
+            app,
+            crate::events::EVENT_BIG_PICTURE_ENTER_REQUESTED,
+            request,
         );
     }
 }

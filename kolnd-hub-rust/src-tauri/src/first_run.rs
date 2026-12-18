@@ -1321,8 +1321,19 @@ fn emit_main_window_event<T: Serialize + Clone>(app: &AppHandle, event: &str, pa
         );
         return;
     }
+    let alias = match event {
+        FIRST_RUN_PROGRESS_EVENT => Some(crate::events::EVENT_FIRST_RUN_PROGRESS),
+        FIRST_RUN_LOG_EVENT => Some(crate::events::EVENT_FIRST_RUN_LOG),
+        FIRST_RUN_COMPLETE_EVENT => Some(crate::events::EVENT_FIRST_RUN_COMPLETE),
+        _ => None,
+    };
+    let alias_payload = alias.map(|_| payload.clone());
     if let Err(err) = app.emit_to(crate::window::MAIN_WINDOW_LABEL, event, payload) {
         logger::warn("first-run", &format!("falha ao emitir {event}: {err}"));
+    }
+    // Alias com o canal do preload do Electron (`firstRun:*`).
+    if let (Some(alias), Some(alias_payload)) = (alias, alias_payload) {
+        let _ = crate::events::emit_to_main(app, alias, alias_payload);
     }
 }
 

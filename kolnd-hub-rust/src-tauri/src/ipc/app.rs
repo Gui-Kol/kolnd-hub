@@ -50,6 +50,20 @@ impl AbsolemStateSink for TauriStateSink {
                 &format!("falha ao emitir evento {EVENT_APP_STATUS}: {err}"),
             );
         }
+        // Alias com o canal do preload do Electron (`app:status-changed`).
+        if let Err(err) = crate::events::emit_to_main(
+            &self.app,
+            crate::events::EVENT_APP_STATUS_CHANGED,
+            crate::events::AppStatusChangedEvent {
+                app_id: state.app_id.clone(),
+                status: state.status,
+            },
+        ) {
+            logger::debug(
+                "app",
+                &format!("falha ao emitir evento app:status-changed: {}", err.message),
+            );
+        }
     }
 }
 

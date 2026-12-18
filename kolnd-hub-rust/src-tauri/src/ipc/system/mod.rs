@@ -546,13 +546,17 @@ pub async fn system_video_mode_set(
             change_id,
             timeout_ms,
             move |ok, error| {
-                let _ = app_for_task.emit(
-                    "system:display-reverted",
-                    DisplayRevertedEvent {
-                        change_id,
-                        ok,
-                        error,
-                    },
+                let event = DisplayRevertedEvent {
+                    change_id,
+                    ok,
+                    error,
+                };
+                let _ = app_for_task.emit("system:display-reverted", event.clone());
+                // Alias com o canal do preload do Electron (`display:change-reverted`).
+                let _ = crate::events::emit_to_main(
+                    &app_for_task,
+                    crate::events::EVENT_DISPLAY_CHANGE_REVERTED,
+                    event,
                 );
             },
         );
@@ -631,13 +635,17 @@ pub async fn system_video_scale_set(
             change_id,
             timeout_ms,
             move |ok, error| {
-                let _ = app_for_task.emit(
-                    "system:display-reverted",
-                    DisplayRevertedEvent {
-                        change_id,
-                        ok,
-                        error,
-                    },
+                let event = DisplayRevertedEvent {
+                    change_id,
+                    ok,
+                    error,
+                };
+                let _ = app_for_task.emit("system:display-reverted", event.clone());
+                // Alias com o canal do preload do Electron (`display:change-reverted`).
+                let _ = crate::events::emit_to_main(
+                    &app_for_task,
+                    crate::events::EVENT_DISPLAY_CHANGE_REVERTED,
+                    event,
                 );
             },
         );
@@ -723,8 +731,32 @@ pub async fn system_winget_upgrade(
         Err(error) => return IpcResponse::fail(error),
     };
     let state = winget_state_of(&app);
+    let app_for_task = app.clone();
     blocking("system:winget-upgrade", move || {
-        Ok(upgrade_one(&state, &id))
+        let started = std::time::Instant::now();
+        let _ = crate::events::emit_to_main(
+            &app_for_task,
+            crate::events::EVENT_WINGET_UPGRADE_PROGRESS,
+            crate::events::WingetUpgradeProgressEvent {
+                id: id.clone(),
+                percent: None,
+                phase: "starting".to_owned(),
+                elapsed_ms: 0,
+            },
+        );
+        let result = upgrade_one(&state, &id);
+        let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        let _ = crate::events::emit_to_main(
+            &app_for_task,
+            crate::events::EVENT_WINGET_UPGRADE_PROGRESS,
+            crate::events::WingetUpgradeProgressEvent {
+                id,
+                percent: None,
+                phase: if result.ok { "done" } else { "error" }.to_owned(),
+                elapsed_ms,
+            },
+        );
+        Ok(result)
     })
     .await
 }
@@ -784,7 +816,13 @@ pub async fn system_speedtest_start(
         let progress_app = app;
         let cancel = move || cancel_state.is_cancel_requested();
         let mut on_progress = |progress: SpeedTestProgress| {
-            let _ = progress_app.emit(SPEEDTEST_PROGRESS_EVENT, progress);
+            let _ = progress_app.emit(SPEEDTEST_PROGRESS_EVENT, progress.clone());
+            // Alias com o canal do preload do Electron (`speedtest:progress`).
+            let _ = crate::events::emit_to_main(
+                &progress_app,
+                crate::events::EVENT_SPEEDTEST_PROGRESS,
+                progress,
+            );
         };
         Ok(run_speed_test(&cancel, &mut on_progress))
     })
@@ -972,8 +1010,33 @@ pub async fn system_benchmark_cpu(
     let iterations = parsed
         .iterations
         .unwrap_or(benchmark::DEFAULT_CPU_ITERATIONS);
+    let app_for_task = app.clone();
     blocking("system:benchmark-cpu", move || {
+        let _ = crate::events::emit_to_main(
+            &app_for_task,
+            crate::events::EVENT_BENCHMARK_PROGRESS,
+            crate::events::BenchmarkProgressEvent {
+                phase: "single".to_owned(),
+                test_id: "cpu-workload".to_owned(),
+                test_label: "CPU".to_owned(),
+                test_index: 1,
+                test_count: 1,
+                percent: 0.0,
+            },
+        );
         let entry = run_cpu_benchmark(parsed.threads, iterations);
+        let _ = crate::events::emit_to_main(
+            &app_for_task,
+            crate::events::EVENT_BENCHMARK_PROGRESS,
+            crate::events::BenchmarkProgressEvent {
+                phase: "multi".to_owned(),
+                test_id: "cpu-workload".to_owned(),
+                test_label: "CPU".to_owned(),
+                test_index: 1,
+                test_count: 1,
+                percent: 100.0,
+            },
+        );
         let path = default_benchmark_path().ok_or_else(internal_error)?;
         let entries = append_result(&path, entry.clone())
             .map_err(|message| IpcError::new(IpcErrorCode::InvalidArgument, message))?;
@@ -1072,8 +1135,12 @@ pub fn system_hwmon_start(
         Ok(interval) => interval,
         Err(error) => return IpcResponse::fail(error),
     };
+    let hwmon_app = app.clone();
     let started = stream.start(interval_ms, move |snapshot| {
-        let _ = app.emit(HWMON_EVENT, &snapshot);
+        let _ = hwmon_app.emit(HWMON_EVENT, &snapshot);
+        // Alias com o canal do preload do Electron (`hwmon:update`).
+        let _ =
+            crate::events::emit_to_main(&hwmon_app, crate::events::EVENT_HWMON_UPDATE, snapshot);
     });
     if !started {
         let error = IpcError::new(
@@ -1199,6 +1266,19 @@ fn hud_shortcut_registered_for(app: &AppHandle) -> bool {
     }
 }
 
+/// Publica `hud:status` (canal do preload do Electron) na janela principal.
+fn emit_hud_status_event(app: &AppHandle, config: &HudConfig) {
+    let _ = crate::events::emit_to_main(
+        app,
+        crate::events::EVENT_HUD_STATUS,
+        crate::events::HudStatusEvent {
+            config: config.clone(),
+            registered: hud_shortcut_registered_for(app),
+            error: None,
+        },
+    );
+}
+
 #[tauri::command]
 pub async fn system_hud_status(app: AppHandle) -> IpcResponse<HudStatus> {
     if let Err(error) = flow_check(&app) {
@@ -1215,12 +1295,14 @@ pub async fn system_hud_status(app: AppHandle) -> IpcResponse<HudStatus> {
     let shortcut_registered = hud_shortcut_registered_for(&app);
     let config_for_task = config;
     let sink = capture_sink_path();
+    let status_app = app.clone();
     blocking("system:hud-status", move || {
         if let Some(path) = heartbeat {
             let _ = write_heartbeat(&path);
         }
         let reading =
             read_fps_with_engine(&sink, now_ms(), engine_bundled, Some(std::process::id()));
+        emit_hud_status_event(&status_app, &config_for_task);
         Ok(HudStatus {
             config: config_for_task,
             engine_bundled,
@@ -1253,6 +1335,7 @@ pub async fn system_hud_config_set(app: AppHandle, payload: Value) -> IpcRespons
             }
         }
         hud::overlay::apply_config(&app_for_task, &updated);
+        emit_hud_status_event(&app_for_task, &updated);
         Ok(updated)
     })
     .await
@@ -1341,6 +1424,8 @@ pub async fn system_hud_hotkey_enable(app: AppHandle) -> IpcResponse<HotkeyResul
         match result {
             Ok(()) => {
                 logger::info("system", "hud: atalho global registrado");
+                let config = app_for_task.state::<ConfigStore>().snapshot().hud;
+                emit_hud_status_event(&app_for_task, &config);
                 Ok(HotkeyResult {
                     registered: true,
                     error: None,
@@ -1364,6 +1449,8 @@ pub async fn system_hud_hotkey_disable(app: AppHandle) -> IpcResponse<HotkeyResu
         } else if let Some(hotkey) = app_for_task.try_state::<HotkeyManager>() {
             hotkey.unregister();
         }
+        let config = app_for_task.state::<ConfigStore>().snapshot().hud;
+        emit_hud_status_event(&app_for_task, &config);
         Ok(HotkeyResult {
             registered: false,
             error: None,

@@ -164,11 +164,10 @@ pub fn emit_update(
     reading: &HudFpsReading,
     metrics: &HudMetrics,
 ) {
-    let _ = app.emit_to(
-        HUD_WINDOW_LABEL,
-        HUD_UPDATE_EVENT,
-        overlay_payload(config, reading, metrics),
-    );
+    let payload = overlay_payload(config, reading, metrics);
+    let _ = app.emit_to(HUD_WINDOW_LABEL, HUD_UPDATE_EVENT, payload.clone());
+    // Cópia para a janela principal (canal `hud:update` do preload).
+    let _ = crate::events::emit_to_main(app, crate::events::EVENT_HUD_UPDATE, payload);
 }
 
 /// Mostra/atualiza a sobreposição conforme a configuração persistida.
@@ -259,6 +258,21 @@ pub fn toggle_from_shortcut(app: &AppHandle) {
             if let Some(config) = updated {
                 apply_config(&handle, &config);
                 let _ = handle.emit("system:hud-toggle", ());
+                let registered = handle
+                    .try_state::<crate::shortcuts::ShortcutManager>()
+                    .map(|manager| {
+                        manager.is_action_registered(crate::shortcuts::ShortcutAction::Hud)
+                    })
+                    .unwrap_or(false);
+                let _ = crate::events::emit_to_main(
+                    &handle,
+                    crate::events::EVENT_HUD_STATUS,
+                    crate::events::HudStatusEvent {
+                        config: config.clone(),
+                        registered,
+                        error: None,
+                    },
+                );
             }
         });
     if let Err(err) = spawned {

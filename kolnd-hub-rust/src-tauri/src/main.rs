@@ -6,6 +6,7 @@ mod benchmark;
 mod big_picture;
 mod chat;
 mod diagnostic;
+mod events;
 mod first_run;
 mod games;
 mod hardware_report;
@@ -223,6 +224,34 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             store::config_set,
+            // Eventos equivalentes aos listeners `on*` do preload do Electron.
+            events::events_emit_app_status_changed,
+            events::events_emit_app_output,
+            events::events_emit_chat_display_request,
+            events::events_emit_chat_unread,
+            events::events_emit_chat_whatsapp_unread,
+            events::events_emit_saude_windows_progress,
+            events::events_emit_saude_open,
+            events::events_emit_analise_espaco_progress,
+            events::events_emit_winget_upgrade_progress,
+            events::events_emit_speedtest_progress,
+            events::events_emit_hwmon_update,
+            events::events_emit_display_change_reverted,
+            events::events_emit_hud_status,
+            events::events_emit_hud_update,
+            events::events_emit_focus_changed,
+            events::events_emit_game_suspension_change,
+            events::events_emit_programas_progress,
+            events::events_emit_uninstall_progress,
+            events::events_emit_uninstall_log,
+            events::events_emit_uninstall_complete,
+            events::events_emit_benchmark_progress,
+            events::events_emit_benchmark_stress_progress,
+            events::events_emit_first_run_progress,
+            events::events_emit_first_run_log,
+            events::events_emit_first_run_complete,
+            events::events_emit_organizador_changed,
+            events::events_emit_big_picture_enter_requested,
             ipc::app_config::config_get,
             ipc::app_config::config_set_apps,
             ipc::app_config::config_set_sections,
