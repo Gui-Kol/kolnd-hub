@@ -3,7 +3,7 @@
 use super::*;
 use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn unique_temp_dir(tag: &str) -> PathBuf {
@@ -106,47 +106,113 @@ fn descoberta_da_opencode_respeita_ordem_dos_diretorios() {
 }
 
 #[test]
-fn comando_inicial_so_e_enviado_com_opencode_disponivel() {
-    assert_eq!(initial_input(true), Some(b"opencode\r".to_vec()));
-    assert_eq!(initial_input(false), None);
+fn descoberta_prefere_opencode_cmd_na_mesma_pasta() {
+    let root = unique_temp_dir("opencode-pref");
+    let dir = root.join("bin");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("opencode.exe"), b"fake").unwrap();
+    fs::write(dir.join("opencode.cmd"), b"@echo off").unwrap();
+    assert_eq!(
+        find_opencode_in_dirs(vec![dir.clone()]),
+        Some(dir.join("opencode.cmd"))
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn descoberta_usa_fallback_exe_quando_nao_ha_opencode_cmd() {
+    let root = unique_temp_dir("opencode-exe");
+    let dir = root.join("bin");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("opencode.exe"), b"fake").unwrap();
+    assert_eq!(
+        find_opencode_in_dirs(vec![dir.clone()]),
+        Some(dir.join("opencode.exe"))
+    );
+    assert_eq!(
+        opencode_command_for_path(&dir.join("opencode.exe")),
+        "opencode.exe"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn opencode_command_for_path_usa_nome_do_arquivo_encontrado() {
+    let cmd = Path::new("tools").join("opencode.cmd");
+    assert_eq!(opencode_command_for_path(&cmd), "opencode.cmd");
+    let exe = Path::new("tools").join("opencode.exe");
+    assert_eq!(opencode_command_for_path(&exe), "opencode.exe");
+    assert_eq!(opencode_command_for_path(Path::new(".")), OPENCODE_COMMAND);
+    assert_eq!(opencode_command_for_path(Path::new("")), OPENCODE_COMMAND);
+}
+
+#[test]
+fn comando_padrao_e_opencode_cmd() {
+    assert_eq!(OPENCODE_COMMAND, "opencode.cmd");
+    assert_eq!(OPENCODE_EXECUTABLE_NAMES[0], "opencode.cmd");
+    assert!(MSG_OPENCODE_MISSING.contains("opencode.cmd"));
+    assert_eq!(
+        startup_script_for(Some(OPENCODE_COMMAND), None, false),
+        Some("opencode.cmd".to_owned())
+    );
+}
+
+#[test]
+fn script_inicial_abre_a_opencode_disponivel() {
+    assert_eq!(startup_script_for(None, None, false), None);
+    assert_eq!(
+        startup_script_for(Some("opencode.cmd"), None, false),
+        Some("opencode.cmd".to_owned())
+    );
+    assert_eq!(
+        startup_script_for(Some("opencode.exe"), None, false),
+        Some("opencode.exe".to_owned())
+    );
+}
+
+#[test]
+fn script_inicial_usa_standalone_com_api_configurada() {
+    // Com API configurada, a OpenCode roda em servidor privado (--standalone).
+    assert_eq!(
+        startup_script_for(Some("opencode.cmd"), None, true),
+        Some("opencode.cmd --standalone".to_owned())
+    );
+    assert_eq!(
+        startup_script_for(Some("opencode.cmd"), Some("Write-Output ok"), true),
+        Some("Write-Output ok\r\nopencode.cmd --standalone".to_owned())
+    );
 }
 
 #[test]
 fn comando_de_inicio_e_executado_antes_da_opencode() {
     assert_eq!(
-        initial_input_for(true, Some("Write-Output ok"), false),
-        Some(b"Write-Output ok\ropencode\r".to_vec())
+        startup_script_for(Some("opencode.cmd"), Some("Write-Output ok"), false),
+        Some("Write-Output ok\r\nopencode.cmd".to_owned())
     );
     assert_eq!(
-        initial_input_for(false, Some("Write-Output ok"), false),
-        Some(b"Write-Output ok\r".to_vec())
+        startup_script_for(None, Some("Write-Output ok"), false),
+        Some("Write-Output ok".to_owned())
     );
     assert_eq!(
-        initial_input_for(true, Some("   "), false),
-        Some(b"opencode\r".to_vec())
+        startup_script_for(Some("opencode.cmd"), Some("   "), false),
+        Some("opencode.cmd".to_owned())
     );
-    assert_eq!(initial_input_for(false, Some("  "), false), None);
-    assert_eq!(
-        initial_input_for(true, None, false),
-        Some(b"opencode\r".to_vec())
-    );
-    // Com API configurada, a OpenCode roda em servidor privado (--standalone).
-    assert_eq!(
-        initial_input_for(true, None, true),
-        Some(b"opencode --standalone\r".to_vec())
-    );
-    assert_eq!(
-        initial_input_for(true, Some("Write-Output ok"), true),
-        Some(b"Write-Output ok\ropencode --standalone\r".to_vec())
-    );
+    assert_eq!(startup_script_for(None, Some("  "), false), None);
+    assert_eq!(startup_script_for(Some("   "), None, false), None);
+}
+
+#[test]
+fn script_inicial_ignora_startup_com_caracteres_de_controle() {
     // Defesa em profundidade: código com controle/quebra de linha é ignorado.
     assert_eq!(
-        initial_input_for(false, Some("linha1\nlinha2"), false),
+        startup_script_for(None, Some("linha1\nlinha2"), false),
         None
     );
+    assert_eq!(startup_script_for(None, Some("a\rb"), false), None);
+    assert_eq!(startup_script_for(None, Some("a\tb"), false), None);
     assert_eq!(
-        initial_input_for(true, Some("a\rb"), false),
-        Some(b"opencode\r".to_vec())
+        startup_script_for(Some("opencode.cmd"), Some("a\rb"), false),
+        Some("opencode.cmd".to_owned())
     );
 }
 

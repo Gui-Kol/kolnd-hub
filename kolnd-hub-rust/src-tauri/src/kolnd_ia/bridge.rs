@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Dimensões padrão do terminal (colunas × linhas).
 pub const DEFAULT_COLS: u16 = 120;
@@ -29,7 +29,7 @@ pub const OUTPUT_RING_MAX_BYTES: usize = 64 * 1024;
 pub const TERMINAL_SCOPE: &str = "kolnd-ia";
 
 pub const MSG_OPENCODE_MISSING: &str =
-    "OpenCode não foi encontrado no PATH. O PowerShell continua disponível; instale o OpenCode e digite opencode para iniciar.";
+    "OpenCode não foi encontrado no PATH. O PowerShell continua disponível; instale o OpenCode e digite opencode.cmd para iniciar.";
 pub const MSG_START_FAILED: &str = "Não foi possível iniciar o terminal PowerShell (ConPTY).";
 pub const MSG_NOT_RUNNING: &str = "O terminal não está em execução.";
 pub const MSG_WRITE_FAILED: &str = "Não foi possível enviar entrada para o terminal.";
@@ -298,12 +298,22 @@ impl ByteRing {
     }
 }
 
-// ── Descoberta da OpenCode e comando inicial ─────────────────────────────
+// ── Descoberta da OpenCode e script inicial do PowerShell ────────────────
 
+/// Comando padrão usado para abrir a OpenCode no PowerShell. No Windows o
+/// `opencode.cmd` tem prioridade sobre o script `.ps1`/`opencode` sem extensão,
+/// que o PowerShell resolveria de forma menos confiável.
+#[cfg(windows)]
+pub const OPENCODE_COMMAND: &str = "opencode.cmd";
+#[cfg(not(windows))]
+pub const OPENCODE_COMMAND: &str = "opencode";
+
+/// Candidatos procurados no `PATH`, em ordem de preferência (o `.cmd` vem
+/// primeiro no Windows por ser o launcher mais confiável no PowerShell).
 #[cfg(windows)]
 pub const OPENCODE_EXECUTABLE_NAMES: [&str; 5] = [
-    "opencode.exe",
     "opencode.cmd",
+    "opencode.exe",
     "opencode.bat",
     "opencode.com",
     "opencode",
@@ -337,42 +347,57 @@ pub fn find_opencode_in_path() -> Option<PathBuf> {
     )
 }
 
-/// Comando inicial enviado ao PowerShell quando a OpenCode está no PATH.
-/// Comando inicial enviado ao PowerShell: código de início (quando houver)
-/// e, se a OpenCode estiver no PATH, `opencode`. Com API configurada a
-/// OpenCode roda com `--standalone` (servidor privado da sessão) para que o
-/// `OPENCODE_CONFIG_CONTENT` definido no ambiente seja aplicado; sem API, usa
-/// o serviço em segundo plano padrão. Cada trecho vira uma linha executada no
-/// próprio PowerShell (separadas por `\r`), nunca argumento de linha de comando
-/// do processo `CreateProcessW`.
-pub fn initial_input_for(
-    opencode_available: bool,
+/// Deriva o nome do comando a executar a partir do caminho encontrado
+/// (ex.: `C:\...\opencode.cmd` → `opencode.cmd`). Sem nome de arquivo válido,
+/// cai no comando padrão (`OPENCODE_COMMAND`).
+pub fn opencode_command_for_path(path: &Path) -> String {
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some(name) if !name.trim().is_empty() => name.trim().to_owned(),
+        _ => OPENCODE_COMMAND.to_owned(),
+    }
+}
+
+/// Monta o script PowerShell inicial executado pelo próprio `powershell.exe`
+/// ao abrir o terminal (`-NoExit -EncodedCommand`).
+///
+/// - `opencode_command`: `Some(cmd)` quando a OpenCode está disponível;
+///   `None` quando ausente.
+/// - `startup`: código de início configurado; sofre `trim`, é ignorado se
+///   vazio e descartado se contiver qualquer caractere de controle/quebra de
+///   linha.
+/// - `api_configured`: com API configurada a OpenCode roda com `--standalone`
+///   (servidor privado da sessão) para que o `OPENCODE_CONFIG_CONTENT` definido
+///   no ambiente seja aplicado; sem API, usa o serviço em segundo plano padrão.
+///
+/// O código de início (quando houver) vira a primeira linha e a OpenCode a
+/// segunda, separadas por `\r\n`, preservando o comportamento de linha única já
+/// validado. Retorna `None` quando não há nem código de início nem OpenCode.
+pub fn startup_script_for(
+    opencode_command: Option<&str>,
     startup: Option<&str>,
     api_configured: bool,
-) -> Option<Vec<u8>> {
+) -> Option<String> {
     let startup = startup
         .map(str::trim)
         .filter(|code| !code.is_empty() && !code.chars().any(char::is_control));
-    if startup.is_none() && !opencode_available {
+    let opencode_command = opencode_command
+        .map(str::trim)
+        .filter(|command| !command.is_empty());
+    if startup.is_none() && opencode_command.is_none() {
         return None;
     }
-    let mut out = String::new();
+    let mut lines: Vec<String> = Vec::new();
     if let Some(code) = startup {
-        out.push_str(code);
-        out.push('\r');
+        lines.push(code.to_owned());
     }
-    if opencode_available {
+    if let Some(command) = opencode_command {
         if api_configured {
-            out.push_str("opencode --standalone\r");
+            lines.push(format!("{command} --standalone"));
         } else {
-            out.push_str("opencode\r");
+            lines.push(command.to_owned());
         }
     }
-    Some(out.into_bytes())
-}
-
-pub fn initial_input(opencode_available: bool) -> Option<Vec<u8>> {
-    initial_input_for(opencode_available, None, false)
+    Some(lines.join("\r\n"))
 }
 
 /// Diretório inicial do terminal: `%USERPROFILE%` quando existir.

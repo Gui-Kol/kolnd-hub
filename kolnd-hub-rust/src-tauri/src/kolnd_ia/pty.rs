@@ -7,7 +7,9 @@
 //!
 //! Ciclo de vida:
 //! - `CreatePseudoConsole` + `CreateProcessW` (sem `shell: true`, argv direto
-//!   `powershell.exe -NoLogo`, diretório inicial `%USERPROFILE%`);
+//!   `powershell.exe -NoLogo -NoProfile`, com `-NoExit -EncodedCommand <script>`
+//!   quando há script inicial — ex.: abrir a OpenCode diretamente — e diretório
+//!   inicial `%USERPROFILE%`);
 //! - processo atribuído a um Job Object com `KILL_ON_JOB_CLOSE`, garantindo
 //!   que o PowerShell e a árvore da OpenCode não fiquem órfãos se o Hub cair;
 //! - threads dedicadas para escrita (entrada IPC → pipe do PTY) e leitura
@@ -50,6 +52,10 @@ pub struct PtySpawnOptions {
     pub cwd: Option<PathBuf>,
     /// Overrides de ambiente (ex.: `TERM`, `OPENCODE_CONFIG_CONTENT`).
     pub env_overrides: Vec<(String, String)>,
+    /// Script PowerShell executado já na abertura do processo (`-NoExit
+    /// -EncodedCommand`). Quando `None`/vazio, o PowerShell abre apenas com
+    /// `-NoLogo -NoProfile`.
+    pub startup_script: Option<String>,
 }
 
 /// Erros de baixo nível do PTY. Só carregam códigos/HRESULTs da API do
@@ -257,6 +263,26 @@ unsafe extern "system" {
     fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
     fn TerminateJobObject(h_job: Handle, u_exit_code: u32) -> i32;
     fn GetLastError() -> u32;
+}
+
+/// Monta a linha de comando do PowerShell (`CreateProcessW`). Sem script
+/// inicial mantém exatamente `powershell.exe -NoLogo -NoProfile` (ou o caminho
+/// completo entre aspas); com script não vazio, acrescenta `-NoExit
+/// -EncodedCommand <UTF-16LE+base64>`, fazendo o PowerShell executar o script
+/// (ex.: abrir a OpenCode) e permanecer aberto depois que ele terminar.
+fn build_powershell_command_line(exe: Option<&Path>, startup_script: Option<&str>) -> String {
+    let mut command = match exe {
+        Some(path) => format!("\"{}\" -NoLogo -NoProfile", path.display()),
+        None => "powershell.exe -NoLogo -NoProfile".to_owned(),
+    };
+    if let Some(script) = startup_script
+        .map(str::trim)
+        .filter(|script| !script.is_empty())
+    {
+        command.push_str(" -NoExit -EncodedCommand ");
+        command.push_str(&crate::system::encode_powershell_script(script));
+    }
+    command
 }
 
 /// Resolve a pasta de trabalho do processo: usa a informada quando ainda é um
@@ -566,12 +592,10 @@ fn spawn_windows(
     let app_name_wide = exe_path
         .as_ref()
         .map(|path| wide_null(&path.to_string_lossy()));
-    let mut command_line: Vec<u16> = match exe_path.as_ref() {
-        Some(path) => format!("\"{}\" -NoLogo -NoProfile", path.display())
+    let mut command_line: Vec<u16> =
+        build_powershell_command_line(exe_path.as_deref(), options.startup_script.as_deref())
             .encode_utf16()
-            .collect(),
-        None => "powershell.exe -NoLogo -NoProfile".encode_utf16().collect(),
-    };
+            .collect();
     command_line.push(0);
     let cwd = resolve_process_cwd(options.cwd.clone(), default_working_dir());
     let cwd_wide = cwd.as_ref().map(|path| wide_null_path(path));
@@ -748,6 +772,46 @@ fn spawn_windows(
     })
 }
 
+#[cfg(test)]
+mod command_line_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn sem_script_mantem_linha_de_comando_anterior() {
+        assert_eq!(
+            build_powershell_command_line(None, None),
+            "powershell.exe -NoLogo -NoProfile"
+        );
+        let exe = Path::new("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        assert_eq!(
+            build_powershell_command_line(Some(exe), None),
+            format!("\"{}\" -NoLogo -NoProfile", exe.display())
+        );
+    }
+
+    #[test]
+    fn com_script_acrescenta_noexit_e_encoded_command() {
+        let script = "Write-Output ok\r\nopencode.cmd";
+        let command = build_powershell_command_line(None, Some(script));
+        let encoded = crate::system::encode_powershell_script(script);
+        assert_eq!(
+            command,
+            format!("powershell.exe -NoLogo -NoProfile -NoExit -EncodedCommand {encoded}")
+        );
+        assert!(command.contains(" -NoExit -EncodedCommand "));
+        assert!(command.ends_with(&encoded));
+    }
+
+    #[test]
+    fn script_so_com_espacos_e_ignorado() {
+        assert_eq!(
+            build_powershell_command_line(None, Some("   \r\n\t ")),
+            "powershell.exe -NoLogo -NoProfile"
+        );
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -818,6 +882,7 @@ mod tests {
                 rows: 24,
                 cwd: None,
                 env_overrides: Vec::new(),
+                startup_script: None,
             },
             Box::new(move |bytes| {
                 let mut guard = out_clone.lock().unwrap_or_else(|p| p.into_inner());
@@ -873,6 +938,7 @@ mod tests {
                 rows: 24,
                 cwd: None,
                 env_overrides: Vec::new(),
+                startup_script: None,
             },
             Box::new(move |bytes| {
                 history_out.record_output(&String::from_utf8_lossy(bytes));
@@ -923,6 +989,7 @@ mod tests {
                 rows: 24,
                 cwd: None,
                 env_overrides: Vec::new(),
+                startup_script: None,
             },
             Box::new(|_| {}),
             Box::new(move |code| {

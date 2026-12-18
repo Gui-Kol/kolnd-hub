@@ -1,12 +1,12 @@
 //! Gerenciador de sessão única do terminal Kolnd-IA (Task 23).
 
 use crate::kolnd_ia::bridge::{
-    default_working_dir, find_opencode_in_path, initial_input_for, ByteRing, KolndIaDataPayload,
-    KolndIaExitPayload, KolndIaLogEntry, KolndIaLogLevel, KolndIaSnapshot, KolndIaStatus,
-    KolndIaStatusPayload, RingBuffer, Utf8StreamDecoder, DEFAULT_COLS, DEFAULT_ROWS,
-    LOG_RING_CAPACITY, MAX_COLS, MAX_ROWS, MIN_COLS, MIN_ROWS, MSG_NOT_RUNNING,
-    MSG_OPENCODE_MISSING, MSG_OPENCODE_READY, MSG_RESIZE_FAILED, MSG_SESSION_ENDED,
-    MSG_START_FAILED, MSG_WRITE_FAILED, OUTPUT_RING_MAX_BYTES, TERMINAL_SCOPE,
+    default_working_dir, find_opencode_in_path, opencode_command_for_path, startup_script_for,
+    ByteRing, KolndIaDataPayload, KolndIaExitPayload, KolndIaLogEntry, KolndIaLogLevel,
+    KolndIaSnapshot, KolndIaStatus, KolndIaStatusPayload, RingBuffer, Utf8StreamDecoder,
+    DEFAULT_COLS, DEFAULT_ROWS, LOG_RING_CAPACITY, MAX_COLS, MAX_ROWS, MIN_COLS, MIN_ROWS,
+    MSG_NOT_RUNNING, MSG_OPENCODE_MISSING, MSG_OPENCODE_READY, MSG_RESIZE_FAILED,
+    MSG_SESSION_ENDED, MSG_START_FAILED, MSG_WRITE_FAILED, OUTPUT_RING_MAX_BYTES, TERMINAL_SCOPE,
 };
 use crate::kolnd_ia::history::KolndIaHistory;
 use crate::kolnd_ia::prefs::{resolve_working_dir, terminal_env_overrides, KolndIaPrefsState};
@@ -112,9 +112,10 @@ impl KolndIaManager {
     /// Inicia (ou devolve a sessão viva de) o terminal PowerShell com PTY real.
     ///
     /// Idempotente enquanto houver sessão viva; se a sessão anterior já
-    /// terminou, encerra o handle antigo e cria outra. Se o `opencode` não
-    /// estiver no `PATH`, o PowerShell continua utilizável e o estado vira
-    /// `error` com mensagem amigável.
+    /// terminou, encerra o handle antigo e cria outra. O PowerShell já nasce
+    /// executando a OpenCode (`-NoExit -EncodedCommand`, usando `opencode.cmd`
+    /// por padrão). Se a OpenCode não estiver no `PATH`, o PowerShell continua
+    /// utilizável e o estado vira `error` com mensagem amigável.
     pub fn start(
         &self,
         app: &AppHandle,
@@ -159,7 +160,7 @@ impl KolndIaManager {
             app,
             generation,
             KolndIaLogLevel::Info,
-            "Iniciando terminal PowerShell (ConPTY).",
+            "Iniciando terminal PowerShell (ConPTY) com OpenCode.",
         );
 
         // Pasta de trabalho e preferências de início (API/código): a pasta
@@ -203,13 +204,22 @@ impl KolndIaManager {
             );
         }
 
-        let opencode_available = find_opencode_in_path().is_some();
+        let opencode_path = find_opencode_in_path();
+        let opencode_available = opencode_path.is_some();
+        let opencode_command = opencode_path.as_deref().map(opencode_command_for_path);
+        let api_configured = configured_api.is_some();
+        let startup_script = startup_script_for(
+            opencode_command.as_deref(),
+            configured_startup.as_deref(),
+            api_configured,
+        );
         let env_overrides = terminal_env_overrides(configured_api.as_deref());
         let options = PtySpawnOptions {
             cols,
             rows,
             cwd: resolved_cwd.path,
             env_overrides,
+            startup_script,
         };
         let decoder = Arc::new(Mutex::new(Utf8StreamDecoder::new()));
         let history = self.history();
@@ -343,19 +353,6 @@ impl KolndIaManager {
         };
 
         let pid = session.pid();
-        let api_configured = configured_api.is_some();
-        if let Some(input) = initial_input_for(
-            opencode_available,
-            configured_startup.as_deref(),
-            api_configured,
-        ) {
-            if session.write(&input).is_err() {
-                crate::logger::warn(
-                    TERMINAL_SCOPE,
-                    "falha ao enviar o comando inicial da OpenCode ao PTY",
-                );
-            }
-        }
 
         let (status, message, initial_level, initial_log) = if opencode_available {
             (
@@ -402,7 +399,7 @@ impl KolndIaManager {
 
         crate::logger::info(
             TERMINAL_SCOPE,
-            &format!("Terminal PowerShell iniciado via ConPTY (PID {pid})."),
+            &format!("Terminal PowerShell/OpenCode iniciado via ConPTY (PID {pid})."),
         );
         record_log(&self.shared, app, generation, initial_level, initial_log);
         emit_event(app, EVENT_STATUS, &status_payload);

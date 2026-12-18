@@ -230,7 +230,8 @@ No aplicativo Tauri real (`dist/index.html` + `dist/app.mjs` com
 `serve-dev.ps1`), o smoke valida os IPCs de verdade: Iniciar/Parar do Absolem
 (com UAC quando o executável empacotado exige `requireAdministrator`; cancelar
 mostra erro amigável), status via `app:status`, e no terminal o PTY ConPTY com
-`powershell.exe`, `opencode` carregada (quando no PATH), digitação/colagem,
+`powershell.exe` já iniciando `opencode.cmd` (ou o executável encontrado no PATH,
+preferindo `.cmd`), digitação/colagem,
 redimensionamento, logs em tempo real, Parar/Iniciar e encerramento sem
 processos órfãos. O processo PowerShell não pode ser encerrado por timeout
 artificial (o antigo limite de 5 s derrubava a OpenCode logo após abrir).
@@ -255,8 +256,10 @@ artificial (o antigo limite de 5 s derrubava a OpenCode logo após abrir).
   API for objeto JSON é usada como está; senão `{"model":"..."}`), nunca na
   linha de comando. Quando há API configurada a OpenCode inicia com
   `--standalone` (servidor privado da sessão) para aplicar a configuração; sem
-  API usa `opencode` normal. O código de início é enviado ao PTY antes da
-  OpenCode (e também no fallback PowerShell sem OpenCode).
+  API usa `opencode.cmd` normal. O código de início e o comando da OpenCode são
+  montados num script PowerShell executado já na abertura do processo
+  (`-NoLogo -NoProfile -NoExit -EncodedCommand`), com o código de início na
+  primeira linha antes da OpenCode (e também no fallback PowerShell sem OpenCode).
 - O botão **Reiniciar** fica visível no cabeçalho enquanto houver sessão e faz
   stop + start aplicando pasta/API/código atuais; alterações com o terminal
   rodando mostram o aviso com **Reiniciar agora** e não derrubam o processo em
