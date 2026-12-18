@@ -1,18 +1,28 @@
-//! Primeira execução do Kolnd Hub: flag, detecção Python/pip e etapas do fluxo.
+//! Primeira execução do Kolnd Hub: flag, detecção Python/pip, etapas do fluxo.
 //!
 //! Espelha o `firstRunInstaller.ts` / `firstRun.ts` do Electron:
 //! - ausência de `%APPDATA%\kolnd-hub\first-run-complete.flag` define a primeira
 //!   execução (`is_first_run`);
-//! - etapas ordenadas `check → python → programs → finalize`, com eventos de
-//!   progresso/log/complete para o frontend;
+//! - etapas ordenadas `check → python → kloud-games → programs → finalize`, com
+//!   eventos de progresso/log/complete para o frontend;
 //! - o marcador só é gravado no `finalize` depois que as etapas obrigatórias
-//!   terminam com sucesso;
+//!   terminam com sucesso; falha do Kloud Games é **não fatal** e nunca bloqueia
+//!   o Hub;
+//! - cancelamento cooperativo entre etapas (e antes de gravar o marcador) via
+//!   `FirstRunState`/`CancelFlag`;
+//! - estado do fluxo persistido em arquivo próprio
+//!   (`%APPDATA%\kolnd-hub\first-run\state.json`), fora do `ConfigStore`;
 //! - detecção de Python/pip roda processos (`--version`, `-m pip --version`) em
 //!   thread de fundo (`spawn_blocking`/thread própria), com timeout, sem travar o
 //!   event loop da janela;
 //! - instalação via winget apenas é **planejada** por padrão: a execução exige
 //!   aprovação explícita (`allow_python_install = true`). Sem aprovação, nenhum
 //!   processo de instalação é iniciado.
+//!
+//! Os comandos Tauri (`first_run_check`, `first_run_mark_complete`,
+//! `first_run_start`, `first_run_cancel`, `first_run_retry_kloud_games`) ficam
+//! no submódulo `ipc`; os eventos são emitidos para a janela principal
+//! (`window::main_window` + `emit_to`), nunca por `get_webview_window`.
 //!
 //! O flag é gravado com escrita direta (`fs::write`), única exceção aceita ao
 //! padrão do store de configuração — mesma exceção documentada no Electron.
@@ -23,19 +33,34 @@
 // ainda não usa todo o módulo, então silenciamos o dead_code.
 #![allow(dead_code)]
 
+pub mod ipc;
+
 use crate::logger;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::io;
+use std::cell::RefCell;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Nome do arquivo de flag de primeira execução (mesmo do Electron).
 pub const FLAG_FILENAME: &str = "first-run-complete.flag";
+/// Pasta do estado do fluxo de primeira execução (fora do `ConfigStore`).
+pub const STATE_DIR_NAME: &str = "first-run";
+/// Arquivo do estado do fluxo dentro de `%APPDATA%\kolnd-hub\first-run\`.
+pub const STATE_FILENAME: &str = "state.json";
+/// Mensagem de erro/complete quando o usuário cancela o fluxo.
+pub const CANCELLED_MESSAGE: &str = "Instalação cancelada pelo usuário.";
+/// Log emitido quando `retry_kloud_games` chega durante outro fluxo.
+pub const KLOUD_GAMES_BUSY_MESSAGE: &str = "[kloud-games] Aguarde a instalação em andamento…";
+/// Mensagem fixa quando não há diretório de dados do Hub (`%APPDATA%`).
+pub const MISSING_APPDATA_MESSAGE: &str =
+    "APPDATA indisponível; não é possível gravar o marcador de primeira execução";
 /// Candidatos de executável Python, na ordem de preferência do Electron.
 pub const PYTHON_CANDIDATES: [&str; 3] = ["py", "python", "python3"];
 /// Id do pacote Python 3.12 no winget (mesmo do Electron).
@@ -48,11 +73,11 @@ pub const PROBE_TIMEOUT_MS: u64 = 5_000;
 pub const INSTALL_TIMEOUT_MS: u64 = 300_000;
 
 /// Evento emitido para o frontend quando uma etapa muda de estado.
-pub const FIRST_RUN_PROGRESS_EVENT: &str = "first-run:progress";
+pub const FIRST_RUN_PROGRESS_EVENT: &str = "first_run:progress";
 /// Evento de linha de log do fluxo de primeira execução.
-pub const FIRST_RUN_LOG_EVENT: &str = "first-run:log";
+pub const FIRST_RUN_LOG_EVENT: &str = "first_run:log";
 /// Evento final do fluxo (`FirstRunCompleteEvent`).
-pub const FIRST_RUN_COMPLETE_EVENT: &str = "first-run:complete";
+pub const FIRST_RUN_COMPLETE_EVENT: &str = "first_run:complete";
 
 /// Caminho do flag a partir de uma raiz de dados do app (`%APPDATA%`).
 pub fn flag_path_in(app_data_dir: &Path) -> PathBuf {
@@ -66,6 +91,25 @@ pub fn default_flag_path() -> Option<PathBuf> {
         return None;
     }
     Some(flag_path_in(Path::new(&appdata)))
+}
+
+/// Pasta do estado do fluxo a partir de uma raiz de dados do app (`%APPDATA%`).
+pub fn state_dir_in(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("kolnd-hub").join(STATE_DIR_NAME)
+}
+
+/// Caminho de `%APPDATA%\kolnd-hub\first-run\state.json` a partir da raiz de dados.
+pub fn state_path_in(app_data_dir: &Path) -> PathBuf {
+    state_dir_in(app_data_dir).join(STATE_FILENAME)
+}
+
+/// `%APPDATA%\kolnd-hub\first-run\state.json` (best-effort; `None` sem `%APPDATA%`).
+pub fn default_state_path() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    if appdata.is_empty() {
+        return None;
+    }
+    Some(state_path_in(Path::new(&appdata)))
 }
 
 /// `true` quando o flag ainda não existe (primeira execução).
@@ -115,6 +159,245 @@ pub fn reset_first_run_at(flag_path: &Path) -> io::Result<()> {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
+    }
+}
+
+/// Marca a primeira execução como concluída (flag + snapshot `Completed` do
+/// fluxo quando disponível). Usado pelo IPC `first_run_mark_complete`.
+pub fn mark_first_run_complete_persisting() -> Result<(), FirstRunError> {
+    let flag_path = default_flag_path().ok_or(FirstRunError::AppDataUnavailable)?;
+    let state_path = default_state_path();
+    mark_first_run_complete_with_state(&flag_path, state_path.as_deref())
+}
+
+/// Grava o flag e, quando `state_path` é informado, persiste o snapshot final
+/// como `Completed` (best-effort: falha no snapshot não desfaz o flag).
+pub fn mark_first_run_complete_with_state(
+    flag_path: &Path,
+    state_path: Option<&Path>,
+) -> Result<(), FirstRunError> {
+    mark_first_run_complete_at(flag_path)?;
+    if let Some(state_path) = state_path {
+        let mut recorder = FirstRunFlowRecorder::new(state_path.to_path_buf());
+        recorder.record_complete(&FirstRunCompleteEvent {
+            success: true,
+            error: None,
+        });
+    }
+    Ok(())
+}
+
+// ── Estado do fluxo persistido em `%APPDATA%\kolnd-hub\first-run\state.json` ──
+
+static STATE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Situação geral do fluxo de primeira execução persistida em disco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FirstRunFlowStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// Snapshot do fluxo gravado em `%APPDATA%\kolnd-hub\first-run\state.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirstRunFlowSnapshot {
+    pub status: FirstRunFlowStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<FirstRunStep>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<FirstRunProgressEvent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub updated_at: String,
+}
+
+impl FirstRunFlowSnapshot {
+    /// Snapshot inicial (`running`, sem etapa atual).
+    pub fn running() -> Self {
+        Self {
+            status: FirstRunFlowStatus::Running,
+            current_step: None,
+            progress: None,
+            error: None,
+            updated_at: crate::store_schema::now_iso8601_utc(),
+        }
+    }
+}
+
+/// Escrita atômica do snapshot (temp na mesma pasta + flush/sync + rename).
+/// Em falha, o arquivo temporário é removido e o destino anterior fica intacto.
+pub fn write_flow_snapshot_atomic(path: &Path, snapshot: &FirstRunFlowSnapshot) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(snapshot).map_err(io::Error::other)?;
+    bytes.push(b'\n');
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(STATE_FILENAME);
+    let unique = STATE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_path = path.with_file_name(format!("{file_name}.tmp-{}-{unique}", std::process::id()));
+
+    let write_result = (|| -> io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&temp_path)?;
+        file.write_all(&bytes)?;
+        file.flush()?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Leitura tolerante do snapshot: ausente, ilegível ou JSON inválido → `None`
+/// (com aviso no logger local, nunca pânico).
+pub fn read_flow_snapshot(path: &Path) -> Option<FirstRunFlowSnapshot> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => return None,
+    };
+    match serde_json::from_slice::<FirstRunFlowSnapshot>(&bytes) {
+        Ok(snapshot) => Some(snapshot),
+        Err(err) => {
+            logger::warn(
+                "first-run",
+                &format!("estado do fluxo em disco inválido; ignorando: {err}"),
+            );
+            None
+        }
+    }
+}
+
+/// Mantém o snapshot atualizado junto ao fluxo. Falha de disco é logada e nunca
+/// interrompe a primeira execução.
+#[derive(Debug)]
+pub struct FirstRunFlowRecorder {
+    path: PathBuf,
+    snapshot: FirstRunFlowSnapshot,
+    /// No retry do Kloud Games o status terminal do fluxo é preservado; apenas
+    /// a etapa/último progresso são atualizados.
+    preserve_status: bool,
+}
+
+impl FirstRunFlowRecorder {
+    /// Recorder do fluxo principal: começa `running` e evolui até o desfecho.
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            snapshot: FirstRunFlowSnapshot::running(),
+            preserve_status: false,
+        }
+    }
+
+    /// Recorder do retry do Kloud Games: preserva o status já gravado (se
+    /// existir) e atualiza somente o último progresso/etapa.
+    pub fn preserving(path: PathBuf) -> Self {
+        let snapshot = read_flow_snapshot(&path).unwrap_or_else(FirstRunFlowSnapshot::running);
+        Self {
+            path,
+            snapshot,
+            preserve_status: true,
+        }
+    }
+
+    pub fn snapshot(&self) -> &FirstRunFlowSnapshot {
+        &self.snapshot
+    }
+
+    /// Persiste o snapshot inicial (`running`) ao começar o fluxo.
+    pub fn begin(&mut self) {
+        self.save();
+    }
+
+    /// Registra um evento de progresso e persiste o snapshot.
+    pub fn record_progress(&mut self, event: &FirstRunProgressEvent) {
+        self.snapshot.current_step = Some(event.step_id);
+        self.snapshot.progress = Some(event.clone());
+        if !self.preserve_status {
+            self.snapshot.status = FirstRunFlowStatus::Running;
+            self.snapshot.error = None;
+        }
+        self.snapshot.updated_at = crate::store_schema::now_iso8601_utc();
+        self.save();
+    }
+
+    /// Registra o desfecho do fluxo (`completed`/`failed`/`cancelled`).
+    pub fn record_complete(&mut self, event: &FirstRunCompleteEvent) {
+        let status = if event.success {
+            FirstRunFlowStatus::Completed
+        } else if event.error.as_deref() == Some(CANCELLED_MESSAGE) {
+            FirstRunFlowStatus::Cancelled
+        } else {
+            FirstRunFlowStatus::Failed
+        };
+        self.snapshot.status = status;
+        self.snapshot.error = if event.success {
+            None
+        } else {
+            event.error.clone()
+        };
+        self.snapshot.updated_at = crate::store_schema::now_iso8601_utc();
+        self.save();
+    }
+
+    fn save(&self) {
+        if let Err(err) = write_flow_snapshot_atomic(&self.path, &self.snapshot) {
+            logger::warn(
+                "first-run",
+                &format!("falha ao gravar estado do fluxo de primeira execução: {err}"),
+            );
+        }
+    }
+}
+
+/// Encapsula o observer real persistindo o snapshot a cada progresso/complete.
+struct PersistingObserver<'a> {
+    inner: &'a dyn FirstRunObserver,
+    recorder: RefCell<FirstRunFlowRecorder>,
+}
+
+impl<'a> PersistingObserver<'a> {
+    fn new(inner: &'a dyn FirstRunObserver, recorder: FirstRunFlowRecorder) -> Self {
+        Self {
+            inner,
+            recorder: RefCell::new(recorder),
+        }
+    }
+}
+
+impl FirstRunObserver for PersistingObserver<'_> {
+    fn on_progress(&self, event: &FirstRunProgressEvent) {
+        self.recorder.borrow_mut().record_progress(event);
+        self.inner.on_progress(event);
+    }
+
+    fn on_log(&self, line: &str) {
+        self.inner.on_log(line);
+    }
+
+    fn on_complete(&self, event: &FirstRunCompleteEvent) {
+        self.recorder.borrow_mut().record_complete(event);
+        self.inner.on_complete(event);
     }
 }
 
@@ -420,17 +703,25 @@ pub fn ensure_python_install_with(
 pub enum FirstRunStep {
     Check,
     Python,
+    KloudGames,
     Programs,
     Finalize,
 }
 
 impl FirstRunStep {
-    pub const ALL: [Self; 4] = [Self::Check, Self::Python, Self::Programs, Self::Finalize];
+    pub const ALL: [Self; 5] = [
+        Self::Check,
+        Self::Python,
+        Self::KloudGames,
+        Self::Programs,
+        Self::Finalize,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Check => "check",
             Self::Python => "python",
+            Self::KloudGames => "kloud-games",
             Self::Programs => "programs",
             Self::Finalize => "finalize",
         }
@@ -473,6 +764,14 @@ pub enum StepOutcome {
     Failed(String),
 }
 
+/// Resultado da etapa `kloud-games` (falha nunca bloqueia o fluxo).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KloudGamesOutcome {
+    Installed,
+    AlreadyInstalled,
+    Failed(String),
+}
+
 /// Operações reais das etapas; os testes substituem por um fake.
 pub trait FirstRunBackend {
     fn check_dependencies(&mut self) -> DependencyCheckResult;
@@ -481,6 +780,7 @@ pub trait FirstRunBackend {
         check: &DependencyCheckResult,
         allow_install: bool,
     ) -> PythonInstallOutcome;
+    fn install_kloud_games(&mut self) -> KloudGamesOutcome;
     fn deploy_programs(&mut self) -> StepOutcome;
 }
 
@@ -527,6 +827,14 @@ impl FirstRunBackend for SystemBackend {
         allow_install: bool,
     ) -> PythonInstallOutcome {
         ensure_python_install_with(self.runner.as_ref(), check, allow_install)
+    }
+
+    fn install_kloud_games(&mut self) -> KloudGamesOutcome {
+        // Sem MSI embutido nesta build: falha é não fatal e o usuário pode
+        // tentar novamente depois (`first_run_retry_kloud_games`).
+        KloudGamesOutcome::Failed(
+            "Instalação automática do Kloud Games não está disponível nesta build.".to_owned(),
+        )
     }
 
     fn deploy_programs(&mut self) -> StepOutcome {
@@ -742,7 +1050,81 @@ fn run_programs_step(
     }
 }
 
-fn run_finalize_step(observer: &dyn FirstRunObserver, flag_path: &Path) -> FirstRunCompleteEvent {
+/// Etapa `kloud-games`: falha é **não fatal** (loga, marca erro na etapa e o
+/// fluxo continua). Nunca retorna erro.
+fn run_kloud_games_step(backend: &mut dyn FirstRunBackend, observer: &dyn FirstRunObserver) {
+    emit_progress(
+        observer,
+        FirstRunStep::KloudGames,
+        FirstRunStepStatus::Running,
+        0,
+        "Instalando Kloud Games…",
+    );
+    observer.on_log("[kloud-games] Verificando instalação do Kloud Games…");
+
+    match backend.install_kloud_games() {
+        KloudGamesOutcome::Installed => {
+            observer.on_log("[kloud-games] Kloud Games instalado/disponível.");
+            emit_progress(
+                observer,
+                FirstRunStep::KloudGames,
+                FirstRunStepStatus::Done,
+                100,
+                "Kloud Games instalado",
+            );
+        }
+        KloudGamesOutcome::AlreadyInstalled => {
+            observer.on_log("[kloud-games] já instalado — pulando");
+            emit_progress(
+                observer,
+                FirstRunStep::KloudGames,
+                FirstRunStepStatus::Done,
+                100,
+                "Kloud Games já instalado",
+            );
+        }
+        KloudGamesOutcome::Failed(error) => {
+            let error = if error.is_empty() {
+                "Erro desconhecido ao instalar Kloud Games".to_owned()
+            } else {
+                error
+            };
+            observer.on_log(&format!("[kloud-games] Falha (não fatal): {error}"));
+            emit_progress(
+                observer,
+                FirstRunStep::KloudGames,
+                FirstRunStepStatus::Error,
+                0,
+                &error,
+            );
+        }
+    }
+}
+
+/// Encerra o fluxo como cancelado pelo usuário (sem gravar o flag).
+fn finish_cancelled(observer: &dyn FirstRunObserver) -> FirstRunCompleteEvent {
+    observer.on_log("[KolndHub] Instalação cancelada pelo usuário.");
+    let event = FirstRunCompleteEvent {
+        success: false,
+        error: Some(CANCELLED_MESSAGE.to_owned()),
+    };
+    observer.on_complete(&event);
+    event
+}
+
+fn aborted(cancel: &CancelFlag, observer: &dyn FirstRunObserver) -> Option<FirstRunCompleteEvent> {
+    if cancel.is_requested() {
+        Some(finish_cancelled(observer))
+    } else {
+        None
+    }
+}
+
+fn run_finalize_step(
+    observer: &dyn FirstRunObserver,
+    flag_path: &Path,
+    cancel: &CancelFlag,
+) -> FirstRunCompleteEvent {
     let label = "Finalizando instalação…";
     emit_progress(
         observer,
@@ -752,6 +1134,18 @@ fn run_finalize_step(observer: &dyn FirstRunObserver, flag_path: &Path) -> First
         label,
     );
     observer.on_log("[finalize] Iniciando: Finalizando instalação…");
+
+    if cancel.is_requested() {
+        observer.on_log("[finalize] Cancelado pelo usuário.");
+        emit_progress(
+            observer,
+            FirstRunStep::Finalize,
+            FirstRunStepStatus::Error,
+            0,
+            "Cancelado pelo usuário",
+        );
+        return finish_cancelled(observer);
+    }
 
     match mark_first_run_complete_at(flag_path) {
         Ok(()) => {
@@ -786,43 +1180,177 @@ fn run_finalize_step(observer: &dyn FirstRunObserver, flag_path: &Path) -> First
     }
 }
 
-/// Executa o fluxo completo `check → python → programs → finalize`.
+/// Token compartilhado de cancelamento cooperativo entre o estado IPC e o
+/// fluxo em execução.
+#[derive(Debug, Clone, Default)]
+pub struct CancelFlag {
+    requested: Arc<AtomicBool>,
+}
+
+impl CancelFlag {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn request(&self) {
+        self.requested.store(true, Ordering::Release);
+    }
+
+    pub fn is_requested(&self) -> bool {
+        self.requested.load(Ordering::Acquire)
+    }
+
+    fn reset(&self) {
+        self.requested.store(false, Ordering::Release);
+    }
+}
+
+/// Parâmetros do fluxo completo (flag, aprovação de winget, cancelamento e
+/// arquivo de estado próprio).
+#[derive(Debug, Clone)]
+pub struct FirstRunFlowParams {
+    pub flag_path: PathBuf,
+    pub allow_python_install: bool,
+    pub cancel: CancelFlag,
+    pub state_path: Option<PathBuf>,
+}
+
+impl FirstRunFlowParams {
+    pub fn new(flag_path: impl Into<PathBuf>, allow_python_install: bool) -> Self {
+        Self {
+            flag_path: flag_path.into(),
+            allow_python_install,
+            cancel: CancelFlag::new(),
+            state_path: None,
+        }
+    }
+}
+
+/// Executa o fluxo completo `check → python → kloud-games → programs → finalize`.
 ///
 /// O flag só é gravado no `finalize`, depois de todas as etapas obrigatórias
-/// darem certo. Falha em `python` ou `programs` encerra sem gravar o flag.
+/// darem certo. Falha em `python` ou `programs` encerra sem gravar o flag; falha
+/// do Kloud Games é não fatal. Cancelamento entre etapas encerra sem gravar o
+/// flag.
 pub fn run_first_run_flow(
     backend: &mut dyn FirstRunBackend,
     observer: &dyn FirstRunObserver,
     flag_path: &Path,
     allow_python_install: bool,
 ) -> FirstRunCompleteEvent {
-    let check = run_check_step(backend, observer);
-    if let Err(err) = run_python_step(backend, observer, &check, allow_python_install) {
-        return finish_failure(observer, err);
-    }
-    if let Err(err) = run_programs_step(backend, observer) {
-        return finish_failure(observer, err);
-    }
-    run_finalize_step(observer, flag_path)
+    run_first_run_flow_with(
+        backend,
+        observer,
+        &FirstRunFlowParams::new(flag_path, allow_python_install),
+    )
 }
 
-/// Observador real: emite eventos Tauri e grava as linhas no logger local.
-struct TauriObserver {
+/// Igual a `run_first_run_flow`, com cancelamento e persistência própria.
+pub fn run_first_run_flow_with(
+    backend: &mut dyn FirstRunBackend,
+    observer: &dyn FirstRunObserver,
+    params: &FirstRunFlowParams,
+) -> FirstRunCompleteEvent {
+    let persisting = params.state_path.as_ref().map(|path| {
+        let mut recorder = FirstRunFlowRecorder::new(path.clone());
+        recorder.begin();
+        PersistingObserver::new(observer, recorder)
+    });
+    let flow_observer: &dyn FirstRunObserver = match &persisting {
+        Some(persisting) => persisting,
+        None => observer,
+    };
+
+    let check = run_check_step(backend, flow_observer);
+    if let Some(event) = aborted(&params.cancel, flow_observer) {
+        return event;
+    }
+    if let Err(err) = run_python_step(backend, flow_observer, &check, params.allow_python_install) {
+        return finish_failure(flow_observer, err);
+    }
+    if let Some(event) = aborted(&params.cancel, flow_observer) {
+        return event;
+    }
+    run_kloud_games_step(backend, flow_observer);
+    if let Some(event) = aborted(&params.cancel, flow_observer) {
+        return event;
+    }
+    if let Err(err) = run_programs_step(backend, flow_observer) {
+        return finish_failure(flow_observer, err);
+    }
+    if let Some(event) = aborted(&params.cancel, flow_observer) {
+        return event;
+    }
+    run_finalize_step(flow_observer, &params.flag_path, &params.cancel)
+}
+
+/// Reexecuta somente a etapa `kloud-games` (botão "Tentar novamente" da tela de
+/// primeira execução). Não emite `complete`, não bloqueia o Hub e, quando
+/// `state_path` é informado, atualiza o progresso preservando o status do fluxo.
+pub fn retry_kloud_games_with(
+    backend: &mut dyn FirstRunBackend,
+    observer: &dyn FirstRunObserver,
+    state_path: Option<&Path>,
+) {
+    let persisting = state_path.map(|path| {
+        PersistingObserver::new(
+            observer,
+            FirstRunFlowRecorder::preserving(path.to_path_buf()),
+        )
+    });
+    let flow_observer: &dyn FirstRunObserver = match &persisting {
+        Some(persisting) => persisting,
+        None => observer,
+    };
+    run_kloud_games_step(backend, flow_observer);
+}
+
+/// Retry sem persistência (atalho para testes/chamadas simples).
+pub fn retry_kloud_games(backend: &mut dyn FirstRunBackend, observer: &dyn FirstRunObserver) {
+    retry_kloud_games_with(backend, observer, None);
+}
+
+/// Emite um evento para a janela principal (`window::main_window` consultado
+/// por `get_window`, nunca `get_webview_window`). Janela ausente ou erro de
+/// emissão apenas loga; o fluxo continua.
+fn emit_main_window_event<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
+    if crate::window::main_window(app).is_none() {
+        logger::debug(
+            "first-run",
+            &format!("janela principal ausente; {event} não emitido"),
+        );
+        return;
+    }
+    if let Err(err) = app.emit_to(crate::window::MAIN_WINDOW_LABEL, event, payload) {
+        logger::warn("first-run", &format!("falha ao emitir {event}: {err}"));
+    }
+}
+
+/// Emite uma linha de log do fluxo (`first_run:log`) e grava no logger local.
+pub(crate) fn emit_log_event(app: &AppHandle, line: &str) {
+    logger::info("first-run", line);
+    emit_main_window_event(app, FIRST_RUN_LOG_EVENT, line.to_owned());
+}
+
+/// Observador real: emite eventos Tauri para a janela principal e grava as
+/// linhas no logger local.
+pub(crate) struct TauriObserver {
     app: AppHandle,
+}
+
+impl TauriObserver {
+    pub(crate) fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
 }
 
 impl FirstRunObserver for TauriObserver {
     fn on_progress(&self, event: &FirstRunProgressEvent) {
-        if let Err(err) = self.app.emit(FIRST_RUN_PROGRESS_EVENT, event.clone()) {
-            logger::warn("first-run", &format!("falha ao emitir progresso: {err}"));
-        }
+        emit_main_window_event(&self.app, FIRST_RUN_PROGRESS_EVENT, event.clone());
     }
 
     fn on_log(&self, line: &str) {
-        logger::info("first-run", line);
-        if let Err(err) = self.app.emit(FIRST_RUN_LOG_EVENT, line.to_owned()) {
-            logger::warn("first-run", &format!("falha ao emitir log: {err}"));
-        }
+        emit_log_event(&self.app, line);
     }
 
     fn on_complete(&self, event: &FirstRunCompleteEvent) {
@@ -836,16 +1364,26 @@ impl FirstRunObserver for TauriObserver {
         } else {
             logger::warn("first-run", "Fluxo de primeira execução falhou");
         }
-        if let Err(err) = self.app.emit(FIRST_RUN_COMPLETE_EVENT, event.clone()) {
-            logger::warn("first-run", &format!("falha ao emitir complete: {err}"));
-        }
+        emit_main_window_event(&self.app, FIRST_RUN_COMPLETE_EVENT, event.clone());
     }
 }
 
-/// Estado de execução do fluxo (evita duas execuções simultâneas).
+/// Reporta falha anterior ao início do fluxo (ex.: `%APPDATA%` indisponível)
+/// pelos mesmos eventos/logs dos demais desfechos.
+pub(crate) fn report_start_failure(app: &AppHandle, message: &str) {
+    let observer = TauriObserver::new(app.clone());
+    observer.on_log(&format!("[finalize] {message}"));
+    observer.on_complete(&FirstRunCompleteEvent {
+        success: false,
+        error: Some(message.to_owned()),
+    });
+}
+
+/// Estado de execução do fluxo (trava de reentrância + cancelamento).
 #[derive(Debug, Default)]
 pub struct FirstRunState {
     running: AtomicBool,
+    cancel: CancelFlag,
 }
 
 impl FirstRunState {
@@ -857,107 +1395,56 @@ impl FirstRunState {
         self.running.load(Ordering::Acquire)
     }
 
-    fn try_begin(&self) -> bool {
-        self.running
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
+    pub fn is_cancel_requested(&self) -> bool {
+        self.cancel.is_requested()
     }
 
-    fn finish(&self) {
+    /// Tenta iniciar um fluxo (start ou retry). O cancelamento é zerado ao
+    /// começar, como no `install()` do Electron.
+    pub(crate) fn try_begin(&self) -> bool {
+        if self
+            .running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        self.cancel.reset();
+        true
+    }
+
+    /// Sinaliza cancelamento; devolve `true` se havia um fluxo em andamento.
+    pub(crate) fn request_cancel(&self) -> bool {
+        let was_running = self.is_running();
+        self.cancel.request();
+        was_running
+    }
+
+    pub(crate) fn cancel_flag(&self) -> CancelFlag {
+        self.cancel.clone()
+    }
+
+    pub(crate) fn finish(&self) {
         self.running.store(false, Ordering::Release);
+        self.cancel.reset();
     }
 }
 
 /// Libera o estado `running` ao sair da thread do fluxo (mesmo em pânico).
-struct RunningGuard {
+pub(crate) struct RunningGuard {
     app: AppHandle,
+}
+
+impl RunningGuard {
+    pub(crate) fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
 }
 
 impl Drop for RunningGuard {
     fn drop(&mut self) {
         self.app.state::<FirstRunState>().finish();
     }
-}
-
-/// Resultado estruturado equivalente ao `{ success, error? }` do Electron.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FirstRunActionResult {
-    pub success: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-impl FirstRunActionResult {
-    pub fn ok() -> Self {
-        Self {
-            success: true,
-            error: None,
-        }
-    }
-
-    pub fn err(error: impl Into<String>) -> Self {
-        Self {
-            success: false,
-            error: Some(error.into()),
-        }
-    }
-}
-
-/// Canal IPC `firstRun:check` (nome Tauri `first_run_check`).
-#[tauri::command]
-pub fn first_run_check() -> bool {
-    is_first_run()
-}
-
-/// Canal IPC `firstRun:start` (nome Tauri `first_run_start`).
-///
-/// Retorna imediatamente e roda o fluxo numa thread própria, sem bloquear o
-/// event loop da janela. `allow_python_install` (camelCase no frontend:
-/// `allowPythonInstall`) precisa ser `true` para autorizar o winget; ausente ou
-/// `false` apenas planeja a instalação e não executa nada.
-#[tauri::command]
-pub fn first_run_start(app: AppHandle, allow_python_install: Option<bool>) -> FirstRunActionResult {
-    let allow_python_install = allow_python_install.unwrap_or(false);
-    {
-        let state = app.state::<FirstRunState>();
-        if !state.try_begin() {
-            return FirstRunActionResult::err("Primeira execução já está em andamento");
-        }
-    }
-    logger::info("first-run", "Fluxo de primeira execução iniciado");
-
-    let flag_path = default_flag_path();
-    let handle = app.clone();
-    let spawned = thread::Builder::new()
-        .name("kolnd-first-run".to_owned())
-        .spawn(move || {
-            let _guard = RunningGuard {
-                app: handle.clone(),
-            };
-            let observer = TauriObserver { app: handle };
-            let Some(flag_path) = flag_path else {
-                let message =
-                    "APPDATA indisponível; não é possível gravar o marcador de primeira execução";
-                observer.on_log(&format!("[finalize] {message}"));
-                observer.on_complete(&FirstRunCompleteEvent {
-                    success: false,
-                    error: Some(message.to_owned()),
-                });
-                return;
-            };
-            let mut backend = SystemBackend::new();
-            let _ = run_first_run_flow(&mut backend, &observer, &flag_path, allow_python_install);
-        });
-
-    if let Err(err) = spawned {
-        app.state::<FirstRunState>().finish();
-        logger::error(
-            "first-run",
-            &format!("falha ao iniciar thread da primeira execução: {err}"),
-        );
-        return FirstRunActionResult::err("Não foi possível iniciar a primeira execução");
-    }
-    FirstRunActionResult::ok()
 }
 
 // Testes co-localizados (flag, detecção com processo mockado, plano winget e etapas).

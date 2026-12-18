@@ -78,6 +78,7 @@ impl ProcessRunner for MockRunner {
 struct FakeBackend {
     check: DependencyCheckResult,
     python_outcome: PythonInstallOutcome,
+    kloud_outcome: KloudGamesOutcome,
     programs_outcome: StepOutcome,
     python_calls: Vec<bool>,
     order: Vec<&'static str>,
@@ -88,6 +89,7 @@ impl FakeBackend {
         Self {
             check: DependencyCheckResult::from_parts(Some("3.12.1".to_owned()), true),
             python_outcome: PythonInstallOutcome::AlreadyInstalled,
+            kloud_outcome: KloudGamesOutcome::Installed,
             programs_outcome: StepOutcome::Done("Programas configurados.".to_owned()),
             python_calls: Vec::new(),
             order: Vec::new(),
@@ -97,6 +99,11 @@ impl FakeBackend {
     fn missing_python(mut self, python_outcome: PythonInstallOutcome) -> Self {
         self.check = DependencyCheckResult::from_parts(None, false);
         self.python_outcome = python_outcome;
+        self
+    }
+
+    fn with_kloud(mut self, outcome: KloudGamesOutcome) -> Self {
+        self.kloud_outcome = outcome;
         self
     }
 }
@@ -115,6 +122,11 @@ impl FirstRunBackend for FakeBackend {
         self.order.push("python");
         self.python_calls.push(allow_install);
         self.python_outcome.clone()
+    }
+
+    fn install_kloud_games(&mut self) -> KloudGamesOutcome {
+        self.order.push("kloud-games");
+        self.kloud_outcome.clone()
     }
 
     fn deploy_programs(&mut self) -> StepOutcome {
@@ -486,7 +498,7 @@ fn fluxo_completo_grava_flag_e_emite_etapas_em_ordem() {
 
     assert_eq!(
         backend.order,
-        vec!["check", "programs"],
+        vec!["check", "kloud-games", "programs"],
         "python já instalado não chama install_python"
     );
     assert!(backend.python_calls.is_empty());
@@ -501,6 +513,8 @@ fn fluxo_completo_grava_flag_e_emite_etapas_em_ordem() {
             FirstRunStep::Check,
             FirstRunStep::Python,
             FirstRunStep::Python,
+            FirstRunStep::KloudGames,
+            FirstRunStep::KloudGames,
             FirstRunStep::Programs,
             FirstRunStep::Programs,
             FirstRunStep::Finalize,
@@ -583,7 +597,10 @@ fn python_faltando_com_aprovacao_instala_e_conclui() {
 
     assert!(result.success, "{result:?}");
     assert_eq!(backend.python_calls, vec![true]);
-    assert_eq!(backend.order, vec!["check", "python", "programs"]);
+    assert_eq!(
+        backend.order,
+        vec!["check", "python", "kloud-games", "programs"]
+    );
     assert!(!is_first_run_at(&flag));
     assert!(observer.has_progress(FirstRunStep::Python, FirstRunStepStatus::Done));
 }
@@ -610,6 +627,11 @@ fn backend_padrao_pula_programs_sem_bloquear() {
     let mut system_backend = SystemBackend::with_runner(Box::new(MockRunner::new()));
     let outcome = system_backend.deploy_programs();
     assert!(matches!(outcome, StepOutcome::Skipped(_)));
+    // Kloud Games sem MSI embutido: falha não fatal (não bloqueia o fluxo).
+    assert!(matches!(
+        system_backend.install_kloud_games(),
+        KloudGamesOutcome::Failed(_)
+    ));
 
     let dir = temp_dir("fluxo-programs-skip");
     let flag = flag_path_in(&dir);
@@ -635,7 +657,7 @@ fn falha_em_programs_bloqueia_e_nao_grava_flag() {
     assert!(!result.success);
     assert_eq!(result.error.as_deref(), Some("falha no deploy"));
     assert!(is_first_run_at(&flag));
-    assert_eq!(backend.order, vec!["check", "programs"]);
+    assert_eq!(backend.order, vec!["check", "kloud-games", "programs"]);
     assert!(observer.has_progress(FirstRunStep::Programs, FirstRunStepStatus::Error));
     assert!(!observer.has_progress(FirstRunStep::Finalize, FirstRunStepStatus::Done));
     let completes = observer.complete_events();
@@ -684,5 +706,469 @@ fn estado_impede_execucoes_simultaneas_e_libera_no_fim() {
 #[test]
 fn etapas_ordenadas_cobrem_o_fluxo_do_electron() {
     let ids: Vec<&str> = FirstRunStep::ALL.iter().map(|step| step.as_str()).collect();
-    assert_eq!(ids, vec!["check", "python", "programs", "finalize"]);
+    assert_eq!(
+        ids,
+        vec!["check", "python", "kloud-games", "programs", "finalize"]
+    );
+}
+
+#[test]
+fn falha_em_programs_nao_executa_finalize() {
+    let dir = temp_dir("fluxo-programs-sem-finalize");
+    let flag = flag_path_in(&dir);
+    let mut backend = FakeBackend::ready();
+    backend.programs_outcome = StepOutcome::Failed("falha".to_owned());
+    let observer = RecordingObserver::default();
+    let result = run_first_run_flow(&mut backend, &observer, &flag, false);
+    assert!(!result.success);
+    assert_eq!(backend.order, vec!["check", "kloud-games", "programs"]);
+}
+
+// ── Kloud Games (não fatal e retry) ───────────────────────────────────────
+
+#[test]
+fn kloud_games_ja_instalado_emite_mensagem_propria_sem_bloquear() {
+    let dir = temp_dir("fluxo-kloud-ja");
+    let flag = flag_path_in(&dir);
+    let mut backend = FakeBackend::ready().with_kloud(KloudGamesOutcome::AlreadyInstalled);
+    let observer = RecordingObserver::default();
+
+    let result = run_first_run_flow(&mut backend, &observer, &flag, false);
+    assert!(result.success);
+    assert!(!is_first_run_at(&flag));
+    assert!(observer
+        .logs()
+        .iter()
+        .any(|line| line.contains("já instalado — pulando")));
+    let progress = observer.progress_events();
+    assert!(progress.iter().any(|event| {
+        event.step_id == FirstRunStep::KloudGames
+            && event.status == FirstRunStepStatus::Done
+            && event.message.as_deref() == Some("Kloud Games já instalado")
+    }));
+}
+
+#[test]
+fn falha_do_kloud_games_e_nao_fatal_e_grava_flag() {
+    let dir = temp_dir("fluxo-kloud-falha");
+    let flag = flag_path_in(&dir);
+    let mut backend =
+        FakeBackend::ready().with_kloud(KloudGamesOutcome::Failed("MSI ausente".to_owned()));
+    let observer = RecordingObserver::default();
+
+    let result = run_first_run_flow(&mut backend, &observer, &flag, false);
+
+    assert!(
+        result.success,
+        "falha do Kloud Games não pode bloquear: {result:?}"
+    );
+    assert!(!is_first_run_at(&flag));
+    assert_eq!(backend.order, vec!["check", "kloud-games", "programs"]);
+    assert!(observer.has_progress(FirstRunStep::KloudGames, FirstRunStepStatus::Error));
+    assert!(observer
+        .logs()
+        .iter()
+        .any(|line| line.contains("Falha (não fatal): MSI ausente")));
+}
+
+#[test]
+fn kloud_games_falha_sem_mensagem_usa_texto_padrao() {
+    let dir = temp_dir("fluxo-kloud-vazio");
+    let flag = flag_path_in(&dir);
+    let mut backend = FakeBackend::ready().with_kloud(KloudGamesOutcome::Failed(String::new()));
+    let observer = RecordingObserver::default();
+
+    let result = run_first_run_flow(&mut backend, &observer, &flag, false);
+    assert!(result.success);
+    let progress = observer.progress_events();
+    assert!(progress.iter().any(|event| {
+        event.step_id == FirstRunStep::KloudGames
+            && event.status == FirstRunStepStatus::Error
+            && event.message.as_deref() == Some("Erro desconhecido ao instalar Kloud Games")
+    }));
+}
+
+#[test]
+fn retry_do_kloud_games_executa_somente_a_etapa_e_nao_emite_complete() {
+    let mut backend = FakeBackend::ready();
+    let observer = RecordingObserver::default();
+
+    retry_kloud_games(&mut backend, &observer);
+
+    assert_eq!(backend.order, vec!["kloud-games"]);
+    assert!(observer.complete_events().is_empty());
+    assert!(observer.has_progress(FirstRunStep::KloudGames, FirstRunStepStatus::Running));
+    assert!(observer.has_progress(FirstRunStep::KloudGames, FirstRunStepStatus::Done));
+}
+
+#[test]
+fn retry_do_kloud_games_com_falha_loga_e_nao_crasha() {
+    let mut backend =
+        FakeBackend::ready().with_kloud(KloudGamesOutcome::Failed("sem MSI".to_owned()));
+    let observer = RecordingObserver::default();
+
+    retry_kloud_games(&mut backend, &observer);
+
+    assert!(observer.has_progress(FirstRunStep::KloudGames, FirstRunStepStatus::Error));
+    assert!(observer.complete_events().is_empty());
+    assert!(observer.logs().iter().any(|l| l.contains("sem MSI")));
+}
+
+// ── Cancelamento ──────────────────────────────────────────────────────────
+
+#[test]
+fn cancelar_antes_do_fim_interrompe_sem_gravar_flag() {
+    let dir = temp_dir("fluxo-cancelado");
+    let flag = flag_path_in(&dir);
+    let mut backend = FakeBackend::ready();
+    let observer = RecordingObserver::default();
+    let params = FirstRunFlowParams {
+        flag_path: flag.clone(),
+        allow_python_install: false,
+        cancel: CancelFlag::new(),
+        state_path: None,
+    };
+    params.cancel.request();
+
+    let result = run_first_run_flow_with(&mut backend, &observer, &params);
+
+    assert!(!result.success);
+    assert_eq!(result.error.as_deref(), Some(CANCELLED_MESSAGE));
+    assert!(is_first_run_at(&flag), "cancelado não grava o flag");
+    // O check roda antes da primeira checagem de cancelamento (como no Electron).
+    assert_eq!(backend.order, vec!["check"]);
+    assert!(observer
+        .logs()
+        .iter()
+        .any(|line| line.contains("Instalação cancelada pelo usuário")));
+    let completes = observer.complete_events();
+    assert_eq!(completes.len(), 1);
+    assert!(!completes[0].success);
+    assert_eq!(completes[0].error.as_deref(), Some(CANCELLED_MESSAGE));
+}
+
+struct CancelOnFinalizeObserver {
+    cancel: CancelFlag,
+    inner: RecordingObserver,
+}
+
+impl FirstRunObserver for CancelOnFinalizeObserver {
+    fn on_progress(&self, event: &FirstRunProgressEvent) {
+        if event.step_id == FirstRunStep::Finalize && event.status == FirstRunStepStatus::Running {
+            self.cancel.request();
+        }
+        self.inner.on_progress(event);
+    }
+
+    fn on_log(&self, line: &str) {
+        self.inner.on_log(line);
+    }
+
+    fn on_complete(&self, event: &FirstRunCompleteEvent) {
+        self.inner.on_complete(event);
+    }
+}
+
+#[test]
+fn cancelar_durante_finalize_emite_erro_na_etapa_e_nao_grava_flag() {
+    let dir = temp_dir("fluxo-cancelar-finalize");
+    let flag = flag_path_in(&dir);
+    let mut backend = FakeBackend::ready();
+    let cancel = CancelFlag::new();
+    let observer = CancelOnFinalizeObserver {
+        cancel: cancel.clone(),
+        inner: RecordingObserver::default(),
+    };
+    let params = FirstRunFlowParams {
+        flag_path: flag.clone(),
+        allow_python_install: false,
+        cancel,
+        state_path: None,
+    };
+
+    let result = run_first_run_flow_with(&mut backend, &observer, &params);
+
+    assert!(!result.success);
+    assert_eq!(result.error.as_deref(), Some(CANCELLED_MESSAGE));
+    assert!(is_first_run_at(&flag));
+    assert!(observer
+        .inner
+        .has_progress(FirstRunStep::Finalize, FirstRunStepStatus::Error));
+    assert!(observer
+        .inner
+        .logs()
+        .iter()
+        .any(|line| line.contains("[finalize] Cancelado pelo usuário.")));
+    let completes = observer.inner.complete_events();
+    assert_eq!(completes.len(), 1);
+    assert!(!completes[0].success);
+}
+
+#[test]
+fn estado_compartilha_cancelamento_e_reseta_ao_comecar_e_terminar() {
+    let state = FirstRunState::new();
+    assert!(!state.is_cancel_requested());
+    assert!(!state.request_cancel(), "sem fluxo rodando devolve false");
+    assert!(state.is_cancel_requested());
+    assert!(state.try_begin());
+    assert!(!state.is_cancel_requested(), "start reseta o cancelamento");
+    let flag = state.cancel_flag();
+    flag.request();
+    assert!(state.is_cancel_requested());
+    assert!(state.request_cancel(), "fluxo rodando devolve true");
+    state.finish();
+    assert!(!state.is_running());
+    assert!(!state.is_cancel_requested());
+}
+
+// ── Persistência em arquivo próprio (`first-run/state.json`) ──────────────
+
+#[test]
+fn caminho_do_estado_fica_em_appdata_kolnd_hub_first_run() {
+    let root = Path::new("C:\\Users\\Teste\\AppData\\Roaming");
+    assert_eq!(state_dir_in(root), root.join("kolnd-hub").join("first-run"));
+    assert_eq!(
+        state_path_in(root),
+        root.join("kolnd-hub").join("first-run").join("state.json")
+    );
+    assert_ne!(state_path_in(root), flag_path_in(root));
+}
+
+#[test]
+fn fluxo_completo_persiste_snapshot_completed_no_diretorio_proprio() {
+    let dir = temp_dir("estado-completed");
+    let flag = flag_path_in(&dir);
+    let state_path = state_path_in(&dir);
+    let mut backend = FakeBackend::ready();
+    let observer = RecordingObserver::default();
+    let mut params = FirstRunFlowParams::new(&flag, false);
+    params.state_path = Some(state_path.clone());
+
+    let result = run_first_run_flow_with(&mut backend, &observer, &params);
+
+    assert!(result.success);
+    let snapshot = read_flow_snapshot(&state_path).expect("snapshot gravado");
+    assert_eq!(snapshot.status, FirstRunFlowStatus::Completed);
+    assert_eq!(snapshot.current_step, Some(FirstRunStep::Finalize));
+    assert_eq!(snapshot.error, None);
+    assert!(snapshot.updated_at.ends_with('Z'));
+    let progress = snapshot.progress.expect("último progresso persistido");
+    assert_eq!(progress.step_id, FirstRunStep::Finalize);
+    assert_eq!(progress.status, FirstRunStepStatus::Done);
+
+    let raw: serde_json::Value =
+        serde_json::from_slice(&fs::read(&state_path).expect("ler estado")).expect("json");
+    assert_eq!(raw["status"], "completed");
+    assert_eq!(raw["currentStep"], "finalize");
+    assert!(raw["updatedAt"].is_string());
+}
+
+#[test]
+fn fluxo_falho_persiste_snapshot_failed_com_erro() {
+    let dir = temp_dir("estado-failed");
+    let flag = flag_path_in(&dir);
+    let state_path = state_path_in(&dir);
+    let mut backend = FakeBackend::ready()
+        .missing_python(PythonInstallOutcome::Failed("winget falhou".to_owned()));
+    let observer = RecordingObserver::default();
+    let mut params = FirstRunFlowParams::new(&flag, false);
+    params.state_path = Some(state_path.clone());
+
+    let result = run_first_run_flow_with(&mut backend, &observer, &params);
+    assert!(!result.success);
+
+    let snapshot = read_flow_snapshot(&state_path).expect("snapshot gravado");
+    assert_eq!(snapshot.status, FirstRunFlowStatus::Failed);
+    assert_eq!(snapshot.error.as_deref(), Some("winget falhou"));
+    assert_eq!(snapshot.current_step, Some(FirstRunStep::Python));
+}
+
+#[test]
+fn fluxo_cancelado_persiste_snapshot_cancelled() {
+    let dir = temp_dir("estado-cancelled");
+    let flag = flag_path_in(&dir);
+    let state_path = state_path_in(&dir);
+    let mut backend = FakeBackend::ready();
+    let observer = RecordingObserver::default();
+    let cancel = CancelFlag::new();
+    cancel.request();
+    let params = FirstRunFlowParams {
+        flag_path: flag.clone(),
+        allow_python_install: false,
+        cancel,
+        state_path: Some(state_path.clone()),
+    };
+
+    let _ = run_first_run_flow_with(&mut backend, &observer, &params);
+
+    let snapshot = read_flow_snapshot(&state_path).expect("snapshot gravado");
+    assert_eq!(snapshot.status, FirstRunFlowStatus::Cancelled);
+    assert_eq!(snapshot.error.as_deref(), Some(CANCELLED_MESSAGE));
+}
+
+#[test]
+fn retry_preserva_status_do_snapshot_e_atualiza_progresso() {
+    let dir = temp_dir("estado-retry");
+    let flag = flag_path_in(&dir);
+    let state_path = state_path_in(&dir);
+    let observer = RecordingObserver::default();
+    let mut params = FirstRunFlowParams::new(&flag, false);
+    params.state_path = Some(state_path.clone());
+    let mut backend = FakeBackend::ready();
+    let _ = run_first_run_flow_with(&mut backend, &observer, &params);
+    assert_eq!(
+        read_flow_snapshot(&state_path).expect("snapshot").status,
+        FirstRunFlowStatus::Completed
+    );
+
+    let mut retry_backend =
+        FakeBackend::ready().with_kloud(KloudGamesOutcome::Failed("tentativa 2".to_owned()));
+    retry_kloud_games_with(&mut retry_backend, &observer, Some(&state_path));
+
+    let snapshot = read_flow_snapshot(&state_path).expect("snapshot");
+    assert_eq!(
+        snapshot.status,
+        FirstRunFlowStatus::Completed,
+        "retry não sobrescreve o status terminal"
+    );
+    assert_eq!(snapshot.current_step, Some(FirstRunStep::KloudGames));
+    assert_eq!(
+        snapshot.progress.expect("progresso").status,
+        FirstRunStepStatus::Error
+    );
+}
+
+#[test]
+fn falha_ao_gravar_estado_nao_interrompe_o_fluxo() {
+    let dir = temp_dir("estado-erro");
+    let flag = flag_path_in(&dir);
+    // Caminho impossível: o próprio diretório como arquivo de estado.
+    let mut backend = FakeBackend::ready();
+    let observer = RecordingObserver::default();
+    let params = FirstRunFlowParams {
+        flag_path: flag.clone(),
+        allow_python_install: false,
+        cancel: CancelFlag::new(),
+        state_path: Some(dir.clone()),
+    };
+
+    let result = run_first_run_flow_with(&mut backend, &observer, &params);
+    assert!(result.success, "falha de persistência não bloqueia o fluxo");
+    assert!(!is_first_run_at(&flag));
+}
+
+#[test]
+fn snapshot_invalido_e_ignorado_sem_panico() {
+    let dir = temp_dir("estado-invalido");
+    let path = state_path_in(&dir);
+    fs::create_dir_all(path.parent().expect("pai")).expect("criar pasta");
+    fs::write(&path, "{ nao e json").expect("gravar lixo");
+    assert!(read_flow_snapshot(&path).is_none());
+    assert!(read_flow_snapshot(&path.with_file_name("ausente.json")).is_none());
+
+    let preserving = FirstRunFlowRecorder::preserving(path);
+    assert_eq!(
+        preserving.snapshot().status,
+        FirstRunFlowStatus::Running,
+        "snapshot inválido cai no estado inicial"
+    );
+}
+
+#[test]
+fn marcar_conclusao_grava_flag_e_snapshot_completed() {
+    let dir = temp_dir("estado-marcar");
+    let flag = flag_path_in(&dir);
+    let state_path = state_path_in(&dir);
+
+    mark_first_run_complete_with_state(&flag, Some(&state_path)).expect("marcar");
+    assert!(!is_first_run_at(&flag));
+    let snapshot = read_flow_snapshot(&state_path).expect("snapshot");
+    assert_eq!(snapshot.status, FirstRunFlowStatus::Completed);
+    assert_eq!(snapshot.error, None);
+    assert_eq!(
+        serde_json::to_value(&snapshot).expect("json")["status"],
+        "completed"
+    );
+
+    // Sem state_path grava só o flag.
+    let dir2 = temp_dir("estado-marcar-so-flag");
+    let flag2 = flag_path_in(&dir2);
+    mark_first_run_complete_with_state(&flag2, None).expect("marcar");
+    assert!(!is_first_run_at(&flag2));
+}
+
+#[test]
+fn recorder_registra_progresso_e_desfecho_em_memoria() {
+    let dir = temp_dir("recorder");
+    let path = state_path_in(&dir);
+    let mut recorder = FirstRunFlowRecorder::new(path.clone());
+    recorder.begin();
+    assert!(path.exists(), "begin grava o snapshot inicial");
+    assert_eq!(
+        read_flow_snapshot(&path).expect("snapshot").status,
+        FirstRunFlowStatus::Running
+    );
+
+    recorder.record_progress(&FirstRunProgressEvent {
+        step_id: FirstRunStep::Check,
+        status: FirstRunStepStatus::Running,
+        progress: 0,
+        message: Some("iniciando".to_owned()),
+    });
+    let snapshot = read_flow_snapshot(&path).expect("snapshot");
+    assert_eq!(snapshot.status, FirstRunFlowStatus::Running);
+    assert_eq!(snapshot.current_step, Some(FirstRunStep::Check));
+
+    recorder.record_complete(&FirstRunCompleteEvent {
+        success: false,
+        error: Some("erro qualquer".to_owned()),
+    });
+    let snapshot = read_flow_snapshot(&path).expect("snapshot");
+    assert_eq!(snapshot.status, FirstRunFlowStatus::Failed);
+    assert_eq!(snapshot.error.as_deref(), Some("erro qualquer"));
+
+    recorder.record_complete(&FirstRunCompleteEvent {
+        success: true,
+        error: None,
+    });
+    let snapshot = read_flow_snapshot(&path).expect("snapshot");
+    assert_eq!(snapshot.status, FirstRunFlowStatus::Completed);
+    assert_eq!(snapshot.error, None);
+}
+
+#[test]
+fn eventos_e_observador_seguem_o_contrato_do_electron_e_janela_principal() {
+    assert_eq!(FIRST_RUN_PROGRESS_EVENT, "first_run:progress");
+    assert_eq!(FIRST_RUN_LOG_EVENT, "first_run:log");
+    assert_eq!(FIRST_RUN_COMPLETE_EVENT, "first_run:complete");
+
+    let progress = FirstRunProgressEvent {
+        step_id: FirstRunStep::KloudGames,
+        status: FirstRunStepStatus::Running,
+        progress: 0,
+        message: Some("Instalando Kloud Games…".to_owned()),
+    };
+    assert_eq!(
+        serde_json::to_value(&progress).expect("json"),
+        serde_json::json!({
+            "stepId": "kloud-games",
+            "status": "running",
+            "progress": 0,
+            "message": "Instalando Kloud Games…"
+        })
+    );
+
+    // O observador Tauri usa `window::main_window` + `emit_to` (nunca
+    // `get_webview_window`, que falha com WebViews filhos do Chat).
+    let source = include_str!("first_run.rs");
+    assert!(source.contains("crate::window::main_window(app)"));
+    assert!(source.contains("app.emit_to(crate::window::MAIN_WINDOW_LABEL"));
+    assert!(!source.contains("get_webview_window("));
+    for event in [
+        FIRST_RUN_PROGRESS_EVENT,
+        FIRST_RUN_LOG_EVENT,
+        FIRST_RUN_COMPLETE_EVENT,
+    ] {
+        assert!(source.contains(event));
+    }
 }
