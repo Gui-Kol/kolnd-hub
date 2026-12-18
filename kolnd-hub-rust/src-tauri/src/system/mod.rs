@@ -9,10 +9,12 @@
 
 pub mod benchmark;
 pub mod display;
+pub mod gpu;
 pub mod health;
 pub mod hwmon;
 pub mod memory;
 pub mod network;
+pub mod power;
 pub mod process;
 pub mod programs;
 pub mod ram_auto;

@@ -338,12 +338,41 @@ pub fn find_opencode_in_path() -> Option<PathBuf> {
 }
 
 /// Comando inicial enviado ao PowerShell quando a OpenCode está no PATH.
-pub fn initial_input(opencode_available: bool) -> Option<Vec<u8>> {
-    if opencode_available {
-        Some(b"opencode\r".to_vec())
-    } else {
-        None
+/// Comando inicial enviado ao PowerShell: código de início (quando houver)
+/// e, se a OpenCode estiver no PATH, `opencode`. Com API configurada a
+/// OpenCode roda com `--standalone` (servidor privado da sessão) para que o
+/// `OPENCODE_CONFIG_CONTENT` definido no ambiente seja aplicado; sem API, usa
+/// o serviço em segundo plano padrão. Cada trecho vira uma linha executada no
+/// próprio PowerShell (separadas por `\r`), nunca argumento de linha de comando
+/// do processo `CreateProcessW`.
+pub fn initial_input_for(
+    opencode_available: bool,
+    startup: Option<&str>,
+    api_configured: bool,
+) -> Option<Vec<u8>> {
+    let startup = startup
+        .map(str::trim)
+        .filter(|code| !code.is_empty() && !code.chars().any(char::is_control));
+    if startup.is_none() && !opencode_available {
+        return None;
     }
+    let mut out = String::new();
+    if let Some(code) = startup {
+        out.push_str(code);
+        out.push('\r');
+    }
+    if opencode_available {
+        if api_configured {
+            out.push_str("opencode --standalone\r");
+        } else {
+            out.push_str("opencode\r");
+        }
+    }
+    Some(out.into_bytes())
+}
+
+pub fn initial_input(opencode_available: bool) -> Option<Vec<u8>> {
+    initial_input_for(opencode_available, None, false)
 }
 
 /// Diretório inicial do terminal: `%USERPROFILE%` quando existir.

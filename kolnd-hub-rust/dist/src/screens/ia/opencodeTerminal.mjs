@@ -23,6 +23,8 @@ export const OPENCODE_COMMANDS = Object.freeze({
   pickCwd: "kolnd_ia_pick_cwd",
   resetCwd: "kolnd_ia_cwd_reset",
   fullscreen: "kolnd_ia_fullscreen_set",
+  startupGet: "kolnd_ia_startup_get",
+  setStartup: "kolnd_ia_set_startup",
 });
 
 export const OPENCODE_EVENTS = Object.freeze({
@@ -102,6 +104,29 @@ export const OPENCODE_TEXTS = Object.freeze({
     "Reiniciar o terminal para aplicar a nova pasta de trabalho",
   cwdError: "Não foi possível alterar a pasta de trabalho.",
   cwdUnknown: "Pasta padrão do usuário",
+  restart: "Reiniciar",
+  restartLabel: "Reiniciar terminal OpenCode",
+  startupTitle: "Início do OpenCode",
+  startupApiLabel: "API do OpenCode",
+  startupApiPlaceholder: "provedor/modelo ou {\"model\":\"...\"}",
+  startupApiAria: "API do OpenCode (modelo ou configuração JSON)",
+  startupCodeLabel: "Código executado ao iniciar",
+  startupCodePlaceholder: "ex.: $env:FOO='bar'",
+  startupCodeAria: "Código ou comando executado ao iniciar o terminal",
+  startupHint:
+    "A API é aplicada pelo ambiente do OpenCode (OPENCODE_CONFIG_CONTENT), sem alterar sua configuração global; com API definida, o OpenCode inicia com servidor privado (--standalone) para aplicar essa configuração. O código roda no PowerShell antes de abrir o OpenCode, em linha única.",
+  startupSave: "Salvar inicialização",
+  startupSaveAria: "Salvar API e código de início do OpenCode",
+  startupSaving: "Salvando…",
+  startupSaved: "Preferências de início salvas.",
+  startupChangedPending:
+    "Preferências de início alteradas. Reinicie o terminal para aplicar.",
+  startupRestartAria: "Reiniciar o terminal para aplicar as preferências de início",
+  startupError: "Não foi possível salvar as preferências de início.",
+  startupInvalidApi:
+    "API do OpenCode inválida. Use provedor/modelo ou um objeto JSON de configuração.",
+  startupInvalidCode:
+    "O comando de início deve ser uma linha única, sem caracteres de controle.",
 });
 
 const TONE_BY_STATUS = Object.freeze({
@@ -241,6 +266,89 @@ export function formatCwdDisplay(cwd) {
   if (typeof cwd !== "string") return OPENCODE_TEXTS.cwdUnknown;
   const trimmed = cwd.trim();
   return trimmed || OPENCODE_TEXTS.cwdUnknown;
+}
+
+export const OPENCODE_STARTUP_API_MAX = 2000;
+export const OPENCODE_STARTUP_MODEL_MAX = 200;
+export const OPENCODE_STARTUP_CODE_MAX = 1000;
+
+/** Valida o payload de `kolnd_ia_startup_get`/`set_startup`. */
+export function normalizeStartupPayload(raw) {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.api !== "string" || typeof raw.startup !== "string") {
+    return null;
+  }
+  return { api: raw.api, startup: raw.startup };
+}
+
+function hasDisallowedControl(value) {
+  if (typeof value === "string") {
+    return /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value);
+  }
+  if (Array.isArray(value)) return value.some(hasDisallowedControl);
+  if (value && typeof value === "object") {
+    return Object.entries(value).some(
+      ([key, entry]) => hasDisallowedControl(key) || hasDisallowedControl(entry),
+    );
+  }
+  return false;
+}
+
+/**
+ * Valida API e código de início espelhando as regras do backend (mesmos
+ * limites e formato; nunca executa nada — só valida o formulário local).
+ */
+export function validateStartupForm(apiInput, startupInput) {
+  const api = typeof apiInput === "string" ? apiInput.trim() : "";
+  const startup = typeof startupInput === "string" ? startupInput.trim() : "";
+  let error = null;
+  let field = null;
+  if (api) {
+    if (api.length > OPENCODE_STARTUP_API_MAX) {
+      error = "A API do OpenCode é longa demais.";
+      field = "api";
+    } else if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(api)) {
+      error = OPENCODE_TEXTS.startupInvalidApi;
+      field = "api";
+    } else if (api.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(api);
+        if (
+          !parsed ||
+          typeof parsed !== "object" ||
+          Array.isArray(parsed) ||
+          hasDisallowedControl(parsed)
+        ) {
+          throw new Error("objeto esperado");
+        }
+      } catch {
+        error = OPENCODE_TEXTS.startupInvalidApi;
+        field = "api";
+      }
+    } else if (api.length > OPENCODE_STARTUP_MODEL_MAX) {
+      error = "A API do OpenCode é longa demais.";
+      field = "api";
+    } else if (
+      api.startsWith("-") ||
+      api.includes("://") ||
+      /\s/.test(api) ||
+      !/[A-Za-z0-9]/.test(api) ||
+      !/^[\p{L}\p{N}_\-.:/@#+]+$/u.test(api)
+    ) {
+      error = OPENCODE_TEXTS.startupInvalidApi;
+      field = "api";
+    }
+  }
+  if (!error && startup) {
+    if (startup.length > OPENCODE_STARTUP_CODE_MAX) {
+      error = "O comando de início é longo demais.";
+      field = "startup";
+    } else if (/[\u0000-\u001f]/.test(startup)) {
+      error = OPENCODE_TEXTS.startupInvalidCode;
+      field = "startup";
+    }
+  }
+  return { ok: !error, error, field, values: { api, startup } };
 }
 
 /** Rótulo/nome acessível/título do botão de tela cheia conforme o estado. */
@@ -609,6 +717,11 @@ export function createOpenCodeTerminal(options = {}) {
     cwdBusy: false,
     cwdFeedback: null,
     cwdPendingRestart: false,
+    startup: { api: "", startup: "" },
+    startupLoaded: false,
+    startupBusy: false,
+    startupFeedback: null,
+    startupPendingRestart: false,
     fullscreen: false,
   };
 
@@ -622,11 +735,18 @@ export function createOpenCodeTerminal(options = {}) {
   let startGroup = null;
   let stopGroup = null;
   let retryGroup = null;
+  let restartGroup = null;
   let logsToggleGroup = null;
   let fullscreenGroup = null;
   let cwdPathEl = null;
   let cwdFeedbackEl = null;
   let cwdFeedbackText = null;
+  let startupApiInput = null;
+  let startupCodeInput = null;
+  let startupFeedbackEl = null;
+  let startupFeedbackText = null;
+  let startupRestartGroup = null;
+  let startupSaveGroup = null;
   let chooseCwdGroup = null;
   let resetCwdGroup = null;
   let restartCwdGroup = null;
@@ -758,6 +878,7 @@ export function createOpenCodeTerminal(options = {}) {
     if (normalized.status === "stopped") {
       state.startedOnce = false;
       clearCwdPendingAfterStart();
+      clearStartupPendingAfterStart();
     }
     clearOperationError();
     syncView();
@@ -858,6 +979,10 @@ export function createOpenCodeTerminal(options = {}) {
     setButtonDisabled(startGroup, state.busy);
     setButtonDisabled(stopGroup, state.busy);
     setButtonDisabled(retryGroup, state.busy);
+    if (restartGroup) {
+      restartGroup.hidden = view.statusId === "stopped";
+      setButtonDisabled(restartGroup, state.busy);
+    }
     const showError = view.showBanner || Boolean(state.operationError);
     if (errorBanner) {
       errorBanner.hidden = !showError;
@@ -877,6 +1002,7 @@ export function createOpenCodeTerminal(options = {}) {
       }
     }
     syncCwdView();
+    syncStartupView();
   }
 
   function measureMetrics() {
@@ -1057,6 +1183,7 @@ export function createOpenCodeTerminal(options = {}) {
       state.lastSentCols = state.cols;
       state.lastSentRows = state.rows;
       clearCwdPendingAfterStart();
+      clearStartupPendingAfterStart();
       return true;
     } catch (error) {
       if (!state.destroyed) {
@@ -1082,6 +1209,7 @@ export function createOpenCodeTerminal(options = {}) {
       applySnapshot(snapshot, { replayOutput: false });
       state.startedOnce = false;
       clearCwdPendingAfterStart();
+      clearStartupPendingAfterStart();
       state.lastSentCols = 0;
       state.lastSentRows = 0;
       announce(OPENCODE_TEXTS.stoppedAnnounce);
@@ -1126,6 +1254,7 @@ export function createOpenCodeTerminal(options = {}) {
       state.lastSentCols = state.cols;
       state.lastSentRows = state.rows;
       clearCwdPendingAfterStart();
+      clearStartupPendingAfterStart();
       return true;
     } catch (error) {
       if (!state.destroyed) {
@@ -1442,6 +1571,142 @@ export function createOpenCodeTerminal(options = {}) {
     return restartSession();
   }
 
+  // ── API e código executados ao iniciar o OpenCode ──────────────────────────
+
+  function syncStartupInputs() {
+    if (startupApiInput) startupApiInput.value = state.startup.api;
+    if (startupCodeInput) startupCodeInput.value = state.startup.startup;
+  }
+
+  function syncStartupView() {
+    if (!startupApiInput && !startupFeedbackEl && !startupSaveGroup) return;
+    setButtonDisabled(startupSaveGroup, state.startupBusy);
+    if (startupRestartGroup) {
+      startupRestartGroup.hidden = !state.startupPendingRestart;
+      setButtonDisabled(startupRestartGroup, state.startupBusy || state.busy);
+    }
+    const feedback = state.startupFeedback;
+    if (startupFeedbackEl && startupFeedbackText) {
+      startupFeedbackText.textContent = feedback?.text ?? "";
+      if (feedback?.tone) startupFeedbackEl.dataset.tone = feedback.tone;
+      else delete startupFeedbackEl.dataset.tone;
+      startupFeedbackEl.setAttribute(
+        "role",
+        feedback?.tone === "error" ? "alert" : "status",
+      );
+      startupFeedbackEl.hidden = !feedback?.text;
+    }
+  }
+
+  function setStartupFeedback(tone, text) {
+    state.startupFeedback = text ? { tone, text } : null;
+    syncStartupView();
+  }
+
+  function adoptStartupState(raw) {
+    const normalized = normalizeStartupPayload(raw);
+    if (!normalized) return null;
+    const previous = state.startup;
+    const running = state.startedOnce && state.status !== "stopped";
+    state.startup = normalized;
+    state.startupLoaded = true;
+    const changed =
+      normalized.api !== previous.api || normalized.startup !== previous.startup;
+    if (running && changed) state.startupPendingRestart = true;
+    if (!running) state.startupPendingRestart = false;
+    syncStartupInputs();
+    syncStartupView();
+    return {
+      changed,
+      running,
+      pending: state.startupPendingRestart,
+      state: normalized,
+    };
+  }
+
+  function clearStartupPendingAfterStart() {
+    const wasPending = state.startupPendingRestart;
+    state.startupPendingRestart = false;
+    if (
+      wasPending &&
+      state.startupFeedback?.text === OPENCODE_TEXTS.startupChangedPending
+    ) {
+      state.startupFeedback = null;
+    }
+    syncStartupView();
+  }
+
+  async function refreshStartup() {
+    if (state.destroyed || typeof invoke !== "function") return null;
+    try {
+      const response = await invoke(OPENCODE_COMMANDS.startupGet);
+      if (state.destroyed) return null;
+      const payload = unwrapIpcData(response, OPENCODE_TEXTS.startupError);
+      const adopted = adoptStartupState(payload);
+      return adopted ? adopted.state : null;
+    } catch {
+      // Falha ao consultar não impede o terminal de iniciar.
+      return null;
+    }
+  }
+
+  async function saveStartup() {
+    if (state.destroyed || state.startupBusy) return false;
+    if (typeof invoke !== "function") {
+      setStartupFeedback("error", OPENCODE_TEXTS.integrationMissing);
+      return false;
+    }
+    const validation = validateStartupForm(
+      startupApiInput?.value ?? state.startup.api,
+      startupCodeInput?.value ?? state.startup.startup,
+    );
+    if (!validation.ok) {
+      setStartupFeedback("error", validation.error || OPENCODE_TEXTS.startupError);
+      return false;
+    }
+    state.startupBusy = true;
+    setStartupFeedback("info", OPENCODE_TEXTS.startupSaving);
+    try {
+      const response = await invoke(OPENCODE_COMMANDS.setStartup, {
+        args: validation.values,
+      });
+      if (state.destroyed) return false;
+      state.startupBusy = false;
+      const payload = normalizeStartupPayload(
+        unwrapIpcData(response, OPENCODE_TEXTS.startupError),
+      );
+      if (!payload) {
+        setStartupFeedback("error", OPENCODE_TEXTS.invalidResponse);
+        return false;
+      }
+      const adopted = adoptStartupState(payload);
+      if (!adopted) {
+        setStartupFeedback("error", OPENCODE_TEXTS.invalidResponse);
+        return false;
+      }
+      if (adopted.pending) {
+        setStartupFeedback("warning", OPENCODE_TEXTS.startupChangedPending);
+      } else {
+        setStartupFeedback("success", OPENCODE_TEXTS.startupSaved);
+      }
+      announce(OPENCODE_TEXTS.startupSaved);
+      return true;
+    } catch (error) {
+      if (!state.destroyed) {
+        state.startupBusy = false;
+        setStartupFeedback(
+          "error",
+          errorMessageFrom(error, OPENCODE_TEXTS.startupError),
+        );
+      }
+      return false;
+    }
+  }
+
+  function restartForStartup() {
+    return restartSession();
+  }
+
   // ── Tela cheia do terminal (overlay + janela via backend) ────────────────
 
   function findShellElement() {
@@ -1652,6 +1917,20 @@ export function createOpenCodeTerminal(options = {}) {
         else void restartSession();
       },
     });
+    restartGroup = createButton({
+      doc,
+      label: OPENCODE_TEXTS.restart,
+      variant: "secondary",
+      size: "sm",
+      ariaLabel: OPENCODE_TEXTS.restartLabel,
+      onClick: () => {
+        void restartSession();
+      },
+    });
+    if (restartGroup.button) {
+      restartGroup.button.dataset.opencodeAction = "restart";
+    }
+    restartGroup.hidden = true;
     logsToggleGroup = createButton({
       doc,
       label: OPENCODE_TEXTS.logsToggle,
@@ -1682,6 +1961,7 @@ export function createOpenCodeTerminal(options = {}) {
       startGroup,
       stopGroup,
       retryGroup,
+      restartGroup,
       logsToggleGroup,
       fullscreenGroup,
     );
@@ -1751,6 +2031,88 @@ export function createOpenCodeTerminal(options = {}) {
     cwdFeedbackEl.append(cwdFeedbackText, restartCwdGroup);
     workspace.append(cwdLabel, cwdPathEl, cwdActions, cwdFeedbackEl);
 
+    const startupPanel = createEl(
+      "section",
+      "kolnd-opencode__startup",
+    );
+    startupPanel.setAttribute("aria-label", OPENCODE_TEXTS.startupTitle);
+    startupPanel.append(
+      createEl("h3", "kolnd-opencode__startup-title", OPENCODE_TEXTS.startupTitle),
+      createEl("p", "kolnd-opencode__startup-hint", OPENCODE_TEXTS.startupHint),
+    );
+    const apiField = createEl("label", "kolnd-opencode__field");
+    apiField.htmlFor = `kolnd-opencode-api-${componentId}`;
+    apiField.append(
+      createEl("span", "kolnd-opencode__field-label", OPENCODE_TEXTS.startupApiLabel),
+    );
+    startupApiInput = createEl("input", "kolnd-opencode__input");
+    startupApiInput.id = `kolnd-opencode-api-${componentId}`;
+    startupApiInput.type = "text";
+    startupApiInput.placeholder = OPENCODE_TEXTS.startupApiPlaceholder;
+    startupApiInput.autocomplete = "off";
+    startupApiInput.spellcheck = false;
+    startupApiInput.setAttribute("aria-label", OPENCODE_TEXTS.startupApiAria);
+    startupApiInput.addEventListener("input", () => {
+      if (state.startupFeedback?.tone === "error") setStartupFeedback(null, "");
+    });
+    apiField.append(startupApiInput);
+    const codeField = createEl("label", "kolnd-opencode__field");
+    codeField.htmlFor = `kolnd-opencode-startup-${componentId}`;
+    codeField.append(
+      createEl("span", "kolnd-opencode__field-label", OPENCODE_TEXTS.startupCodeLabel),
+    );
+    startupCodeInput = createEl("input", "kolnd-opencode__input");
+    startupCodeInput.id = `kolnd-opencode-startup-${componentId}`;
+    startupCodeInput.type = "text";
+    startupCodeInput.placeholder = OPENCODE_TEXTS.startupCodePlaceholder;
+    startupCodeInput.autocomplete = "off";
+    startupCodeInput.spellcheck = false;
+    startupCodeInput.setAttribute("aria-label", OPENCODE_TEXTS.startupCodeAria);
+    startupCodeInput.addEventListener("input", () => {
+      if (state.startupFeedback?.tone === "error") setStartupFeedback(null, "");
+    });
+    codeField.append(startupCodeInput);
+    const startupActions = createEl("div", "kolnd-opencode__startup-actions");
+    startupSaveGroup = createButton({
+      doc,
+      label: OPENCODE_TEXTS.startupSave,
+      variant: "secondary",
+      size: "sm",
+      ariaLabel: OPENCODE_TEXTS.startupSaveAria,
+      onClick: () => {
+        void saveStartup();
+      },
+    });
+    if (startupSaveGroup.button) {
+      startupSaveGroup.button.dataset.opencodeAction = "save-startup";
+    }
+    startupFeedbackEl = createEl("div", "kolnd-opencode__startup-feedback");
+    startupFeedbackEl.setAttribute("role", "status");
+    startupFeedbackEl.setAttribute("aria-live", "polite");
+    startupFeedbackEl.setAttribute("aria-atomic", "true");
+    startupFeedbackEl.hidden = true;
+    startupFeedbackText = createEl(
+      "span",
+      "kolnd-opencode__startup-feedback-text",
+    );
+    startupRestartGroup = createButton({
+      doc,
+      label: OPENCODE_TEXTS.cwdRestart,
+      variant: "secondary",
+      size: "sm",
+      ariaLabel: OPENCODE_TEXTS.startupRestartAria,
+      onClick: () => {
+        void restartForStartup();
+      },
+    });
+    if (startupRestartGroup.button) {
+      startupRestartGroup.button.dataset.opencodeAction = "restart-startup";
+    }
+    startupRestartGroup.hidden = true;
+    startupFeedbackEl.append(startupFeedbackText, startupRestartGroup);
+    startupActions.append(startupSaveGroup, startupFeedbackEl);
+    startupPanel.append(apiField, codeField, startupActions);
+
     liveRegion = createEl("p", "kolnd-opencode__live sr-only");
     liveRegion.setAttribute("role", "status");
     liveRegion.setAttribute("aria-live", "polite");
@@ -1817,6 +2179,7 @@ export function createOpenCodeTerminal(options = {}) {
     root.append(
       header,
       workspace,
+      startupPanel,
       liveRegion,
       errorBanner,
       terminalWrap,
@@ -1866,6 +2229,8 @@ export function createOpenCodeTerminal(options = {}) {
     state.activated = true;
     if (firstActivation) {
       await refreshCwd();
+      if (state.destroyed) return false;
+      await refreshStartup();
       if (state.destroyed) return false;
       const started = await startSession();
       if (firstActivation && started && !state.destroyed) focus();
@@ -1939,11 +2304,18 @@ export function createOpenCodeTerminal(options = {}) {
     startGroup = null;
     stopGroup = null;
     retryGroup = null;
+    restartGroup = null;
     logsToggleGroup = null;
     fullscreenGroup = null;
     cwdPathEl = null;
     cwdFeedbackEl = null;
     cwdFeedbackText = null;
+    startupApiInput = null;
+    startupCodeInput = null;
+    startupFeedbackEl = null;
+    startupFeedbackText = null;
+    startupRestartGroup = null;
+    startupSaveGroup = null;
     chooseCwdGroup = null;
     resetCwdGroup = null;
     restartCwdGroup = null;
@@ -1975,6 +2347,9 @@ export function createOpenCodeTerminal(options = {}) {
     chooseCwd,
     resetCwd,
     restartForCwd,
+    refreshStartup,
+    saveStartup,
+    restartForStartup,
     enterFullscreen,
     exitFullscreen,
     toggleFullscreen,
@@ -1999,6 +2374,13 @@ export function createOpenCodeTerminal(options = {}) {
       cwdBusy: state.cwdBusy,
       cwdPendingRestart: state.cwdPendingRestart,
       cwdFeedback: state.cwdFeedback ? { ...state.cwdFeedback } : null,
+      startup: { ...state.startup },
+      startupLoaded: state.startupLoaded,
+      startupBusy: state.startupBusy,
+      startupPendingRestart: state.startupPendingRestart,
+      startupFeedback: state.startupFeedback
+        ? { ...state.startupFeedback }
+        : null,
       fullscreen: state.fullscreen,
       cellWidth: state.cellWidth,
       cellHeight: state.cellHeight,

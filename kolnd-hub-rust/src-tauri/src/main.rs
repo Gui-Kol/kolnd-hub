@@ -81,6 +81,8 @@ fn main() {
         .manage(Arc::new(system::winget::WingetState::new()))
         // Confirmação/reversão automática de alterações de resolução/escala.
         .manage(Arc::new(system::display::DisplayChangeState::new()))
+        // Deadline local do desligamento programado (aba Vídeo e energia).
+        .manage(Arc::new(system::power::PowerScheduleState::open_default()))
         // Trava de reentrância da desinstalação de programas instalados.
         .manage(Arc::new(system::programs::ProgramUninstallState::new()))
         // Teste de velocidade da aba Rede/DNS (um por vez, cancelável).
@@ -195,6 +197,9 @@ fn main() {
             ipc::system::system_video_scale_set,
             ipc::system::system_video_change_confirm,
             ipc::system::system_video_change_revert,
+            ipc::system::system_power_schedule_get,
+            ipc::system::system_power_schedule_shutdown,
+            ipc::system::system_power_cancel_shutdown,
             ipc::system::system_winget_list,
             ipc::system::system_winget_upgrade,
             ipc::system::system_winget_cancel,
@@ -281,6 +286,8 @@ fn main() {
             ipc::kolnd_ia::kolnd_ia_pick_cwd,
             ipc::kolnd_ia::kolnd_ia_cwd_reset,
             ipc::kolnd_ia::kolnd_ia_fullscreen_set,
+            ipc::kolnd_ia::kolnd_ia_startup_get,
+            ipc::kolnd_ia::kolnd_ia_set_startup,
             ipc::app::app_launch,
             ipc::app::app_stop,
             ipc::app::app_status,

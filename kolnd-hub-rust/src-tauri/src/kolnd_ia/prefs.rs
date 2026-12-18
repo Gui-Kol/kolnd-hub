@@ -10,8 +10,9 @@
 //! Nada sai da máquina; o caminho nunca é ecoado em mensagens de erro nem
 //! registrado em excesso no logger.
 
-use crate::kolnd_ia::bridge::{default_working_dir, TERMINAL_SCOPE};
+use crate::kolnd_ia::bridge::{default_working_dir, DEFAULT_ENV_OVERRIDES, TERMINAL_SCOPE};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::io::Write as IoWrite;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,21 @@ use std::sync::{Mutex, MutexGuard};
 pub const MAX_CWD_CHARS: usize = 1024;
 /// Nome do arquivo de preferências dentro de `%APPDATA%\kolnd-hub\kolnd-ia\`.
 pub const PREFS_FILE_NAME: &str = "prefs.json";
+/// Limite de caracteres da API/configuração do OpenCode persistida.
+pub const MAX_OPENCODE_API_CHARS: usize = 2000;
+/// Limite de caracteres de uma referência de modelo (`provedor/modelo#variante`).
+pub const MAX_OPENCODE_MODEL_CHARS: usize = 200;
+/// Limite de caracteres do código/comando executado ao iniciar o terminal.
+pub const MAX_STARTUP_COMMAND_CHARS: usize = 1000;
+
+pub const MSG_STARTUP_API_TOO_LONG: &str = "A API do OpenCode é longa demais.";
+pub const MSG_STARTUP_API_INVALID: &str =
+    "API do OpenCode inválida. Use provedor/modelo ou um objeto JSON de configuração.";
+pub const MSG_STARTUP_COMMAND_TOO_LONG: &str = "O comando de início é longo demais.";
+pub const MSG_STARTUP_COMMAND_INVALID: &str =
+    "O comando de início deve ser uma linha única, sem caracteres de controle.";
+pub const MSG_STARTUP_SAVE_FAILED: &str =
+    "Não foi possível salvar as preferências de início do OpenCode.";
 
 pub const MSG_CWD_EMPTY: &str = "Pasta de trabalho vazia.";
 pub const MSG_CWD_TOO_LONG: &str = "Caminho da pasta de trabalho longo demais.";
@@ -65,6 +81,157 @@ impl CwdError {
 pub enum CwdUpdateError {
     Invalid(CwdError),
     Save,
+}
+
+/// Erros de validação/gravação das preferências de início do OpenCode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupError {
+    ApiTooLong,
+    ApiInvalid,
+    CommandTooLong,
+    CommandInvalid,
+}
+
+impl StartupError {
+    pub fn user_message(self) -> &'static str {
+        match self {
+            Self::ApiTooLong => MSG_STARTUP_API_TOO_LONG,
+            Self::ApiInvalid => MSG_STARTUP_API_INVALID,
+            Self::CommandTooLong => MSG_STARTUP_COMMAND_TOO_LONG,
+            Self::CommandInvalid => MSG_STARTUP_COMMAND_INVALID,
+        }
+    }
+}
+
+/// Erro ao persistir as preferências de início.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupUpdateError {
+    Invalid(StartupError),
+    Save,
+}
+
+impl StartupUpdateError {
+    pub fn user_message(self) -> &'static str {
+        match self {
+            Self::Invalid(error) => error.user_message(),
+            Self::Save => MSG_STARTUP_SAVE_FAILED,
+        }
+    }
+}
+
+/// Estado exposto à UI das preferências de início do OpenCode.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KolndIaStartupPayload {
+    pub api: String,
+    pub startup: String,
+}
+
+fn json_contains_disallowed_control(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t')),
+        Value::Array(items) => items.iter().any(json_contains_disallowed_control),
+        Value::Object(map) => map.iter().any(|(key, entry)| {
+            key.chars()
+                .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+                || json_contains_disallowed_control(entry)
+        }),
+        _ => false,
+    }
+}
+
+/// Valida a "API do OpenCode": vazio limpa; senão aceita uma referência de
+/// modelo (`provedor/modelo`) ou um objeto JSON de configuração (ex.:
+/// `{"model":"..."}` ou provider/baseURL). Nunca ecoa o valor em erro.
+pub fn validate_opencode_api(raw: &str) -> Result<Option<String>, StartupError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_OPENCODE_API_CHARS {
+        return Err(StartupError::ApiTooLong);
+    }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+    {
+        return Err(StartupError::ApiInvalid);
+    }
+    if trimmed.starts_with('{') {
+        let parsed: Value = serde_json::from_str(trimmed).map_err(|_| StartupError::ApiInvalid)?;
+        if !parsed.is_object() || json_contains_disallowed_control(&parsed) {
+            return Err(StartupError::ApiInvalid);
+        }
+        let compact = serde_json::to_string(&parsed).map_err(|_| StartupError::ApiInvalid)?;
+        if compact.chars().count() > MAX_OPENCODE_API_CHARS {
+            return Err(StartupError::ApiTooLong);
+        }
+        return Ok(Some(compact));
+    }
+    if trimmed.chars().count() > MAX_OPENCODE_MODEL_CHARS {
+        return Err(StartupError::ApiTooLong);
+    }
+    if trimmed.starts_with('-')
+        || trimmed.contains("://")
+        || trimmed
+            .chars()
+            .any(|ch| ch == '\0' || ch.is_whitespace() || ch.is_control())
+        || !trimmed.chars().any(|ch| ch.is_alphanumeric())
+        || !trimmed.chars().all(|ch| {
+            ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.' | '/' | ':' | '@' | '#' | '+')
+        })
+    {
+        return Err(StartupError::ApiInvalid);
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Valida o código/comando executado ao iniciar: vazio limpa; senão uma linha
+/// única (sem CR/LF/controle), com tamanho limitado.
+pub fn validate_startup_command(raw: &str) -> Result<Option<String>, StartupError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_STARTUP_COMMAND_CHARS {
+        return Err(StartupError::CommandTooLong);
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(StartupError::CommandInvalid);
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Monta o `OPENCODE_CONFIG_CONTENT` (documento virtual mesclado pelo
+/// OpenCode v2 com a configuração do usuário): objeto JSON é usado como está;
+/// referência de modelo vira `{"model":"..."}` via `serde_json` (sem injeção).
+pub fn opencode_config_content(api: Option<&str>) -> Option<String> {
+    let api = api?.trim();
+    if api.is_empty() {
+        return None;
+    }
+    if api.starts_with('{') {
+        validate_opencode_api(api).ok().flatten()
+    } else {
+        let validated = validate_opencode_api(api).ok().flatten()?;
+        serde_json::to_string(&serde_json::json!({ "model": validated })).ok()
+    }
+}
+
+/// Variáveis de ambiente do PTY: overrides padrão (`TERM`/`COLORTERM`/`KOLND_IA`)
+/// e `OPENCODE_CONFIG_CONTENT` quando há API configurada. Os valores vão no
+/// bloco de ambiente do `CreateProcessW`, nunca na linha de comando.
+pub fn terminal_env_overrides(api: Option<&str>) -> Vec<(String, String)> {
+    let mut overrides: Vec<(String, String)> = DEFAULT_ENV_OVERRIDES
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect();
+    if let Some(content) = opencode_config_content(api) {
+        overrides.push(("OPENCODE_CONFIG_CONTENT".to_owned(), content));
+    }
+    overrides
 }
 
 impl CwdUpdateError {
@@ -267,6 +434,12 @@ pub struct KolndIaPickCwdResult {
 pub struct KolndIaPrefs {
     #[serde(default)]
     pub cwd: Option<String>,
+    /// API/modelo/configuração do OpenCode aplicada ao iniciar (`opencodeApi`).
+    #[serde(default)]
+    pub opencode_api: Option<String>,
+    /// Código/comando executado no PowerShell ao abrir o terminal.
+    #[serde(default)]
+    pub startup_command: Option<String>,
 }
 
 /// Caminho do arquivo de preferências dentro de uma raiz de dados do app.
@@ -297,6 +470,14 @@ fn clean_stored_cwd(value: Option<String>) -> Option<String> {
     })
 }
 
+fn clean_stored_api(value: Option<String>) -> Option<String> {
+    value.and_then(|raw| validate_opencode_api(&raw).ok().flatten())
+}
+
+fn clean_stored_startup(value: Option<String>) -> Option<String> {
+    value.and_then(|raw| validate_startup_command(&raw).ok().flatten())
+}
+
 /// Lê as preferências de forma tolerante: ausente/corrompido cai no padrão.
 pub fn load_prefs(path: &Path) -> KolndIaPrefs {
     let Ok(text) = fs::read_to_string(path) else {
@@ -305,6 +486,8 @@ pub fn load_prefs(path: &Path) -> KolndIaPrefs {
     match serde_json::from_str::<KolndIaPrefs>(&text) {
         Ok(mut prefs) => {
             prefs.cwd = clean_stored_cwd(prefs.cwd);
+            prefs.opencode_api = clean_stored_api(prefs.opencode_api);
+            prefs.startup_command = clean_stored_startup(prefs.startup_command);
             prefs
         }
         Err(_) => {
@@ -380,6 +563,51 @@ impl KolndIaPrefsState {
         self.lock().cwd.clone()
     }
 
+    /// API persistida do OpenCode (`None` = padrão do OpenCode).
+    pub fn configured_opencode_api(&self) -> Option<String> {
+        self.lock().opencode_api.clone()
+    }
+
+    /// Código/comando persistido executado ao iniciar (`None` = nenhum).
+    pub fn configured_startup_command(&self) -> Option<String> {
+        self.lock().startup_command.clone()
+    }
+
+    /// Payload para a UI (strings vazias quando não configurado).
+    pub fn startup_payload(&self) -> KolndIaStartupPayload {
+        let guard = self.lock();
+        KolndIaStartupPayload {
+            api: guard.opencode_api.clone().unwrap_or_default(),
+            startup: guard.startup_command.clone().unwrap_or_default(),
+        }
+    }
+
+    /// Valida, persiste e atualiza API/código de início preservando a pasta.
+    pub fn set_startup(
+        &self,
+        api_raw: &str,
+        startup_raw: &str,
+    ) -> Result<KolndIaStartupPayload, StartupUpdateError> {
+        let api = validate_opencode_api(api_raw).map_err(StartupUpdateError::Invalid)?;
+        let startup = validate_startup_command(startup_raw).map_err(StartupUpdateError::Invalid)?;
+        let mut guard = self.lock();
+        let next = KolndIaPrefs {
+            cwd: guard.cwd.clone(),
+            opencode_api: api,
+            startup_command: startup,
+        };
+        if let Some(file) = self.path.as_deref() {
+            save_prefs(file, &next).map_err(|_| StartupUpdateError::Save)?;
+        }
+        *guard = next;
+        let payload = KolndIaStartupPayload {
+            api: guard.opencode_api.clone().unwrap_or_default(),
+            startup: guard.startup_command.clone().unwrap_or_default(),
+        };
+        drop(guard);
+        Ok(payload)
+    }
+
     /// Resolução completa com a sonda real (pasta efetiva + fallback).
     pub fn resolved_cwd(&self) -> ResolvedWorkingDir {
         resolve_working_dir(self.configured_cwd().as_deref(), default_working_dir())
@@ -397,8 +625,14 @@ impl KolndIaPrefsState {
             Some(path) => Some(validate_working_dir_path(path).map_err(CwdUpdateError::Invalid)?),
             None => None,
         };
+        let (api, startup) = {
+            let guard = self.lock();
+            (guard.opencode_api.clone(), guard.startup_command.clone())
+        };
         let next = KolndIaPrefs {
             cwd: next_cwd.map(|path| path.to_string_lossy().into_owned()),
+            opencode_api: api,
+            startup_command: startup,
         };
         let mut guard = self.lock();
         if let Some(file) = self.path.as_deref() {

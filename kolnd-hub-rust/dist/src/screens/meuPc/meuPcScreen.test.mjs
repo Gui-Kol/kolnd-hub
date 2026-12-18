@@ -50,7 +50,19 @@ import {
   summarizeTempPreview,
   unwrapIpcResponse,
   validateHudForm,
-  validateRamAutoForm
+  validateRamAutoForm,
+  describeMonitorGpu,
+  formatShutdownClock,
+  formatShutdownCountdown,
+  formatShutdownRemaining,
+  formatVramGb,
+  normalizeHudItems,
+  normalizePowerActionResult,
+  normalizePowerScheduleStatus,
+  remainingShutdownSeconds,
+  validateShutdownMinutes,
+  HUD_ITEM_TOGGLES,
+  HUD_DEFAULT_ITEMS
 } from './meuPcScreen.mjs'
 
 test('benchmark: entradas, delta, data e gauge', () => {
@@ -834,4 +846,145 @@ test('validateHudForm valida campos e normaliza valores', () => {
   assert.ok(invalid.errors.width)
   assert.ok(invalid.errors.scale)
   assert.ok(invalid.errors.backgroundOpacity)
+})
+
+test('desligamento programado: validacao, normalizacao e formatacao', () => {
+  assert.equal(validateShutdownMinutes(1), 1)
+  assert.equal(validateShutdownMinutes(1440), 1440)
+  assert.equal(validateShutdownMinutes(' 30 '), 30)
+  for (const invalid of [0, 1441, -1, 1.5, '1,5', '', '   ', null, undefined, 'abc']) {
+    assert.equal(validateShutdownMinutes(invalid), null)
+  }
+
+  assert.equal(remainingShutdownSeconds(null, 1000), null)
+  assert.equal(remainingShutdownSeconds('x', 1000), null)
+  assert.equal(remainingShutdownSeconds(1000, 'x'), null)
+  assert.equal(remainingShutdownSeconds(61000, 1000), 60)
+  assert.equal(remainingShutdownSeconds(1000, 5000), 0)
+
+  assert.equal(formatShutdownRemaining(3600), '1 h')
+  assert.equal(formatShutdownRemaining(3601), '1 h 1 min')
+  assert.equal(formatShutdownRemaining(2700), '45 min')
+  assert.equal(formatShutdownRemaining('x'), '0 min')
+  assert.equal(formatShutdownCountdown(3661), '01:01:01')
+  assert.equal(formatShutdownCountdown(NaN), '00:00:00')
+  assert.equal(formatShutdownCountdown(0), '00:00:00')
+  assert.match(formatShutdownClock(Date.now()), /^\d{2}:\d{2}$/)
+  assert.equal(formatShutdownClock('x'), '--:--')
+  assert.equal(formatShutdownClock(NaN), '--:--')
+
+  const inactive = { active: false, shutdownAt: null, secondsRemaining: null }
+  assert.deepEqual(normalizePowerScheduleStatus(inactive), inactive)
+  assert.deepEqual(normalizePowerScheduleStatus({ active: false }), inactive)
+  assert.deepEqual(
+    normalizePowerScheduleStatus({ active: true, shutdownAt: 123456, secondsRemaining: 60 }),
+    { active: true, shutdownAt: 123456, secondsRemaining: 60 }
+  )
+  assert.deepEqual(
+    normalizePowerScheduleStatus({ active: true, shutdownAt: 123456, secondsRemaining: null }),
+    { active: true, shutdownAt: 123456, secondsRemaining: null }
+  )
+  for (const invalid of [
+    null,
+    'x',
+    [],
+    { active: 'sim' },
+    { active: true, shutdownAt: 'x', secondsRemaining: 1 },
+    { active: true, shutdownAt: 1, secondsRemaining: 'x' },
+    { active: true, shutdownAt: null, secondsRemaining: 1 }
+  ]) {
+    assert.equal(normalizePowerScheduleStatus(invalid), null)
+  }
+
+  assert.deepEqual(normalizePowerActionResult({ ok: true, status: inactive }), {
+    ok: true,
+    error: undefined,
+    status: inactive
+  })
+  assert.deepEqual(
+    normalizePowerActionResult({ ok: false, error: 'falhou', status: inactive }),
+    { ok: false, error: 'falhou', status: inactive }
+  )
+  assert.equal(normalizePowerActionResult(null), null)
+  assert.equal(normalizePowerActionResult({ ok: 'sim', status: inactive }), null)
+  assert.equal(normalizePowerActionResult({ ok: true, status: inactive, error: 5 }), null)
+})
+
+test('itens do HUD: defaults, normalizacao e formulario', () => {
+  assert.ok(HUD_ITEM_TOGGLES.length >= 6)
+  assert.equal(HUD_DEFAULT_ITEMS.fps, true)
+  assert.equal(HUD_DEFAULT_ITEMS.updated, false)
+  assert.deepEqual(normalizeHudItems(undefined), { ...HUD_DEFAULT_ITEMS })
+  assert.deepEqual(normalizeHudItems({ fps: false, process: 'x', extra: true }), {
+    ...HUD_DEFAULT_ITEMS,
+    fps: false
+  })
+  assert.deepEqual(normalizeHudItems([1, 2]), { ...HUD_DEFAULT_ITEMS })
+  const withItems = validateHudForm({
+    shortcut: 'Shift+Insert',
+    visible: false,
+    width: 300,
+    scale: 'normal',
+    backgroundOpacity: 60,
+    items: { fps: false }
+  })
+  assert.equal(withItems.ok, true)
+  assert.equal(withItems.values.items.fps, false)
+  assert.equal(withItems.values.items.frametime, true)
+})
+
+test('GPU do monitor: descricao, VRAM e historico', () => {
+  assert.deepEqual(describeMonitorGpu(null), {
+    usage: 'Carregando…',
+    usageAvailable: false,
+    vram: null,
+    detail: 'Aguardando amostra'
+  })
+  assert.deepEqual(
+    describeMonitorGpu({
+      gpuUsagePercent: 12.5,
+      gpuVramUsedMb: 1024,
+      gpuVramTotalMb: 8192
+    }),
+    {
+      usage: '13%',
+      usageAvailable: true,
+      vram: '1,0 GB de 8,0 GB',
+      detail: 'Uso 13% · VRAM 1,0 GB de 8,0 GB'
+    }
+  )
+  assert.equal(
+    describeMonitorGpu({ gpuUsagePercent: null, gpuVramTotalMb: 8192 }).detail,
+    'Uso indisponível · VRAM 8,0 GB'
+  )
+  assert.equal(describeMonitorGpu({ gpuVramUsedMb: 512 }).vram, '0,5 GB')
+  assert.equal(describeMonitorGpu({}).detail, 'Uso indisponível')
+  assert.equal(formatVramGb(0), '0,0 GB')
+  assert.equal(formatVramGb(null), '—')
+  assert.equal(formatVramGb(-1), '—')
+
+  const snapshot = normalizeHwmonSnapshot({
+    capturedAt: '2026-12-16T12:00:00.000Z',
+    cpuUsagePercent: 10,
+    gpuModel: 'RTX',
+    gpuUsagePercent: 25,
+    gpuVramUsedMb: 100,
+    gpuVramTotalMb: 8000,
+    gpuTempC: 50,
+    ramUsedPercent: 40,
+    ramUsedBytes: 1,
+    ramTotalBytes: 2,
+    processes: []
+  })
+  assert.equal(snapshot.gpuUsagePercent, 25)
+  assert.equal(snapshot.gpuVramUsedMb, 100)
+  assert.equal(snapshot.gpuVramTotalMb, 8000)
+  assert.equal(snapshot.gpuTempC, 50)
+  const history = pushMonitorHistory({ cpu: [], ram: [] }, snapshot, 2)
+  assert.deepEqual(history.gpu, [25])
+  pushMonitorHistory(history, snapshot, 2)
+  pushMonitorHistory(history, snapshot, 2)
+  assert.deepEqual(history.gpu, [25, 25])
+  const noGpu = pushMonitorHistory(null, { cpuUsagePercent: 5, ramUsedPercent: 10 })
+  assert.equal(noGpu.gpu, undefined)
 })

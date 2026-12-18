@@ -683,41 +683,10 @@ fn detect_cpu_ghz() -> Option<f64> {
 }
 
 fn detect_gpus() -> (Option<String>, Option<u64>) {
-    let mut names: Vec<String> = Vec::new();
-    let mut max_vram_mb: Option<u64> = None;
-    for index in 0..4u32 {
-        let key = format!(
-            "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\{index:04}"
-        );
-        let Some(name) = query_registry_value(&key, "DriverDesc")
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-        else {
-            continue;
-        };
-        if !names
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&name))
-        {
-            names.push(name);
-        }
-        if let Some(raw) = query_registry_value(&key, "HardwareInformation.qwMemorySize") {
-            if let Some(bytes) = parse_registry_u64(&raw) {
-                if bytes > 0 {
-                    let mb = bytes / (1024 * 1024);
-                    if mb > 0 {
-                        max_vram_mb = Some(max_vram_mb.map_or(mb, |current| current.max(mb)));
-                    }
-                }
-            }
-        }
-    }
-    let joined = if names.is_empty() {
-        None
-    } else {
-        Some(names.join(" / "))
-    };
-    (joined, max_vram_mb)
+    // Fonte confiável (registro filtrado + prioridade por fabricante): ignora
+    // adaptadores virtuais (ex.: Parsec) e não junta todos os nomes.
+    let identity = crate::system::gpu::primary_gpu_identity();
+    (identity.model, identity.vram_total_mb)
 }
 
 fn detect_logical_cores() -> Option<u32> {

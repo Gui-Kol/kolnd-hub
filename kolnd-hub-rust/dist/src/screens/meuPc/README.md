@@ -212,6 +212,43 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
    validação inline, salvar com feedback, status/última execução); otimizar e
    limpar standby exibem toasts (limpar standby abre confirmação).
 8. **Benchmark** executa CPU e GPU (WebGL no Edge) e adiciona resultados.
-9. **Monitor** inicia/para a amostragem e atualiza os cartões.
+9. **Monitor** inicia/para a amostragem e atualiza os cartões; o cartão da
+   GPU mostra o modelo real (adaptador virtual descartado), uso em tempo real
+   via NVML (ou "Uso indisponível" quando não há leitura), VRAM e gráfico.
 10. **HUD FPS** mostra motor embarcado, FPS `live`, salvar configuração,
-    capturar atalho e a sobreposição fixa no canto inferior esquerdo.
+    capturar atalho, seleção de itens do overlay (FPS, frametime, processo,
+    CPU/GPU/RAM/hora — refletida em tempo real), mostrar/ocultar (destrói a
+    janela `hud` de verdade) e a sobreposição fixa no canto superior esquerdo.
+
+### Desligamento programado (Vídeo e energia)
+
+- Cartão **Desligamento programado** com campo de minutos (1–1440), botão
+  **Agendar desligamento**, validação inline (`role="alert"`), feedback
+  `role="status"` e, quando ativo, contador regressivo (`HH:MM:SS`), horário
+  local do desligamento e botão **Cancelar desligamento** (só aparece com
+  agendamento ativo). Helpers puros exportados: `normalizePowerScheduleStatus`,
+  `normalizePowerActionResult`, `validateShutdownMinutes`,
+  `remainingShutdownSeconds`, `formatShutdownRemaining`,
+  `formatShutdownCountdown`, `formatShutdownClock`.
+- Backend (`system/power.rs` + `ipc/system`): `system_power_schedule_get`,
+  `system_power_schedule_shutdown({ minutes })` (apenas inteiro 1..1440; o
+  backend monta `shutdown.exe /s /t <segundos> /c <texto fixo>` sem shell) e
+  `system_power_cancel_shutdown` (`shutdown.exe /a`). Deadline persistida em
+  `%APPDATA%\kolnd-hub\system\power.json` (arquivo próprio, fora do schema de
+  13 chaves), expirada é limpa; códigos 1116 (nenhum desligamento em andamento)
+  e 1190 (já agendado) têm mensagens pt-BR fixas. Todos os comandos são
+  `async` + `spawn_blocking`, com `IpcFlowState` e validação Task 04. O
+  agendamento real só acontece com o clique explícito em **Agendar
+  desligamento** (testes usam executor fake e nunca executam `shutdown /s`).
+
+### GPU do Monitor
+
+- O modelo vem de `system/gpu.rs` (registro `DriverDesc` filtrado: adaptadores
+  virtuais/Parsec/Basic Display/Remote são descartados; prioridade NVIDIA >
+  AMD > Intel > outros; VRAM de `HardwareInformation.qwMemorySize` em MiB).
+- Uso %, VRAM em uso e temperatura vêm da NVML (`nvml.dll`, modo usuário,
+  carregada dinamicamente via `LoadLibraryW`/`GetProcAddress`, sem shell nem
+  elevação); sem NVML os campos ficam ausentes e a UI mostra "Uso
+  indisponível" e `data-gpu-usage="unavailable"`. O snapshot `system:hwmon`
+  ganhou os campos aditivos `gpuUsagePercent`, `gpuVramUsedMb`,
+  `gpuVramTotalMb` e `gpuTempC`; o histórico ganhou a série GPU.

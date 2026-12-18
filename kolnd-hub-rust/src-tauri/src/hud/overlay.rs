@@ -14,7 +14,8 @@ use super::capture::HudCaptureService;
 use super::{read_fps_with_engine, resolve_presentmon_for_app, HudFpsReading};
 use crate::logger;
 use crate::store::{ConfigKey, ConfigStore};
-use crate::store_schema::{HudConfig, HudScale};
+use crate::store_schema::{HudConfig, HudItems, HudScale};
+use crate::system::hwmon::{collect_hud_metrics, HudMetrics};
 use crate::system::{now_iso, now_ms};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,7 +33,7 @@ pub const HUD_UPDATE_EVENT: &str = "hud:update";
 pub const HUD_MARGIN_PX: i32 = 12;
 pub const HUD_POLL_INTERVAL_MS: u64 = 500;
 
-/// Altura da janela conforme a escala (o conteúdo é uma faixa de FPS curta).
+/// Altura base (sem itens) por escala; usada como piso histórico.
 pub fn overlay_height(scale: &HudScale) -> f64 {
     match scale {
         HudScale::Compacta => 108.0,
@@ -41,16 +42,59 @@ pub fn overlay_height(scale: &HudScale) -> f64 {
     }
 }
 
+/// Quantas linhas de métricas (CPU/GPU/RAM) estão ligadas no HUD.
+pub fn visible_metric_rows(items: &HudItems) -> usize {
+    [
+        items.cpu_model,
+        items.cpu_usage,
+        items.gpu_model,
+        items.gpu_usage,
+        items.gpu_vram,
+        items.ram_usage,
+        items.ram_percent,
+    ]
+    .into_iter()
+    .filter(|enabled| *enabled)
+    .count()
+}
+
+/// Altura da janela calculada a partir dos itens visíveis (sem cortar linhas).
+pub fn overlay_height_for(config: &HudConfig) -> f64 {
+    let items = &config.items;
+    let fps_strip = items.fps || items.frametime || items.process;
+    let rows = visible_metric_rows(items);
+    let footer = usize::from(items.updated);
+    let scale_extra = match config.scale {
+        HudScale::Compacta => 0.0,
+        HudScale::Normal => 4.0,
+        HudScale::Grande => 10.0,
+    };
+    let height = 18.0
+        + if fps_strip { 54.0 } else { 0.0 }
+        + (rows as f64) * 20.0
+        + (footer as f64) * 18.0
+        + scale_extra;
+    height.clamp(86.0, 640.0)
+}
+
+/// `true` somente quando o HUD deve aparecer: `hud.visible` ligado e Big
+/// Picture inativo.
+pub fn overlay_should_be_visible(config_visible: bool, big_picture_active: bool) -> bool {
+    config_visible && !big_picture_active
+}
+
 /// Payload `hud:update` consumido por `hud.html`.
-pub fn overlay_payload(config: &HudConfig, reading: &HudFpsReading) -> Value {
+pub fn overlay_payload(config: &HudConfig, reading: &HudFpsReading, metrics: &HudMetrics) -> Value {
     json!({
         "reading": reading,
+        "metrics": metrics,
         "config": {
             "width": config.width,
             "scale": config.scale,
             "backgroundOpacity": config.background_opacity,
             "shortcut": config.shortcut,
-            "visible": config.visible
+            "visible": config.visible,
+            "items": config.items
         },
         "updatedAt": now_iso()
     })
@@ -61,8 +105,14 @@ fn reading_now(engine_bundled: bool) -> HudFpsReading {
     read_fps_with_engine(&sink, now_ms(), engine_bundled, Some(std::process::id()))
 }
 
+fn big_picture_active(app: &AppHandle) -> bool {
+    app.try_state::<crate::big_picture::BigPictureState>()
+        .map(|state| state.is_active())
+        .unwrap_or(false)
+}
+
 fn apply_bounds(window: &WebviewWindow, config: &HudConfig) {
-    let height = overlay_height(&config.scale);
+    let height = overlay_height_for(config);
     let _ = window.set_size(LogicalSize::new(f64::from(config.width), height));
     if let Ok(Some(monitor)) = window.primary_monitor() {
         let position = monitor.position();
@@ -81,7 +131,7 @@ fn ensure_window(app: &AppHandle, config: &HudConfig) -> Result<WebviewWindow, S
         apply_bounds(&window, config);
         return Ok(window);
     }
-    let height = overlay_height(&config.scale);
+    let height = overlay_height_for(config);
     let window =
         WebviewWindowBuilder::new(app, HUD_WINDOW_LABEL, WebviewUrl::App("hud.html".into()))
             .title(HUD_WINDOW_TITLE)
@@ -108,11 +158,16 @@ fn ensure_window(app: &AppHandle, config: &HudConfig) -> Result<WebviewWindow, S
 }
 
 /// Emite a leitura atual para a janela do HUD (se existir).
-pub fn emit_update(app: &AppHandle, config: &HudConfig, reading: &HudFpsReading) {
+pub fn emit_update(
+    app: &AppHandle,
+    config: &HudConfig,
+    reading: &HudFpsReading,
+    metrics: &HudMetrics,
+) {
     let _ = app.emit_to(
         HUD_WINDOW_LABEL,
         HUD_UPDATE_EVENT,
-        overlay_payload(config, reading),
+        overlay_payload(config, reading, metrics),
     );
 }
 
@@ -127,29 +182,56 @@ pub fn show_overlay(app: &AppHandle, config: &HudConfig) -> Result<(), String> {
     }
     let engine_bundled = resolve_presentmon_for_app(app).is_some();
     let reading = reading_now(engine_bundled);
-    emit_update(app, config, &reading);
+    let metrics = collect_hud_metrics();
+    emit_update(app, config, &reading, &metrics);
     Ok(())
 }
 
-/// Oculta a sobreposição sem destruir (reabrir pelo atalho é instantâneo).
-pub fn hide_overlay(app: &AppHandle) {
+/// Destrói a janela da sobreposição para não deixar janela "fantasma" presa.
+/// Ocultar de verdade = destruir; ao mostrar de novo, o conteúdo é recriado e
+/// recebe a configuração persistida (itens, escala, opacidade, largura).
+pub fn destroy_overlay(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(HUD_WINDOW_LABEL) {
-        let _ = window.hide();
+        if let Err(err) = window.destroy() {
+            logger::warn(
+                "hud",
+                &format!("falha ao destruir sobreposição: {err}; ocultando"),
+            );
+            let _ = window.hide();
+        } else {
+            logger::debug("hud", "janela da sobreposição destruída");
+        }
     }
+}
+
+/// Alias histórico: ocultar agora destrói a janela (sem fantasma).
+pub fn hide_overlay(app: &AppHandle) {
+    destroy_overlay(app);
 }
 
 /// Aplica visibilidade + captura + leitura para a configuração atual.
 pub fn apply_config(app: &AppHandle, config: &HudConfig) {
+    let desired = overlay_should_be_visible(config.visible, big_picture_active(app));
     if let Some(capture) = app.try_state::<HudCaptureService>() {
-        capture.set_active(config.visible);
+        capture.set_active(desired);
     }
-    if config.visible {
+    if desired {
         if let Err(err) = show_overlay(app, config) {
             logger::warn("hud", &format!("falha ao mostrar sobreposição: {err}"));
         }
     } else {
-        hide_overlay(app);
+        destroy_overlay(app);
     }
+}
+
+/// Relê a configuração persistida e reconcilia a janela (usado pelo Big
+/// Picture e por transições explícitas de estado).
+pub fn refresh_from_store(app: &AppHandle) {
+    let Some(store) = app.try_state::<ConfigStore>() else {
+        return;
+    };
+    let config = store.snapshot().hud;
+    apply_config(app, &config);
 }
 
 /// Alterna `hud.visible` no store (usado pelo atalho global) e aplica a janela.
@@ -201,10 +283,12 @@ impl HudRuntime {
                 while !thread_stop.load(Ordering::Acquire) {
                     if let Some(store) = app.try_state::<ConfigStore>() {
                         let config = store.snapshot().hud;
+                        let desired =
+                            overlay_should_be_visible(config.visible, big_picture_active(&app));
                         if let Some(capture) = app.try_state::<HudCaptureService>() {
-                            capture.set_active(config.visible);
+                            capture.set_active(desired);
                         }
-                        if config.visible {
+                        if desired {
                             match ensure_window(&app, &config) {
                                 Ok(window) => {
                                     if !window.is_visible().unwrap_or(false) {
@@ -217,7 +301,8 @@ impl HudRuntime {
                                     }
                                     let engine_bundled = resolve_presentmon_for_app(&app).is_some();
                                     let reading = reading_now(engine_bundled);
-                                    emit_update(&app, &config, &reading);
+                                    let metrics = collect_hud_metrics();
+                                    emit_update(&app, &config, &reading, &metrics);
                                 }
                                 Err(err) => {
                                     logger::warn(
@@ -226,10 +311,8 @@ impl HudRuntime {
                                     );
                                 }
                             }
-                        } else if let Some(window) = app.get_webview_window(HUD_WINDOW_LABEL) {
-                            if window.is_visible().unwrap_or(false) {
-                                let _ = window.hide();
-                            }
+                        } else if app.get_webview_window(HUD_WINDOW_LABEL).is_some() {
+                            destroy_overlay(&app);
                         }
                     }
                     let mut remaining = HUD_POLL_INTERVAL_MS;

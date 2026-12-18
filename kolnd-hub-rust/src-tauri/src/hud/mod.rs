@@ -44,8 +44,43 @@ pub const FPS_MAX_FRAMETIME_MS: f64 = 1_000.0;
 pub const FPS_MAX_PROCESS_NAME_LENGTH: usize = 260;
 
 pub const HUD_SCALES: [&str; 3] = ["compacta", "normal", "grande"];
-pub const HUD_PATCH_KEYS: [&str; 5] =
-    ["shortcut", "visible", "width", "scale", "backgroundOpacity"];
+pub const HUD_PATCH_KEYS: [&str; 6] = [
+    "shortcut",
+    "visible",
+    "width",
+    "scale",
+    "backgroundOpacity",
+    "items",
+];
+/// Chaves aceitas no patch parcial de `hud.items` (todas as do `HudItems`).
+pub const HUD_ITEM_KEYS: [&str; 26] = [
+    "fps",
+    "frametime",
+    "process",
+    "cpu.model",
+    "cpu.usage",
+    "cpu.clock",
+    "cpu.temp",
+    "cpu.voltage",
+    "cpu.power",
+    "gpu.model",
+    "gpu.usage",
+    "gpu.clock",
+    "gpu.temp",
+    "gpu.power",
+    "gpu.vram",
+    "gpu.memClock",
+    "gpu.fan",
+    "ram.usage",
+    "ram.percent",
+    "ram.clock",
+    "ram.voltage",
+    "energy.total",
+    "energy.cpu",
+    "energy.gpu",
+    "energy.platform",
+    "updated",
+];
 
 /// Leitura da faixa de FPS (contrato compartilhado com o renderer).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -499,6 +534,29 @@ pub fn validate_hud_patch(payload: &Value) -> Result<Map<String, Value>, Validat
         let opacity = normalize_hud_background_opacity(value);
         out.insert("backgroundOpacity".to_owned(), Value::from(opacity));
     }
+    if let Some(value) = map.get("items") {
+        let Some(items_obj) = value.as_object() else {
+            return Err(ValidationError::invalid_type("items"));
+        };
+        if items_obj.is_empty() {
+            return Err(ValidationError::invalid_format("items"));
+        }
+        let mut items = Map::new();
+        for (key, entry) in items_obj {
+            if !HUD_ITEM_KEYS.contains(&key.as_str()) {
+                return Err(ValidationError {
+                    field: "items",
+                    failure: crate::ipc::validation::ValidationFailure::UnknownField,
+                    message: "campo desconhecido em items".to_owned(),
+                });
+            }
+            let Some(flag) = entry.as_bool() else {
+                return Err(ValidationError::invalid_type("items"));
+            };
+            items.insert(key.clone(), Value::Bool(flag));
+        }
+        out.insert("items".to_owned(), Value::Object(items));
+    }
     Ok(out)
 }
 
@@ -533,6 +591,17 @@ pub fn update_hud_config(
     let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| Value::Object(Map::new()));
     if let Value::Object(map) = &mut merged {
         for (key, entry) in patch {
+            if key == "items" {
+                // Patch parcial de itens: preserva os toggles não enviados.
+                if let (Some(Value::Object(target)), Value::Object(source)) =
+                    (map.get_mut("items"), entry)
+                {
+                    for (item_key, flag) in source {
+                        target.insert(item_key.clone(), flag.clone());
+                    }
+                    continue;
+                }
+            }
             map.insert(key.clone(), entry.clone());
         }
     }

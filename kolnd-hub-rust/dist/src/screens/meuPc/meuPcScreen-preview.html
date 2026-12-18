@@ -225,8 +225,20 @@
           width: 300,
           scale: 'normal',
           backgroundOpacity: 60,
-          items: {}
+          items: {
+            fps: true,
+            frametime: true,
+            process: true,
+            'cpu.usage': true,
+            'cpu.model': true,
+            'gpu.usage': true,
+            'gpu.model': true,
+            'gpu.vram': true,
+            'ram.usage': true,
+            updated: false
+          }
         },
+        powerSchedule: { active: false, shutdownAt: null, secondsRemaining: null },
         hudShortcutRegistered: false,
         hudFpsReading: {
           state: 'live',
@@ -298,6 +310,26 @@
             return ok({ ok: true, confirmed: true })
           case 'system_video_change_revert':
             return ok({ ok: true })
+          case 'system_power_schedule_get':
+            return ok(state.powerSchedule)
+          case 'system_power_schedule_shutdown': {
+            const minutes = Number(args?.minutes)
+            if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+              return {
+                success: false,
+                error: { code: 'invalid_argument', message: 'Escolha um tempo entre 1 minuto e 24 horas.' }
+              }
+            }
+            state.powerSchedule = {
+              active: true,
+              shutdownAt: Date.now() + minutes * 60 * 1000,
+              secondsRemaining: minutes * 60
+            }
+            return ok({ ok: true, status: state.powerSchedule })
+          }
+          case 'system_power_cancel_shutdown':
+            state.powerSchedule = { active: false, shutdownAt: null, secondsRemaining: null }
+            return ok({ ok: true, status: state.powerSchedule })
           case 'system_winget_list':
             return ok({
               ok: true,
@@ -491,7 +523,11 @@
               capturedAt: new Date().toISOString(),
               cpuUsagePercent: 18.5,
               cpuModel: 'CPU de Exemplo 4 núcleos',
-              gpuModel: 'GPU de Exemplo',
+              gpuModel: 'NVIDIA GeForce RTX 5060 Ti',
+              gpuUsagePercent: 12,
+              gpuVramUsedMb: 1024,
+              gpuVramTotalMb: 8151,
+              gpuTempC: 45,
               ramUsedPercent: 62.5,
               ramUsedBytes: 10 * 1024 ** 3,
               ramTotalBytes: 16 * 1024 ** 3,
@@ -528,7 +564,14 @@
               shortcutRegistered: state.hudShortcutRegistered
             })
           case 'system_hud_config_set':
-            state.hudConfig = { ...state.hudConfig, ...(args?.payload ?? {}) }
+            if (args?.payload?.items) {
+              state.hudConfig = {
+                ...state.hudConfig,
+                items: { ...state.hudConfig.items, ...args.payload.items }
+              }
+            } else {
+              state.hudConfig = { ...state.hudConfig, ...(args?.payload ?? {}) }
+            }
             if (!state.hudConfig.visible)
               state.hudFpsReading = { state: 'not-activated', reason: 'not-activated' }
             return ok(state.hudConfig)

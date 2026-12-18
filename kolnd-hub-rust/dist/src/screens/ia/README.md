@@ -234,3 +234,30 @@ mostra erro amigável), status via `app:status`, e no terminal o PTY ConPTY com
 redimensionamento, logs em tempo real, Parar/Iniciar e encerramento sem
 processos órfãos. O processo PowerShell não pode ser encerrado por timeout
 artificial (o antigo limite de 5 s derrubava a OpenCode logo após abrir).
+
+### API do OpenCode, código de início e botão Reiniciar
+
+- A área **Início do OpenCode** na sub-aba OpenCode tem dois campos linha
+  única: **API do OpenCode** (referência `provedor/modelo` ou objeto JSON de
+  configuração; 2000 caracteres; modelo até 200) e **Código executado ao
+  iniciar** (até 1000 caracteres, sem caracteres de controle/quebra de linha),
+  com botão **Salvar inicialização** e feedback acessível
+  (`role="status"`/`role="alert"`). Helpers puros: `normalizeStartupPayload`,
+  `validateStartupForm` (espelham o backend). O preview mocka
+  `kolnd_ia_startup_get`/`kolnd_ia_set_startup`.
+- Persistência em `%APPDATA%\kolnd-hub\kolnd-ia\prefs.json` (`opencodeApi` e
+  `startupCommand`, preservando `cwd`); IPC `kolnd_ia_startup_get` e
+  `kolnd_ia_set_startup({ args: { api, startup } })` — `async` +
+  `spawn_blocking`, validação Task 04, `IpcFlowState`, `IpcResponse` pt-BR e
+  log sem conteúdo.
+- No lançamento (`kolnd_ia_start`), o backend passa `OPENCODE_CONFIG_CONTENT`
+  no bloco de ambiente do `CreateProcessW` (JSON seguro via `serde_json`; se a
+  API for objeto JSON é usada como está; senão `{"model":"..."}`), nunca na
+  linha de comando. Quando há API configurada a OpenCode inicia com
+  `--standalone` (servidor privado da sessão) para aplicar a configuração; sem
+  API usa `opencode` normal. O código de início é enviado ao PTY antes da
+  OpenCode (e também no fallback PowerShell sem OpenCode).
+- O botão **Reiniciar** fica visível no cabeçalho enquanto houver sessão e faz
+  stop + start aplicando pasta/API/código atuais; alterações com o terminal
+  rodando mostram o aviso com **Reiniciar agora** e não derrubam o processo em
+  silêncio.

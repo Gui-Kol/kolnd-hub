@@ -1129,3 +1129,87 @@
     transition: none;
   }
 }
+
+/* Desligamento programado (Vídeo e energia) */
+.kolnd-meu-pc__power {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kolnd-meu-pc__power-row {
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.kolnd-meu-pc__power-row .kolnd-meu-pc__field {
+  max-width: 220px;
+}
+
+.kolnd-meu-pc__power-countdown {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Seleção de itens do HUD */
+.kolnd-meu-pc__items {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+
+.kolnd-meu-pc__items legend {
+  padding: 0 4px;
+}
+
+.kolnd-meu-pc__items-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 4px 14px;
+}
+
+.kolnd-meu-pc__toggle--item {
+  min-height: 34px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.kolnd-meu-pc__toggle--item .kolnd-meu-pc__checkbox {
+  margin-top: 4px;
+}
+
+.kolnd-meu-pc__toggle-text {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-meu-pc__toggle-hint {
+  flex-basis: 100%;
+  padding-left: 26px;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption, 12px);
+}
+
+.kolnd-meu-pc__toggle--item:focus-within {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, var(--accent));
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.kolnd-monitor-spark--gpu .kolnd-monitor-spark__path {
+  stroke: var(--warning, #e2a33f);
+}
+
+.kolnd-meu-pc__stat--gpu .kolnd-meu-pc__stat-value {
+  overflow-wrap: anywhere;
+}

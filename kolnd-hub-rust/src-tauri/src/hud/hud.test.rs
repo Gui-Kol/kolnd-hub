@@ -230,6 +230,51 @@ fn patch_do_hud_valida_e_normaliza_campos() {
 }
 
 #[test]
+fn patch_de_itens_valida_objeto_estrito_e_preserva_nao_enviados() {
+    let patch = validate_hud_patch(&json!({
+        "items": { "fps": false, "frametime": false, "process": true, "gpu.usage": false }
+    }))
+    .unwrap();
+    assert_eq!(patch["items"]["fps"], json!(false));
+    assert_eq!(patch["items"]["frametime"], json!(false));
+    assert_eq!(patch["items"]["gpu.usage"], json!(false));
+
+    assert!(validate_hud_patch(&json!({ "items": {} })).is_err());
+    assert!(validate_hud_patch(&json!({ "items": { "fps": "nao" } })).is_err());
+    assert!(validate_hud_patch(&json!({ "items": { "desconhecido": true } })).is_err());
+    assert!(validate_hud_patch(&json!({ "items": true })).is_err());
+
+    let path = std::env::temp_dir().join(format!(
+        "kolnd-hud-items-{}-{}.json",
+        std::process::id(),
+        crate::store_schema::now_ms()
+    ));
+    let store = ConfigStore::at(&path);
+    let updated = update_hud_config(&store, &patch).unwrap();
+    assert!(!updated.items.fps);
+    assert!(!updated.items.frametime);
+    assert!(updated.items.process);
+    assert!(!updated.items.gpu_usage);
+    // Itens não enviados mantêm o default atual.
+    assert!(updated.items.cpu_usage);
+    assert!(updated.items.ram_usage);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn hud_items_novos_tem_default_ligado_e_normalizam_tipo() {
+    let items = crate::store_schema::normalize_hud_items(&json!({
+        "frametime": false,
+        "process": "x"
+    }));
+    assert!(!items.frametime);
+    assert!(items.process);
+    let default = crate::store_schema::HudItems::default();
+    assert!(default.frametime);
+    assert!(default.process);
+}
+
+#[test]
 fn patch_e_mesclado_e_persistido_no_store() {
     let path = std::env::temp_dir().join(format!(
         "kolnd-hud-store-{}-{}.json",

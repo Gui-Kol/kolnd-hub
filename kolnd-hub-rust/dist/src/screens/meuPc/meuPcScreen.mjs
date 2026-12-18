@@ -57,6 +57,34 @@ export const HUD_WIDTH_MAX = 560
 export const HUD_WIDTH_STEP = 10
 export const HUD_DEFAULT_WIDTH = 300
 export const HUD_DEFAULT_BACKGROUND_OPACITY = 60
+export const MIN_SHUTDOWN_MINUTES = 1
+export const MAX_SHUTDOWN_MINUTES = 1440
+
+/** Itens que o overlay HUD sabe exibir (chaves persistidas em `hud.items`). */
+export const HUD_ITEM_TOGGLES = Object.freeze([
+  Object.freeze({ key: 'fps', label: 'FPS', description: 'Número de quadros por segundo' }),
+  Object.freeze({ key: 'frametime', label: 'Frametime', description: 'Tempo de cada quadro (ms)' }),
+  Object.freeze({ key: 'process', label: 'Processo ativo', description: 'Jogo ou app em primeiro plano' }),
+  Object.freeze({ key: 'cpu.usage', label: 'Uso de CPU', description: 'Percentual de uso da CPU' }),
+  Object.freeze({ key: 'cpu.model', label: 'Modelo da CPU', description: 'Nome do processador' }),
+  Object.freeze({ key: 'gpu.usage', label: 'Uso da GPU', description: 'Percentual de uso da GPU' }),
+  Object.freeze({ key: 'gpu.model', label: 'Modelo da GPU', description: 'Nome da placa de vídeo' }),
+  Object.freeze({ key: 'gpu.vram', label: 'VRAM da GPU', description: 'Memória de vídeo usada e total' }),
+  Object.freeze({ key: 'ram.usage', label: 'Uso de RAM', description: 'Memória usada e total' }),
+  Object.freeze({ key: 'updated', label: 'Hora da atualização', description: 'Instante da última leitura' })
+])
+export const HUD_DEFAULT_ITEMS = Object.freeze({
+  fps: true,
+  frametime: true,
+  process: true,
+  'cpu.usage': true,
+  'cpu.model': true,
+  'gpu.usage': true,
+  'gpu.model': true,
+  'gpu.vram': true,
+  'ram.usage': true,
+  updated: false
+})
 
 export const HUD_FPS_STATES = Object.freeze([
   'live',
@@ -493,6 +521,17 @@ export function formatAcceleratorLabel(accelerator) {
     .join(' + ')
 }
 
+/** Normaliza a visibilidade dos itens do HUD (nunca confia no IPC/store). */
+export function normalizeHudItems(input) {
+  const out = { ...HUD_DEFAULT_ITEMS }
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    for (const key of Object.keys(out)) {
+      if (typeof input[key] === 'boolean') out[key] = input[key]
+    }
+  }
+  return out
+}
+
 /** Valida o formulário de configuração do HUD (espelha os limites do backend). */
 export function validateHudForm(input = {}) {
   const errors = {}
@@ -513,17 +552,99 @@ export function validateHudForm(input = {}) {
   const scale = String(input.scale ?? 'normal')
   if (!HUD_SCALES.includes(scale)) errors.scale = 'Escala inválida.'
   const visible = Boolean(input.visible)
+  const values = {
+    shortcut,
+    visible,
+    width: Math.round(width / HUD_WIDTH_STEP) * HUD_WIDTH_STEP,
+    scale,
+    backgroundOpacity: Math.round(opacity / 5) * 5
+  }
+  if (input.items !== undefined) values.items = normalizeHudItems(input.items)
   return {
     ok: Object.keys(errors).length === 0,
     errors,
-    values: {
-      shortcut,
-      visible,
-      width: Math.round(width / HUD_WIDTH_STEP) * HUD_WIDTH_STEP,
-      scale,
-      backgroundOpacity: Math.round(opacity / 5) * 5
-    }
+    values
   }
+}
+
+// ── Desligamento programado (aba Vídeo e energia) ────────────────────────────
+
+/** Valida/normaliza o status do desligamento programado vindo do IPC. */
+export function normalizePowerScheduleStatus(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  if (typeof raw.active !== 'boolean') return null
+  const shutdownAt =
+    raw.shutdownAt === null || raw.shutdownAt === undefined
+      ? null
+      : typeof raw.shutdownAt === 'number' && Number.isFinite(raw.shutdownAt)
+        ? raw.shutdownAt
+        : undefined
+  const secondsRemaining =
+    raw.secondsRemaining === null || raw.secondsRemaining === undefined
+      ? null
+      : typeof raw.secondsRemaining === 'number' && Number.isFinite(raw.secondsRemaining)
+        ? raw.secondsRemaining
+        : undefined
+  if (shutdownAt === undefined || secondsRemaining === undefined) return null
+  if (!raw.active) return { active: false, shutdownAt: null, secondsRemaining: null }
+  if (shutdownAt === null) return null
+  return { active: true, shutdownAt, secondsRemaining }
+}
+
+/** Valida/normaliza o resultado de agendar/cancelar o desligamento. */
+export function normalizePowerActionResult(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const status = normalizePowerScheduleStatus(raw.status)
+  if (!status || typeof raw.ok !== 'boolean') return null
+  if (raw.error !== undefined && raw.error !== null && typeof raw.error !== 'string') return null
+  return { ok: raw.ok, error: raw.error || undefined, status }
+}
+
+/** Inteiro de 1 a 1440 minutos, ou `null`. */
+export function validateShutdownMinutes(raw) {
+  const text = typeof raw === 'number' ? raw : String(raw ?? '').trim()
+  if (text === '') return null
+  const value = typeof text === 'number' ? text : Number(text)
+  if (!Number.isInteger(value)) return null
+  if (value < MIN_SHUTDOWN_MINUTES || value > MAX_SHUTDOWN_MINUTES) return null
+  return value
+}
+
+/** Segundos restantes arredondados para cima (nunca negativos). */
+export function remainingShutdownSeconds(shutdownAt, now = Date.now()) {
+  if (typeof shutdownAt !== 'number' || !Number.isFinite(shutdownAt)) return null
+  if (typeof now !== 'number' || !Number.isFinite(now)) return null
+  return Math.max(0, Math.ceil((shutdownAt - now) / 1000))
+}
+
+/** Texto curto da contagem (`2 h 59 min`, `45 min`). */
+export function formatShutdownRemaining(seconds) {
+  const total = Number.isFinite(seconds) ? Math.max(0, Math.ceil(seconds)) : 0
+  const totalMinutes = Math.ceil(total / 60)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (hours > 0 && minutes > 0) return `${hours} h ${minutes} min`
+  if (hours > 0) return `${hours} h`
+  return `${minutes} min`
+}
+
+/** Contador regressivo `HH:MM:SS`. */
+export function formatShutdownCountdown(seconds) {
+  const total = Number.isFinite(seconds) ? Math.max(0, Math.ceil(seconds)) : 0
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${pad(hours)}:${pad(minutes)}:${pad(secs)}`
+}
+
+/** Horário local `HH:MM` do desligamento (`--:--` se inválido). */
+export function formatShutdownClock(epochMs) {
+  if (typeof epochMs !== 'number' || !Number.isFinite(epochMs)) return '--:--'
+  const date = new Date(epochMs)
+  if (Number.isNaN(date.getTime())) return '--:--'
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 // ── Teste de velocidade e limpeza automática de RAM ───────────────────────
@@ -861,6 +982,10 @@ export function normalizeHwmonSnapshot(input) {
     cpuUsagePercent: finiteNumberOrNull(input.cpuUsagePercent),
     cpuModel: textOrNull(input.cpuModel),
     gpuModel: textOrNull(input.gpuModel),
+    gpuUsagePercent: finiteNumberOrNull(input.gpuUsagePercent),
+    gpuVramUsedMb: finiteNumberOrNull(input.gpuVramUsedMb),
+    gpuVramTotalMb: finiteNumberOrNull(input.gpuVramTotalMb),
+    gpuTempC: finiteNumberOrNull(input.gpuTempC),
     ramUsedPercent: finiteNumberOrNull(input.ramUsedPercent),
     ramUsedBytes: finiteNumberOrNull(input.ramUsedBytes),
     ramTotalBytes: finiteNumberOrNull(input.ramTotalBytes),
@@ -886,10 +1011,47 @@ export function pushMonitorHistory(history, snapshot, limit = MONITOR_HISTORY_LI
   if (snapshot && typeof snapshot.ramUsedPercent === 'number') {
     target.ram.push(Math.min(100, Math.max(0, snapshot.ramUsedPercent)))
   }
+  if (snapshot && typeof snapshot.gpuUsagePercent === 'number') {
+    if (!Array.isArray(target.gpu)) target.gpu = []
+    target.gpu.push(Math.min(100, Math.max(0, snapshot.gpuUsagePercent)))
+  }
   const safeLimit = Math.max(1, Number(limit) || MONITOR_HISTORY_LIMIT)
   while (target.cpu.length > safeLimit) target.cpu.shift()
   while (target.ram.length > safeLimit) target.ram.shift()
+  if (Array.isArray(target.gpu)) {
+    while (target.gpu.length > safeLimit) target.gpu.shift()
+  }
   return target
+}
+
+/** MiB em GB com 1 casa (pt-BR); `null`/inválido vira `—`. */
+export function formatVramGb(mb) {
+  if (typeof mb !== 'number' || !Number.isFinite(mb) || mb < 0) return '—'
+  return `${formatDecimal(mb / 1024, 1)} GB`
+}
+
+/** Detalhe do card de GPU: uso (ou indisponível) e VRAM quando houver. */
+export function describeMonitorGpu(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') {
+    return { usage: 'Carregando…', usageAvailable: false, vram: null, detail: 'Aguardando amostra' }
+  }
+  const usage = snapshot.gpuUsagePercent
+  const usageAvailable = typeof usage === 'number' && Number.isFinite(usage)
+  const usageText = usageAvailable ? `Uso ${formatPercent(usage, 0)}` : 'Uso indisponível'
+  const usedMb = snapshot.gpuVramUsedMb
+  const totalMb = snapshot.gpuVramTotalMb
+  const hasUsed = typeof usedMb === 'number' && Number.isFinite(usedMb)
+  const hasTotal = typeof totalMb === 'number' && Number.isFinite(totalMb) && totalMb > 0
+  let vram = null
+  if (hasUsed && hasTotal) vram = `${formatVramGb(usedMb)} de ${formatVramGb(totalMb)}`
+  else if (hasTotal) vram = formatVramGb(totalMb)
+  else if (hasUsed) vram = formatVramGb(usedMb)
+  return {
+    usage: usageAvailable ? formatPercent(usage, 0) : '—',
+    usageAvailable,
+    vram,
+    detail: vram ? `${usageText} · VRAM ${vram}` : usageText
+  }
 }
 
 /** Taxas de rede (bytes/s) a partir dos contadores acumulados entre amostras. */
@@ -1016,11 +1178,22 @@ function createBadge(doc, text, tone = 'neutral') {
   return createEl(doc, 'span', `kolnd-meu-pc__badge kolnd-meu-pc__badge--${tone}`, text)
 }
 
-function createInfoCard(doc, label, value, detail) {
-  const card = createEl(doc, 'div', 'kolnd-meu-pc__stat surface-card')
+function createInfoCard(doc, label, value, detail, options = {}) {
+  const card = createEl(
+    doc,
+    'div',
+    options.className
+      ? `kolnd-meu-pc__stat surface-card ${options.className}`
+      : 'kolnd-meu-pc__stat surface-card'
+  )
   card.append(createEl(doc, 'span', 'kolnd-meu-pc__stat-label', label))
   card.append(createEl(doc, 'strong', 'kolnd-meu-pc__stat-value tnum', value))
   if (detail) card.append(createEl(doc, 'span', 'kolnd-meu-pc__stat-detail', detail))
+  if (options.attrs && typeof options.attrs === 'object') {
+    for (const [name, attrValue] of Object.entries(options.attrs)) {
+      card.setAttribute(name, String(attrValue))
+    }
+  }
   return card
 }
 
@@ -1109,6 +1282,16 @@ export function createMeuPcScreen(options = {}) {
     videoConfirmModal: null,
     videoCountdownEl: null,
     videoCountdownTimer: null,
+    power: null,
+    powerLoading: false,
+    powerBusy: false,
+    powerMinutes: '30',
+    powerFormError: null,
+    powerActionError: null,
+    powerNotice: null,
+    powerNow: Date.now(),
+    powerCountdownEl: null,
+    powerCountdownTimer: null,
     winget: null,
     wingetBusyId: null,
     wingetRunning: false,
@@ -1165,6 +1348,7 @@ export function createMeuPcScreen(options = {}) {
     },
     hud: null,
     hudOverlayVisible: false,
+    hudBusy: false,
     hudReading: null,
     hudFpsTimer: null,
     hudActivateBusy: false
@@ -1327,6 +1511,15 @@ export function createMeuPcScreen(options = {}) {
       else button.classList.remove('kolnd-meu-pc__tab--active')
     }
     if (tabButtons.get(tabId)) tabButtons.get(tabId).classList.add('kolnd-meu-pc__tab--active')
+    if (previous === 'video' && tabId !== 'video') stopPowerCountdown()
+    if (previous === 'hud' && tabId !== 'hud') stopHudOverlay()
+    if (tabId === 'video' && previous !== 'video' && panelsLoaded.has('video')) {
+      renderVideo(panelOf('video'))
+    }
+    if (tabId === 'hud' && previous !== 'hud' && panelsLoaded.has('hud')) {
+      updateOverlay()
+      if (state.hudOverlayVisible) startHudOverlay()
+    }
     loadTab(tabId)
   }
 
@@ -1518,7 +1711,29 @@ export function createMeuPcScreen(options = {}) {
     const panel = panelOf('video')
     state.video = await call('system_video_get')
     state.videoBusy = false
+    await loadPowerSchedule()
     renderVideo(panel)
+  }
+
+  async function loadPowerSchedule() {
+    state.powerLoading = true
+    try {
+      const status = normalizePowerScheduleStatus(await call('system_power_schedule_get'))
+      if (status) {
+        state.power = status
+        state.powerNow = Date.now()
+      } else {
+        state.powerActionError = 'Não foi possível consultar o desligamento programado. Tente novamente.'
+      }
+    } catch (err) {
+      state.powerActionError = errorMessage(
+        err,
+        'Não foi possível consultar o desligamento programado. Tente novamente.'
+      )
+    } finally {
+      state.powerLoading = false
+      syncPowerCountdown()
+    }
   }
 
   async function reloadVideoData() {
@@ -1768,6 +1983,282 @@ export function createMeuPcScreen(options = {}) {
         )
       )
     }
+
+    renderPowerSchedule(panel)
+  }
+
+  function shutdownRemainingNow() {
+    if (!state.power || state.power.active !== true || state.power.shutdownAt === null) return null
+    return remainingShutdownSeconds(state.power.shutdownAt, Date.now())
+  }
+
+  function stopPowerCountdown() {
+    if (state.powerCountdownTimer !== null) {
+      try {
+        if (win && typeof win.clearInterval === 'function') {
+          win.clearInterval(state.powerCountdownTimer)
+        } else {
+          clearInterval(state.powerCountdownTimer)
+        }
+      } catch {
+        // best-effort
+      }
+      state.powerCountdownTimer = null
+    }
+  }
+
+  function syncPowerCountdown() {
+    const element = state.powerCountdownEl
+    const active =
+      state.power &&
+      state.power.active === true &&
+      typeof state.power.shutdownAt === 'number' &&
+      state.power.shutdownAt > 0
+    stopPowerCountdown()
+    if (!active) return
+    if (element) updatePowerCountdownElement(element)
+    const interval =
+      win && typeof win.setInterval === 'function' ? win.setInterval.bind(win) : setInterval
+    state.powerCountdownTimer = interval(() => {
+      if (state.destroyed) return
+      const now = Date.now()
+      state.powerNow = now
+      const seconds = shutdownRemainingNow()
+      if (seconds === null || seconds <= 0) {
+        // Deadline vencida: relê o status real (o backend limpa o estado).
+        if (state.power) {
+          state.power = { active: false, shutdownAt: null, secondsRemaining: null }
+        }
+        if (state.powerCountdownEl) updatePowerCountdownElement(state.powerCountdownEl)
+        syncPowerCountdown()
+        if (!state.destroyed && state.activeTab === 'video') renderVideo(panelOf('video'))
+        return
+      }
+      if (state.powerCountdownEl) updatePowerCountdownElement(state.powerCountdownEl)
+    }, 1000)
+  }
+
+  function updatePowerCountdownElement(element) {
+    const seconds = shutdownRemainingNow()
+    if (seconds === null) return
+    const clock = state.power?.shutdownAt ? formatShutdownClock(state.power.shutdownAt) : '--:--'
+    const text = element.querySelector?.('[data-power-countdown-text]')
+    const counter = element.querySelector?.('[data-power-countdown]')
+    if (text && counter) {
+      text.textContent = `Desliga às ${clock} — em ${formatShutdownRemaining(seconds)}`
+      counter.textContent = formatShutdownCountdown(seconds)
+    } else {
+      element.textContent = `Desliga às ${clock} (em ${formatShutdownRemaining(seconds)})`
+    }
+  }
+
+  function renderPowerSchedule(panel) {
+    const card = createEl(doc, 'div', 'kolnd-meu-pc__item surface-card kolnd-meu-pc__power')
+    card.setAttribute('role', 'group')
+    card.setAttribute('aria-label', 'Desligamento programado')
+    const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+    head.append(
+      createEl(doc, 'strong', 'kolnd-meu-pc__item-title', 'Desligamento programado'),
+      createBadge(doc, 'Windows', 'neutral')
+    )
+    card.append(
+      head,
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'O Windows desliga o PC no horário escolhido, mesmo com o Hub fechado. O timer é do próprio Windows (shutdown.exe).'
+      )
+    )
+
+    const active = state.power && state.power.active === true && typeof state.power.shutdownAt === 'number'
+    if (state.powerLoading && !state.power) {
+      const loading = createEl(doc, 'p', 'kolnd-meu-pc__loading', 'Lendo o desligamento programado…')
+      loading.setAttribute('role', 'status')
+      card.append(loading)
+    } else if (active) {
+      const info = createEl(doc, 'p', 'kolnd-meu-pc__notice kolnd-meu-pc__notice--warning')
+      info.setAttribute('role', 'status')
+      info.setAttribute('aria-live', 'polite')
+      info.setAttribute('data-power-status', 'active')
+      state.powerCountdownEl = info
+      const text = createEl(doc, 'span', 'kolnd-meu-pc__power-countdown-text', '')
+      text.setAttribute('data-power-countdown-text', 'true')
+      const counter = createEl(doc, 'span', 'kolnd-meu-pc__power-countdown tnum', '')
+      counter.setAttribute('data-power-countdown', 'true')
+      counter.setAttribute('aria-label', 'Tempo restante até o desligamento')
+      info.append(text, counter)
+      const seconds = shutdownRemainingNow() ?? 0
+      text.textContent = `Desliga às ${formatShutdownClock(state.power.shutdownAt)} — em ${formatShutdownRemaining(seconds)}`
+      counter.textContent = formatShutdownCountdown(seconds)
+      card.append(
+        info,
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta',
+          'Continua valendo com o Hub fechado. Cancele para manter o PC ligado.'
+        )
+      )
+      const cancelGroup = createButton({
+        doc,
+        label: state.powerBusy ? 'Cancelando…' : 'Cancelar desligamento',
+        variant: 'secondary',
+        size: 'sm',
+        ariaLabel: 'Cancelar o desligamento programado',
+        onClick: () => {
+          void cancelPowerShutdown()
+        }
+      })
+      cancelGroup.button.disabled = Boolean(state.powerBusy)
+      card.append(cancelGroup)
+    } else {
+      state.powerCountdownEl = null
+      const row = createEl(doc, 'div', 'kolnd-meu-pc__field-row kolnd-meu-pc__power-row')
+      const field = createField(doc, {
+        id: 'kolnd-power-minutes',
+        label: 'Desligar em (minutos)',
+        type: 'number',
+        value: state.powerMinutes,
+        min: MIN_SHUTDOWN_MINUTES,
+        max: MAX_SHUTDOWN_MINUTES,
+        step: 1,
+        placeholder: '30'
+      })
+      field.input.setAttribute('aria-label', 'Minutos para desligar o PC (1 a 1440)')
+      field.input.inputMode = 'numeric'
+      field.input.disabled = Boolean(state.powerBusy)
+      field.input.addEventListener('input', () => {
+        state.powerMinutes = field.input.value
+        state.powerFormError = null
+        setFieldError(field, '')
+      })
+      if (state.powerFormError) setFieldError(field, state.powerFormError)
+      const scheduleGroup = createButton({
+        doc,
+        label: state.powerBusy ? 'Agendando…' : 'Agendar desligamento',
+        variant: 'primary',
+        size: 'md',
+        ariaLabel: 'Agendar desligamento do PC',
+        onClick: () => {
+          void schedulePowerShutdown()
+        }
+      })
+      scheduleGroup.button.disabled = Boolean(state.powerBusy)
+      row.append(field.wrap, scheduleGroup)
+      card.append(row)
+      card.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta',
+          `Escolha um tempo entre ${MIN_SHUTDOWN_MINUTES} e ${MAX_SHUTDOWN_MINUTES} minutos. O agendamento só é enviado ao Windows quando você clicar em Agendar desligamento.`
+        )
+      )
+      if (state.powerFormError) {
+        const formError = createEl(doc, 'p', 'kolnd-meu-pc__field-error', state.powerFormError)
+        formError.setAttribute('role', 'alert')
+        card.append(formError)
+      }
+    }
+
+    if (state.powerNotice) {
+      const notice = createEl(
+        doc,
+        'p',
+        `kolnd-meu-pc__notice kolnd-meu-pc__notice--${state.powerNotice.tone}`,
+        state.powerNotice.message
+      )
+      notice.setAttribute('role', state.powerNotice.tone === 'success' ? 'status' : 'alert')
+      card.append(notice)
+    }
+    if (state.powerActionError) {
+      const error = createEl(doc, 'p', 'kolnd-meu-pc__field-error', state.powerActionError)
+      error.setAttribute('role', 'alert')
+      card.append(error)
+    }
+    panel.append(card)
+    syncPowerCountdown()
+  }
+
+  async function schedulePowerShutdown() {
+    if (state.powerBusy) return
+    const minutes = validateShutdownMinutes(state.powerMinutes)
+    if (minutes === null) {
+      state.powerFormError = `Escolha um tempo entre ${MIN_SHUTDOWN_MINUTES} minuto e 24 horas.`
+      state.powerActionError = null
+      if (state.activeTab === 'video') renderVideo(panelOf('video'))
+      return
+    }
+    state.powerBusy = true
+    state.powerFormError = null
+    state.powerActionError = null
+    state.powerNotice = null
+    if (state.activeTab === 'video') renderVideo(panelOf('video'))
+    try {
+      const result = normalizePowerActionResult(
+        await call('system_power_schedule_shutdown', { minutes })
+      )
+      if (!result) {
+        state.powerActionError = 'Não foi possível agendar o desligamento. Tente novamente.'
+      } else {
+        state.power = result.status
+        state.powerNow = Date.now()
+        if (result.ok) {
+          const clock = result.status.shutdownAt
+            ? formatShutdownClock(result.status.shutdownAt)
+            : '--:--'
+          state.powerNotice = {
+            tone: 'success',
+            message: `Desligamento agendado para ${clock} (${minutes} min).`
+          }
+        } else {
+          state.powerActionError =
+            result.error || 'Não foi possível agendar o desligamento. Tente novamente.'
+        }
+      }
+    } catch (err) {
+      state.powerActionError = errorMessage(
+        err,
+        'Não foi possível agendar o desligamento. Tente novamente.'
+      )
+    } finally {
+      state.powerBusy = false
+    }
+    await loadPowerSchedule()
+    if (!state.destroyed) renderVideo(panelOf('video'))
+  }
+
+  async function cancelPowerShutdown() {
+    if (state.powerBusy) return
+    state.powerBusy = true
+    state.powerActionError = null
+    state.powerNotice = null
+    if (state.activeTab === 'video') renderVideo(panelOf('video'))
+    try {
+      const result = normalizePowerActionResult(await call('system_power_cancel_shutdown'))
+      if (!result) {
+        state.powerActionError = 'Não foi possível cancelar o desligamento. Tente novamente.'
+      } else {
+        state.power = result.status
+        state.powerNow = Date.now()
+        if (result.ok) {
+          state.powerNotice = { tone: 'success', message: 'Desligamento cancelado.' }
+        } else {
+          state.powerActionError =
+            result.error || 'Não foi possível cancelar o desligamento. Tente novamente.'
+        }
+      }
+    } catch (err) {
+      state.powerActionError = errorMessage(
+        err,
+        'Não foi possível cancelar o desligamento. Tente novamente.'
+      )
+    } finally {
+      state.powerBusy = false
+    }
+    await loadPowerSchedule()
+    if (!state.destroyed) renderVideo(panelOf('video'))
   }
 
   function videoErrorMessage(err, fallback) {
@@ -4390,7 +4881,21 @@ export function createMeuPcScreen(options = {}) {
       panel.append(retryGroup)
     }
     if (!snapshot) {
-      panel.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Sem amostra do monitor ainda.'))
+      const loading = createEl(doc, 'p', 'kolnd-meu-pc__loading', 'Carregando dados do monitor (GPU, CPU, RAM)…')
+      loading.setAttribute('role', 'status')
+      panel.append(loading)
+      const retryGroup = createButton({
+        doc,
+        label: 'Tentar novamente',
+        variant: 'secondary',
+        size: 'sm',
+        onClick: async () => {
+          await sampleOnce()
+          if (!state.destroyed) renderMonitor(panelOf('monitor'))
+        }
+      })
+      retryGroup.button.setAttribute('data-monitor-retry', 'true')
+      panel.append(retryGroup)
       return
     }
 
@@ -4420,6 +4925,7 @@ export function createMeuPcScreen(options = {}) {
     header.append(headerText, statusBadge)
     panel.append(header)
 
+    const gpuInfo = describeMonitorGpu(snapshot)
     const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
     stats.append(
       createInfoCard(
@@ -4442,7 +4948,10 @@ export function createMeuPcScreen(options = {}) {
           ? `${formatBytes(snapshot.systemDiskFreeBytes)} livres de ${formatBytes(snapshot.systemDiskTotalBytes)}`
           : undefined
       ),
-      createInfoCard(doc, 'GPU', snapshot.gpuModel || 'Não detectada'),
+      createInfoCard(doc, 'GPU', snapshot.gpuModel || 'GPU não detectada', gpuInfo.detail, {
+        className: 'kolnd-meu-pc__stat--gpu',
+        attrs: { 'data-gpu-usage': gpuInfo.usageAvailable ? 'available' : 'unavailable' }
+      }),
       createInfoCard(
         doc,
         'Rede',
@@ -4472,6 +4981,18 @@ export function createMeuPcScreen(options = {}) {
         'warning'
       )
     )
+    if (gpuInfo.usageAvailable) {
+      bars.append(createMonitorBar('Uso da GPU', snapshot.gpuUsagePercent, 'accent'))
+    } else {
+      const unavailable = createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta kolnd-monitor-gpu__unavailable',
+        'Uso da GPU: indisponível neste PC (sem leitura NVML/driver compatível).'
+      )
+      unavailable.setAttribute('role', 'status')
+      bars.append(unavailable)
+    }
     panel.append(bars)
 
     const graphs = createEl(doc, 'div', 'kolnd-monitor-graphs surface-card')
@@ -4491,6 +5012,11 @@ export function createMeuPcScreen(options = {}) {
       createSparkline('CPU (%)', monitor.history.cpu, 'kolnd-monitor-spark--cpu'),
       createSparkline('RAM (%)', monitor.history.ram, 'kolnd-monitor-spark--ram')
     )
+    if (Array.isArray(monitor.history.gpu) && monitor.history.gpu.length > 0) {
+      graphGrid.append(
+        createSparkline('GPU (%)', monitor.history.gpu, 'kolnd-monitor-spark--gpu')
+      )
+    }
     graphs.append(graphGrid)
     panel.append(graphs)
 
@@ -4649,7 +5175,7 @@ export function createMeuPcScreen(options = {}) {
     state.hud = await call('system_hud_status')
     state.hudOverlayVisible = Boolean(state.hud?.config?.visible)
     renderHud(panel)
-    if (state.hudOverlayVisible) startHudOverlay()
+    if (state.activeTab === 'hud' && state.hudOverlayVisible) startHudOverlay()
     else stopHudOverlay()
   }
 
@@ -4761,13 +5287,52 @@ export function createMeuPcScreen(options = {}) {
     }
     visibleField.append(visibleLabel, visibleSelect)
 
+    const currentItems = normalizeHudItems(config.items)
+    const itemInputs = new Map()
+    const itemsFieldset = createEl(doc, 'fieldset', 'kolnd-meu-pc__items')
+    itemsFieldset.setAttribute('aria-label', 'Informações exibidas na sobreposição')
+    itemsFieldset.append(
+      createEl(doc, 'legend', 'kolnd-meu-pc__label', 'Informações exibidas na sobreposição')
+    )
+    const itemsGrid = createEl(doc, 'div', 'kolnd-meu-pc__items-grid')
+    for (const item of HUD_ITEM_TOGGLES) {
+      const toggle = createEl(doc, 'label', 'kolnd-meu-pc__toggle kolnd-meu-pc__toggle--item')
+      const inputId = `kolnd-hud-item-${item.key.replace(/\./g, '-')}`
+      toggle.htmlFor = inputId
+      const input = createEl(doc, 'input', 'kolnd-meu-pc__checkbox')
+      input.type = 'checkbox'
+      input.id = inputId
+      input.checked = Boolean(currentItems[item.key])
+      input.setAttribute('aria-label', item.label)
+      input.setAttribute('data-hud-item', item.key)
+      input.addEventListener('change', () => {
+        const nextItems = collectHudItems(itemInputs)
+        if (state.hud) {
+          state.hud = {
+            ...state.hud,
+            config: { ...(state.hud.config || {}), items: nextItems }
+          }
+        }
+        void persistHudItems(nextItems)
+      })
+      itemInputs.set(item.key, input)
+      toggle.append(
+        input,
+        createEl(doc, 'span', 'kolnd-meu-pc__toggle-text', item.label),
+        createEl(doc, 'span', 'kolnd-meu-pc__toggle-hint', item.description)
+      )
+      itemsGrid.append(toggle)
+    }
+    itemsFieldset.append(itemsGrid)
+
     form.append(
       shortcutField.wrap,
       shortcutRow,
       widthField.wrap,
       scaleWrap,
       opacityField.wrap,
-      visibleField
+      visibleField,
+      itemsFieldset
     )
 
     const actions = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
@@ -4781,7 +5346,8 @@ export function createMeuPcScreen(options = {}) {
           visible: visibleSelect.value === 'true',
           width: widthField.input.value,
           scale: scaleSelect.value,
-          backgroundOpacity: opacityField.input.value
+          backgroundOpacity: opacityField.input.value,
+          items: collectHudItems(itemInputs)
         })
         setFieldError(shortcutField, validation.errors.shortcut)
         setFieldError(widthField, validation.errors.width)
@@ -4847,11 +5413,42 @@ export function createMeuPcScreen(options = {}) {
         doc,
         'p',
         'kolnd-meu-pc__note',
-        'A sobreposição é uma janela própria sempre no topo (canto superior esquerdo), sem foco e com clique atravessando. A captura de FPS usa o PresentMon embarcado e pede permissão de administrador uma única vez ao ativar (sessão ETW).'
+        'A sobreposição é uma janela própria sempre no topo (canto superior esquerdo), sem foco e com clique atravessando. As informações marcadas são refletidas na sobreposição em tempo real e reaplicadas quando a janela é recriada. A captura de FPS usa o PresentMon embarcado e pede permissão de administrador uma única vez ao ativar (sessão ETW).'
       )
     )
     panel.append(form)
     updateOverlay()
+  }
+
+  function collectHudItems(inputs) {
+    const items = { ...HUD_DEFAULT_ITEMS }
+    for (const [key, input] of inputs) {
+      items[key] = Boolean(input.checked)
+    }
+    return items
+  }
+
+  async function persistHudItems(nextItems) {
+    try {
+      const updated = await call('system_hud_config_set', { payload: { items: nextItems } })
+      if (updated && typeof updated === 'object' && state.hud) {
+        state.hud = {
+          ...state.hud,
+          config: {
+            ...(state.hud.config || {}),
+            ...updated,
+            items: normalizeHudItems(updated.items ?? nextItems)
+          }
+        }
+      }
+    } catch (err) {
+      showToast('error', errorMessage(err))
+      try {
+        await loadHud()
+      } catch {
+        // mantém o último estado conhecido
+      }
+    }
   }
 
   async function activateHudCapture() {
@@ -4903,29 +5500,58 @@ export function createMeuPcScreen(options = {}) {
     showToast('info', 'Pressione a combinação de teclas. Esc cancela.')
   }
 
-  function toggleHudOverlay() {
-    state.hudOverlayVisible = !state.hudOverlayVisible
-    if (state.hudOverlayVisible) startHudOverlay()
-    else stopHudOverlay()
-    updateOverlay()
-    const visible = state.hudOverlayVisible
-    call('system_hud_config_set', { payload: { visible } })
-      .then((updated) => {
-        if (updated && typeof updated === 'object' && state.hud) {
-          state.hud = {
-            ...state.hud,
-            config: { ...(state.hud.config || {}), ...updated }
+  async function toggleHudOverlay() {
+    if (state.hudBusy) return false
+    state.hudBusy = true
+    const nextVisible = !(state.hudOverlayVisible === true)
+    try {
+      const updated = await call('system_hud_config_set', { payload: { visible: nextVisible } })
+      const patch = updated && typeof updated === 'object' ? updated : { visible: nextVisible }
+      state.hudOverlayVisible = Boolean(patch.visible ?? nextVisible)
+      if (state.hud) {
+        state.hud = {
+          ...state.hud,
+          config: {
+            ...(state.hud.config || {}),
+            ...patch,
+            items: normalizeHudItems(patch.items ?? state.hud.config?.items)
           }
         }
-      })
-      .catch(() => {
-        // best-effort: o preview local continua funcionando mesmo sem o IPC
-      })
-    renderHud(panelOf('hud'))
+      }
+      if (state.hudOverlayVisible) startHudOverlay()
+      else stopHudOverlay()
+    } catch (err) {
+      showToast('error', errorMessage(err))
+      state.hudOverlayVisible = Boolean(state.hud?.config?.visible)
+      if (state.hudOverlayVisible) startHudOverlay()
+      else stopHudOverlay()
+    } finally {
+      state.hudBusy = false
+    }
+    if (!state.destroyed && state.activeTab === 'hud') renderHud(panelOf('hud'))
+    updateOverlay()
+    return state.hudOverlayVisible
+  }
+
+  async function syncHudFromBackend() {
+    try {
+      const status = await call('system_hud_status')
+      if (state.destroyed || !status || typeof status !== 'object') return
+      state.hud = status
+      state.hudOverlayVisible = Boolean(status.config?.visible)
+      if (state.activeTab === 'hud') {
+        if (state.hudOverlayVisible) startHudOverlay()
+        else stopHudOverlay()
+        renderHud(panelOf('hud'))
+      }
+      updateOverlay()
+    } catch {
+      // best-effort: o backend continua sendo a fonte de verdade
+    }
   }
 
   function startHudOverlay() {
-    overlay.hidden = false
+    updateOverlay()
     if (state.hudFpsTimer) return
     const poll = async () => {
       if (state.destroyed || !state.hudOverlayVisible) return
@@ -4942,7 +5568,7 @@ export function createMeuPcScreen(options = {}) {
   }
 
   function stopHudOverlay() {
-    overlay.hidden = true
+    updateOverlay()
     if (state.hudFpsTimer) {
       clearInterval(state.hudFpsTimer)
       state.hudFpsTimer = null
@@ -4950,14 +5576,15 @@ export function createMeuPcScreen(options = {}) {
   }
 
   function updateOverlay() {
-    overlay.hidden = !state.hudOverlayVisible
+    const show = state.hudOverlayVisible === true && state.activeTab === 'hud'
+    overlay.hidden = !show
     const info = formatFpsReading(state.hudReading ?? state.hud?.fps)
     overlayTitle.textContent = info.value
     overlayDetail.textContent = info.detail
   }
 
   hudToggleUnlisten = listenTauriEvent(win, 'system:hud-toggle', () => {
-    if (state.activeTab === 'hud' || state.hud) toggleHudOverlay()
+    if (state.activeTab === 'hud' || state.hud) void syncHudFromBackend()
   })
   const displayRevertedUnlisten = listenTauriEvent(
     win,
@@ -5024,6 +5651,7 @@ export function createMeuPcScreen(options = {}) {
     stopMonitor()
     stopHudOverlay()
     stopVideoCountdown()
+    stopPowerCountdown()
     state.videoPending = null
     if (shortcutsCleanup) shortcutsCleanup()
     if (hudToggleUnlisten) hudToggleUnlisten()

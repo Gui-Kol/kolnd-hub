@@ -271,11 +271,19 @@ function defaultHwmon() {
     cpuUsagePercent: 25.5,
     cpuModel: 'CPU Exemplo',
     gpuModel: 'GPU Exemplo',
+    gpuUsagePercent: 12.5,
+    gpuVramUsedMb: 1024,
+    gpuVramTotalMb: 8192,
+    gpuTempC: 45,
     ramUsedPercent: 50,
     ramUsedBytes: 8 * 1024 * 1024 * 1024,
     ramTotalBytes: 16 * 1024 * 1024 * 1024,
     systemDiskFreePercent: 70
   }
+}
+
+function defaultPowerSchedule() {
+  return { active: false, shutdownAt: null, secondsRemaining: null }
 }
 
 function defaultHudStatus() {
@@ -285,7 +293,19 @@ function defaultHudStatus() {
       visible: false,
       width: 300,
       scale: 'normal',
-      backgroundOpacity: 60
+      backgroundOpacity: 60,
+      items: {
+        fps: true,
+        frametime: true,
+        process: true,
+        'cpu.usage': true,
+        'cpu.model': true,
+        'gpu.usage': true,
+        'gpu.model': true,
+        'gpu.vram': true,
+        'ram.usage': true,
+        updated: false
+      }
     },
     engineBundled: true,
     fps: { state: 'live', fps: 120, frametimeMs: 8.3, processName: 'game.exe' },
@@ -310,6 +330,7 @@ function createMeuPcFixture(options = {}) {
     benchmark: defaultBenchmark(),
     hwmon: defaultHwmon(),
     hud: defaultHudStatus(),
+    powerSchedule: defaultPowerSchedule(),
     ...(options.data ?? {})
   }
   const invoke = async (command, args) => {
@@ -338,6 +359,23 @@ function createMeuPcFixture(options = {}) {
         return ok({ ok: true, confirmed: true })
       case 'system_video_change_revert':
         return ok({ ok: true })
+      case 'system_power_schedule_get':
+        return ok(data.powerSchedule)
+      case 'system_power_schedule_shutdown': {
+        const minutes = Number(args?.minutes)
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+          return fail('Escolha um tempo entre 1 minuto e 24 horas.')
+        }
+        data.powerSchedule = {
+          active: true,
+          shutdownAt: Date.now() + minutes * 60 * 1000,
+          secondsRemaining: minutes * 60
+        }
+        return ok({ ok: true, status: data.powerSchedule })
+      }
+      case 'system_power_cancel_shutdown':
+        data.powerSchedule = defaultPowerSchedule()
+        return ok({ ok: true, status: data.powerSchedule })
       case 'system_winget_list':
         return ok(data.winget)
       case 'system_winget_upgrade':
@@ -430,8 +468,18 @@ function createMeuPcFixture(options = {}) {
         return ok({ running: false, intervalMs: 0 })
       case 'system_hud_status':
         return ok(data.hud)
-      case 'system_hud_config_set':
-        return ok(args?.payload ?? data.hud.config)
+      case 'system_hud_config_set': {
+        const payload = args?.payload ?? {}
+        if (payload.items) {
+          data.hud.config = {
+            ...data.hud.config,
+            items: { ...(data.hud.config.items ?? {}), ...payload.items }
+          }
+        } else {
+          data.hud.config = { ...data.hud.config, ...payload }
+        }
+        return ok(data.hud.config)
+      }
       case 'system_hud_fps':
         return ok({
           reading: { state: 'live', fps: 144, frametimeMs: 6.9, processName: 'game.exe' },
@@ -1984,7 +2032,7 @@ test('Monitor: fallback de polling sem evento Tauri e erro na carga inicial', as
   await flushPromises()
   let panel = panelOf(fixture, 'monitor')
   assert.match(panel.textContent, /leitura inicial falhou/)
-  assert.match(panel.textContent, /Sem amostra do monitor ainda\./)
+  assert.match(panel.textContent, /Carregando dados do monitor/)
 
   // Sem __TAURI__.event.listen, usa setInterval global como fallback.
   delete win.__TAURI__.event
@@ -2085,7 +2133,19 @@ test('HUD FPS: render, captura/limpeza de atalho, salvar/validar, hotkey e overl
       visible: true,
       width: 350,
       scale: 'grande',
-      backgroundOpacity: 75
+      backgroundOpacity: 75,
+      items: {
+        fps: true,
+        frametime: true,
+        process: true,
+        'cpu.usage': true,
+        'cpu.model': true,
+        'gpu.usage': true,
+        'gpu.model': true,
+        'gpu.vram': true,
+        'ram.usage': true,
+        updated: false
+      }
     }
   })
   assert.equal(lastToast(fixture), 'Configuração do HUD salva.')
@@ -2095,6 +2155,7 @@ test('HUD FPS: render, captura/limpeza de atalho, salvar/validar, hotkey e overl
   buttonByText(panelOf(fixture, 'hud'), 'Salvar configuração do HUD').dispatch('click')
   await flushPromises()
   assert.equal(lastToast(fixture), 'Config recusada.')
+  delete fixture.overrides.system_hud_config_set
 
   // Hotkey enable/disable sucesso e erro.
   fixture.overrides.system_hud_hotkey_enable = () => Promise.resolve(ok({ registered: true }))
@@ -2142,17 +2203,318 @@ test('HUD FPS: render, captura/limpeza de atalho, salvar/validar, hotkey e overl
     await flushPromises()
     assert.match(overlay.textContent, /120 FPS/)
 
-    // Evento global de toggle alterna a sobreposição.
+    // Evento global de toggle sincroniza com o backend (GET status) em vez de
+    // alternar localmente: evita duplo toggle com o atalho.
+    fixture.data.hud.config.visible = false
     bus.emit('system:hud-toggle', null)
+    await flushPromises()
     assert.equal(overlay.hidden, true)
     assert.deepEqual(cleared, [1])
+    fixture.data.hud.config.visible = true
     bus.emit('system:hud-toggle', null)
+    await flushPromises()
     assert.equal(overlay.hidden, false)
 
-    // Ocultar pelo botão para o timer.
+    // Ocultar pelo botão para o timer (IPC confirma visible=false).
     buttonByText(panelOf(fixture, 'hud'), 'Ocultar sobreposição').dispatch('click')
+    await flushPromises()
     assert.equal(overlay.hidden, true)
     assert.equal(cleared.length, 2)
+  } finally {
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
+function setPowerMinutes(fixture, value) {
+  const input = inputById(fixture, 'kolnd-power-minutes')
+  input.value = value
+  input.dispatch('input')
+}
+
+test('Vídeo e energia: desligamento programado, validação, contagem, cancelar e erros', async () => {
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  const intervals = []
+  const cleared = []
+  globalThis.setInterval = (callback, ms) => {
+    intervals.push({ callback, ms })
+    return intervals.length
+  }
+  globalThis.clearInterval = (id) => cleared.push(id)
+  try {
+    const fixture = createMeuPcFixture()
+    await startScreen(fixture)
+    clickTab(fixture, 'video')
+    await flushPromises()
+    let panel = panelOf(fixture, 'video')
+    assert.match(panel.textContent, /Desligamento programado/)
+    assert.equal(inputById(fixture, 'kolnd-power-minutes').value, '30')
+
+    // Valor inválido: erro inline e nenhum IPC de agendamento.
+    setPowerMinutes(fixture, '0')
+    buttonByText(panel, 'Agendar desligamento').dispatch('click')
+    await flushPromises()
+    panel = panelOf(fixture, 'video')
+    assert.match(panel.textContent, /Escolha um tempo entre 1 minuto e 24 horas/)
+    assert.equal(panel.querySelectorAll('[role="alert"]').length > 0, true)
+    assert.equal(
+      fixture.calls.filter((call) => call.command === 'system_power_schedule_shutdown').length,
+      0
+    )
+
+    // Valor válido: envia apenas o número de minutos e mostra contagem.
+    setPowerMinutes(fixture, '45')
+    buttonByText(panel, 'Agendar desligamento').dispatch('click')
+    await flushPromises()
+    const scheduleCall = fixture.calls.find(
+      (call) => call.command === 'system_power_schedule_shutdown'
+    )
+    assert.deepEqual(scheduleCall.args, { minutes: 45 })
+    panel = panelOf(fixture, 'video')
+    assert.match(panel.textContent, /Desligamento agendado/)
+    assert.match(panel.textContent, /Desliga às/)
+    assert.match(panel.textContent, /Cancelar desligamento/)
+    assert.equal(intervals.length > 0, true)
+    assert.equal(intervals[intervals.length - 1].ms, 1000)
+    const counter = panel.querySelector('[data-power-countdown]')
+    assert.ok(counter)
+    assert.match(counter.textContent, /^\d{2}:\d{2}:\d{2}$/)
+
+    // Tique do contador atualiza o texto.
+    intervals[intervals.length - 1].callback()
+    assert.match(panel.querySelector('[data-power-countdown]').textContent, /^\d{2}:\d{2}:\d{2}$/)
+
+    // Cancelar remove o agendamento.
+    buttonByText(panel, 'Cancelar desligamento').dispatch('click')
+    await flushPromises()
+    assert.equal(
+      fixture.calls.filter((call) => call.command === 'system_power_cancel_shutdown').length,
+      1
+    )
+    panel = panelOf(fixture, 'video')
+    assert.match(panel.textContent, /Desligamento cancelado/)
+    assert.ok(inputById(fixture, 'kolnd-power-minutes'))
+
+    // Erro de agendamento retornado pelo backend (ok:false).
+    fixture.overrides.system_power_schedule_shutdown = () =>
+      Promise.resolve(
+        ok({
+          ok: false,
+          error: 'Já existe um desligamento agendado no Windows.',
+          status: { active: false, shutdownAt: null, secondsRemaining: null }
+        })
+      )
+    setPowerMinutes(fixture, '10')
+    buttonByText(panelOf(fixture, 'video'), 'Agendar desligamento').dispatch('click')
+    await flushPromises()
+    assert.match(panelOf(fixture, 'video').textContent, /Já existe um desligamento agendado/)
+    delete fixture.overrides.system_power_schedule_shutdown
+
+    // Erro de exceção no agendamento.
+    fixture.overrides.system_power_schedule_shutdown = () =>
+      Promise.reject(new Error('falha de IPC'))
+    buttonByText(panelOf(fixture, 'video'), 'Agendar desligamento').dispatch('click')
+    await flushPromises()
+    assert.match(panelOf(fixture, 'video').textContent, /falha de IPC/)
+    delete fixture.overrides.system_power_schedule_shutdown
+
+    // Resposta inválida do agendamento/status.
+    fixture.overrides.system_power_schedule_get = () => Promise.resolve(ok({ nada: true }))
+    buttonByText(panelOf(fixture, 'video'), 'Agendar desligamento').dispatch('click')
+    await flushPromises()
+    assert.match(
+      panelOf(fixture, 'video').textContent,
+      /Não foi possível consultar o desligamento programado|Não foi possível agendar/
+    )
+    delete fixture.overrides.system_power_schedule_get
+
+    // Status ativo carregado: botão cancelar e erro ao cancelar.
+    fixture.data.powerSchedule = {
+      active: true,
+      shutdownAt: Date.now() + 5 * 60 * 1000,
+      secondsRemaining: 300
+    }
+    fixture.overrides.system_power_cancel_shutdown = () => Promise.reject(new Error('cancelou mal'))
+    buttonByText(fixture.container.querySelector('.kolnd-meu-pc__header-actions'), 'Atualizar').dispatch('click')
+    await flushPromises()
+    panel = panelOf(fixture, 'video')
+    assert.match(panel.textContent, /Cancelar desligamento/)
+    buttonByText(panel, 'Cancelar desligamento').dispatch('click')
+    await flushPromises()
+    assert.match(panelOf(fixture, 'video').textContent, /cancelou mal/)
+    delete fixture.overrides.system_power_cancel_shutdown
+
+    // Cancelamento rejeitado pelo backend (ok:false) e resposta inválida.
+    fixture.overrides.system_power_cancel_shutdown = () =>
+      Promise.resolve(
+        ok({
+          ok: false,
+          error: 'Não foi possível cancelar o desligamento.',
+          status: {
+            active: true,
+            shutdownAt: Date.now() + 60000,
+            secondsRemaining: 60
+          }
+        })
+      )
+    buttonByText(panelOf(fixture, 'video'), 'Cancelar desligamento').dispatch('click')
+    await flushPromises()
+    assert.match(panelOf(fixture, 'video').textContent, /Não foi possível cancelar o desligamento/)
+    fixture.overrides.system_power_cancel_shutdown = () => Promise.resolve(ok(null))
+    buttonByText(panelOf(fixture, 'video'), 'Cancelar desligamento').dispatch('click')
+    await flushPromises()
+    assert.match(panelOf(fixture, 'video').textContent, /Não foi possível cancelar o desligamento/)
+    delete fixture.overrides.system_power_cancel_shutdown
+
+    // Deadline vencida durante a contagem: volta ao formulário.
+    fixture.overrides.system_power_schedule_get = () =>
+      Promise.resolve(
+        ok({
+          active: true,
+          shutdownAt: Date.now() - 1000,
+          secondsRemaining: 0
+        })
+      )
+    buttonByText(fixture.container.querySelector('.kolnd-meu-pc__header-actions'), 'Atualizar').dispatch('click')
+    await flushPromises()
+    const expiredCallback = intervals[intervals.length - 1]?.callback
+    if (typeof expiredCallback === 'function') expiredCallback()
+    await flushPromises()
+    assert.ok(inputById(fixture, 'kolnd-power-minutes'))
+    fixture.screen.destroy()
+  } finally {
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
+test('Monitor: GPU com modelo, uso % e VRAM; indisponível sem leitura NVML', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'monitor')
+  await flushPromises()
+  let panel = panelOf(fixture, 'monitor')
+  assert.match(panel.textContent, /GPU Exemplo/)
+  assert.match(panel.textContent, /Uso 13%/)
+  assert.match(panel.textContent, /VRAM 1,0 GB de 8,0 GB/)
+  const available = panel.querySelector('[data-gpu-usage="available"]')
+  assert.ok(available)
+  assert.equal(panel.querySelector('.kolnd-meu-pc__stat--gpu'), available)
+  assert.match(panel.textContent, /Uso da GPU/)
+  const bars = panel.querySelectorAll('[role="progressbar"]')
+  assert.equal(
+    bars.some((bar) => (bar.getAttribute('aria-label') ?? '').includes('GPU')),
+    true
+  )
+  assert.ok(panel.querySelector('.kolnd-monitor-spark--gpu'))
+  fixture.screen.destroy()
+
+  const unavailableFixture = createMeuPcFixture({
+    data: {
+      hwmon: {
+        capturedAt: NOW,
+        cpuUsagePercent: 10,
+        cpuModel: 'CPU Exemplo',
+        gpuModel: 'NVIDIA GeForce RTX 5060 Ti',
+        gpuUsagePercent: null,
+        gpuVramUsedMb: null,
+        gpuVramTotalMb: 8151,
+        ramUsedPercent: 20,
+        ramUsedBytes: 1024,
+        ramTotalBytes: 2048,
+        systemDiskFreePercent: 50,
+        processes: []
+      }
+    }
+  })
+  await startScreen(unavailableFixture)
+  clickTab(unavailableFixture, 'monitor')
+  await flushPromises()
+  panel = panelOf(unavailableFixture, 'monitor')
+  assert.match(panel.textContent, /NVIDIA GeForce RTX 5060 Ti/)
+  assert.match(panel.textContent, /Uso indisponível/)
+  assert.match(panel.textContent, /Uso da GPU: indisponível neste PC/)
+  assert.ok(panel.querySelector('[data-gpu-usage="unavailable"]'))
+  assert.ok(panel.querySelector('.kolnd-monitor-gpu__unavailable'))
+  assert.equal(
+    panel
+      .querySelectorAll('[role="progressbar"]')
+      .some((bar) => (bar.getAttribute('aria-label') ?? '').includes('GPU')),
+    false
+  )
+  unavailableFixture.screen.destroy()
+})
+
+test('HUD: itens selecionáveis refletem no overlay em tempo real e somem ao trocar de aba', async () => {
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  let nextInterval = 0
+  globalThis.setInterval = () => ++nextInterval
+  globalThis.clearInterval = () => {}
+  try {
+    const hud = defaultHudStatus()
+    hud.config.visible = true
+    const fixture = createMeuPcFixture({ data: { hud } })
+    await startScreen(fixture)
+    clickTab(fixture, 'hud')
+    await flushPromises()
+    const overlay = fixture.container.querySelector('.kolnd-meu-pc__hud-overlay')
+    assert.equal(overlay.hidden, false)
+    const panel = panelOf(fixture, 'hud')
+    const fpsInput = inputById(fixture, 'kolnd-hud-item-fps')
+    assert.equal(fpsInput.checked, true)
+    assert.equal(inputById(fixture, 'kolnd-hud-item-updated').checked, false)
+    assert.ok(panel.querySelector('.kolnd-meu-pc__items-grid'))
+
+    // Alternar item persiste imediatamente (payload parcial).
+    fpsInput.checked = false
+    fpsInput.dispatch('change')
+    await flushPromises()
+    const itemCall = fixture.calls
+      .filter((call) => call.command === 'system_hud_config_set')
+      .pop()
+    assert.equal(itemCall.args.payload.items.fps, false)
+    assert.equal(fixture.data.hud.config.items.fps, false)
+    assert.equal(fixture.data.hud.config.visible, true)
+
+    // Erro ao salvar item mostra toast e recarrega o estado real.
+    fixture.overrides.system_hud_config_set = () => Promise.resolve(fail('item recusado'))
+    const statusBefore = fixture.calls.filter((call) => call.command === 'system_hud_status').length
+    const processInput = inputById(fixture, 'kolnd-hud-item-process')
+    processInput.checked = false
+    processInput.dispatch('change')
+    await flushPromises()
+    assert.equal(lastToast(fixture), 'item recusado')
+    assert.equal(
+      fixture.calls.filter((call) => call.command === 'system_hud_status').length,
+      statusBefore + 1
+    )
+    // Erro também no reload: mantém o último estado conhecido.
+    fixture.overrides.system_hud_status = () => Promise.reject(new Error('status fora'))
+    const retryInput = inputById(fixture, 'kolnd-hud-item-frametime')
+    retryInput.checked = false
+    retryInput.dispatch('change')
+    await flushPromises()
+    delete fixture.overrides.system_hud_status
+    delete fixture.overrides.system_hud_config_set
+
+    // Overlay some ao trocar de aba e volta ao retornar.
+    clickTab(fixture, 'startup')
+    await flushPromises()
+    assert.equal(overlay.hidden, true)
+    clickTab(fixture, 'hud')
+    await flushPromises()
+    assert.equal(overlay.hidden, false)
+
+    // Falha ao ocultar pelo botão: mostra erro e mantém estado do backend.
+    fixture.overrides.system_hud_config_set = () => Promise.reject(new Error('ocultar falhou'))
+    buttonByText(panelOf(fixture, 'hud'), 'Ocultar sobreposição').dispatch('click')
+    await flushPromises()
+    assert.equal(lastToast(fixture), 'ocultar falhou')
+    assert.equal(overlay.hidden, false)
+    delete fixture.overrides.system_hud_config_set
+    fixture.screen.destroy()
   } finally {
     globalThis.setInterval = originalSetInterval
     globalThis.clearInterval = originalClearInterval

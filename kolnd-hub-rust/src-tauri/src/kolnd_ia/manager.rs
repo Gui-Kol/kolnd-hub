@@ -1,7 +1,7 @@
 //! Gerenciador de sessão única do terminal Kolnd-IA (Task 23).
 
 use crate::kolnd_ia::bridge::{
-    default_working_dir, find_opencode_in_path, initial_input, ByteRing, KolndIaDataPayload,
+    default_working_dir, find_opencode_in_path, initial_input_for, ByteRing, KolndIaDataPayload,
     KolndIaExitPayload, KolndIaLogEntry, KolndIaLogLevel, KolndIaSnapshot, KolndIaStatus,
     KolndIaStatusPayload, RingBuffer, Utf8StreamDecoder, DEFAULT_COLS, DEFAULT_ROWS,
     LOG_RING_CAPACITY, MAX_COLS, MAX_ROWS, MIN_COLS, MIN_ROWS, MSG_NOT_RUNNING,
@@ -9,7 +9,7 @@ use crate::kolnd_ia::bridge::{
     MSG_START_FAILED, MSG_WRITE_FAILED, OUTPUT_RING_MAX_BYTES, TERMINAL_SCOPE,
 };
 use crate::kolnd_ia::history::KolndIaHistory;
-use crate::kolnd_ia::prefs::{resolve_working_dir, KolndIaPrefsState};
+use crate::kolnd_ia::prefs::{resolve_working_dir, terminal_env_overrides, KolndIaPrefsState};
 use crate::kolnd_ia::pty::{self, ExitCallback, OutputCallback, PtySpawnOptions};
 use crate::kolnd_ia::{EVENT_DATA, EVENT_EXIT, EVENT_LOG, EVENT_STATUS};
 use serde::Serialize;
@@ -162,11 +162,18 @@ impl KolndIaManager {
             "Iniciando terminal PowerShell (ConPTY).",
         );
 
-        // Pasta de trabalho: a configurada (seletor nativo) quando ainda for um
-        // diretório válido; senão volta para `%USERPROFILE%` com aviso amigável.
-        let configured_cwd = app
-            .try_state::<KolndIaPrefsState>()
-            .and_then(|state| state.configured_cwd());
+        // Pasta de trabalho e preferências de início (API/código): a pasta
+        // configurada vence quando ainda for um diretório válido; senão volta
+        // para `%USERPROFILE%` com aviso amigável.
+        let (configured_cwd, configured_api, configured_startup) =
+            match app.try_state::<KolndIaPrefsState>() {
+                Some(state) => (
+                    state.configured_cwd(),
+                    state.configured_opencode_api(),
+                    state.configured_startup_command(),
+                ),
+                None => (None, None, None),
+            };
         let resolved_cwd = resolve_working_dir(configured_cwd.as_deref(), default_working_dir());
         if let Some(warning) = resolved_cwd.warning {
             record_log(
@@ -177,12 +184,32 @@ impl KolndIaManager {
                 warning,
             );
         }
+        if configured_api.is_some() {
+            record_log(
+                &self.shared,
+                app,
+                generation,
+                KolndIaLogLevel::Info,
+                "API/configuração do OpenCode será aplicada ao iniciar.",
+            );
+        }
+        if configured_startup.is_some() {
+            record_log(
+                &self.shared,
+                app,
+                generation,
+                KolndIaLogLevel::Info,
+                "Código de início configurado será executado no terminal.",
+            );
+        }
 
         let opencode_available = find_opencode_in_path().is_some();
+        let env_overrides = terminal_env_overrides(configured_api.as_deref());
         let options = PtySpawnOptions {
             cols,
             rows,
             cwd: resolved_cwd.path,
+            env_overrides,
         };
         let decoder = Arc::new(Mutex::new(Utf8StreamDecoder::new()));
         let history = self.history();
@@ -316,7 +343,12 @@ impl KolndIaManager {
         };
 
         let pid = session.pid();
-        if let Some(input) = initial_input(opencode_available) {
+        let api_configured = configured_api.is_some();
+        if let Some(input) = initial_input_for(
+            opencode_available,
+            configured_startup.as_deref(),
+            api_configured,
+        ) {
             if session.write(&input).is_err() {
                 crate::logger::warn(
                     TERMINAL_SCOPE,

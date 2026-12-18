@@ -33,6 +33,7 @@ use crate::kolnd_ia::manager::error_message;
 use crate::kolnd_ia::picker::{pick_folder, PickFolderError};
 use crate::kolnd_ia::prefs::{
     CwdUpdateError, KolndIaCwdPayload, KolndIaPickCwdResult, KolndIaPrefsState,
+    KolndIaStartupPayload, StartupUpdateError,
 };
 use crate::kolnd_ia::{KolndIaError, KolndIaManager, KolndIaSnapshot};
 use crate::logger;
@@ -45,6 +46,8 @@ const RESIZE_ALLOWED_KEYS: [&str; 2] = ["cols", "rows"];
 const RESIZE_REQUIRED_KEYS: [&str; 2] = ["cols", "rows"];
 const FULLSCREEN_ALLOWED_KEYS: [&str; 1] = ["active"];
 const FULLSCREEN_REQUIRED_KEYS: [&str; 1] = ["active"];
+const STARTUP_ALLOWED_KEYS: [&str; 2] = ["api", "startup"];
+const STARTUP_REQUIRED_KEYS: [&str; 2] = ["api", "startup"];
 
 /// Título do diálogo nativo de escolha de pasta.
 pub const CWD_PICK_TITLE: &str = "Escolher pasta de trabalho do OpenCode";
@@ -448,6 +451,93 @@ pub async fn kolnd_ia_fullscreen_set(
         .await
     {
         Ok(status) => IpcResponse::ok(status),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+/// Valida `kolnd_ia_set_startup`: objeto estrito `{ api, startup }` (strings).
+/// A validação de conteúdo/persistência acontece em `handle_set_startup_with`.
+pub fn handle_set_startup_with(
+    prefs: &KolndIaPrefsState,
+    value: &Value,
+) -> Result<KolndIaStartupPayload, IpcError> {
+    let command = "kolnd-ia:set-startup";
+    let map = validate_strict_object(value, "args", &STARTUP_ALLOWED_KEYS, &STARTUP_REQUIRED_KEYS)
+        .map_err(|error| map_validation_error(command, error))?;
+    let api = match map.get("api") {
+        Some(Value::String(text)) => text,
+        _ => {
+            return Err(map_validation_error(
+                command,
+                ValidationError::invalid_type("api"),
+            ))
+        }
+    };
+    let startup = match map.get("startup") {
+        Some(Value::String(text)) => text,
+        _ => {
+            return Err(map_validation_error(
+                command,
+                ValidationError::invalid_type("startup"),
+            ))
+        }
+    };
+    prefs
+        .set_startup(api, startup)
+        .map_err(|error| match error {
+            StartupUpdateError::Invalid(inner) => {
+                let mapped = IpcError::new(IpcErrorCode::InvalidArgument, inner.user_message());
+                rejected(command, &mapped);
+                mapped
+            }
+            StartupUpdateError::Save => {
+                let mapped = IpcError::new(IpcErrorCode::Busy, error.user_message());
+                rejected(command, &mapped);
+                mapped
+            }
+        })
+}
+
+#[tauri::command]
+pub async fn kolnd_ia_startup_get(app: AppHandle) -> IpcResponse<KolndIaStartupPayload> {
+    let command = "kolnd-ia:startup-get";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let prefs = app_task.state::<KolndIaPrefsState>();
+        Ok(prefs.startup_payload())
+    })
+    .await
+    {
+        Ok(payload) => IpcResponse::ok(payload),
+        Err(error) => IpcResponse::fail(error),
+    }
+}
+
+/// Persiste API/modelo e código executado ao iniciar o OpenCode. O conteúdo
+/// nunca é logado; o backend monta o ambiente do PTY a partir destes valores.
+#[tauri::command]
+pub async fn kolnd_ia_set_startup(
+    app: AppHandle,
+    args: Option<Value>,
+) -> IpcResponse<KolndIaStartupPayload> {
+    let command = "kolnd-ia:set-startup";
+    if let Err(error) = check_flow(&app, command) {
+        return IpcResponse::fail(error);
+    }
+    let args = args.unwrap_or(Value::Null);
+    let app_task = app.clone();
+    match run_kolnd_ia_task(move || {
+        let prefs = app_task.state::<KolndIaPrefsState>();
+        let payload = handle_set_startup_with(&prefs, &args)?;
+        logger::info("kolnd-ia", "preferências de início do OpenCode atualizadas");
+        Ok(payload)
+    })
+    .await
+    {
+        Ok(payload) => IpcResponse::ok(payload),
         Err(error) => IpcResponse::fail(error),
     }
 }

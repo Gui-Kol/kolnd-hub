@@ -125,6 +125,15 @@ function createFixture(options = {}) {
         })
       case OPENCODE_COMMANDS.fullscreen:
         return ok({ active: args?.args?.active === true })
+      case OPENCODE_COMMANDS.startupGet:
+        return ok({ api: data.startup?.api ?? '', startup: data.startup?.startup ?? '' })
+      case OPENCODE_COMMANDS.setStartup: {
+        data.startup = {
+          api: args?.args?.api ?? '',
+          startup: args?.args?.startup ?? ''
+        }
+        return ok(data.startup)
+      }
       default:
         return ok(null)
     }
@@ -979,6 +988,154 @@ const CWD_DEFAULT = {
   isDefault: true,
   warning: null
 }
+
+test('início do OpenCode: API/código, salvar, pendência de reinício, reiniciar e erros', async () => {
+  const ctx = createFixture({
+    data: { startup: { api: 'coarena/modelo', startup: "$env:FOO='bar'" } }
+  })
+  const { controller, root, calls, overrides } = ctx
+  await controller.activate()
+  const inputs = root.querySelectorAll('.kolnd-opencode__input')
+  assert.equal(inputs.length, 2)
+  const [apiInput, codeInput] = inputs
+  assert.equal(apiInput.value, 'coarena/modelo')
+  assert.equal(codeInput.value, "$env:FOO='bar'")
+
+  // Botão Reiniciar visível enquanto o terminal está ativo.
+  const restartBtn = button(root, 'Reiniciar')
+  assert.ok(restartBtn)
+  assert.equal(groupHidden(root, 'Reiniciar'), false)
+
+  // Salvar com o terminal rodando: aplica no próximo início e avisa.
+  apiInput.value = 'a/b'
+  apiInput.dispatch('input')
+  codeInput.value = 'Write-Output ok'
+  codeInput.dispatch('input')
+  button(root, 'Salvar inicialização').dispatch('click')
+  await flushPromises()
+  const saveCall = calls.find((call) => call.command === OPENCODE_COMMANDS.setStartup)
+  assert.deepEqual(saveCall.args, {
+    args: { api: 'a/b', startup: 'Write-Output ok' }
+  })
+  let state = controller.getState()
+  assert.equal(state.startup.api, 'a/b')
+  assert.equal(state.startup.startup, 'Write-Output ok')
+  assert.equal(state.startupPendingRestart, true)
+  assert.equal(state.startupFeedback.tone, 'warning')
+  const restartNow = root.querySelector('[data-opencode-action="restart-startup"]')
+  assert.ok(restartNow)
+  assert.equal(restartNow.parentNode.hidden, false)
+
+  // Reiniciar pelo cabeçalho: para o PTY, inicia de novo e limpa pendência.
+  const stopsBefore = calls.filter((call) => call.command === OPENCODE_COMMANDS.stop).length
+  const startsBefore = calls.filter((call) => call.command === OPENCODE_COMMANDS.start).length
+  restartBtn.dispatch('click')
+  await flushPromises()
+  assert.equal(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.stop).length,
+    stopsBefore + 1
+  )
+  assert.equal(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.start).length,
+    startsBefore + 1
+  )
+  state = controller.getState()
+  assert.equal(state.startupPendingRestart, false)
+  assert.equal(state.startupFeedback, null)
+
+  // Validação local: API inválida ou comando com quebra de linha não chamam IPC.
+  const savesBefore = calls.filter((call) => call.command === OPENCODE_COMMANDS.setStartup).length
+  apiInput.value = 'modelo invalido'
+  apiInput.dispatch('input')
+  button(root, 'Salvar inicialização').dispatch('click')
+  await flushPromises()
+  state = controller.getState()
+  assert.equal(state.startupFeedback.tone, 'error')
+  assert.equal(state.startupFeedback.text, OPENCODE_TEXTS.startupInvalidApi)
+  assert.equal(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.setStartup).length,
+    savesBefore
+  )
+  apiInput.value = 'a/b'
+  apiInput.dispatch('input')
+  codeInput.value = 'linha1\nlinha2'
+  codeInput.dispatch('input')
+  button(root, 'Salvar inicialização').dispatch('click')
+  await flushPromises()
+  assert.equal(
+    controller.getState().startupFeedback.text,
+    OPENCODE_TEXTS.startupInvalidCode
+  )
+  codeInput.value = 'ok'
+  codeInput.dispatch('input')
+
+  // Falha do backend no salvamento.
+  overrides[OPENCODE_COMMANDS.setStartup] = () =>
+    Promise.resolve(fail('preferência recusada'))
+  button(root, 'Salvar inicialização').dispatch('click')
+  await flushPromises()
+  state = controller.getState()
+  assert.equal(state.startupBusy, false)
+  assert.equal(state.startupFeedback.tone, 'error')
+  assert.equal(state.startupFeedback.text, 'preferência recusada')
+
+  // Resposta inválida do backend.
+  overrides[OPENCODE_COMMANDS.setStartup] = () => Promise.resolve(ok({ api: 1 }))
+  button(root, 'Salvar inicialização').dispatch('click')
+  await flushPromises()
+  assert.equal(controller.getState().startupFeedback.text, OPENCODE_TEXTS.invalidResponse)
+  delete overrides[OPENCODE_COMMANDS.setStartup]
+
+  // Com o terminal parado, salvar não pede reinício e mostra sucesso.
+  await controller.stopSession()
+  await flushPromises()
+  assert.equal(groupHidden(root, 'Reiniciar'), true)
+  apiInput.value = 'provider/model#v'
+  apiInput.dispatch('input')
+  button(root, 'Salvar inicialização').dispatch('click')
+  await flushPromises()
+  state = controller.getState()
+  assert.equal(state.startup.api, 'provider/model#v')
+  assert.equal(state.startupPendingRestart, false)
+  assert.equal(state.startupFeedback.tone, 'success')
+  assert.equal(state.startupFeedback.text, OPENCODE_TEXTS.startupSaved)
+
+  // Reinício explícito pelo botão do aviso (terminal rodando).
+  await controller.startSession()
+  await flushPromises()
+  apiInput.value = 'outro/modelo'
+  apiInput.dispatch('input')
+  button(root, 'Salvar inicialização').dispatch('click')
+  await flushPromises()
+  assert.equal(controller.getState().startupPendingRestart, true)
+  const restartCallsBefore = calls.filter((call) => call.command === OPENCODE_COMMANDS.start).length
+  root.querySelector('[data-opencode-action="restart-startup"]').dispatch('click')
+  await flushPromises()
+  assert.equal(
+    calls.filter((call) => call.command === OPENCODE_COMMANDS.start).length,
+    restartCallsBefore + 1
+  )
+  assert.equal(controller.getState().startupPendingRestart, false)
+
+  // Refresh com erro é silencioso.
+  overrides[OPENCODE_COMMANDS.startupGet] = () => Promise.reject(new Error('sem prefs'))
+  assert.equal(await controller.refreshStartup(), null)
+  delete overrides[OPENCODE_COMMANDS.startupGet]
+})
+
+test('início do OpenCode: falha de integração e destroy limpa referências', async () => {
+  const ctx = createFixture({ noInvoke: true })
+  const { controller, root } = ctx
+  const state = controller.getState()
+  assert.equal(state.startupLoaded, false)
+  assert.equal(await controller.saveStartup(), false)
+  assert.equal(controller.getState().startupFeedback.tone, 'error')
+  assert.equal(controller.getState().startupFeedback.text, OPENCODE_TEXTS.integrationMissing)
+  // Sem invoke, refresh é silencioso.
+  assert.equal(await controller.refreshStartup(), null)
+  controller.destroy({ stopSession: false })
+  assert.equal(root.parentNode, null)
+})
 
 test('cwd: estado inicial, carga no activate, aviso de fallback e falha silenciosa', async () => {
   const ctx = createFixture({

@@ -281,6 +281,73 @@ fn unique_ia_ipc_dir(tag: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn set_startup_valida_persiste_e_preserva_cwd() {
+    use crate::kolnd_ia::prefs::{load_prefs, prefs_path_in, KolndIaPrefsState};
+
+    let root = unique_ia_ipc_dir("startup");
+    let file = prefs_path_in(&root);
+    let state = KolndIaPrefsState::at(Some(file.clone()));
+    let folder = root.join("Projeto");
+    std::fs::create_dir_all(&folder).expect("criar pasta");
+    state.set_cwd(Some(folder.as_path())).expect("cwd");
+
+    let saved = handle_set_startup_with(
+        &state,
+        &json!({ "api": "coarena/modelo", "startup": "$env:FOO='bar'" }),
+    )
+    .expect("salvar startup");
+    assert_eq!(saved.api, "coarena/modelo");
+    assert_eq!(saved.startup, "$env:FOO='bar'");
+    assert_eq!(
+        state.configured_cwd(),
+        Some(folder.to_string_lossy().into_owned())
+    );
+    let stored = load_prefs(&file);
+    assert_eq!(stored.opencode_api.as_deref(), Some("coarena/modelo"));
+    assert_eq!(stored.startup_command.as_deref(), Some("$env:FOO='bar'"));
+
+    // Objeto JSON de configuração também é aceito e normalizado.
+    let json_api = handle_set_startup_with(
+        &state,
+        &json!({ "api": "{ \"model\": \"a/b\" }", "startup": "" }),
+    )
+    .expect("json");
+    assert_eq!(json_api.api, "{\"model\":\"a/b\"}");
+    assert_eq!(json_api.startup, "");
+
+    // Forma inválida não altera o estado salvo.
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!({}),
+        json!({ "api": "a/b" }),
+        json!({ "startup": "ok" }),
+        json!({ "api": 5, "startup": "ok" }),
+        json!({ "api": "a/b", "startup": 5 }),
+        json!({ "api": "a/b", "startup": "ok", "extra": true }),
+    ] {
+        let error = handle_set_startup_with(&state, &invalid).unwrap_err();
+        assert_eq!(error.code, IpcErrorCode::InvalidArgument);
+        assert!(!error.message.contains("SEGREDO"));
+    }
+    assert_eq!(
+        state.configured_opencode_api().as_deref(),
+        Some("{\"model\":\"a/b\"}")
+    );
+
+    let secret =
+        handle_set_startup_with(&state, &json!({ "api": "SEGREDO modelo", "startup": "ok" }))
+            .unwrap_err();
+    assert!(!secret.message.contains("SEGREDO"));
+    assert_eq!(
+        state.configured_opencode_api().as_deref(),
+        Some("{\"model\":\"a/b\"}")
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn fullscreen_args_valida_objeto_estrito_e_booleano() {
     assert!(handle_fullscreen_args(&json!({ "active": true })).unwrap());
     assert!(!handle_fullscreen_args(&json!({ "active": false })).unwrap());

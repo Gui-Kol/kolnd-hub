@@ -281,6 +281,101 @@
   color: var(--danger);
 }
 
+/* ── API e código executados ao iniciar o OpenCode ─────────────────────── */
+
+.kolnd-opencode__startup {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.kolnd-opencode__startup-title {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kolnd-opencode__startup-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption, 12px);
+  line-height: 1.4;
+}
+
+.kolnd-opencode__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kolnd-opencode__field-label {
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption, 12px);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-opencode__input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.kolnd-opencode__input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.kolnd-opencode__startup-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kolnd-opencode__startup-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption, 12px);
+}
+
+.kolnd-opencode__startup-feedback[hidden] {
+  display: none !important;
+}
+
+.kolnd-opencode__startup-feedback[data-tone='success'] {
+  color: var(--success);
+}
+
+.kolnd-opencode__startup-feedback[data-tone='warning'] {
+  color: var(--warning);
+}
+
+.kolnd-opencode__startup-feedback[data-tone='error'] {
+  color: var(--danger);
+}
+
 /* ── Tela cheia do terminal (overlay sobre titlebar/topbar/shell) ───────── */
 
 .kolnd-opencode.kolnd-opencode--fullscreen {

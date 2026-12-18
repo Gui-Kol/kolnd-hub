@@ -728,6 +728,10 @@ impl HudScale {
 #[serde(default)]
 pub struct HudItems {
     pub fps: bool,
+    /// Frametime (ms) na faixa de FPS do HUD.
+    pub frametime: bool,
+    /// Nome do processo ativo na faixa de FPS do HUD.
+    pub process: bool,
     #[serde(rename = "cpu.model")]
     pub cpu_model: bool,
     #[serde(rename = "cpu.usage")]
@@ -779,6 +783,8 @@ impl Default for HudItems {
     fn default() -> Self {
         Self {
             fps: true,
+            frametime: true,
+            process: true,
             cpu_model: true,
             cpu_usage: true,
             cpu_clock: true,
@@ -967,6 +973,8 @@ pub fn normalize_hud_items(input: &Value) -> HudItems {
         }
     }
     set(raw, "fps", &mut items.fps);
+    set(raw, "frametime", &mut items.frametime);
+    set(raw, "process", &mut items.process);
     set(raw, "cpu.model", &mut items.cpu_model);
     set(raw, "cpu.usage", &mut items.cpu_usage);
     set(raw, "cpu.clock", &mut items.cpu_clock);

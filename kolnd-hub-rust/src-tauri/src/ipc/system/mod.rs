@@ -43,6 +43,10 @@ use crate::system::memory::{
 };
 use crate::system::network::{self, NetworkInfo};
 use crate::system::now_ms;
+use crate::system::power::{
+    cancel_shutdown, schedule_shutdown, validate_shutdown_minutes, PowerActionResult,
+    PowerScheduleState, PowerScheduleStatus,
+};
 use crate::system::programs::{self, InstalledProgram, ProgramUninstallState};
 use crate::system::ram_auto::{
     RamAutoPrefs, RamAutoService, RamAutoStatus, RAM_AUTO_MAX_INTERVAL_MINUTES,
@@ -1105,6 +1109,66 @@ pub fn system_hwmon_stop(
 }
 
 // ── HUD FPS (PresentMon embarcado) ────────────────────────────────────────
+
+// Desligamento programado (aba Vídeo e energia): status, agendar e cancelar.
+
+/// Status atual do desligamento programado (deadline persistida + contagem).
+#[tauri::command]
+pub async fn system_power_schedule_get(app: AppHandle) -> IpcResponse<PowerScheduleStatus> {
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let app_for_task = app.clone();
+    blocking("system:power-schedule-get", move || {
+        let state = app_for_task.state::<Arc<PowerScheduleState>>();
+        Ok(state.status(now_ms()))
+    })
+    .await
+}
+
+/// Agenda o desligamento em N minutos (1..1440). O renderer só envia o número;
+/// o backend monta `shutdown.exe /s /t <segundos> /c <texto fixo>`.
+#[tauri::command]
+pub async fn system_power_schedule_shutdown(
+    app: AppHandle,
+    minutes: Option<Value>,
+) -> IpcResponse<PowerActionResult> {
+    let command = "system:power-schedule-shutdown";
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    let total = match map_validation(command, validate_shutdown_minutes(minutes.as_ref())) {
+        Ok(total) => total,
+        Err(error) => return IpcResponse::fail(error),
+    };
+    let app_for_task = app.clone();
+    blocking(command, move || {
+        let state = app_for_task.state::<Arc<PowerScheduleState>>();
+        Ok(schedule_shutdown(&state, total))
+    })
+    .await
+}
+
+/// Cancela o desligamento agendado (`shutdown.exe /a`).
+#[tauri::command]
+pub async fn system_power_cancel_shutdown(
+    app: AppHandle,
+    payload: Option<Value>,
+) -> IpcResponse<PowerActionResult> {
+    let command = "system:power-cancel-shutdown";
+    if let Err(error) = flow_check(&app) {
+        return IpcResponse::fail(error);
+    }
+    if let Err(error) = map_validation(command, validate_no_payload(payload.as_ref())) {
+        return IpcResponse::fail(error);
+    }
+    let app_for_task = app.clone();
+    blocking(command, move || {
+        let state = app_for_task.state::<Arc<PowerScheduleState>>();
+        Ok(cancel_shutdown(&state))
+    })
+    .await
+}
 
 fn resource_dir_of(app: &AppHandle) -> Option<PathBuf> {
     app.path().resource_dir().ok()

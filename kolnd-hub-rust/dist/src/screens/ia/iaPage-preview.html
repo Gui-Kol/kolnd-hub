@@ -214,7 +214,18 @@
             data: { active: args?.args?.active === true },
           };
         },
+        async startupGet() {
+          return { success: true, data: { ...previewStartup } };
+        },
+        async setStartup(args) {
+          previewStartup.api =
+            typeof args?.args?.api === "string" ? args.args.api : "";
+          previewStartup.startup =
+            typeof args?.args?.startup === "string" ? args.args.startup : "";
+          return { success: true, data: { ...previewStartup } };
+        },
       };
+      const previewStartup = { api: "", startup: "" };
       const previewCwd = {
         cwd: "C:\\Users\\voce",
         defaultCwd: "C:\\Users\\voce",
@@ -260,6 +271,10 @@
         if (command === "kolnd_ia_cwd_reset") return mockTerminal.cwdReset(args);
         if (command === "kolnd_ia_fullscreen_set")
           return mockTerminal.fullscreenSet(args);
+        if (command === "kolnd_ia_startup_get")
+          return mockTerminal.startupGet(args);
+        if (command === "kolnd_ia_set_startup")
+          return mockTerminal.setStartup(args);
         return {
           success: false,
           error: { code: "invalid_argument", message: "Comando desconhecido." },

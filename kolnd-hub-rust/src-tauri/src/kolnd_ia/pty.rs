@@ -26,7 +26,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
 #[cfg(windows)]
-use crate::kolnd_ia::bridge::{build_default_environment_block, default_working_dir};
+use crate::kolnd_ia::bridge::{build_environment_block, default_working_dir};
 #[cfg(windows)]
 use std::ffi::c_void;
 #[cfg(windows)]
@@ -48,6 +48,8 @@ pub struct PtySpawnOptions {
     pub cols: u16,
     pub rows: u16,
     pub cwd: Option<PathBuf>,
+    /// Overrides de ambiente (ex.: `TERM`, `OPENCODE_CONFIG_CONTENT`).
+    pub env_overrides: Vec<(String, String)>,
 }
 
 /// Erros de baixo nível do PTY. Só carregam códigos/HRESULTs da API do
@@ -482,6 +484,7 @@ fn spawn_windows(
 ) -> Result<PtySession, PtyError> {
     let cols = clamp_coord(options.cols);
     let rows = clamp_coord(options.rows);
+    let env_overrides = options.env_overrides.clone();
 
     let mut pty_in_read: Handle = ptr::null_mut();
     let mut our_in_write: Handle = ptr::null_mut();
@@ -570,9 +573,13 @@ fn spawn_windows(
         None => "powershell.exe -NoLogo -NoProfile".encode_utf16().collect(),
     };
     command_line.push(0);
-    let cwd = resolve_process_cwd(options.cwd, default_working_dir());
+    let cwd = resolve_process_cwd(options.cwd.clone(), default_working_dir());
     let cwd_wide = cwd.as_ref().map(|path| wide_null_path(path));
-    let mut env_block = build_default_environment_block();
+    let overrides: Vec<(&str, &str)> = env_overrides
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let mut env_block = build_environment_block(std::env::vars_os(), &overrides);
 
     let mut si_ex: StartupInfoExW = unsafe { zeroed() };
     si_ex.startup_info.cb = size_of::<StartupInfoExW>() as u32;
@@ -810,6 +817,7 @@ mod tests {
                 cols: 80,
                 rows: 24,
                 cwd: None,
+                env_overrides: Vec::new(),
             },
             Box::new(move |bytes| {
                 let mut guard = out_clone.lock().unwrap_or_else(|p| p.into_inner());
@@ -864,6 +872,7 @@ mod tests {
                 cols: 80,
                 rows: 24,
                 cwd: None,
+                env_overrides: Vec::new(),
             },
             Box::new(move |bytes| {
                 history_out.record_output(&String::from_utf8_lossy(bytes));
@@ -913,6 +922,7 @@ mod tests {
                 cols: 80,
                 rows: 24,
                 cwd: None,
+                env_overrides: Vec::new(),
             },
             Box::new(|_| {}),
             Box::new(move |code| {

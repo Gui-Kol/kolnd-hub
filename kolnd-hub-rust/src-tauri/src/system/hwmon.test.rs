@@ -123,6 +123,42 @@ fn coleta_amostra_real_com_campos_plausiveis() {
     if let (Some(rx), Some(tx)) = (snapshot.net_rx_bytes_total, snapshot.net_tx_bytes_total) {
         let _ = (rx, tx);
     }
+    if let Some(gpu) = snapshot.gpu_model.as_deref() {
+        assert!(
+            !crate::system::gpu::is_virtual_gpu_name(gpu),
+            "GPU virtual: {gpu}"
+        );
+        assert!(
+            !gpu.contains(" / "),
+            "GPU não deve juntar adaptadores: {gpu}"
+        );
+    }
+    if let Some(usage) = snapshot.gpu_usage_percent {
+        assert!((0.0..=100.0).contains(&usage));
+    }
+    // Serialização expõe os campos aditivos da GPU.
+    if snapshot.gpu_usage_percent.is_some() {
+        let json = serde_json::to_value(&snapshot).unwrap();
+        assert!(json.get("gpuUsagePercent").is_some());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn metricas_leves_do_hud_tem_campos_plausiveis() {
+    let metrics = collect_hud_metrics();
+    assert!(metrics.ram_used_percent >= 0.0 && metrics.ram_used_percent <= 100.0);
+    assert!(metrics.ram_total_bytes > 0);
+    if let Some(usage) = metrics.cpu_usage_percent {
+        assert!((0.0..=100.0).contains(&usage));
+    }
+    let value = serde_json::to_value(&metrics).unwrap();
+    assert!(value.get("capturedAt").is_none());
+    assert!(value.get("cpuUsagePercent").is_some());
+    assert!(value.get("ramUsedPercent").is_some());
+    if let Some(gpu) = metrics.gpu_model.as_deref() {
+        assert!(!crate::system::gpu::is_virtual_gpu_name(gpu));
+    }
 }
 
 #[cfg(windows)]

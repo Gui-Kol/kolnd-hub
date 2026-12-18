@@ -44,6 +44,15 @@ pub struct HwmonSnapshot {
     pub cpu_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_model: Option<String>,
+    /// Uso da GPU em % (NVML); `None` sem driver compatível → "Indisponível".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_usage_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_vram_used_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_vram_total_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_temp_c: Option<f64>,
     pub ram_used_percent: f64,
     pub ram_used_bytes: u64,
     pub ram_total_bytes: u64,
@@ -487,9 +496,49 @@ pub fn parse_if_table_for_test(bytes: &[u8]) -> Option<(u64, u64)> {
     win::parse_if_table(bytes)
 }
 
+/// Métricas leves para a sobreposição (HUD): sem listar processos, disco ou
+/// rede — só CPU/RAM/GPU, coletadas apenas enquanto a janela está visível.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HudMetrics {
+    pub cpu_usage_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_model: Option<String>,
+    pub ram_used_percent: f64,
+    pub ram_used_bytes: u64,
+    pub ram_total_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_usage_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_vram_used_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_vram_total_mb: Option<u64>,
+}
+
+/// Coleta leve para o payload `hud:update` (sem top processos/rede/disco).
+pub fn collect_hud_metrics() -> HudMetrics {
+    let hardware = detect_hardware();
+    let memory = collect_memory_snapshot();
+    let gpu = crate::system::gpu::read_gpu();
+    HudMetrics {
+        cpu_usage_percent: sample_cpu_usage(),
+        cpu_model: hardware.cpu_name,
+        ram_used_percent: memory.used_percent.clamp(0.0, 100.0),
+        ram_used_bytes: memory.used_bytes,
+        ram_total_bytes: memory.total_bytes,
+        gpu_model: gpu.model,
+        gpu_usage_percent: gpu.usage_percent,
+        gpu_vram_used_mb: gpu.vram_used_mb,
+        gpu_vram_total_mb: gpu.vram_total_mb,
+    }
+}
+
 /// Coleta uma amostra leve do hardware (para o evento e para Saúde).
 pub fn collect_hwmon_snapshot() -> HwmonSnapshot {
     let hardware = detect_hardware();
+    let gpu = crate::system::gpu::read_gpu();
     let memory = collect_memory_snapshot();
     let disk = disk_space_bytes();
     let net = network_totals();
@@ -497,7 +546,11 @@ pub fn collect_hwmon_snapshot() -> HwmonSnapshot {
         captured_at: now_iso(),
         cpu_usage_percent: sample_cpu_usage(),
         cpu_model: hardware.cpu_name,
-        gpu_model: hardware.gpu_name,
+        gpu_model: gpu.model,
+        gpu_usage_percent: gpu.usage_percent,
+        gpu_vram_used_mb: gpu.vram_used_mb,
+        gpu_vram_total_mb: gpu.vram_total_mb,
+        gpu_temp_c: gpu.temp_c,
         ram_used_percent: memory.used_percent.clamp(0.0, 100.0),
         ram_used_bytes: memory.used_bytes,
         ram_total_bytes: memory.total_bytes,

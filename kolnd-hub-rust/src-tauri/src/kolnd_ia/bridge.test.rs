@@ -112,6 +112,77 @@ fn comando_inicial_so_e_enviado_com_opencode_disponivel() {
 }
 
 #[test]
+fn comando_de_inicio_e_executado_antes_da_opencode() {
+    assert_eq!(
+        initial_input_for(true, Some("Write-Output ok"), false),
+        Some(b"Write-Output ok\ropencode\r".to_vec())
+    );
+    assert_eq!(
+        initial_input_for(false, Some("Write-Output ok"), false),
+        Some(b"Write-Output ok\r".to_vec())
+    );
+    assert_eq!(
+        initial_input_for(true, Some("   "), false),
+        Some(b"opencode\r".to_vec())
+    );
+    assert_eq!(initial_input_for(false, Some("  "), false), None);
+    assert_eq!(
+        initial_input_for(true, None, false),
+        Some(b"opencode\r".to_vec())
+    );
+    // Com API configurada, a OpenCode roda em servidor privado (--standalone).
+    assert_eq!(
+        initial_input_for(true, None, true),
+        Some(b"opencode --standalone\r".to_vec())
+    );
+    assert_eq!(
+        initial_input_for(true, Some("Write-Output ok"), true),
+        Some(b"Write-Output ok\ropencode --standalone\r".to_vec())
+    );
+    // Defesa em profundidade: código com controle/quebra de linha é ignorado.
+    assert_eq!(
+        initial_input_for(false, Some("linha1\nlinha2"), false),
+        None
+    );
+    assert_eq!(
+        initial_input_for(true, Some("a\rb"), false),
+        Some(b"opencode\r".to_vec())
+    );
+}
+
+#[test]
+fn ambiente_personalizado_substitui_herdado_sem_duplicar() {
+    let base = vec![
+        (OsString::from("PATH"), OsString::from("x")),
+        (
+            OsString::from("OPENCODE_CONFIG_CONTENT"),
+            OsString::from("antigo"),
+        ),
+    ];
+    let block =
+        build_environment_block(base, &[("OPENCODE_CONFIG_CONTENT", "{\"model\":\"a/b\"}")]);
+    let mut entries: Vec<String> = Vec::new();
+    let mut current: Vec<u16> = Vec::new();
+    for &unit in &block {
+        if unit == 0 {
+            if current.is_empty() {
+                break;
+            }
+            entries.push(String::from_utf16(&current).unwrap());
+            current.clear();
+        } else {
+            current.push(unit);
+        }
+    }
+    assert!(entries
+        .iter()
+        .any(|entry| entry == "OPENCODE_CONFIG_CONTENT={\"model\":\"a/b\"}"));
+    assert!(!entries
+        .iter()
+        .any(|entry| entry == "OPENCODE_CONFIG_CONTENT=antigo"));
+}
+
+#[test]
 fn bloco_de_ambiente_ordena_e_sobrescreve_sem_duplicar() {
     let base = vec![
         (OsString::from("PATH"), OsString::from("antigo")),

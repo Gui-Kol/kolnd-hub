@@ -932,6 +932,7 @@ pub fn enter_big_picture(
 
     ensure_fullscreen_listener(app, &window);
     emit_entered(app, entered.monitor_id.as_deref(), from_shortcut);
+    crate::hud::overlay::refresh_from_store(app);
     logger::info(
         "big-picture",
         &format!(
@@ -964,6 +965,7 @@ pub fn exit_big_picture(app: &AppHandle) -> Result<BigPictureStatus, IpcError> {
     }
 
     emit_exited(app);
+    crate::hud::overlay::refresh_from_store(app);
     if !outcome.restore_ok {
         logger::warn("big-picture", "falha ao restaurar a janela principal");
         return Err(BigPictureError::ExitFailed.into_ipc_error());

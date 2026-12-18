@@ -27,6 +27,8 @@ import {
   normalizeTerminalLogEntry,
   normalizeTerminalSnapshot,
   normalizeTerminalStatusPayload,
+  normalizeStartupPayload,
+  validateStartupForm,
   resolveFullscreenControl,
   resolveTerminalView,
   unwrapIpcData,
@@ -43,6 +45,8 @@ test("contrato fixo de comandos, eventos e textos", () => {
     pickCwd: "kolnd_ia_pick_cwd",
     resetCwd: "kolnd_ia_cwd_reset",
     fullscreen: "kolnd_ia_fullscreen_set",
+    startupGet: "kolnd_ia_startup_get",
+    setStartup: "kolnd_ia_set_startup",
   });
   assert.deepEqual(OPENCODE_EVENTS, {
     data: "kolnd-ia:data",
@@ -55,6 +59,55 @@ test("contrato fixo de comandos, eventos e textos", () => {
     ["starting", "ready", "error", "stopped"],
   );
   assert.equal(OPENCODE_TEXTS.title, "OpenCode");
+});
+
+test("normalizeStartupPayload e validateStartupForm espelham o backend", () => {
+  assert.deepEqual(
+    normalizeStartupPayload({ api: "a/b", startup: "ok", extra: 1 }),
+    { api: "a/b", startup: "ok" },
+  );
+  assert.deepEqual(normalizeStartupPayload({ api: "", startup: "" }), {
+    api: "",
+    startup: "",
+  });
+  assert.equal(normalizeStartupPayload({ api: 1, startup: "" }), null);
+  assert.equal(normalizeStartupPayload({ api: "a/b" }), null);
+  assert.equal(normalizeStartupPayload(null), null);
+
+  assert.deepEqual(validateStartupForm("  coarena/modelo  ", "  ok  "), {
+    ok: true,
+    error: null,
+    field: null,
+    values: { api: "coarena/modelo", startup: "ok" },
+  });
+  assert.equal(validateStartupForm("", "").ok, true);
+  assert.equal(validateStartupForm('{"model":"a/b"}', "").ok, true);
+  for (const invalid of [
+    "modelo invalido",
+    "modelo\"x",
+    "-flag",
+    "https://api.example/v1",
+    "[1,2]",
+    "{invalido",
+    "{\"model\":\"a\\u0000b\"}",
+    "!!!",
+  ]) {
+    const result = validateStartupForm(invalid, "");
+    assert.equal(result.ok, false, `API inválida aceita: ${invalid}`);
+    assert.equal(result.field, "api");
+  }
+  assert.equal(validateStartupForm(123, null).ok, true);
+  assert.equal(validateStartupForm("a".repeat(2001), "").ok, false);
+  assert.equal(validateStartupForm("a".repeat(201), "").ok, false);
+  const longJson = `{"x":"${"a".repeat(2000)}"}`
+  assert.equal(validateStartupForm(longJson, "").ok, false);
+  const longCode = "a".repeat(1001);
+  assert.equal(validateStartupForm("", longCode).ok, false);
+  assert.equal(validateStartupForm("", longCode).field, "startup");
+  assert.equal(validateStartupForm("", "linha\nquebrada").ok, false);
+  assert.equal(validateStartupForm("", "linha\nquebrada").field, "startup");
+  assert.equal(validateStartupForm("", "tab\there").ok, false);
+  assert.equal(validateStartupForm("a/b", "  ").values.startup, "");
 });
 
 test("normalizeTerminalStatusPayload valida tipo e limites", () => {

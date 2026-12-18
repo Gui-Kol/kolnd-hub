@@ -292,7 +292,9 @@ fn save_prefs_e_atomico_cria_pastas_e_limpa_temporario_em_falha() {
     let root = unique_temp_dir("save");
     let file = prefs_path_in(&root);
     let prefs = KolndIaPrefs {
-        cwd: Some("C:\\Pasta ção".to_owned()),
+        cwd: Some("C:\\Pasta Ação".to_owned()),
+        opencode_api: None,
+        startup_command: None,
     };
     save_prefs(&file, &prefs).expect("gravar prefs");
     assert_eq!(load_prefs(&file), prefs);
@@ -309,7 +311,11 @@ fn save_prefs_e_atomico_cria_pastas_e_limpa_temporario_em_falha() {
     assert!(leftovers.is_empty(), "temporários deixados: {leftovers:?}");
 
     // Sobrescrita.
-    let next = KolndIaPrefs { cwd: None };
+    let next = KolndIaPrefs {
+        cwd: None,
+        opencode_api: None,
+        startup_command: None,
+    };
     save_prefs(&file, &next).expect("sobrescrever prefs");
     assert_eq!(load_prefs(&file), next);
 
@@ -424,6 +430,236 @@ fn estado_memoria_ignora_disco_e_resolucao_usa_padrao() {
     assert!(!default.is_empty());
     assert_eq!(payload.cwd, default);
     assert_eq!(payload.warning, None);
+}
+
+#[test]
+fn validacao_de_api_aceita_modelo_e_objeto_json() {
+    assert_eq!(validate_opencode_api("   ").unwrap(), None);
+    assert_eq!(
+        validate_opencode_api("  coarena/deepseek-v4.1-flash  ")
+            .unwrap()
+            .as_deref(),
+        Some("coarena/deepseek-v4.1-flash")
+    );
+    assert_eq!(
+        validate_opencode_api("provider/model#variant")
+            .unwrap()
+            .as_deref(),
+        Some("provider/model#variant")
+    );
+    let json = validate_opencode_api(
+        "  {\"model\": \"a/b\", \"providers\": {\"x\": {\"baseURL\": \"https://api.example\"}}}  ",
+    )
+    .unwrap()
+    .expect("json");
+    assert!(json.starts_with('{'));
+    assert!(json.contains("\"model\":\"a/b\""));
+
+    for invalid in [
+        "modelo com espaco",
+        "-flag",
+        "https://api.example/v1",
+        "!!!",
+        "{\"model\":",
+        "[1,2]",
+        "{\"model\":\"a\\u0000b\"}",
+    ] {
+        assert!(
+            validate_opencode_api(invalid).is_err(),
+            "API inválida aceita: {invalid}"
+        );
+    }
+    let too_long_model = "a".repeat(MAX_OPENCODE_MODEL_CHARS + 1);
+    assert_eq!(
+        validate_opencode_api(&too_long_model),
+        Err(StartupError::ApiTooLong)
+    );
+    let too_long_json = format!("{{\"x\":\"{}\"}}", "a".repeat(MAX_OPENCODE_API_CHARS));
+    assert_eq!(
+        validate_opencode_api(&too_long_json),
+        Err(StartupError::ApiTooLong)
+    );
+    assert_eq!(
+        validate_opencode_api("a\u{1}b/c"),
+        Err(StartupError::ApiInvalid)
+    );
+}
+
+#[test]
+fn validacao_de_comando_de_inicio_e_linha_unica() {
+    assert_eq!(validate_startup_command("  ").unwrap(), None);
+    assert_eq!(
+        validate_startup_command("  $env:FOO='bar'; Write-Output ok  ")
+            .unwrap()
+            .as_deref(),
+        Some("$env:FOO='bar'; Write-Output ok")
+    );
+    for invalid in [
+        "linha 1\nlinha 2",
+        "linha 1\rlinha 2",
+        "tab\there",
+        "nul\0byte",
+    ] {
+        assert_eq!(
+            validate_startup_command(invalid),
+            Err(StartupError::CommandInvalid)
+        );
+    }
+    let too_long = "a".repeat(MAX_STARTUP_COMMAND_CHARS + 1);
+    assert_eq!(
+        validate_startup_command(&too_long),
+        Err(StartupError::CommandTooLong)
+    );
+}
+
+#[test]
+fn mensagens_de_erro_de_inicio_sao_fixas_sem_ecoar_valor() {
+    for error in [
+        StartupError::ApiTooLong,
+        StartupError::ApiInvalid,
+        StartupError::CommandTooLong,
+        StartupError::CommandInvalid,
+    ] {
+        assert!(!error.user_message().is_empty());
+    }
+    assert_eq!(
+        StartupUpdateError::Invalid(StartupError::ApiInvalid).user_message(),
+        MSG_STARTUP_API_INVALID
+    );
+    assert_eq!(
+        StartupUpdateError::Save.user_message(),
+        MSG_STARTUP_SAVE_FAILED
+    );
+}
+
+#[test]
+fn config_content_do_opencode_e_json_seguro() {
+    assert_eq!(opencode_config_content(None), None);
+    assert_eq!(opencode_config_content(Some("  ")), None);
+    assert_eq!(
+        opencode_config_content(Some("coarena/modelo\"x")),
+        None,
+        "caracteres inválidos não geram JSON"
+    );
+    assert_eq!(
+        opencode_config_content(Some("coarena/modelo")).as_deref(),
+        Some("{\"model\":\"coarena/modelo\"}")
+    );
+    assert_eq!(
+        opencode_config_content(Some("{\"model\":\"a/b\"}")).as_deref(),
+        Some("{\"model\":\"a/b\"}")
+    );
+    assert!(opencode_config_content(Some("{invalido")).is_none());
+}
+
+#[test]
+fn overrides_de_ambiente_incluem_term_e_config_content() {
+    let base = terminal_env_overrides(None);
+    assert_eq!(base.len(), DEFAULT_ENV_OVERRIDES.len());
+    assert!(base.iter().any(|(key, _)| key == "TERM"));
+    assert!(!base.iter().any(|(key, _)| key == "OPENCODE_CONFIG_CONTENT"));
+
+    let with_api = terminal_env_overrides(Some("coarena/modelo"));
+    let content = with_api
+        .iter()
+        .find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT")
+        .map(|(_, value)| value.as_str());
+    assert_eq!(content, Some("{\"model\":\"coarena/modelo\"}"));
+}
+
+#[test]
+fn startup_persiste_preserva_cwd_e_recarrega() {
+    let root = unique_temp_dir("startup");
+    let file = prefs_path_in(&root);
+    let state = KolndIaPrefsState::at(Some(file.clone()));
+    assert_eq!(state.startup_payload(), KolndIaStartupPayload::default());
+
+    let folder = root.join("Projeto");
+    fs::create_dir_all(&folder).expect("criar pasta");
+    state.set_cwd(Some(folder.as_path())).expect("cwd");
+    let saved = state
+        .set_startup("coarena/modelo", "Write-Output 'inicio'")
+        .expect("salvar início");
+    assert_eq!(saved.api, "coarena/modelo");
+    assert_eq!(saved.startup, "Write-Output 'inicio'");
+    assert_eq!(
+        state.configured_opencode_api().as_deref(),
+        Some("coarena/modelo")
+    );
+    assert_eq!(
+        state.configured_startup_command().as_deref(),
+        Some("Write-Output 'inicio'")
+    );
+
+    let reopened = KolndIaPrefsState::at(Some(file.clone()));
+    assert_eq!(
+        reopened.configured_cwd(),
+        Some(folder.to_string_lossy().into_owned())
+    );
+    assert_eq!(
+        reopened.startup_payload(),
+        KolndIaStartupPayload {
+            api: "coarena/modelo".to_owned(),
+            startup: "Write-Output 'inicio'".to_owned(),
+        }
+    );
+
+    // Preferências de início preservam a pasta ao mudar o cwd e vice-versa.
+    let other = root.join("Outra");
+    fs::create_dir_all(&other).expect("criar outra");
+    reopened.set_cwd(Some(other.as_path())).expect("novo cwd");
+    assert_eq!(
+        reopened.configured_opencode_api().as_deref(),
+        Some("coarena/modelo")
+    );
+    assert_eq!(
+        reopened.configured_startup_command().as_deref(),
+        Some("Write-Output 'inicio'")
+    );
+
+    // Erro de validação não altera o estado salvo.
+    assert_eq!(
+        reopened.set_startup("modelo invalido", "ok"),
+        Err(StartupUpdateError::Invalid(StartupError::ApiInvalid))
+    );
+    assert_eq!(
+        reopened.configured_opencode_api().as_deref(),
+        Some("coarena/modelo")
+    );
+
+    // Limpar com strings vazias persiste como ausente.
+    let cleared = reopened.set_startup("  ", "  ").expect("limpar");
+    assert_eq!(cleared, KolndIaStartupPayload::default());
+    let loaded = load_prefs(&file);
+    assert_eq!(loaded.opencode_api, None);
+    assert_eq!(loaded.startup_command, None);
+
+    // Falha de escrita retorna Save sem alterar o estado anterior.
+    let blocked = root.join("bloqueado");
+    fs::write(&blocked, b"arquivo").expect("criar bloqueio");
+    let failing = KolndIaPrefsState::at(Some(blocked.join("sub").join("prefs.json")));
+    assert_eq!(
+        failing.set_startup("a/b", "ok"),
+        Err(StartupUpdateError::Save)
+    );
+    assert_eq!(failing.startup_payload(), KolndIaStartupPayload::default());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn load_prefs_tolerante_descarta_api_e_comando_invalidos() {
+    let root = unique_temp_dir("startup-load");
+    let file = root.join("prefs.json");
+    fs::write(
+        &file,
+        br#"{ "cwd": "C:\\Proj", "opencodeApi": "a/b", "startupCommand": "linha\nquebrada" }"#,
+    )
+    .expect("gravar prefs");
+    let prefs = load_prefs(&file);
+    assert_eq!(prefs.opencode_api.as_deref(), Some("a/b"));
+    assert_eq!(prefs.startup_command, None);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
