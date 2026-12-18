@@ -62,7 +62,7 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 | Rede/DNS        | `system_network_get`, `system_speedtest_start`, `system_speedtest_cancel` + evento `system:speedtest-progress`                                                                                                                                                                                                       |
 | Limpeza         | `system_temp_preview`, `system_temp_clean`                                                                                                                                                                                                                                                                           |
 | Programas       | `programas_list`, `programas_uninstall_one({ payload: { id, elevated } })` (canal equivalente a `programas:list`/`programas:uninstall-one`)                                                                                                                                                                                                                                   |
-| Saúde           | `system_health_history`, `system_health_collect`                                                                                                                                                                                                                                                                     |
+| Saúde           | `system_health_history`, `system_health_collect`, `saude_windows_start`, `saude_windows_status`, `saude_windows_cancel`, `saude_discos_get({ payload: { elevated? } })`, `saude_discos_refresh`, `saude_tendencia_get_history`, `saude_tendencia_clear_history`, `saude_tendencia_get_alertas`, `saude_tendencia_set_alertas({ payload: boolean })` + evento `saude-windows:progress` |
 | Memória         | `system_ram_get`, `system_ram_optimize`, `system_ram_purge`, `system_ram_auto_get`, `system_ram_auto_set({ payload: { enabled, intervalMinutes } })` + evento `system:ram-auto`                                                                                                                                      |
 | Benchmark       | `system_benchmark_results`, `system_benchmark_cpu({ payload })`, `system_benchmark_save_gpu({ payload: { score } })`, `system_benchmark_clear`                                                                                                                                                                        |
 | Monitor         | `system_hwmon_start({ payload: { intervalMs } })`, `system_hwmon_stop`, `system_hwmon_sample` + evento `system:hwmon`                                                                                                                                                                                                |
@@ -112,8 +112,32 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   necessário), estado "Desinstalando…", laudo/erro por item e atualização da
   lista ao final; componentes do próprio Hub/Kloud e interpretadores de script
   são bloqueados.
-- **Saúde**: amostras agregadas (RAM, disco do sistema) com histórico local
-  limitado a 500 amostras / 30 dias na chave `saudeHistory`.
+- **Saúde**: além do histórico agregado legado (`system_health_history` /
+  `system_health_collect`, chave `saudeHistory` do store), a aba expõe os canais
+  equivalentes do Electron:
+  - **Saúde do Windows**: `saude_windows_start` dispara DISM (CheckHealth →
+    ScanHealth → RestoreHealth) e depois `sfc /scannow` com um único UAC
+    explícito e thread própria; `saude_windows_status`/`saude_windows_cancel`
+    consultam/cancelam entre estágios (arquivo `stop.flag`); o progresso chega
+    pelo evento `saude-windows:progress` (percentual ASCII, estágio e resumo
+    redigido). O último resultado fica em
+    `%APPDATA%\kolnd-hub\saude\windows-last.json`.
+  - **Saúde dos discos**: `saude_discos_get` lê discos/volumes sem UAC (cache
+    em memória de 60 s) e somente com `{ elevated: true }` abre um UAC para os
+    contadores SMART (desgaste, horas ligado, temperatura, erros);
+    `saude_discos_refresh` ignora o cache. Campo ausente nunca vira número:
+    cada valor traz `motivo`. Uma leitura elevada válida registra uma amostra
+    (sem nome/rótulo/serial) no histórico de tendência.
+  - **Tendência e alertas**: `saude_tendencia_get_history`,
+    `saude_tendencia_clear_history`, `saude_tendencia_get_alertas` e
+    `saude_tendencia_set_alertas({ payload: boolean })` usam arquivos JSON
+    próprios em `%APPDATA%\kolnd-hub\saude\` (`history.json`/`alertas.json`,
+    escrita atômica, leitura tolerante; cap 500 amostras / 30 dias). A
+    avaliação de limites (`system/saude/alertas.rs`) tem histerese, borda de
+    subida e dedupe diário; ao ligar os alertas a amostra mais recente (≤ 60
+    min) é avaliada na hora.
+  Todos os comandos são `async` + `spawn_blocking`, validam payload (Task 04) e
+  checam `IpcFlowState` antes do despacho; nada de telemetria ou dado pessoal.
 - **Memória**: total/em uso/disponível/cache/standby/commit, top 10 processos
   por working set, otimização de working sets (sem elevação) e limpeza da
   standby list com UAC explícito (cancelar o UAC não altera nada). A seção
@@ -205,8 +229,10 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
 5. **Programas** filtra por nome/fabricante/versão sem acento e oferece
    “Desinstalar” (modal de confirmação; mock mostra sucesso, “Executar como
    administrador” e erro com laudo).
-6. **Saúde** mostra a amostra mais recente e o histórico; “Coletar amostra
-   agora” adiciona uma nova.
+6. **Saúde** mostra a Saúde do Windows (iniciar/cancelar verificação mock),
+   a Saúde dos discos (leitura básica, atualizar e detalhes com administrador)
+   e a Tendência e alertas (toggle, histórico, limpar histórico), além do
+   histórico legado; “Coletar amostra agora” adiciona uma nova amostra.
 7. **Memória** mostra cartões, barra, processos e a seção "Limpeza automática"
    (ativada a cada 10 min por padrão, intervalo editável de 1 a 60 min,
    validação inline, salvar com feedback, status/última execução); otimizar e

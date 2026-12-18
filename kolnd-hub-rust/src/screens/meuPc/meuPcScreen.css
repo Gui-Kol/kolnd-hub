@@ -496,11 +496,30 @@
 }
 
 .kolnd-meu-pc__speedtest,
-.kolnd-meu-pc__ram-auto {
+.kolnd-meu-pc__ram-auto,
+.kolnd-meu-pc__health-section {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 16px;
+}
+
+.kolnd-meu-pc__health-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kolnd-meu-pc__health-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-meu-pc__health-error[hidden] {
+  display: none;
 }
 
 .kolnd-meu-pc__speedtest-running,

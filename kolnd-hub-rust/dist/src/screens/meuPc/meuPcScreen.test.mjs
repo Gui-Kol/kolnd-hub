@@ -2,8 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  HEALTH_ALERTA_TIPOS,
+  HEALTH_DISCO_NIVEIS,
+  HEALTH_DISCO_NIVEL_LABELS,
+  HEALTH_DISCO_TIPOS,
+  HEALTH_DISCO_TIPO_LABELS,
+  HEALTH_WINDOWS_RESULT_IDS,
+  HEALTH_WINDOWS_RESULT_LABELS,
+  HEALTH_WINDOWS_STAGE_IDS,
+  HEALTH_WINDOWS_STAGE_LABELS,
   acceleratorFromKeyEvent,
   benchmarkGaugePercent,
+  formatHealthElapsed,
+  normalizeHealthAlertasPrefs,
+  normalizeHealthDiscosSnapshot,
+  normalizeHealthHistory,
+  normalizeHealthWindowsLastResult,
+  normalizeHealthWindowsProgress,
   buildSparklinePath,
   computeBenchmarkDelta,
   computeNetworkRates,
@@ -987,4 +1002,237 @@ test('GPU do monitor: descricao, VRAM e historico', () => {
   assert.deepEqual(history.gpu, [25, 25])
   const noGpu = pushMonitorHistory(null, { cpuUsagePercent: 5, ramUsedPercent: 10 })
   assert.equal(noGpu.gpu, undefined)
+})
+
+test('saude windows: normalizacao de progresso, resultado e duracao', () => {
+  assert.ok(HEALTH_WINDOWS_STAGE_IDS.includes('sfc'))
+  assert.ok(HEALTH_WINDOWS_RESULT_IDS.includes('repaired'))
+  assert.equal(HEALTH_WINDOWS_STAGE_LABELS.idle, 'Aguardando início')
+  assert.equal(HEALTH_WINDOWS_RESULT_LABELS.ok, 'Tudo certo')
+
+  const last = normalizeHealthWindowsLastResult({
+    status: 'repaired',
+    stage: 'sfc',
+    at: '2026-12-18T12:00:00.000Z',
+    summary: `  ${'x'.repeat(400)}  `
+  })
+  assert.equal(last.status, 'repaired')
+  assert.equal(last.summary.length, 240)
+  assert.equal(normalizeHealthWindowsLastResult(null), null)
+  assert.equal(normalizeHealthWindowsLastResult({ status: 'x', stage: 'sfc', at: '2026-12-18T12:00:00.000Z' }), null)
+  assert.equal(normalizeHealthWindowsLastResult({ status: 'ok', stage: 'x', at: '2026-12-18T12:00:00.000Z' }), null)
+  assert.equal(normalizeHealthWindowsLastResult({ status: 'ok', stage: 'sfc', at: 'curto' }), null)
+  assert.equal(normalizeHealthWindowsLastResult({ status: 'ok', stage: 'sfc', at: 'data invalida' }), null)
+  assert.equal(normalizeHealthWindowsLastResult({ status: 'ok', stage: 'sfc', at: '2026-12-18T12:00:00.000Z' }).summary, '')
+
+  const progress = normalizeHealthWindowsProgress({
+    supported: true,
+    running: true,
+    stage: 'dism-scanhealth',
+    percent: 55.6,
+    elapsedMs: 95000,
+    cancelRequested: true,
+    lastResult: last,
+    logPath: ' C:\\log.txt ',
+    error: ' erro ',
+    cancelled: true
+  })
+  assert.deepEqual(progress, {
+    supported: true,
+    running: true,
+    stage: 'dism-scanhealth',
+    percent: 56,
+    elapsedMs: 95000,
+    cancelRequested: true,
+    lastResult: last,
+    logPath: 'C:\\log.txt',
+    error: 'erro',
+    cancelled: true
+  })
+  const edges = normalizeHealthWindowsProgress({
+    stage: 'desconhecido',
+    percent: -10,
+    elapsedMs: -5,
+    logPath: '',
+    cancelled: false
+  })
+  assert.equal(edges.stage, 'idle')
+  assert.equal(edges.percent, 0)
+  assert.equal(edges.elapsedMs, null)
+  assert.equal(edges.logPath, null)
+  assert.equal(edges.error, undefined)
+  assert.equal(edges.cancelled, undefined)
+  assert.equal(normalizeHealthWindowsProgress({ percent: 250 }).percent, 100)
+  assert.equal(normalizeHealthWindowsProgress({ percent: NaN }).percent, null)
+  assert.equal(normalizeHealthWindowsProgress(null), null)
+  assert.equal(normalizeHealthWindowsProgress([]), null)
+  assert.equal(normalizeHealthWindowsProgress('x'), null)
+
+  assert.equal(formatHealthElapsed(null), '—')
+  assert.equal(formatHealthElapsed(NaN), '—')
+  assert.equal(formatHealthElapsed(-1), '—')
+  assert.equal(formatHealthElapsed(0), '0 min 00 s')
+  assert.equal(formatHealthElapsed(65000), '1 min 05 s')
+  assert.equal(formatHealthElapsed(3_600_000), '1 h 0 min')
+  assert.equal(formatHealthElapsed(9_000_000), '2 h 30 min')
+})
+
+test('saude discos: normalizacao honesta de snapshot, volumes e motivos', () => {
+  assert.ok(HEALTH_DISCO_TIPOS.includes('nvme'))
+  assert.ok(HEALTH_DISCO_NIVEIS.includes('critico'))
+  assert.equal(HEALTH_DISCO_TIPO_LABELS.hdd, 'HDD')
+  assert.equal(HEALTH_DISCO_NIVEL_LABELS.atencao, 'Atenção')
+
+  const fallback = normalizeHealthDiscosSnapshot('lixo')
+  assert.equal(fallback.supported, false)
+  assert.equal(fallback.at, null)
+  assert.equal(fallback.source, 'basic')
+  assert.deepEqual(fallback.disks, [])
+  assert.equal(fallback.error, null)
+
+  const snapshot = normalizeHealthDiscosSnapshot({
+    supported: true,
+    at: '2026-12-18T12:00:00.000Z',
+    source: 'admin',
+    disks: [
+      {
+        id: ' 0 ',
+        nome: '',
+        tipo: 'nvme',
+        tipoMotivo: ' motivo ',
+        saude: 'critico',
+        saudeMotivo: ' saude ',
+        saudeDetalhe: null,
+        tamanhoBytes: { valor: 1000.6, motivo: 42 },
+        desgaste: { valor: 120 },
+        horasLigado: { valor: -3 },
+        temperaturaC: { valor: '45' },
+        errosLeitura: { valor: 2.4 },
+        errosEscrita: {},
+        volumes: [
+          {
+            letra: 'c',
+            rotulo: ' Sistema ',
+            sistemaArquivos: 'NTFS',
+            tamanhoBytes: { valor: 100 },
+            livreBytes: { valor: 50 },
+            livrePercent: { valor: 50.4 },
+            tipoUnidade: 'Fixed'
+          },
+          { letra: 'inválida' },
+          null
+        ]
+      },
+      {
+        id: '',
+        tipo: 'x',
+        saude: 'x',
+        volumes: []
+      },
+      null
+    ],
+    volumesSemDisco: [{ letra: 'Z:', livrePercent: { valor: 75 } }, 'x'],
+    error: '  falha  '
+  })
+  assert.equal(snapshot.supported, true)
+  assert.equal(snapshot.at, '2026-12-18T12:00:00.000Z')
+  assert.equal(snapshot.source, 'admin')
+  assert.equal(snapshot.error, 'falha')
+  assert.equal(snapshot.disks.length, 2)
+  const disk = snapshot.disks[0]
+  assert.equal(disk.id, '0')
+  assert.equal(disk.nome, 'Disco sem nome')
+  assert.equal(disk.tipo, 'nvme')
+  assert.equal(disk.tipoMotivo, 'motivo')
+  assert.equal(disk.saude, 'critico')
+  assert.equal(disk.saudeMotivo, 'saude')
+  assert.equal(disk.saudeDetalhe, null)
+  assert.deepEqual(disk.tamanhoBytes, { valor: 1001, motivo: null })
+  assert.deepEqual(disk.desgaste, { valor: 100, motivo: null })
+  assert.deepEqual(disk.horasLigado, { valor: null, motivo: null })
+  assert.deepEqual(disk.temperaturaC, { valor: null, motivo: null })
+  assert.deepEqual(disk.errosLeitura, { valor: 2, motivo: null })
+  assert.deepEqual(disk.errosEscrita, { valor: null, motivo: null })
+  assert.equal(disk.volumes.length, 2)
+  assert.deepEqual(disk.volumes[0], {
+    letra: 'C:',
+    rotulo: 'Sistema',
+    sistemaArquivos: 'NTFS',
+    tamanhoBytes: { valor: 100, motivo: null },
+    livreBytes: { valor: 50, motivo: null },
+    livrePercent: { valor: 50.4, motivo: null },
+    tipoUnidade: 'Fixed'
+  })
+  assert.equal(disk.volumes[1].letra, null)
+  assert.deepEqual(disk.volumes[1].tamanhoBytes, { valor: null, motivo: null })
+  const emptyDisk = snapshot.disks[1]
+  assert.equal(emptyDisk.id, 'disco-2')
+  assert.equal(emptyDisk.tipo, 'desconhecido')
+  assert.equal(emptyDisk.saude, 'desconhecido')
+  assert.equal(snapshot.volumesSemDisco.length, 1)
+  assert.equal(snapshot.volumesSemDisco[0].letra, 'Z:')
+  const empty = normalizeHealthDiscosSnapshot({ supported: true, disks: [] })
+  assert.equal(empty.at, null)
+  assert.equal(empty.source, 'basic')
+  assert.equal(empty.error, null)
+})
+
+test('saude tendencia: historico e alertas normalizados', () => {
+  assert.ok(HEALTH_ALERTA_TIPOS.includes('disco-livre-baixo'))
+  assert.deepEqual(normalizeHealthAlertasPrefs(null), { habilitado: false, estados: {} })
+  assert.deepEqual(normalizeHealthAlertasPrefs('x'), { habilitado: false, estados: {} })
+  const prefs = normalizeHealthAlertasPrefs({
+    habilitado: true,
+    estados: {
+      'cpu-temp-alta': { ativo: true, ultimoEnvio: '2026-12-18' },
+      'gpu-temp-alta': { ativo: 'sim' },
+      desconhecido: { ativo: true },
+      'disco-livre-baixo': 'lixo'
+    }
+  })
+  assert.equal(prefs.habilitado, true)
+  assert.deepEqual(prefs.estados['cpu-temp-alta'], { ativo: true, ultimoEnvio: '2026-12-18' })
+  assert.deepEqual(prefs.estados['gpu-temp-alta'], { ativo: false, ultimoEnvio: null })
+  assert.equal(prefs.estados.desconhecido, undefined)
+  assert.equal(prefs.estados['disco-livre-baixo'], undefined)
+  assert.deepEqual(
+    normalizeHealthAlertasPrefs({ habilitado: 1, estados: [] }),
+    { habilitado: false, estados: {} }
+  )
+
+  assert.deepEqual(normalizeHealthHistory('x'), [])
+  const history = normalizeHealthHistory([
+    { at: 'curto' },
+    null,
+    {
+      at: ' 2026-12-18T12:00:00.000Z ',
+      cpuTempC: 55.5,
+      gpuTempC: '45',
+      ramUsedPercent: 50,
+      extra: 'ignorado',
+      discos: [
+        {
+          id: ' 0 ',
+          volumes: [
+            { letra: 'c', livrePercent: 70.6 },
+            { letra: 'inválida', livrePercent: 10 },
+            { letra: 'D:', livrePercent: 'x' }
+          ]
+        },
+        { id: '', volumes: [] },
+        null
+      ]
+    }
+  ])
+  assert.equal(history.length, 1)
+  assert.equal(history[0].at, '2026-12-18T12:00:00.000Z')
+  assert.equal(history[0].cpuTempC, 55.5)
+  assert.equal(history[0].gpuTempC, null)
+  assert.equal(history[0].ramUsedPercent, 50)
+  assert.equal(history[0].discos.length, 1)
+  assert.equal(history[0].discos[0].id, '0')
+  assert.deepEqual(history[0].discos[0].volumes, [
+    { letra: 'C:', livrePercent: 71 },
+    { letra: 'D:', livrePercent: null }
+  ])
 })

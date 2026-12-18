@@ -171,6 +171,81 @@
             ]
           }
         ],
+        healthWindows: {
+          supported: true,
+          running: false,
+          stage: 'idle',
+          percent: null,
+          elapsedMs: null,
+          cancelRequested: false,
+          lastResult: null,
+          logPath: 'C:\\ProgramData\\Kolnd Hub\\saude\\ultimo.log'
+        },
+        healthDiscos: {
+          supported: true,
+          at: '2026-12-16T12:00:00.000Z',
+          source: 'basic',
+          disks: [
+            {
+              id: '0',
+              nome: 'SSD NVMe Exemplo',
+              tipo: 'nvme',
+              saude: 'ok',
+              saudeDetalhe: 'Healthy · OK',
+              tamanhoBytes: { valor: 1_000_000_000_000 },
+              desgaste: { valor: null, motivo: 'requer administrador' },
+              horasLigado: { valor: null, motivo: 'requer administrador' },
+              temperaturaC: { valor: null, motivo: 'requer administrador' },
+              errosLeitura: { valor: null, motivo: 'requer administrador' },
+              errosEscrita: { valor: null, motivo: 'requer administrador' },
+              volumes: [
+                {
+                  letra: 'C:',
+                  rotulo: 'Sistema',
+                  sistemaArquivos: 'NTFS',
+                  tamanhoBytes: { valor: 512 * 1024 ** 3 },
+                  livreBytes: { valor: 195 * 1024 ** 3 },
+                  livrePercent: { valor: 38 },
+                  tipoUnidade: 'Fixed'
+                }
+              ]
+            }
+          ],
+          volumesSemDisco: []
+        },
+        healthDiscosAdmin: {
+          supported: true,
+          at: '2026-12-16T12:00:00.000Z',
+          source: 'admin',
+          disks: [
+            {
+              id: '0',
+              nome: 'SSD NVMe Exemplo',
+              tipo: 'nvme',
+              saude: 'atencao',
+              saudeDetalhe: 'Warning · OK',
+              tamanhoBytes: { valor: 1_000_000_000_000 },
+              desgaste: { valor: 82 },
+              horasLigado: { valor: 1234 },
+              temperaturaC: { valor: 45 },
+              errosLeitura: { valor: 0 },
+              errosEscrita: { valor: 2 },
+              volumes: [
+                {
+                  letra: 'C:',
+                  rotulo: 'Sistema',
+                  sistemaArquivos: 'NTFS',
+                  tamanhoBytes: { valor: 512 * 1024 ** 3 },
+                  livreBytes: { valor: 195 * 1024 ** 3 },
+                  livrePercent: { valor: 38 },
+                  tipoUnidade: 'Fixed'
+                }
+              ]
+            }
+          ],
+          volumesSemDisco: []
+        },
+        healthAlertas: { habilitado: false, estados: {} },
         benchmarks: [
           {
             kind: 'cpu',
@@ -469,6 +544,44 @@
               historyCount: state.health.length
             })
           }
+          case 'saude_windows_status':
+            return ok(state.healthWindows)
+          case 'saude_windows_start':
+            state.healthWindows = {
+              ...state.healthWindows,
+              running: true,
+              stage: 'starting',
+              percent: null,
+              elapsedMs: 0,
+              cancelRequested: false,
+              error: undefined,
+              cancelled: undefined
+            }
+            return ok({ supported: true, ok: true })
+          case 'saude_windows_cancel':
+            if (state.healthWindows.running) {
+              state.healthWindows = { ...state.healthWindows, cancelRequested: true }
+            }
+            return ok({ ok: true })
+          case 'saude_discos_get':
+            return ok(
+              args?.payload?.elevated ? state.healthDiscosAdmin : state.healthDiscos
+            )
+          case 'saude_discos_refresh':
+            return ok(state.healthDiscos)
+          case 'saude_tendencia_get_history':
+            return ok(state.health)
+          case 'saude_tendencia_clear_history':
+            state.health = []
+            return ok({ success: true })
+          case 'saude_tendencia_get_alertas':
+            return ok(state.healthAlertas)
+          case 'saude_tendencia_set_alertas':
+            state.healthAlertas = {
+              ...state.healthAlertas,
+              habilitado: Boolean(args?.payload)
+            }
+            return ok({ success: true })
           case 'system_ram_get':
             return ok(state.ram)
           case 'system_ram_optimize':

@@ -88,6 +88,14 @@ fn main() {
         .manage(Arc::new(system::power::PowerScheduleState::open_default()))
         // Trava de reentrância da desinstalação de programas instalados.
         .manage(Arc::new(system::programs::ProgramUninstallState::new()))
+        // Leitura de discos (cache em memória 60 s; SMART só com UAC explícito).
+        .manage(Arc::new(
+            system::saude::discos::SaudeDiscosService::open_default(),
+        ))
+        // Tendência e alertas de saúde (arquivo próprio em %APPDATA%\kolnd-hub\saude).
+        .manage(Arc::new(
+            system::saude::tendencia::SaudeTendenciaState::open_default(),
+        ))
         // Teste de velocidade da aba Rede/DNS (um por vez, cancelável).
         .manage(Arc::new(system::speedtest::SpeedTestState::new()))
         // Stream de amostragem leve do monitor de hardware (evento system:hwmon).
@@ -163,6 +171,20 @@ fn main() {
             // Organizador Kanban (arquivo próprio `organizador.json`, fora do
             // ConfigStore): domínio com store + emissão de `organizador:changed`.
             app.manage(organizador::ipc::open_domain(app.handle().clone()));
+
+            // Saúde do Windows (DISM + SFC): progresso por evento
+            // `saude-windows:progress`; execução em thread própria.
+            let saude_windows_emit = app.handle().clone();
+            let saude_windows =
+                Arc::new(system::saude::windows::SaudeWindowsService::open_default(
+                    Arc::new(move |progress| {
+                        system::saude::windows::emit_saude_windows_progress(
+                            &saude_windows_emit,
+                            progress,
+                        );
+                    }),
+                ));
+            app.manage(saude_windows);
 
             logger::info("app", "Janela principal e bandeja inicializadas");
             Ok(())
@@ -329,6 +351,15 @@ fn main() {
             organizador::ipc::organizador_plan_save,
             organizador::ipc::organizador_review_daily_save,
             organizador::ipc::organizador_review_weekly_save,
+            system::saude::ipc::saude_windows_start,
+            system::saude::ipc::saude_windows_status,
+            system::saude::ipc::saude_windows_cancel,
+            system::saude::ipc::saude_discos_get,
+            system::saude::ipc::saude_discos_refresh,
+            system::saude::ipc::saude_tendencia_get_history,
+            system::saude::ipc::saude_tendencia_clear_history,
+            system::saude::ipc::saude_tendencia_get_alertas,
+            system::saude::ipc::saude_tendencia_set_alertas,
             window::app_shutdown,
             window::window_minimize,
             window::window_toggle_maximize,

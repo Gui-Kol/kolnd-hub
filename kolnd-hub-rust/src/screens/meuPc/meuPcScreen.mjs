@@ -1161,6 +1161,279 @@ export function describeSensors(installed) {
     : 'PawnIO não instalado — temperatura e potência exigem o PawnIO com leitura elevada.'
 }
 
+// ── Saúde do Windows / discos / tendência (IPC equivalente ao Electron) ───
+
+export const HEALTH_WINDOWS_STAGE_LABELS = Object.freeze({
+  idle: 'Aguardando início',
+  starting: 'Preparando (UAC)',
+  'dism-checkhealth': 'DISM — verificação rápida',
+  'dism-scanhealth': 'DISM — varredura da imagem',
+  'dism-restorehealth': 'DISM — reparo da imagem',
+  sfc: 'SFC — verificação de arquivos',
+  done: 'Concluído'
+})
+export const HEALTH_WINDOWS_STAGE_IDS = Object.freeze(Object.keys(HEALTH_WINDOWS_STAGE_LABELS))
+export const HEALTH_WINDOWS_RESULT_LABELS = Object.freeze({
+  ok: 'Tudo certo',
+  repaired: 'Reparado',
+  'repair-needed': 'Reparo pendente',
+  failed: 'Não concluído',
+  cancelled: 'Cancelado'
+})
+export const HEALTH_WINDOWS_RESULT_IDS = Object.freeze(Object.keys(HEALTH_WINDOWS_RESULT_LABELS))
+export const HEALTH_DISCO_TIPOS = Object.freeze(['ssd', 'hdd', 'nvme', 'desconhecido'])
+export const HEALTH_DISCO_TIPO_LABELS = Object.freeze({
+  ssd: 'SSD',
+  hdd: 'HDD',
+  nvme: 'NVMe',
+  desconhecido: 'Desconhecido'
+})
+export const HEALTH_DISCO_NIVEIS = Object.freeze(['ok', 'atencao', 'critico', 'desconhecido'])
+export const HEALTH_DISCO_NIVEL_LABELS = Object.freeze({
+  ok: 'Saudável',
+  atencao: 'Atenção',
+  critico: 'Crítico',
+  desconhecido: 'Desconhecido'
+})
+export const HEALTH_ALERTA_TIPOS = Object.freeze([
+  'cpu-temp-alta',
+  'gpu-temp-alta',
+  'disco-desgaste-alto',
+  'disco-desgaste-critico',
+  'disco-livre-baixo'
+])
+const HEALTH_WINDOWS_SUMMARY_MAX = 240
+
+function healthFinite(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function healthText(value, maxLength = 240) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, maxLength) : null
+}
+
+/** Normaliza o último resultado persistido (qualquer campo inválido → null). */
+export function normalizeHealthWindowsLastResult(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  if (!HEALTH_WINDOWS_RESULT_IDS.includes(raw.status)) return null
+  if (!HEALTH_WINDOWS_STAGE_IDS.includes(raw.stage)) return null
+  if (typeof raw.at !== 'string' || !raw.at.trim() || raw.at.trim().length > 40) return null
+  const at = raw.at.trim()
+  if (Number.isNaN(Date.parse(at))) return null
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim() : ''
+  return {
+    status: raw.status,
+    stage: raw.stage,
+    at,
+    summary: summary.slice(0, HEALTH_WINDOWS_SUMMARY_MAX)
+  }
+}
+
+/** Normaliza o progresso de `saude_windows_status` e do evento de progresso. */
+export function normalizeHealthWindowsProgress(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const stage = HEALTH_WINDOWS_STAGE_IDS.includes(raw.stage) ? raw.stage : 'idle'
+  const percentNumber = healthFinite(raw.percent)
+  const percent =
+    percentNumber === null ? null : Math.min(100, Math.max(0, Math.round(percentNumber)))
+  const elapsedNumber = healthFinite(raw.elapsedMs)
+  const elapsedMs = elapsedNumber === null || elapsedNumber < 0 ? null : elapsedNumber
+  const result = {
+    supported: raw.supported === true,
+    running: raw.running === true,
+    stage,
+    percent,
+    elapsedMs,
+    cancelRequested: raw.cancelRequested === true,
+    lastResult: normalizeHealthWindowsLastResult(raw.lastResult),
+    logPath: healthText(raw.logPath, 1024)
+  }
+  const error = healthText(raw.error, 600)
+  if (error) result.error = error
+  if (raw.cancelled === true) result.cancelled = true
+  return result
+}
+
+/** Duração curta em pt-BR; null vira "—" (nunca inventar tempo). */
+export function formatHealthElapsed(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—'
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60)
+    return `${hours} h ${minutes % 60} min`
+  }
+  return `${minutes} min ${String(seconds).padStart(2, '0')} s`
+}
+
+function normalizeHealthValor(raw, options = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { valor: null, motivo: null }
+  }
+  let valor = healthFinite(raw.valor)
+  if (valor !== null && options.integer) valor = Math.round(valor)
+  if (valor !== null && options.clampPercent) valor = Math.min(100, Math.max(0, valor))
+  if (valor !== null && options.nonNegative && valor < 0) valor = null
+  return { valor, motivo: healthText(raw.motivo, 160) }
+}
+
+function normalizeHealthLetra(value) {
+  const text = healthText(value, 8)
+  if (!text) return null
+  const upper = text.toUpperCase()
+  const match = /^([A-Z]):?$/.exec(upper)
+  return match ? `${match[1]}:` : null
+}
+
+function normalizeHealthVolume(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return {
+    letra: normalizeHealthLetra(raw.letra),
+    rotulo: healthText(raw.rotulo, 80),
+    sistemaArquivos: healthText(raw.sistemaArquivos, 40),
+    tamanhoBytes: normalizeHealthValor(raw.tamanhoBytes, { integer: true, nonNegative: true }),
+    livreBytes: normalizeHealthValor(raw.livreBytes, { integer: true, nonNegative: true }),
+    livrePercent: normalizeHealthValor(raw.livrePercent, { clampPercent: true }),
+    tipoUnidade: healthText(raw.tipoUnidade, 40)
+  }
+}
+
+function normalizeHealthDisk(raw, index) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const tipo = HEALTH_DISCO_TIPOS.includes(raw.tipo) ? raw.tipo : 'desconhecido'
+  const saude = HEALTH_DISCO_NIVEIS.includes(raw.saude) ? raw.saude : 'desconhecido'
+  const volumes = (Array.isArray(raw.volumes) ? raw.volumes : [])
+    .slice(0, 128)
+    .map(normalizeHealthVolume)
+    .filter(Boolean)
+  const disk = {
+    id: healthText(raw.id, 160) ?? `disco-${index + 1}`,
+    nome: healthText(raw.nome, 160) ?? 'Disco sem nome',
+    tipo,
+    saude,
+    saudeDetalhe: healthText(raw.saudeDetalhe, 160),
+    tamanhoBytes: normalizeHealthValor(raw.tamanhoBytes, { integer: true, nonNegative: true }),
+    desgaste: normalizeHealthValor(raw.desgaste, { clampPercent: true }),
+    horasLigado: normalizeHealthValor(raw.horasLigado, { integer: true, nonNegative: true }),
+    temperaturaC: normalizeHealthValor(raw.temperaturaC),
+    errosLeitura: normalizeHealthValor(raw.errosLeitura, { integer: true, nonNegative: true }),
+    errosEscrita: normalizeHealthValor(raw.errosEscrita, { integer: true, nonNegative: true }),
+    volumes
+  }
+  const tipoMotivo = healthText(raw.tipoMotivo, 160)
+  if (tipoMotivo) disk.tipoMotivo = tipoMotivo
+  const saudeMotivo = healthText(raw.saudeMotivo, 160)
+  if (saudeMotivo) disk.saudeMotivo = saudeMotivo
+  return disk
+}
+
+/** Normaliza o snapshot de `saude_discos_get`/`refresh` (nunca inventa dados). */
+export function normalizeHealthDiscosSnapshot(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      supported: false,
+      at: null,
+      source: 'basic',
+      disks: [],
+      volumesSemDisco: [],
+      error: null
+    }
+  }
+  const source = raw.source === 'admin' ? 'admin' : 'basic'
+  const atRaw = typeof raw.at === 'string' ? raw.at.trim() : ''
+  const at = atRaw && !Number.isNaN(Date.parse(atRaw)) ? atRaw : null
+  const disks = (Array.isArray(raw.disks) ? raw.disks : [])
+    .slice(0, 64)
+    .map(normalizeHealthDisk)
+    .filter(Boolean)
+  const volumesSemDisco = (Array.isArray(raw.volumesSemDisco) ? raw.volumesSemDisco : [])
+    .slice(0, 128)
+    .map(normalizeHealthVolume)
+    .filter(Boolean)
+  const snapshot = {
+    supported: raw.supported === true,
+    at,
+    source,
+    disks,
+    volumesSemDisco,
+    error: healthText(raw.error, 400)
+  }
+  return snapshot
+}
+
+/** Normaliza as preferências de alerta de saúde (tipos fechados). */
+export function normalizeHealthAlertasPrefs(raw) {
+  const estados = {}
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const source = raw.estados
+    if (source && typeof source === 'object' && !Array.isArray(source)) {
+      for (const tipo of HEALTH_ALERTA_TIPOS) {
+        const estado = source[tipo]
+        if (!estado || typeof estado !== 'object' || Array.isArray(estado)) continue
+        estados[tipo] = {
+          ativo: estado.ativo === true,
+          ultimoEnvio: typeof estado.ultimoEnvio === 'string' ? estado.ultimoEnvio : null
+        }
+      }
+    }
+  }
+  return {
+    habilitado: Boolean(raw && typeof raw === 'object' && raw.habilitado === true),
+    estados
+  }
+}
+
+/** Normaliza o histórico de tendência (amostras agregadas, sem dado pessoal). */
+export function normalizeHealthHistory(raw) {
+  if (!Array.isArray(raw)) return []
+  const list = []
+  for (const item of raw.slice(0, 500)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const at = healthText(item.at, 40)
+    if (!at || Number.isNaN(Date.parse(at))) continue
+    const discos = (Array.isArray(item.discos) ? item.discos : [])
+      .slice(0, 16)
+      .map((disco) => {
+        if (!disco || typeof disco !== 'object' || Array.isArray(disco)) return null
+        const id = healthText(disco.id, 64)
+        if (!id) return null
+        const volumes = (Array.isArray(disco.volumes) ? disco.volumes : [])
+          .slice(0, 32)
+          .map((volume) => {
+            if (!volume || typeof volume !== 'object' || Array.isArray(volume)) return null
+            const letra = normalizeHealthLetra(volume.letra)
+            if (!letra) return null
+            const livre = healthFinite(volume.livrePercent)
+            return {
+              letra,
+              livrePercent:
+                livre === null ? null : Math.min(100, Math.max(0, Math.round(livre)))
+            }
+          })
+          .filter(Boolean)
+        return { id, volumes }
+      })
+      .filter(Boolean)
+    list.push({
+      at,
+      cpuTempC: healthFinite(item.cpuTempC),
+      gpuTempC: healthFinite(item.gpuTempC),
+      ramUsedPercent: healthFinite(item.ramUsedPercent),
+      discos
+    })
+  }
+  return list
+}
+
+function healthValorText(valor, format) {
+  if (valor && valor.valor !== null && valor.valor !== undefined) return format(valor.valor)
+  if (valor?.motivo) return `— (${valor.motivo})`
+  return '—'
+}
+
 // ── Helpers de DOM (sem innerHTML) ────────────────────────────────────────
 
 function createEl(doc, tag, className, text) {
@@ -1318,6 +1591,14 @@ export function createMeuPcScreen(options = {}) {
     programsOutcomes: {},
     programBusyId: null,
     health: null,
+    healthWindows: null,
+    healthDiscos: null,
+    healthTrend: null,
+    healthAlertas: null,
+    healthWindowsBusy: false,
+    healthDiscosBusy: false,
+    healthAlertasBusy: false,
+    healthRefs: null,
     ram: null,
     ramAuto: {
       status: null,
@@ -3616,12 +3897,546 @@ export function createMeuPcScreen(options = {}) {
 
   async function loadHealth() {
     const panel = panelOf('health')
-    state.health = await call('system_health_history')
+    const [history, windows, discos, trend, alertas] = await Promise.all([
+      call('system_health_history'),
+      call('saude_windows_status'),
+      call('saude_discos_get', { payload: {} }),
+      call('saude_tendencia_get_history'),
+      call('saude_tendencia_get_alertas')
+    ])
+    state.health = Array.isArray(history) ? history : []
+    state.healthWindows = normalizeHealthWindowsProgress(windows) ?? defaultHealthWindowsProgress()
+    state.healthDiscos = normalizeHealthDiscosSnapshot(discos)
+    state.healthTrend = normalizeHealthHistory(trend)
+    state.healthAlertas = normalizeHealthAlertasPrefs(alertas)
     renderHealth(panel)
   }
 
-  function renderHealth(panel) {
-    clearNode(panel)
+  function defaultHealthWindowsProgress() {
+    return {
+      supported: false,
+      running: false,
+      stage: 'idle',
+      percent: null,
+      elapsedMs: null,
+      cancelRequested: false,
+      lastResult: null,
+      logPath: null
+    }
+  }
+
+  function healthWindowsStatusText(status) {
+    const percent = status.percent === null ? 'indeterminado' : `${status.percent}%`
+    let text = `${HEALTH_WINDOWS_STAGE_LABELS[status.stage] ?? status.stage} • ${percent} • ${formatHealthElapsed(status.elapsedMs)}`
+    if (status.running && status.cancelRequested) text += ' • cancelamento pedido'
+    return text
+  }
+
+  async function refreshHealthWindowsStatus() {
+    try {
+      const status = normalizeHealthWindowsProgress(await call('saude_windows_status'))
+      if (status) state.healthWindows = status
+    } catch {
+      // O evento de progresso cobre a próxima atualização.
+    }
+    updateHealthWindowsNodes()
+  }
+
+  function updateHealthWindowsNodes() {
+    const refs = state.healthRefs
+    const status = state.healthWindows
+    if (!refs || !status) return
+    refs.statusLine.textContent = healthWindowsStatusText(status)
+    const percent = status.percent
+    if (refs.progress) {
+      refs.progress.hidden = percent === null
+      if (percent !== null) refs.progress.value = percent
+    }
+    if (refs.indeterminate) refs.indeterminate.hidden = percent !== null
+    if (refs.resultLine) {
+      const last = status.lastResult
+      refs.resultLine.hidden = !last
+      if (last) {
+        const label = HEALTH_WINDOWS_RESULT_LABELS[last.status] ?? last.status
+        refs.resultLine.textContent = `${label}: ${last.summary || 'sem resumo.'} (${formatTimestamp(last.at)})`
+      }
+    }
+    if (refs.errorLine) {
+      const error = status.error || ''
+      refs.errorLine.hidden = !error
+      refs.errorLine.textContent = error
+      refs.errorLine.setAttribute('role', error ? 'alert' : 'status')
+    }
+    if (refs.logLine) {
+      refs.logLine.hidden = !status.logPath
+      refs.logLine.textContent = status.logPath ? `Log: ${status.logPath}` : ''
+    }
+    const busy = state.healthWindowsBusy === true
+    if (refs.startButton) {
+      refs.startButton.disabled = busy || status.running
+    }
+    if (refs.cancelButton) {
+      refs.cancelButton.hidden = !status.running
+      refs.cancelButton.disabled = busy || status.cancelRequested || !status.running
+    }
+  }
+
+  async function startHealthWindows() {
+    if (state.healthWindowsBusy) return
+    state.healthWindowsBusy = true
+    updateHealthWindowsNodes()
+    try {
+      const result = await call('saude_windows_start')
+      if (!result || result.ok !== true) {
+        showToast('error', result?.error || 'Não foi possível iniciar a verificação.')
+      } else {
+        showToast('info', 'Verificação solicitada. O Windows vai pedir permissão de administrador (UAC).')
+      }
+    } catch (err) {
+      showToast('error', errorMessage(err))
+    } finally {
+      state.healthWindowsBusy = false
+      await refreshHealthWindowsStatus()
+    }
+  }
+
+  async function cancelHealthWindows() {
+    if (state.healthWindowsBusy) return
+    state.healthWindowsBusy = true
+    updateHealthWindowsNodes()
+    try {
+      const result = await call('saude_windows_cancel')
+      if (!result || result.ok !== true) {
+        showToast('error', result?.error || 'Não foi possível pedir o cancelamento.')
+      } else {
+        showToast('info', 'Cancelamento pedido; o fluxo para ao terminar a etapa atual.')
+      }
+    } catch (err) {
+      showToast('error', errorMessage(err))
+    } finally {
+      state.healthWindowsBusy = false
+      await refreshHealthWindowsStatus()
+    }
+  }
+
+  function renderHealthWindowsSection() {
+    const section = createEl(doc, 'section', 'kolnd-meu-pc__health-section surface-card')
+    section.setAttribute('aria-label', 'Saúde do Windows')
+    section.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Saúde do Windows'))
+    section.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'DISM (CheckHealth → ScanHealth → RestoreHealth) e depois SFC, na ordem recomendada pela Microsoft. O Windows pede permissão de administrador (UAC) uma única vez; nada roda sozinho.'
+      )
+    )
+    const status = state.healthWindows ?? defaultHealthWindowsProgress()
+    if (!status.supported) {
+      section.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          'Exclusivo do Windows — a Saúde do Windows usa DISM e SFC, ferramentas que só existem no Windows. Nada foi alterado neste sistema.'
+        )
+      )
+      return section
+    }
+    const statusLine = createEl(doc, 'p', 'kolnd-meu-pc__meta tnum')
+    statusLine.setAttribute('role', 'status')
+    statusLine.setAttribute('aria-live', 'polite')
+    const progress = createEl(doc, 'progress', 'kolnd-meu-pc__progress')
+    progress.max = 100
+    progress.setAttribute('aria-label', 'Progresso da Saúde do Windows')
+    const indeterminate = createEl(
+      doc,
+      'p',
+      'kolnd-meu-pc__note',
+      'Percentual ainda indeterminado — o Windows informa quando disponível.'
+    )
+    const resultLine = createEl(doc, 'p', 'kolnd-meu-pc__meta')
+    const errorLine = createEl(doc, 'p', 'kolnd-meu-pc__health-error')
+    const logLine = createEl(doc, 'p', 'kolnd-meu-pc__note')
+    const actions = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    const startGroup = createButton({
+      doc,
+      label: 'Verificar Windows (DISM + SFC)',
+      variant: 'primary',
+      onClick: () => {
+        void startHealthWindows()
+      }
+    })
+    const cancelGroup = createButton({
+      doc,
+      label: 'Cancelar verificação',
+      variant: 'danger',
+      onClick: () => {
+        void cancelHealthWindows()
+      }
+    })
+    actions.append(startGroup, cancelGroup)
+    section.append(statusLine, progress, indeterminate, resultLine, errorLine, logLine, actions)
+    state.healthRefs = {
+      statusLine,
+      progress,
+      indeterminate,
+      resultLine,
+      errorLine,
+      logLine,
+      startButton: startGroup.button,
+      cancelButton: cancelGroup.button
+    }
+    updateHealthWindowsNodes()
+    return section
+  }
+
+  function renderHealthDiscosSection() {
+    const section = createEl(doc, 'section', 'kolnd-meu-pc__health-section surface-card')
+    section.setAttribute('aria-label', 'Saúde dos discos')
+    section.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Saúde dos discos'))
+    section.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'A leitura básica não pede administrador. Os contadores SMART (desgaste, horas ligado e temperatura) exigem a leitura com administrador (UAC) e só são lidos quando você clicar.'
+      )
+    )
+    const snapshot = state.healthDiscos
+    if (!snapshot || !snapshot.supported) {
+      section.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          'A Saúde dos discos está disponível apenas no Windows.'
+        )
+      )
+      return section
+    }
+    const sourceLabel =
+      snapshot.source === 'admin'
+        ? 'Detalhes com administrador (UAC)'
+        : 'Leitura básica (sem administrador)'
+    const atLabel = snapshot.at ? ` • ${formatTimestamp(snapshot.at)}` : ''
+    const toolbar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    toolbar.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta',
+        `${sourceLabel}${atLabel} • ${snapshot.disks.length} disco(s)`
+      )
+    )
+    const refreshGroup = createButton({
+      doc,
+      label: 'Atualizar discos',
+      variant: 'secondary',
+      size: 'sm',
+      onClick: () => {
+        void updateHealthDiscos('refresh')
+      }
+    })
+    const elevatedGroup = createButton({
+      doc,
+      label: 'Detalhes com administrador (UAC)',
+      variant: 'secondary',
+      size: 'sm',
+      onClick: () => {
+        void updateHealthDiscos('elevated')
+      }
+    })
+    refreshGroup.button.disabled = state.healthDiscosBusy === true
+    elevatedGroup.button.disabled = state.healthDiscosBusy === true
+    toolbar.append(refreshGroup, elevatedGroup)
+    section.append(toolbar)
+    if (snapshot.error) {
+      const errorNode = createEl(doc, 'p', 'kolnd-meu-pc__health-error', snapshot.error)
+      errorNode.setAttribute('role', 'alert')
+      section.append(errorNode)
+    }
+    if (snapshot.disks.length === 0) {
+      if (!snapshot.error) {
+        section.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum disco encontrado.'))
+      }
+      return section
+    }
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+    for (const disco of snapshot.disks) {
+      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
+      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+      head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', disco.nome))
+      head.append(
+        createBadge(doc, HEALTH_DISCO_TIPO_LABELS[disco.tipo] ?? 'Desconhecido', 'neutral')
+      )
+      const tone =
+        disco.saude === 'ok'
+          ? 'success'
+          : disco.saude === 'atencao'
+            ? 'warning'
+            : disco.saude === 'critico'
+              ? 'danger'
+              : 'neutral'
+      head.append(createBadge(doc, HEALTH_DISCO_NIVEL_LABELS[disco.saude] ?? 'Desconhecido', tone))
+      li.append(head)
+      const detailParts = []
+      if (disco.tipoMotivo) detailParts.push(`Tipo: ${disco.tipoMotivo}`)
+      if (disco.saudeDetalhe) detailParts.push(`Saúde: ${disco.saudeDetalhe}`)
+      else if (disco.saudeMotivo) detailParts.push(`Saúde: ${disco.saudeMotivo}`)
+      if (detailParts.length) {
+        li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', detailParts.join(' • ')))
+      }
+      li.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta tnum',
+          [
+            `Tamanho: ${healthValorText(disco.tamanhoBytes, formatBytes)}`,
+            `Desgaste: ${healthValorText(disco.desgaste, (value) => formatPercent(value, 0))}`,
+            `Horas ligado: ${healthValorText(disco.horasLigado, (value) => `${formatNumber(value)} h`)}`,
+            `Temperatura: ${healthValorText(disco.temperaturaC, (value) => `${formatDecimal(value, 1)} °C`)}`
+          ].join(' • ')
+        )
+      )
+      li.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta tnum',
+          `Erros de leitura: ${healthValorText(disco.errosLeitura, formatNumber)} • Erros de escrita: ${healthValorText(disco.errosEscrita, formatNumber)}`
+        )
+      )
+      if (disco.volumes.length > 0) {
+        const volumesList = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-meu-pc__list--compact')
+        for (const volume of disco.volumes) {
+          const row = createEl(doc, 'li', 'kolnd-meu-pc__file-row')
+          const nameParts = [volume.letra ?? 'Sem letra']
+          if (volume.rotulo) nameParts.push(volume.rotulo)
+          if (volume.sistemaArquivos) nameParts.push(volume.sistemaArquivos)
+          row.append(createEl(doc, 'span', 'kolnd-meu-pc__file-name', nameParts.join(' • ')))
+          const sizeParts = [
+            `${healthValorText(volume.livrePercent, (value) => `${formatPercent(value, 0)} livre`)}`,
+            `${healthValorText(volume.livreBytes, formatBytes)} livres de ${healthValorText(volume.tamanhoBytes, formatBytes)}`
+          ]
+          row.append(createEl(doc, 'span', 'kolnd-meu-pc__file-size', sizeParts.join(' • ')))
+          volumesList.append(row)
+        }
+        li.append(volumesList)
+      }
+      list.append(li)
+    }
+    section.append(list)
+    if (snapshot.volumesSemDisco.length > 0) {
+      const semDisco = snapshot.volumesSemDisco
+        .map((volume) => volume.letra ?? 'sem letra')
+        .join(', ')
+      section.append(
+        createEl(doc, 'p', 'kolnd-meu-pc__note', `Volumes sem disco associado: ${semDisco}.`)
+      )
+    }
+    return section
+  }
+
+  async function updateHealthDiscos(mode) {
+    if (state.healthDiscosBusy) return
+    state.healthDiscosBusy = true
+    const panel = panelOf('health')
+    if (!state.destroyed && state.activeTab === 'health') renderHealth(panel)
+    try {
+      const raw =
+        mode === 'elevated'
+          ? await call('saude_discos_get', { payload: { elevated: true } })
+          : await call('saude_discos_refresh')
+      const snapshot = normalizeHealthDiscosSnapshot(raw)
+      state.healthDiscos = snapshot
+      if (snapshot.error) {
+        showToast('error', snapshot.error)
+      } else {
+        showToast(
+          'success',
+          mode === 'elevated'
+            ? 'Detalhes dos discos atualizados com administrador.'
+            : 'Discos atualizados.'
+        )
+      }
+      if (mode === 'elevated' && snapshot.source === 'admin' && !snapshot.error) {
+        try {
+          state.healthTrend = normalizeHealthHistory(await call('saude_tendencia_get_history'))
+        } catch {
+          // Histórico é best-effort: falha não quebra a leitura dos discos.
+        }
+      }
+    } catch (err) {
+      showToast('error', errorMessage(err))
+    } finally {
+      state.healthDiscosBusy = false
+      if (!state.destroyed && state.activeTab === 'health') renderHealth(panelOf('health'))
+    }
+  }
+
+  function healthSampleSummary(sample) {
+    const parts = []
+    if (sample.cpuTempC !== null) parts.push(`CPU ${formatDecimal(sample.cpuTempC, 1)} °C`)
+    if (sample.gpuTempC !== null) parts.push(`GPU ${formatDecimal(sample.gpuTempC, 1)} °C`)
+    if (sample.ramUsedPercent !== null) parts.push(`RAM ${formatPercent(sample.ramUsedPercent, 1)}`)
+    if (parts.length === 0) parts.push('Sem métricas')
+    return parts.join(' • ')
+  }
+
+  function renderHealthTrendSection() {
+    const section = createEl(doc, 'section', 'kolnd-meu-pc__health-section surface-card')
+    section.setAttribute('aria-label', 'Tendência e alertas de saúde')
+    section.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Tendência e alertas'))
+    section.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Histórico local com até 500 amostras / 30 dias. Somente métricas agregadas (temperaturas, RAM, desgaste e letras de volume); nenhum dado pessoal é gravado.'
+      )
+    )
+    const alertas = state.healthAlertas ?? { habilitado: false, estados: {} }
+    const activeCount = Object.values(alertas.estados ?? {}).filter((estado) => estado.ativo).length
+    const controls = createEl(doc, 'div', 'kolnd-meu-pc__health-controls')
+    const toggleLabel = createEl(doc, 'label', 'kolnd-meu-pc__toggle')
+    toggleLabel.htmlFor = 'kolnd-health-alertas'
+    const checkbox = createEl(doc, 'input', 'kolnd-meu-pc__checkbox')
+    checkbox.id = 'kolnd-health-alertas'
+    checkbox.type = 'checkbox'
+    checkbox.checked = Boolean(alertas.habilitado)
+    checkbox.disabled = state.healthAlertasBusy === true
+    checkbox.setAttribute('role', 'switch')
+    checkbox.setAttribute('aria-label', 'Ativar alertas de saúde')
+    checkbox.addEventListener('change', () => {
+      void setHealthAlertas(Boolean(checkbox.checked))
+    })
+    toggleLabel.append(checkbox, createEl(doc, 'span', null, 'Alertas de saúde ativados'))
+    const clearGroup = createButton({
+      doc,
+      label: 'Limpar histórico de saúde',
+      variant: 'subtle-danger',
+      size: 'sm',
+      onClick: () => openHealthClearModal()
+    })
+    clearGroup.button.disabled = state.healthAlertasBusy === true
+    controls.append(toggleLabel, clearGroup)
+    section.append(controls)
+    section.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta',
+        `Alertas de saúde: ${alertas.habilitado ? 'ativados' : 'desativados'}${activeCount > 0 ? ` • ${activeCount} condição(ões) ativa(s)` : ''}`
+      )
+    )
+    const history = Array.isArray(state.healthTrend) ? state.healthTrend : []
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    stats.append(
+      createInfoCard(doc, 'Amostras na tendência', String(history.length)),
+      createInfoCard(
+        doc,
+        'Última amostra',
+        history[0]?.at ? formatTimestamp(history[0].at) : '—',
+        history[0] ? healthSampleSummary(history[0]) : 'Sem amostras'
+      )
+    )
+    section.append(stats)
+    if (history.length === 0) {
+      section.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty',
+          'Nenhuma amostra de tendência registrada ainda.'
+        )
+      )
+      return section
+    }
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-meu-pc__list--compact')
+    for (const sample of history.slice(0, MAX_HEALTH_SAMPLES_RENDER)) {
+      const li = createEl(doc, 'li', 'kolnd-meu-pc__file-row')
+      li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-name', formatTimestamp(sample.at)))
+      li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-size', healthSampleSummary(sample)))
+      list.append(li)
+    }
+    section.append(list)
+    return section
+  }
+
+  async function setHealthAlertas(enabled) {
+    if (state.healthAlertasBusy) return
+    state.healthAlertasBusy = true
+    try {
+      const result = await call('saude_tendencia_set_alertas', { payload: Boolean(enabled) })
+      if (!result || result.success !== true) {
+        showToast('error', result?.error || 'Não foi possível salvar os alertas de saúde.')
+      } else {
+        let next = null
+        try {
+          next = normalizeHealthAlertasPrefs(await call('saude_tendencia_get_alertas'))
+        } catch {
+          next = {
+            habilitado: Boolean(enabled),
+            estados: state.healthAlertas?.estados ?? {}
+          }
+        }
+        state.healthAlertas = next
+        showToast(
+          'success',
+          enabled ? 'Alertas de saúde ativados.' : 'Alertas de saúde desativados.'
+        )
+      }
+    } catch (err) {
+      showToast('error', errorMessage(err))
+    } finally {
+      state.healthAlertasBusy = false
+      if (!state.destroyed && state.activeTab === 'health') renderHealth(panelOf('health'))
+    }
+  }
+
+  function openHealthClearModal() {
+    openModal({
+      title: 'Limpar histórico de saúde?',
+      description:
+        'As amostras de tendência salvas localmente serão apagadas. As preferências de alerta não são alteradas.',
+      destructive: true,
+      actions: [
+        { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
+        {
+          key: 'clear',
+          label: 'Limpar histórico',
+          variant: 'danger',
+          primary: true,
+          closeOnClick: false,
+          onClick: async ({ close }) => {
+            if (state.healthAlertasBusy) return false
+            state.healthAlertasBusy = true
+            try {
+              const result = await call('saude_tendencia_clear_history')
+              if (!result || result.success !== true) {
+                showToast('error', 'Não foi possível limpar o histórico de saúde.')
+                return false
+              }
+              state.healthTrend = []
+              showToast('success', 'Histórico de saúde apagado.')
+              if (!state.destroyed) renderHealth(panelOf('health'))
+              if (typeof close === 'function') close('clear')
+              return true
+            } catch (err) {
+              showToast('error', errorMessage(err))
+              return false
+            } finally {
+              state.healthAlertasBusy = false
+            }
+          }
+        }
+      ]
+    })
+  }
+
+  function renderHealthLegacySection(panel) {
     const history = Array.isArray(state.health) ? state.health : []
     const collectGroup = createButton({
       doc,
@@ -3690,6 +4505,15 @@ export function createMeuPcScreen(options = {}) {
       list.append(li)
     }
     panel.append(list)
+  }
+
+  function renderHealth(panel) {
+    clearNode(panel)
+    state.healthRefs = null
+    panel.append(renderHealthWindowsSection())
+    panel.append(renderHealthDiscosSection())
+    panel.append(renderHealthTrendSection())
+    renderHealthLegacySection(panel)
   }
 
   function formatTimestamp(iso) {
@@ -5618,6 +6442,21 @@ export function createMeuPcScreen(options = {}) {
   if (typeof ramAutoUnlisten === 'function') {
     destroyHandlers.push(ramAutoUnlisten)
   }
+  const saudeWindowsProgressUnlisten = listenTauriEvent(
+    win,
+    'saude-windows:progress',
+    (event) => {
+      const payload =
+        event && typeof event === 'object' && 'payload' in event ? event.payload : event
+      const progress = normalizeHealthWindowsProgress(payload)
+      if (!progress) return
+      state.healthWindows = progress
+      updateHealthWindowsNodes()
+    }
+  )
+  if (typeof saudeWindowsProgressUnlisten === 'function') {
+    destroyHandlers.push(saudeWindowsProgressUnlisten)
+  }
 
   // ── API do controlador ─────────────────────────────────────────────────
 
@@ -5648,6 +6487,7 @@ export function createMeuPcScreen(options = {}) {
     state.speedtest.host = null
     state.speedtest.refs = null
     state.ramAuto.refs = null
+    state.healthRefs = null
     stopMonitor()
     stopHudOverlay()
     stopVideoCountdown()

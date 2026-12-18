@@ -313,6 +313,95 @@ function defaultHudStatus() {
   }
 }
 
+function defaultHealthWindows() {
+  return {
+    supported: true,
+    running: false,
+    stage: 'idle',
+    percent: null,
+    elapsedMs: null,
+    cancelRequested: false,
+    lastResult: null,
+    logPath: 'C:\\ProgramData\\Kolnd Hub\\saude\\ultimo.log'
+  }
+}
+
+function defaultHealthDiscos() {
+  return {
+    supported: true,
+    at: NOW,
+    source: 'basic',
+    disks: [
+      {
+        id: '0',
+        nome: 'SSD NVMe',
+        tipo: 'nvme',
+        saude: 'ok',
+        saudeDetalhe: 'Healthy · OK',
+        tamanhoBytes: { valor: 1_000_000_000_000 },
+        desgaste: { valor: null, motivo: 'requer administrador' },
+        horasLigado: { valor: null, motivo: 'requer administrador' },
+        temperaturaC: { valor: null, motivo: 'requer administrador' },
+        errosLeitura: { valor: null, motivo: 'requer administrador' },
+        errosEscrita: { valor: null, motivo: 'requer administrador' },
+        volumes: [
+          {
+            letra: 'C:',
+            rotulo: 'Sistema',
+            sistemaArquivos: 'NTFS',
+            tamanhoBytes: { valor: 1_000 },
+            livreBytes: { valor: 500 },
+            livrePercent: { valor: 50 },
+            tipoUnidade: 'Fixed'
+          }
+        ]
+      }
+    ],
+    volumesSemDisco: []
+  }
+}
+
+function defaultHealthDiscosAdmin() {
+  return {
+    ...defaultHealthDiscos(),
+    source: 'admin',
+    disks: [
+      {
+        ...defaultHealthDiscos().disks[0],
+        desgaste: { valor: 82 },
+        horasLigado: { valor: 1234 },
+        temperaturaC: { valor: 45 },
+        errosLeitura: { valor: 0 },
+        errosEscrita: { valor: 2 }
+      }
+    ]
+  }
+}
+
+function defaultHealthTrend() {
+  return [
+    {
+      at: NOW,
+      cpuTempC: 55.5,
+      gpuTempC: null,
+      ramUsedPercent: 50,
+      discos: [
+        {
+          id: '0',
+          saude: 'ok',
+          desgaste: 12,
+          temperaturaC: 40,
+          volumes: [{ letra: 'C:', livrePercent: 70 }]
+        }
+      ]
+    }
+  ]
+}
+
+function defaultHealthAlertas() {
+  return { habilitado: false, estados: {} }
+}
+
 function createMeuPcFixture(options = {}) {
   const calls = []
   const overrides = { ...(options.overrides ?? {}) }
@@ -324,6 +413,11 @@ function createMeuPcFixture(options = {}) {
     temp: defaultTemp(),
     programs: defaultPrograms(),
     health: defaultHealth(),
+    healthWindows: defaultHealthWindows(),
+    healthDiscos: defaultHealthDiscos(),
+    healthDiscosAdmin: defaultHealthDiscosAdmin(),
+    healthTrend: defaultHealthTrend(),
+    healthAlertas: defaultHealthAlertas(),
     ram: defaultRam(),
     ramAuto: defaultRamAutoStatus(),
     speedtest: defaultSpeedTestResult(),
@@ -413,6 +507,39 @@ function createMeuPcFixture(options = {}) {
         return ok(data.health)
       case 'system_health_collect':
         return ok({ historyCount: 3, at: NOW, ramUsedPercent: 50, sample: {} })
+      case 'saude_windows_status':
+        return ok(data.healthWindows)
+      case 'saude_windows_start':
+        data.healthWindows = {
+          ...defaultHealthWindows(),
+          supported: data.healthWindows?.supported !== false,
+          running: true,
+          stage: 'starting'
+        }
+        return ok({ supported: true, ok: true })
+      case 'saude_windows_cancel':
+        if (data.healthWindows?.running) {
+          data.healthWindows = { ...data.healthWindows, cancelRequested: true }
+        }
+        return ok({ ok: true })
+      case 'saude_discos_get': {
+        const elevated = Boolean(args?.payload?.elevated)
+        return ok(elevated ? data.healthDiscosAdmin : data.healthDiscos)
+      }
+      case 'saude_discos_refresh':
+        return ok(data.healthDiscos)
+      case 'saude_tendencia_get_history':
+        return ok(data.healthTrend)
+      case 'saude_tendencia_clear_history':
+        data.healthTrend = []
+        return ok({ success: true })
+      case 'saude_tendencia_get_alertas':
+        return ok(data.healthAlertas)
+      case 'saude_tendencia_set_alertas': {
+        const enabled = Boolean(args?.payload)
+        data.healthAlertas = { ...data.healthAlertas, habilitado: enabled }
+        return ok({ success: true })
+      }
       case 'system_ram_get':
         return ok(data.ram)
       case 'system_ram_optimize':
@@ -3475,4 +3602,390 @@ test('HUD FPS: ativar captura com UAC (sucesso, cancelado e erro) e config_set a
   assert.deepEqual(after[after.length - 1].args, { payload: { visible: true } })
   fixture.screen.destroy()
   await flushPromises()
+})
+
+test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  // Evento antes da aba montada não quebra (refs nulos).
+  fixture.bus.emit('saude-windows:progress', { supported: true, running: true, stage: 'starting' })
+  clickTab(fixture, 'health')
+  await flushPromises()
+  let panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Saúde do Windows/)
+  assert.match(panel.textContent, /Aguardando início/)
+  assert.match(panel.textContent, /SSD NVMe/)
+  assert.match(panel.textContent, /Leitura básica \(sem administrador\)/)
+  assert.match(panel.textContent, /Desgaste: — \(requer administrador\)/)
+  assert.match(panel.textContent, /50% livre/)
+  assert.match(panel.textContent, /Tendência e alertas/)
+  assert.match(panel.textContent, /Alertas de saúde: desativados/)
+  assert.match(panel.textContent, /CPU 55,5 °C/)
+  assert.match(panel.textContent, /Log: C:\\ProgramData\\Kolnd Hub\\saude\\ultimo\.log/)
+  let startBtn = buttonByText(panel, 'Verificar Windows (DISM + SFC)')
+  let cancelBtn = buttonByText(panel, 'Cancelar verificação')
+  assert.equal(startBtn.disabled, false)
+  assert.equal(cancelBtn.hidden, true)
+
+  // Início: busy, bloqueio de clique duplicado, status running e cancelar.
+  const startGate = deferred()
+  fixture.overrides.saude_windows_start = (args, calls, data) =>
+    startGate.promise.then(() => {
+      data.healthWindows = { ...defaultHealthWindows(), running: true, stage: 'starting' }
+      return ok({ supported: true, ok: true })
+    })
+  startBtn.dispatch('click')
+  startBtn.dispatch('click')
+  cancelBtn.dispatch('click')
+  startGate.resolve()
+  await flushPromises()
+  delete fixture.overrides.saude_windows_start
+  assert.equal(lastToast(fixture), 'Verificação solicitada. O Windows vai pedir permissão de administrador (UAC).')
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Preparando \(UAC\)/)
+  assert.match(panel.textContent, /indeterminado/)
+  startBtn = buttonByText(panel, 'Verificar Windows (DISM + SFC)')
+  cancelBtn = buttonByText(panel, 'Cancelar verificação')
+  assert.equal(startBtn.disabled, true)
+  assert.equal(cancelBtn.hidden, false)
+  assert.equal(cancelBtn.disabled, false)
+
+  fixture.bus.emit('saude-windows:progress', {
+    supported: true,
+    running: true,
+    stage: 'sfc',
+    percent: 100,
+    elapsedMs: 95000,
+    cancelRequested: false,
+    lastResult: null,
+    logPath: 'C:\\log.txt'
+  })
+  fixture.bus.emit('saude-windows:progress', null)
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /SFC — verificação de arquivos/)
+  assert.match(panel.textContent, /100%/)
+  assert.match(panel.textContent, /1 min 35 s/)
+
+  cancelBtn = buttonByText(panel, 'Cancelar verificação')
+  cancelBtn.dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Cancelamento pedido; o fluxo para ao terminar a etapa atual.')
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /cancelamento pedido/)
+  assert.equal(buttonByText(panel, 'Cancelar verificação').disabled, true)
+
+  fixture.bus.emit('saude-windows:progress', {
+    supported: true,
+    running: false,
+    stage: 'done',
+    percent: 100,
+    elapsedMs: null,
+    cancelRequested: false,
+    logPath: 'C:\\log.txt',
+    lastResult: { status: 'repaired', stage: 'sfc', at: NOW, summary: 'Reparos aplicados.' }
+  })
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Reparado: Reparos aplicados\./)
+  assert.equal(buttonByText(panel, 'Cancelar verificação').hidden, true)
+  assert.equal(buttonByText(panel, 'Verificar Windows (DISM + SFC)').disabled, false)
+
+  fixture.bus.emit('saude-windows:progress', {
+    supported: true,
+    running: false,
+    stage: 'done',
+    percent: null,
+    elapsedMs: null,
+    cancelRequested: false,
+    logPath: null,
+    error: 'UAC cancelado.',
+    cancelled: true
+  })
+  panel = panelOf(fixture, 'health')
+  const errorNode = panel.querySelector('.kolnd-meu-pc__health-error')
+  assert.equal(errorNode.textContent, 'UAC cancelado.')
+  assert.equal(errorNode.getAttribute('role'), 'alert')
+
+  // Erros de start/cancel (resultado ok=false sem mensagem, com mensagem e rejeição).
+  fixture.overrides.saude_windows_start = () => Promise.resolve(ok({ supported: true, ok: false, error: 'Ocupado.' }))
+  buttonByText(panelOf(fixture, 'health'), 'Verificar Windows (DISM + SFC)').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Ocupado.')
+  fixture.overrides.saude_windows_start = () => Promise.resolve(ok({ supported: false, ok: false }))
+  buttonByText(panelOf(fixture, 'health'), 'Verificar Windows (DISM + SFC)').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Não foi possível iniciar a verificação.')
+  fixture.overrides.saude_windows_start = () => Promise.reject(new Error('start caiu'))
+  buttonByText(panelOf(fixture, 'health'), 'Verificar Windows (DISM + SFC)').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'start caiu')
+  delete fixture.overrides.saude_windows_start
+
+  fixture.overrides.saude_windows_cancel = () => Promise.resolve(ok({ ok: false, error: 'Sem execução.' }))
+  buttonByText(panelOf(fixture, 'health'), 'Cancelar verificação').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Sem execução.')
+  fixture.overrides.saude_windows_cancel = () => Promise.resolve(ok({ ok: false }))
+  buttonByText(panelOf(fixture, 'health'), 'Cancelar verificação').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Não foi possível pedir o cancelamento.')
+  fixture.overrides.saude_windows_cancel = () => Promise.reject(new Error('cancel caiu'))
+  buttonByText(panelOf(fixture, 'health'), 'Cancelar verificação').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'cancel caiu')
+  delete fixture.overrides.saude_windows_cancel
+
+  // Falha ao reler status após ação é silenciosa (usa evento/estado atual).
+  fixture.overrides.saude_windows_status = () => Promise.reject(new Error('status caiu'))
+  fixture.overrides.saude_windows_start = () => Promise.resolve(ok({ supported: true, ok: true }))
+  buttonByText(panelOf(fixture, 'health'), 'Verificar Windows (DISM + SFC)').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Verificação solicitada. O Windows vai pedir permissão de administrador (UAC).')
+  delete fixture.overrides.saude_windows_status
+  delete fixture.overrides.saude_windows_start
+
+  // Discos: atualizar com busy, snapshot sem disco, erro inline e detalhes admin.
+  const refreshGate = deferred()
+  fixture.overrides.saude_discos_refresh = () => refreshGate.promise
+  buttonByText(panelOf(fixture, 'health'), 'Atualizar discos').dispatch('click')
+  buttonByText(panelOf(fixture, 'health'), 'Atualizar discos').dispatch('click')
+  fixture.data.healthDiscos = {
+    supported: true,
+    at: null,
+    source: 'basic',
+    disks: [
+      {
+        id: '9',
+        nome: 'Disco Exemplo',
+        tipo: 'desconhecido',
+        tipoMotivo: 'driver sem tipo',
+        saude: 'desconhecido',
+        saudeMotivo: 'driver sem saúde',
+        desgaste: { valor: null, motivo: null },
+        horasLigado: { valor: 10 },
+        temperaturaC: { valor: 40 },
+        errosLeitura: { valor: 0 },
+        errosEscrita: { valor: 1 },
+        volumes: []
+      }
+    ],
+    volumesSemDisco: [{ letra: 'Z:', livrePercent: { valor: 5 } }]
+  }
+  refreshGate.resolve(ok(fixture.data.healthDiscos))
+  await flushPromises()
+  delete fixture.overrides.saude_discos_refresh
+  assert.equal(lastToast(fixture), 'Discos atualizados.')
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Disco Exemplo/)
+  assert.match(panel.textContent, /Tipo: driver sem tipo/)
+  assert.match(panel.textContent, /Saúde: driver sem saúde/)
+  assert.match(panel.textContent, /Volumes sem disco associado: Z:/)
+
+  fixture.overrides.saude_discos_refresh = () =>
+    Promise.resolve(ok({ supported: true, at: null, source: 'basic', disks: [] }))
+  buttonByText(panel, 'Atualizar discos').dispatch('click')
+  await flushPromises()
+  assert.match(panelOf(fixture, 'health').textContent, /Nenhum disco encontrado\./)
+
+  fixture.overrides.saude_discos_refresh = () =>
+    Promise.resolve(ok({ supported: true, at: null, source: 'basic', disks: [], error: 'Disco travado.' }))
+  buttonByText(panelOf(fixture, 'health'), 'Atualizar discos').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Disco travado.')
+  assert.match(panelOf(fixture, 'health').textContent, /Disco travado\./)
+
+  fixture.overrides.saude_discos_refresh = () => Promise.reject(new Error('refresh caiu'))
+  buttonByText(panelOf(fixture, 'health'), 'Atualizar discos').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'refresh caiu')
+  delete fixture.overrides.saude_discos_refresh
+
+  // Detalhes com administrador: recarrega histórico; histórico best-effort.
+  const trendCallsBefore = fixture.calls.filter((item) => item.command === 'saude_tendencia_get_history').length
+  buttonByText(panelOf(fixture, 'health'), 'Detalhes com administrador (UAC)').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Detalhes dos discos atualizados com administrador.')
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Detalhes com administrador \(UAC\)/)
+  assert.match(panel.textContent, /82%/)
+  assert.match(panel.textContent, /1\.234 h/)
+  assert.match(panel.textContent, /45,0 °C/)
+  assert.ok(
+    fixture.calls.filter((item) => item.command === 'saude_tendencia_get_history').length >
+      trendCallsBefore
+  )
+  const elevatedCall = fixture.calls
+    .filter((item) => item.command === 'saude_discos_get')
+    .at(-1)
+  assert.deepEqual(elevatedCall.args, { payload: { elevated: true } })
+
+  fixture.overrides.saude_tendencia_get_history = () => Promise.reject(new Error('trend caiu'))
+  fixture.overrides.saude_discos_get = (args) =>
+    Promise.resolve(ok(args?.payload?.elevated ? fixture.data.healthDiscosAdmin : fixture.data.healthDiscos))
+  buttonByText(panel, 'Detalhes com administrador (UAC)').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Detalhes dos discos atualizados com administrador.')
+  delete fixture.overrides.saude_tendencia_get_history
+  delete fixture.overrides.saude_discos_get
+
+  fixture.overrides.saude_discos_get = () =>
+    Promise.resolve(ok({ supported: true, at: null, source: 'basic', disks: [], error: 'UAC cancelado.' }))
+  buttonByText(panelOf(fixture, 'health'), 'Detalhes com administrador (UAC)').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'UAC cancelado.')
+  fixture.overrides.saude_discos_get = () => Promise.reject(new Error('elevado caiu'))
+  buttonByText(panelOf(fixture, 'health'), 'Detalhes com administrador (UAC)').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'elevado caiu')
+  delete fixture.overrides.saude_discos_get
+
+  // Não suportado (fora do Windows): aviso honesto em Windows e discos.
+  fixture.overrides.saude_windows_status = () =>
+    Promise.resolve(ok({ supported: false, running: false, stage: 'idle', percent: null, elapsedMs: null, cancelRequested: false, lastResult: null, logPath: null }))
+  fixture.overrides.saude_discos_get = () =>
+    Promise.resolve(ok({ supported: false, at: null, source: 'basic', disks: [] }))
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Exclusivo do Windows/)
+  assert.match(panel.textContent, /disponível apenas no Windows/)
+  delete fixture.overrides.saude_windows_status
+  delete fixture.overrides.saude_discos_get
+
+  // Status inválido vira fallback honesto (não suportado).
+  fixture.overrides.saude_windows_status = () => Promise.resolve(ok(null))
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  assert.match(panelOf(fixture, 'health').textContent, /Exclusivo do Windows/)
+  delete fixture.overrides.saude_windows_status
+
+  // Tendência: alertas (sucesso, erro, rejeição, fallback) e histórico vazio.
+  fixture.data.healthDiscos = defaultHealthDiscos()
+  fixture.data.healthDiscosAdmin = defaultHealthDiscosAdmin()
+  fixture.data.healthAlertas = { habilitado: false, estados: {} }
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'health')
+  let checkbox = panel.querySelector('#kolnd-health-alertas')
+  assert.equal(checkbox.checked, false)
+  const alertGate = deferred()
+  fixture.overrides.saude_tendencia_set_alertas = (args, calls, data) =>
+    alertGate.promise.then(() => {
+      data.healthAlertas = { ...data.healthAlertas, habilitado: Boolean(args?.payload) }
+      return ok({ success: true })
+    })
+  checkbox.checked = true
+  checkbox.dispatch('change')
+  checkbox.dispatch('change')
+  alertGate.resolve()
+  await flushPromises()
+  delete fixture.overrides.saude_tendencia_set_alertas
+  assert.equal(lastToast(fixture), 'Alertas de saúde ativados.')
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Alertas de saúde: ativados/)
+  assert.equal(panel.querySelector('#kolnd-health-alertas').checked, true)
+
+  fixture.overrides.saude_tendencia_set_alertas = () =>
+    Promise.resolve(ok({ success: false, error: 'Falha ao salvar.' }))
+  checkbox = panel.querySelector('#kolnd-health-alertas')
+  checkbox.checked = false
+  checkbox.dispatch('change')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Falha ao salvar.')
+  fixture.overrides.saude_tendencia_set_alertas = () => Promise.resolve(ok({ success: false }))
+  checkbox = panelOf(fixture, 'health').querySelector('#kolnd-health-alertas')
+  checkbox.checked = false
+  checkbox.dispatch('change')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Não foi possível salvar os alertas de saúde.')
+  fixture.overrides.saude_tendencia_set_alertas = () => Promise.reject(new Error('alertas caiu'))
+  checkbox = panelOf(fixture, 'health').querySelector('#kolnd-health-alertas')
+  checkbox.checked = true
+  checkbox.dispatch('change')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'alertas caiu')
+  fixture.overrides.saude_tendencia_set_alertas = (args, calls, data) => {
+    data.healthAlertas = { ...data.healthAlertas, habilitado: Boolean(args?.payload) }
+    return Promise.resolve(ok({ success: true }))
+  }
+  fixture.overrides.saude_tendencia_get_alertas = () => Promise.reject(new Error('get alertas caiu'))
+  checkbox = panelOf(fixture, 'health').querySelector('#kolnd-health-alertas')
+  checkbox.checked = true
+  checkbox.dispatch('change')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Alertas de saúde ativados.')
+  assert.match(panelOf(fixture, 'health').textContent, /Alertas de saúde: ativados/)
+  delete fixture.overrides.saude_tendencia_set_alertas
+  delete fixture.overrides.saude_tendencia_get_alertas
+
+  // Condições ativas e histórico vazio.
+  fixture.data.healthAlertas = {
+    habilitado: true,
+    estados: { 'cpu-temp-alta': { ativo: true, ultimoEnvio: '2026-12-18' }, 'gpu-temp-alta': { ativo: false } }
+  }
+  fixture.data.healthTrend = []
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'health')
+  assert.match(panel.textContent, /Alertas de saúde: ativados • 1 condição\(ões\) ativa\(s\)/)
+  assert.match(panel.textContent, /Nenhuma amostra de tendência registrada ainda\./)
+  assert.match(panel.textContent, /Última amostra/)
+  assert.match(panel.textContent, /Sem métricas|Sem amostras/)
+
+  // Amostra sem métricas (fallback "Sem métricas").
+  fixture.data.healthTrend = [
+    { at: NOW, cpuTempC: null, gpuTempC: null, ramUsedPercent: null, discos: [] }
+  ]
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  assert.match(panelOf(fixture, 'health').textContent, /Sem métricas/)
+
+  // Limpar histórico: cancelar, sucesso, falha e rejeição.
+  fixture.data.healthTrend = defaultHealthTrend()
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'health')
+  buttonByText(panel, 'Limpar histórico de saúde').dispatch('click')
+  let modal = fixture.doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  buttonByText(modal, 'Cancelar').dispatch('click')
+  assert.equal(fixture.doc.body.querySelector('.kolnd-modal'), null)
+
+  buttonByText(panelOf(fixture, 'health'), 'Limpar histórico de saúde').dispatch('click')
+  modal = fixture.doc.body.querySelector('.kolnd-modal')
+  const clearGate = deferred()
+  fixture.overrides.saude_tendencia_clear_history = () => clearGate.promise
+  buttonByText(modal, 'Limpar histórico').dispatch('click')
+  buttonByText(modal, 'Limpar histórico').dispatch('click')
+  clearGate.resolve(ok({ success: true }))
+  await flushPromises()
+  delete fixture.overrides.saude_tendencia_clear_history
+  assert.equal(lastToast(fixture), 'Histórico de saúde apagado.')
+  assert.equal(fixture.doc.body.querySelector('.kolnd-modal'), null)
+  assert.match(panelOf(fixture, 'health').textContent, /Nenhuma amostra de tendência registrada ainda\./)
+
+  fixture.data.healthTrend = defaultHealthTrend()
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  fixture.overrides.saude_tendencia_clear_history = () => Promise.resolve(ok({ success: false }))
+  buttonByText(panelOf(fixture, 'health'), 'Limpar histórico de saúde').dispatch('click')
+  modal = fixture.doc.body.querySelector('.kolnd-modal')
+  buttonByText(modal, 'Limpar histórico').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Não foi possível limpar o histórico de saúde.')
+  modal = fixture.doc.body.querySelector('.kolnd-modal')
+  assert.ok(modal)
+  fixture.overrides.saude_tendencia_clear_history = () => Promise.reject(new Error('clear caiu'))
+  buttonByText(modal, 'Limpar histórico').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'clear caiu')
+  modal.querySelector('.kolnd-modal__close').dispatch('click')
+  assert.equal(fixture.doc.body.querySelector('.kolnd-modal'), null)
+  delete fixture.overrides.saude_tendencia_clear_history
+
+  // Aba Saúde recarrega com falha total (Promise.all) → erro + retry.
+  fixture.overrides.saude_discos_get = () => Promise.reject(new Error('saude caiu'))
+  await fixture.screen.loadTab('health', true)
+  await flushPromises()
+  assert.match(panelOf(fixture, 'health').textContent, /saude caiu/)
+  delete fixture.overrides.saude_discos_get
 })
