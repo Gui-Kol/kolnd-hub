@@ -29,6 +29,7 @@ pub mod config;
 pub mod dialog;
 pub mod games;
 pub mod kolnd_ia;
+pub mod programas;
 pub mod shell;
 pub mod system;
 pub mod uninstall;

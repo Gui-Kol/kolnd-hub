@@ -392,3 +392,246 @@ fn scripts_elevados_escapam_argumentos() {
     let no_args = exe_inner_script("C:\\App\\un.exe", &[]);
     assert!(!no_args.contains("-ArgumentList"));
 }
+
+fn test_record(id: &str, name: &str, uninstall: &str) -> ProgramRecord {
+    ProgramRecord {
+        id: id.to_owned(),
+        key_path: format!("HKLM:\\Software\\Uninstall\\{name}"),
+        name: name.to_owned(),
+        version: None,
+        publisher: Some("Fabricante".to_owned()),
+        install_location: None,
+        uninstall: uninstall.to_owned(),
+        quiet: String::new(),
+        estimated_size_bytes: None,
+        scope: "machine".to_owned(),
+        architecture: Some("64".to_owned()),
+    }
+}
+
+fn ok_output() -> ProcessOutput {
+    ProcessOutput {
+        code: Some(0),
+        stdout: String::new(),
+        stderr: String::new(),
+        timed_out: false,
+        cancelled: false,
+        spawn_error: false,
+    }
+}
+
+#[test]
+fn normalize_program_id_aceita_hex_e_recusa_invalido() {
+    assert_eq!(
+        normalize_program_id("  ABCDEF0123456789  ").as_deref(),
+        Some("abcdef0123456789")
+    );
+    assert_eq!(normalize_program_id(""), None);
+    assert_eq!(normalize_program_id("xyz"), None);
+    assert_eq!(normalize_program_id(&"a".repeat(65)), None);
+    assert_eq!(
+        normalize_program_id(&"a".repeat(PROGRAM_ID_MAX_LENGTH)).as_deref(),
+        Some("a".repeat(PROGRAM_ID_MAX_LENGTH).as_str())
+    );
+}
+
+#[test]
+fn resolve_record_for_uninstall_bloqueia_protegidos_sem_comando_e_allowlist() {
+    let protected = test_record("abc", "Kolnd Hub", "C:\\App\\un.exe");
+    assert!(resolve_record_for_uninstall(&protected)
+        .unwrap_err()
+        .contains("protegidos"));
+
+    let empty = test_record("abc", "App", "");
+    assert!(resolve_record_for_uninstall(&empty)
+        .unwrap_err()
+        .contains("não tem um desinstalador"));
+
+    let blocked = test_record("abc", "App", "cmd.exe /c del x");
+    assert!(resolve_record_for_uninstall(&blocked).is_err());
+
+    let exe = test_record("abc", "App", "\"C:\\App\\uninstall.exe\" /S");
+    let resolved = resolve_record_for_uninstall(&exe).unwrap();
+    assert_eq!(resolved.id, "abc");
+    assert_eq!(resolved.name, "App");
+    assert_eq!(resolved.command.kind(), "exe");
+
+    let msi = test_record(
+        "def",
+        "App MSI",
+        "MsiExec.exe /I{ABCDEF01-2345-6789-ABCD-EF0123456789}",
+    );
+    let resolved = resolve_record_for_uninstall(&msi).unwrap();
+    assert_eq!(resolved.command.kind(), "msi");
+}
+
+#[test]
+fn record_to_program_marca_protegido_como_nao_suportado() {
+    let record = test_record("abc", "Kolnd Hub", "C:\\App\\uninstall.exe");
+    let program = record_to_program(&record);
+    assert_eq!(program.uninstaller, "unsupported");
+    assert!(!program.uninstaller_supported);
+}
+
+#[test]
+fn progresso_deriva_fase_do_resultado() {
+    let ok = ProgramUninstallResult {
+        id: "abc".to_owned(),
+        name: "App".to_owned(),
+        ok: true,
+        needs_admin: false,
+        exit_code: Some(0),
+        needs_reboot: None,
+        error: None,
+        detail: None,
+    };
+    let progress = ProgramaProgress::from_result(&ok);
+    assert_eq!(progress.phase, "done");
+    assert_eq!(progress.exit_code, Some(0));
+    assert!(progress.error.is_none());
+
+    let admin = ProgramUninstallResult {
+        ok: false,
+        needs_admin: true,
+        exit_code: None,
+        error: Some("precisa de administrador".to_owned()),
+        ..ok.clone()
+    };
+    let progress = ProgramaProgress::from_result(&admin);
+    assert_eq!(progress.phase, "needsAdmin");
+    assert!(progress.exit_code.is_none());
+    assert_eq!(progress.error.as_deref(), Some("precisa de administrador"));
+
+    let failed = ProgramUninstallResult {
+        ok: false,
+        needs_admin: false,
+        exit_code: Some(1603),
+        error: Some("falhou".to_owned()),
+        ..ok
+    };
+    let progress = ProgramaProgress::from_result(&failed);
+    assert_eq!(progress.phase, "error");
+    assert_eq!(progress.exit_code, Some(1603));
+}
+
+#[test]
+fn uninstall_program_with_emite_running_e_erro_para_id_invalido() {
+    let mut events: Vec<ProgramaProgress> = Vec::new();
+    let result = uninstall_program_with("zzz", false, &mut |progress| events.push(progress));
+    assert!(!result.ok);
+    assert_eq!(result.id, "zzz");
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].phase, "running");
+    assert_eq!(events[0].id, "zzz");
+    assert_eq!(events[1].phase, "error");
+    assert!(events[1].error.is_some());
+}
+
+#[test]
+fn lote_injeta_runner_e_emite_progresso_em_sequencia() {
+    let records = vec![
+        test_record("aaa", "App A", "\"C:\\AppA\\uninstall.exe\" /S"),
+        test_record(
+            "bbb",
+            "App B",
+            "MsiExec.exe /X{ABCDEF01-2345-6789-ABCD-EF0123456789}",
+        ),
+        test_record("ccc", "Kolnd Games", "C:\\Kloud\\uninstall.exe"),
+    ];
+    let ids = vec![
+        "aaa".to_owned(),
+        "bbb".to_owned(),
+        "ccc".to_owned(),
+        "ddd".to_owned(),
+    ];
+    let mut events: Vec<ProgramaProgress> = Vec::new();
+    let mut calls: Vec<(UninstallCommand, bool)> = Vec::new();
+    let result = run_batch_with_records(
+        &ids,
+        &records,
+        |command, elevated| {
+            calls.push((command.clone(), elevated));
+            match command {
+                UninstallCommand::Msi { .. } => ok_output(),
+                UninstallCommand::Exe { .. } => ProcessOutput {
+                    code: Some(0),
+                    ..ok_output()
+                },
+            }
+        },
+        &mut |progress| events.push(progress),
+    )
+    .unwrap();
+    assert!(!result.ok);
+    assert_eq!(result.results.len(), 4);
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|(_, elevated)| !elevated));
+    assert!(matches!(calls[0].0, UninstallCommand::Exe { .. }));
+    assert!(matches!(calls[1].0, UninstallCommand::Msi { .. }));
+
+    assert!(result.results[0].ok);
+    assert_eq!(result.results[0].name, "App A");
+    assert!(result.results[1].ok);
+    assert_eq!(result.results[1].name, "App B");
+    assert!(!result.results[2].ok);
+    assert!(result.results[2]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("protegidos"));
+    assert!(!result.results[3].ok);
+    assert!(result.results[3]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("não encontrado"));
+
+    assert_eq!(events.len(), 8);
+    assert_eq!(events[0].phase, "running");
+    assert_eq!(events[0].id, "aaa");
+    assert_eq!(events[1].phase, "done");
+    assert_eq!(events[3].phase, "done");
+    assert_eq!(events[5].phase, "error");
+    assert_eq!(events[7].phase, "error");
+}
+
+#[test]
+fn lote_recusa_lista_vazia_ou_grande_demais() {
+    let records: Vec<ProgramRecord> = Vec::new();
+    let mut events: Vec<ProgramaProgress> = Vec::new();
+    assert!(
+        run_batch_with_records(&[], &records, |_, _| ok_output(), &mut |p| {
+            events.push(p)
+        })
+        .is_err()
+    );
+    let ids: Vec<String> = (0..=MAX_BATCH_IDS).map(|i| format!("{i:016x}")).collect();
+    assert!(
+        run_batch_with_records(&ids, &records, |_, _| ok_output(), &mut |p| events.push(p))
+            .is_err()
+    );
+    let invalid = vec!["zzz".to_owned()];
+    assert!(
+        run_batch_with_records(&invalid, &records, |_, _| ok_output(), &mut |p| {
+            events.push(p)
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn cache_em_memoria_guarda_e_limita_entradas() {
+    clear_program_entry_cache();
+    let mut records: Vec<ProgramRecord> = (0..PROGRAM_ENTRY_CACHE_LIMIT + 5)
+        .map(|index| test_record(&format!("{index:016x}"), &format!("App {index}"), ""))
+        .collect();
+    remember_program_entries(&records);
+    // Mais antigos foram removidos; os mais recentes continuam acessíveis.
+    assert!(cached_program_entry("0000000000000000").is_none());
+    let last = format!("{:016x}", PROGRAM_ENTRY_CACHE_LIMIT + 4);
+    assert!(cached_program_entry(&last).is_some());
+    records.clear();
+    clear_program_entry_cache();
+    assert!(cached_program_entry(&last).is_none());
+    assert!(cached_program_entry("zzz").is_none());
+}

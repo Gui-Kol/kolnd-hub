@@ -3378,7 +3378,7 @@ export function createMeuPcScreen(options = {}) {
 
   async function loadPrograms() {
     const panel = panelOf('programs')
-    state.programs = await call('system_programs_get')
+    state.programs = await call('programas_list')
     state.programBusyId = null
     pruneProgramOutcomes()
     renderPrograms(panel)
@@ -3578,8 +3578,8 @@ export function createMeuPcScreen(options = {}) {
     state.programBusyId = program.id
     renderPrograms(panelOf('programs'))
     try {
-      const payload = elevated ? { id: program.id, elevated: true } : { id: program.id }
-      const result = await call('system_programs_uninstall', { payload })
+      const payload = { id: program.id, elevated: Boolean(elevated) }
+      const result = await call('programas_uninstall_one', { payload })
       state.programsOutcomes = { ...state.programsOutcomes, [program.id]: result }
       const summary = summarizeProgramUninstall(result, name)
       showToast(
@@ -3603,7 +3603,7 @@ export function createMeuPcScreen(options = {}) {
     } finally {
       state.programBusyId = null
       try {
-        state.programs = await call('system_programs_get')
+        state.programs = await call('programas_list')
         pruneProgramOutcomes()
       } catch {
         // Mantém a última lista conhecida; o toast/laudo do item explica o erro.

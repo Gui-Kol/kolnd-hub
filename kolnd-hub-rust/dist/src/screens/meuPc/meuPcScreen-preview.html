@@ -406,9 +406,9 @@
               errors: 0,
               paths: ['C:\\Users\\Exemplo\\AppData\\Local\\Temp']
             })
-          case 'system_programs_get':
+          case 'programas_list':
             return ok(state.programs)
-          case 'system_programs_uninstall': {
+          case 'programas_uninstall_one': {
             const id = args?.payload?.id
             const program = state.programs.find((item) => item.id === id)
             if (!program) {

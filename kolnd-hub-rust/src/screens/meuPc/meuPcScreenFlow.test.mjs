@@ -399,9 +399,9 @@ function createMeuPcFixture(options = {}) {
           errors: 0,
           paths: []
         })
-      case 'system_programs_get':
+      case 'programas_list':
         return ok(data.programs)
-      case 'system_programs_uninstall':
+      case 'programas_uninstall_one':
         return ok({
           id: args?.payload?.id ?? '',
           name: 'Mozilla Firefox',
@@ -1209,20 +1209,20 @@ test('Programas: desinstalar com confirmação, sucesso, admin, erro e cancelame
   buttonByText(modal, 'Cancelar').dispatch('click')
   assert.equal(doc.body.querySelector('.kolnd-modal'), null)
   assert.equal(
-    fixture.calls.filter((call) => call.command === 'system_programs_uninstall').length,
+    fixture.calls.filter((call) => call.command === 'programas_uninstall_one').length,
     0
   )
 
   // Confirmar: busy durante a chamada e lista atualizada (item removido).
   const uninstallDeferred = deferred()
-  fixture.overrides.system_programs_uninstall = () => uninstallDeferred.promise
+  fixture.overrides.programas_uninstall_one = () => uninstallDeferred.promise
   buttonByText(panel, 'Desinstalar').dispatch('click')
   modal = doc.body.querySelector('.kolnd-modal')
   buttonByText(modal, 'Desinstalar agora').dispatch('click')
   await flushPromises()
   assert.equal(doc.body.querySelector('.kolnd-modal'), null)
-  const uninstallCall = fixture.calls.find((call) => call.command === 'system_programs_uninstall')
-  assert.deepEqual(uninstallCall.args, { payload: { id: 'p1' } })
+  const uninstallCall = fixture.calls.find((call) => call.command === 'programas_uninstall_one')
+  assert.deepEqual(uninstallCall.args, { payload: { id: 'p1', elevated: false } })
   panel = panelOf(fixture, 'programs')
   assert.match(panel.textContent, /Desinstalando…/)
   assert.match(panel.textContent, /Desinstalando Mozilla Firefox…/)
@@ -1240,7 +1240,7 @@ test('Programas: desinstalar com confirmação, sucesso, admin, erro e cancelame
   panel = panelOf(fixture, 'programs')
   assert.equal(panel.querySelectorAll('.kolnd-meu-pc__item').length, 1)
   assert.doesNotMatch(panel.textContent, /Mozilla Firefox/)
-  delete fixture.overrides.system_programs_uninstall
+  delete fixture.overrides.programas_uninstall_one
 
   // Restaura lista com 2 itens para os próximos cenários.
   fixture.data.programs = defaultPrograms()
@@ -1249,7 +1249,7 @@ test('Programas: desinstalar com confirmação, sucesso, admin, erro e cancelame
   panel = panelOf(fixture, 'programs')
 
   // Precisa de administrador: badge, botão elevado e confirmação com UAC.
-  fixture.overrides.system_programs_uninstall = () =>
+  fixture.overrides.programas_uninstall_one = () =>
     Promise.resolve(
       ok({
         id: 'p1',
@@ -1276,11 +1276,11 @@ test('Programas: desinstalar com confirmação, sucesso, admin, erro e cancelame
   assert.match(modal.textContent, /Desinstalar com permissão de administrador\?/)
   assert.match(modal.textContent, /UAC/)
   const elevatedDeferred = deferred()
-  fixture.overrides.system_programs_uninstall = () => elevatedDeferred.promise
+  fixture.overrides.programas_uninstall_one = () => elevatedDeferred.promise
   buttonByText(modal, 'Desinstalar agora').dispatch('click')
   await flushPromises()
   const elevatedCall = fixture.calls
-    .filter((call) => call.command === 'system_programs_uninstall')
+    .filter((call) => call.command === 'programas_uninstall_one')
     .pop()
   assert.deepEqual(elevatedCall.args, { payload: { id: 'p1', elevated: true } })
   elevatedDeferred.resolve(
@@ -1295,10 +1295,10 @@ test('Programas: desinstalar com confirmação, sucesso, admin, erro e cancelame
   )
   await flushPromises()
   assert.equal(lastToast(fixture), 'Mozilla Firefox desinstalado. Reinicie o PC para concluir.')
-  delete fixture.overrides.system_programs_uninstall
+  delete fixture.overrides.programas_uninstall_one
 
   // Erro com laudo e erro de IPC.
-  fixture.overrides.system_programs_uninstall = () =>
+  fixture.overrides.programas_uninstall_one = () =>
     Promise.resolve(
       ok({
         id: 'p1',
@@ -1319,25 +1319,25 @@ test('Programas: desinstalar com confirmação, sucesso, admin, erro e cancelame
   assert.match(panel.textContent, /linha 1/)
   assert.ok(panel.querySelector('.kolnd-meu-pc__log'))
 
-  fixture.overrides.system_programs_uninstall = () => Promise.reject(new Error('uninstall caiu'))
+  fixture.overrides.programas_uninstall_one = () => Promise.reject(new Error('uninstall caiu'))
   buttonByText(panelOf(fixture, 'programs'), 'Desinstalar').dispatch('click')
   buttonByText(doc.body.querySelector('.kolnd-modal'), 'Desinstalar agora').dispatch('click')
   await flushPromises()
   assert.equal(lastToast(fixture), 'uninstall caiu')
   assert.match(panelOf(fixture, 'programs').textContent, /uninstall caiu/)
-  delete fixture.overrides.system_programs_uninstall
+  delete fixture.overrides.programas_uninstall_one
 
   // Resultado sem nome/mensagem e falha no reload mantendo a lista.
-  fixture.overrides.system_programs_uninstall = () =>
+  fixture.overrides.programas_uninstall_one = () =>
     Promise.resolve(ok({ id: 'p1', ok: false, needsAdmin: false, exitCode: null }))
-  fixture.overrides.system_programs_get = () => Promise.reject(new Error('lista caiu'))
+  fixture.overrides.programas_list = () => Promise.reject(new Error('lista caiu'))
   buttonByText(panelOf(fixture, 'programs'), 'Desinstalar').dispatch('click')
   buttonByText(doc.body.querySelector('.kolnd-modal'), 'Desinstalar agora').dispatch('click')
   await flushPromises()
   assert.equal(lastToast(fixture), 'Não foi possível desinstalar Mozilla Firefox.')
   assert.ok(panelOf(fixture, 'programs').querySelector('.kolnd-meu-pc__item'))
-  delete fixture.overrides.system_programs_get
-  delete fixture.overrides.system_programs_uninstall
+  delete fixture.overrides.programas_list
+  delete fixture.overrides.programas_uninstall_one
 })
 
 test('Atualizações (winget): lista, verificar, cancelar, atualizar/busy, estados e erros', async () => {
@@ -1617,7 +1617,7 @@ test('Programas, Saúde e Memória: render, busca, ações e erros', async () =>
     architecture: '',
     uninstallerSupported: true
   }))
-  fixture.overrides.system_programs_get = () => Promise.resolve(ok(manyPrograms))
+  fixture.overrides.programas_list = () => Promise.resolve(ok(manyPrograms))
   await fixture.screen.loadTab('programs', true)
   await flushPromises()
   panel = panelOf(fixture, 'programs')
@@ -2619,7 +2619,7 @@ test('erro de carga com retry, sem invoke e destroy limpa DOM/modais/timers/list
   assert.ok(doc.body.querySelector('.kolnd-modal'))
 
   // Cria erro pendente em outra aba para destroy do activeErrorState.
-  fixture.overrides.system_programs_get = () => Promise.reject(new Error('programas quebrados'))
+  fixture.overrides.programas_list = () => Promise.reject(new Error('programas quebrados'))
   await screen.loadTab('programs', true)
   await flushPromises()
 

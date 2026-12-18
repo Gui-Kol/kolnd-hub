@@ -7,6 +7,8 @@
 
 #![allow(dead_code)]
 
+pub mod residues;
+
 use crate::ipc::validation::{
     validate_bool, validate_strict_object, ValidationError, ValidatorRule,
 };
@@ -15,7 +17,9 @@ use crate::system::process::{run_process, ProcessOutput};
 use crate::system::{encode_powershell_script, ps_quote, run_powershell};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 pub const PROGRAMS_QUERY_TIMEOUT_MS: u64 = 30_000;
 pub const PROGRAM_UNINSTALL_TIMEOUT_MS: u64 = 10 * 60_000;
@@ -23,6 +27,19 @@ pub const MAX_PROGRAMS: usize = 2000;
 pub const PROGRAM_NAME_MAX_LENGTH: usize = 200;
 pub const PROGRAM_ID_MAX_LENGTH: usize = 64;
 pub const PROGRAM_OUTPUT_LIMIT: usize = 8000;
+pub const MAX_BATCH_IDS: usize = 50;
+pub const MAX_RESIDUE_PATHS: usize = 100;
+pub const RESIDUE_PATH_MAX_LENGTH: usize = 4096;
+pub const PROGRAMS_PROGRESS_EVENT: &str = "programas:progress";
+pub const MSG_PROGRAMS_BUSY: &str =
+    "Já existe uma desinstalação em andamento. Aguarde o término e tente de novo.";
+pub const MSG_RESIDUES_BUSY: &str =
+    "Aguarde a desinstalação em andamento terminar antes de excluir resíduos.";
+pub const MSG_REGISTRY_UNAVAILABLE: &str =
+    "Não foi possível ler o registro de programas instalados. Tente novamente em alguns instantes.";
+pub const MSG_PROGRAM_NOT_FOUND: &str =
+    "Programa não encontrado no registro. Ele pode ter sido removido ou atualizado.";
+const PROGRAM_ENTRY_CACHE_LIMIT: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +122,54 @@ pub struct ProgramUninstallResult {
 pub struct ProgramUninstallPayload {
     pub id: String,
     pub elevated: bool,
+}
+
+/// Progresso emitido por item em `programas:progress` (equivalente ao Electron).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgramaProgress {
+    pub id: String,
+    /// `running`, `done`, `error` ou `needsAdmin`.
+    pub phase: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl ProgramaProgress {
+    pub fn running(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            phase: "running".to_owned(),
+            exit_code: None,
+            error: None,
+        }
+    }
+
+    pub fn from_result(result: &ProgramUninstallResult) -> Self {
+        let phase = if result.needs_admin {
+            "needsAdmin"
+        } else if result.ok {
+            "done"
+        } else {
+            "error"
+        };
+        Self {
+            id: result.id.clone(),
+            phase: phase.to_owned(),
+            exit_code: result.exit_code,
+            error: result.error.clone(),
+        }
+    }
+}
+
+/// Resultado de `programas:uninstall` (lote sequencial).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgramasUninstallResult {
+    pub ok: bool,
+    pub results: Vec<ProgramUninstallResult>,
 }
 
 /// Guarda de reentrância (uma desinstalação por vez).
@@ -429,7 +494,7 @@ pub fn resolve_uninstall_command(raw: &str) -> Result<UninstallCommand, String> 
     Ok(UninstallCommand::Exe { exe, args })
 }
 
-fn normalize_program_name(value: &str) -> String {
+pub fn normalize_program_name(value: &str) -> String {
     value
         .replace(['™', '®', '©'], "")
         .split_whitespace()
@@ -559,7 +624,10 @@ pub fn parse_program_records(raw: &Value) -> Vec<ProgramRecord> {
 }
 
 pub fn record_to_program(record: &ProgramRecord) -> InstalledProgram {
-    let uninstaller = classify_uninstaller(&record.uninstall, &record.quiet);
+    let mut uninstaller = classify_uninstaller(&record.uninstall, &record.quiet);
+    if is_protected_program_name(&record.name) {
+        uninstaller = "unsupported";
+    }
     InstalledProgram {
         id: record.id.clone(),
         name: record.name.clone(),
@@ -624,6 +692,73 @@ foreach ($p in $paths) {
 "#
 }
 
+#[derive(Default)]
+struct ProgramEntryCache {
+    order: VecDeque<String>,
+    entries: HashMap<String, ProgramRecord>,
+}
+
+impl ProgramEntryCache {
+    fn remember(&mut self, records: &[ProgramRecord]) {
+        for record in records {
+            let id = record.id.clone();
+            if !self.entries.contains_key(&id) {
+                self.order.push_back(id.clone());
+            }
+            self.entries.insert(id, record.clone());
+        }
+        while self.entries.len() > PROGRAM_ENTRY_CACHE_LIMIT {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+    }
+
+    fn get(&self, id: &str) -> Option<ProgramRecord> {
+        self.entries.get(id).cloned()
+    }
+}
+
+fn program_entry_cache() -> &'static Mutex<ProgramEntryCache> {
+    static CACHE: OnceLock<Mutex<ProgramEntryCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ProgramEntryCache::default()))
+}
+
+fn remember_program_entries(records: &[ProgramRecord]) {
+    if let Ok(mut cache) = program_entry_cache().lock() {
+        cache.remember(records);
+    }
+}
+
+/// Entrada em cache na sessão (nunca em disco); usada só pela busca de resíduos.
+pub fn cached_program_entry(id: &str) -> Option<ProgramRecord> {
+    let normalized = normalize_program_id(id)?;
+    program_entry_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&normalized))
+}
+
+#[cfg(test)]
+pub fn clear_program_entry_cache() {
+    if let Ok(mut cache) = program_entry_cache().lock() {
+        *cache = ProgramEntryCache::default();
+    }
+}
+
+/// Normaliza e valida o id opaco (hex, até 64 caracteres).
+pub fn normalize_program_id(id: &str) -> Option<String> {
+    let normalized = id.trim().to_ascii_lowercase();
+    if normalized.is_empty()
+        || normalized.len() > PROGRAM_ID_MAX_LENGTH
+        || !normalized.chars().all(|ch| ch.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(normalized)
+}
+
 /// Lê as entradas brutas do registro (None quando a consulta falha).
 pub fn query_program_records() -> Option<Vec<ProgramRecord>> {
     let output = run_powershell(programs_script(), PROGRAMS_QUERY_TIMEOUT_MS);
@@ -632,7 +767,13 @@ pub fn query_program_records() -> Option<Vec<ProgramRecord>> {
         return None;
     }
     match serde_json::from_str::<Value>(output.stdout.trim()) {
-        Ok(parsed) => Some(parse_program_records(&parsed)),
+        Ok(parsed) => {
+            let records = parse_program_records(&parsed);
+            if !records.is_empty() {
+                remember_program_entries(&records);
+            }
+            Some(records)
+        }
         Err(_) => {
             logger::warn("system", "programas: resposta inválida do PowerShell");
             None
@@ -641,10 +782,8 @@ pub fn query_program_records() -> Option<Vec<ProgramRecord>> {
 }
 
 /// Lista os programas instalados no PC (somente leitura, sem log de nomes).
-pub fn list_programs() -> Vec<InstalledProgram> {
-    let Some(records) = query_program_records() else {
-        return Vec::new();
-    };
+pub fn list_programas() -> Result<Vec<InstalledProgram>, String> {
+    let records = query_program_records().ok_or_else(|| MSG_REGISTRY_UNAVAILABLE.to_owned())?;
     let mut programs: Vec<InstalledProgram> = records.iter().map(record_to_program).collect();
     programs.sort_by(|left, right| {
         left.name
@@ -656,42 +795,82 @@ pub fn list_programs() -> Vec<InstalledProgram> {
         "system",
         &format!("programas: {} instalado(s) lido(s)", programs.len()),
     );
-    programs
+    Ok(programs)
 }
 
-/// Re-lê o registro e resolve um id opaco para o comando validado.
-pub fn resolve_program_by_id(id: &str) -> Result<ResolvedProgram, String> {
-    let normalized = id.trim().to_ascii_lowercase();
-    if normalized.is_empty() || !normalized.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return Err("Programa inválido.".to_owned());
-    }
-    let records = query_program_records().ok_or_else(|| {
-        "Não foi possível ler o registro de programas instalados. Tente novamente.".to_owned()
-    })?;
-    let record = records
-        .into_iter()
-        .find(|record| record.id == normalized)
-        .ok_or_else(|| {
-            "Programa não encontrado no registro. Ele pode ter sido removido ou atualizado."
-                .to_owned()
-        })?;
+/// Wrapper legado (comando `system_programs_get`): lista vazia em falha.
+pub fn list_programs() -> Vec<InstalledProgram> {
+    list_programas().unwrap_or_default()
+}
+
+/// Resolve uma entrada já lida do registro no comando validado.
+pub fn resolve_record_for_uninstall(record: &ProgramRecord) -> Result<ResolvedProgram, String> {
     if is_protected_program_name(&record.name) {
         return Err(
-            "Este programa é um componente protegido do Hub e não pode ser desinstalado por aqui."
+            "Kolnd Hub e Kloud Games são protegidos e não podem ser desinstalados por aqui."
                 .to_owned(),
         );
     }
     let raw_command = if record.uninstall.trim().is_empty() {
-        record.quiet.as_str()
+        record.quiet.trim()
     } else {
-        record.uninstall.as_str()
+        record.uninstall.trim()
     };
+    if raw_command.is_empty() {
+        return Err("Este programa não tem um desinstalador no registro.".to_owned());
+    }
     let command = resolve_uninstall_command(raw_command)?;
     Ok(ResolvedProgram {
-        id: record.id,
-        name: record.name,
+        id: record.id.clone(),
+        name: record.name.clone(),
         command,
     })
+}
+
+/// Re-lê o registro e resolve um id opaco para o comando validado.
+pub fn resolve_program_by_id(id: &str) -> Result<ResolvedProgram, String> {
+    let normalized = normalize_program_id(id).ok_or_else(|| "Programa inválido.".to_owned())?;
+    let records = query_program_records().ok_or_else(|| MSG_REGISTRY_UNAVAILABLE.to_owned())?;
+    let record = records
+        .into_iter()
+        .find(|record| record.id == normalized)
+        .ok_or_else(|| MSG_PROGRAM_NOT_FOUND.to_owned())?;
+    resolve_record_for_uninstall(&record)
+}
+
+/// Re-lê o registro e resolve um id opaco para a entrada bruta (usada pela busca
+/// de resíduos, que aceita o cache em memória da sessão).
+pub fn resolve_program_entry_by_id(id: &str, allow_cached: bool) -> Result<ProgramRecord, String> {
+    let normalized = normalize_program_id(id).ok_or_else(|| "Programa inválido.".to_owned())?;
+    let records = query_program_records();
+    let registry_failed = records.is_none();
+    let found = records
+        .as_ref()
+        .and_then(|list| list.iter().find(|record| record.id == normalized).cloned());
+    let record = match found {
+        Some(record) => record,
+        None => {
+            if allow_cached {
+                if let Some(cached) = cached_program_entry(&normalized) {
+                    cached
+                } else if registry_failed {
+                    return Err(MSG_REGISTRY_UNAVAILABLE.to_owned());
+                } else {
+                    return Err(MSG_PROGRAM_NOT_FOUND.to_owned());
+                }
+            } else if registry_failed {
+                return Err(MSG_REGISTRY_UNAVAILABLE.to_owned());
+            } else {
+                return Err(MSG_PROGRAM_NOT_FOUND.to_owned());
+            }
+        }
+    };
+    if is_protected_program_name(&record.name) {
+        return Err(
+            "Kolnd Hub e Kloud Games são protegidos e não podem ser alterados por aqui.".to_owned(),
+        );
+    }
+    Ok(record)
 }
 
 fn limit_output(output: &ProcessOutput) -> Option<String> {
@@ -918,13 +1097,88 @@ fn error_result(id: &str, name: &str, error: String) -> ProgramUninstallResult {
     }
 }
 
-/// Fluxo completo de desinstalação de um item identificado pelo id opaco.
-pub fn uninstall_program(id: &str, elevated: bool) -> ProgramUninstallResult {
+/// Fluxo de desinstalação de um item com emissão de progresso por fase.
+pub fn uninstall_program_with<F>(id: &str, elevated: bool, emit: &mut F) -> ProgramUninstallResult
+where
+    F: FnMut(ProgramaProgress),
+{
     let normalized = id.trim().to_ascii_lowercase();
-    match resolve_program_by_id(&normalized) {
+    emit(ProgramaProgress::running(&normalized));
+    let result = match resolve_program_by_id(&normalized) {
         Ok(prepared) => execute_resolved_with(&prepared, elevated, execute_uninstall_command),
         Err(error) => error_result(&normalized, "", error),
+    };
+    emit(ProgramaProgress::from_result(&result));
+    result
+}
+
+/// Fluxo completo de desinstalação de um item identificado pelo id opaco.
+pub fn uninstall_program(id: &str, elevated: bool) -> ProgramUninstallResult {
+    let mut noop = |_progress: ProgramaProgress| {};
+    uninstall_program_with(id, elevated, &mut noop)
+}
+
+/// Executa um lote sequencial contra um snapshot já lido do registro, com
+/// executor injetável (usado nos testes para nunca rodar desinstaladores reais).
+pub fn run_batch_with_records<R, E>(
+    ids: &[String],
+    records: &[ProgramRecord],
+    mut runner: R,
+    emit: &mut E,
+) -> Result<ProgramasUninstallResult, String>
+where
+    R: FnMut(&UninstallCommand, bool) -> ProcessOutput,
+    E: FnMut(ProgramaProgress),
+{
+    if ids.is_empty() || ids.len() > MAX_BATCH_IDS {
+        return Err(format!(
+            "Selecione entre 1 e {MAX_BATCH_IDS} programas por vez."
+        ));
     }
+    remember_program_entries(records);
+    let mut results: Vec<ProgramUninstallResult> = Vec::with_capacity(ids.len());
+    for raw_id in ids {
+        let normalized = normalize_program_id(raw_id)
+            .ok_or_else(|| "Parâmetro inválido: id de programa fora do formato.".to_owned())?;
+        emit(ProgramaProgress::running(&normalized));
+        let result = match records.iter().find(|record| record.id == normalized) {
+            None => error_result(&normalized, "", MSG_PROGRAM_NOT_FOUND.to_owned()),
+            Some(record) => match resolve_record_for_uninstall(record) {
+                Ok(prepared) => execute_resolved_with(&prepared, false, |command, elevated| {
+                    runner(command, elevated)
+                }),
+                Err(error) => error_result(&normalized, &record.name, error),
+            },
+        };
+        emit(ProgramaProgress::from_result(&result));
+        results.push(result);
+    }
+    let ok = results.iter().all(|result| result.ok);
+    Ok(ProgramasUninstallResult { ok, results })
+}
+
+/// Desinstala um lote de ids em sequência (nunca em paralelo), re-lendo o
+/// registro uma vez antes de começar.
+pub fn uninstall_programas_batch_with<F>(
+    ids: &[String],
+    emit: &mut F,
+) -> Result<ProgramasUninstallResult, String>
+where
+    F: FnMut(ProgramaProgress),
+{
+    if ids.is_empty() || ids.len() > MAX_BATCH_IDS {
+        return Err(format!(
+            "Selecione entre 1 e {MAX_BATCH_IDS} programas por vez."
+        ));
+    }
+    let records = query_program_records().ok_or_else(|| MSG_REGISTRY_UNAVAILABLE.to_owned())?;
+    run_batch_with_records(ids, &records, execute_uninstall_command, emit)
+}
+
+/// Wrapper de lote sem emissão de progresso.
+pub fn uninstall_programas_batch(ids: &[String]) -> Result<ProgramasUninstallResult, String> {
+    let mut noop = |_progress: ProgramaProgress| {};
+    uninstall_programas_batch_with(ids, &mut noop)
 }
 
 // Testes co-localizados (hash opaco, classificação de desinstalador e parser).
