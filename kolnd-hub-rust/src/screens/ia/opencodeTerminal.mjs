@@ -765,6 +765,7 @@ export function createOpenCodeTerminal(options = {}) {
   let fullscreenShell = null;
   let shellWasInert = false;
   let shellAriaHiddenPrev = null;
+  let terminalWrap = null;
 
   function createEl(tag, className, text) {
     const element = doc.createElement(tag);
@@ -1397,6 +1398,38 @@ export function createOpenCodeTerminal(options = {}) {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  function isWithin(element, target) {
+    if (!element || !target) return false;
+    return (
+      typeof element.contains === "function" && element.contains(target) === true
+    );
+  }
+
+  function onDocumentClick(event) {
+    if (state.destroyed || !surface) return;
+    const target = event?.target ?? null;
+    if (!target) return;
+    // Clique dentro da área do terminal foca a superfície do terminal.
+    if (isWithin(terminalWrap ?? surface, target)) {
+      if (doc.activeElement !== surface) focus();
+      return;
+    }
+    // Clique em outro controle do próprio bloco OpenCode (cabeçalho, logs,
+    // inicialização) não devolve o foco ao Hub nem rouba o foco do controle.
+    if (!isWithin(root, target)) {
+      // Clique fora da área do terminal (no Hub): se o terminal ainda era o
+      // elemento ativo, solta o foco. Elementos focáveis clicados fora já
+      // recebem o foco do próprio navegador antes do evento de clique.
+      if (doc.activeElement !== surface) return;
+      if (typeof surface.blur !== "function") return;
+      try {
+        surface.blur();
+      } catch {
+        // best-effort: falha ao soltar o foco nunca derruba a tela
+      }
     }
   }
 
@@ -2124,7 +2157,7 @@ export function createOpenCodeTerminal(options = {}) {
     errorText = createEl("p", "kolnd-opencode__error-text");
     errorBanner.append(errorText);
 
-    const terminalWrap = createEl("div", "kolnd-opencode__terminal");
+    terminalWrap = createEl("div", "kolnd-opencode__terminal");
     surface = createEl("div", "kolnd-terminal");
     surface.tabIndex = 0;
     surface.setAttribute("role", "group");
@@ -2141,6 +2174,9 @@ export function createOpenCodeTerminal(options = {}) {
     surface.addEventListener("paste", onPaste);
     surface.addEventListener("click", () => focus());
     root.addEventListener("keydown", onRootKeyDown);
+    if (typeof doc.addEventListener === "function") {
+      doc.addEventListener("click", onDocumentClick);
+    }
     terminalWrap.append(surface);
 
     logPanel = createEl("section", "kolnd-opencode__logs");
@@ -2285,6 +2321,9 @@ export function createOpenCodeTerminal(options = {}) {
       surface.removeEventListener("paste", onPaste);
     }
     if (root) root.removeEventListener("keydown", onRootKeyDown);
+    if (typeof doc.removeEventListener === "function") {
+      doc.removeEventListener("click", onDocumentClick);
+    }
     unsubscribeAll();
     if (shouldStop && state.startedOnce && typeof invoke === "function") {
       try {
@@ -2323,6 +2362,7 @@ export function createOpenCodeTerminal(options = {}) {
     logList = null;
     copyLogsGroup = null;
     clearLogsGroup = null;
+    terminalWrap = null;
     surface = null;
     measureEl = null;
     rowsHost = null;

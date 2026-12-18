@@ -250,6 +250,66 @@ function expectStringId(value) {
   return value
 }
 
+test('clique dentro do terminal foca; clique fora devolve o foco ao Hub', () => {
+  const ctx = createFixture()
+  const { controller, root, doc } = ctx
+  const surface = root.querySelector('.kolnd-terminal')
+  const terminalWrap = root.querySelector('.kolnd-opencode__terminal')
+  const hubArea = doc.createElement('div')
+  const hubButton = doc.createElement('button')
+  hubArea.append(hubButton)
+  doc.body.append(hubArea)
+
+  // Clique em qualquer ponto da área do terminal foca a superfície.
+  surface.click()
+  assert.equal(doc.activeElement, surface)
+  const row = doc.createElement('div')
+  surface.append(row)
+  doc.activeElement = doc.body
+  row.click()
+  assert.equal(doc.activeElement, surface)
+  doc.activeElement = doc.body
+  terminalWrap.dispatch('click', { target: terminalWrap })
+  assert.equal(doc.activeElement, surface)
+
+  // Clique em outro controle do bloco OpenCode (fora do canvas) não solta
+  // o foco do terminal nem rouba o foco de um controle interno.
+  surface.click()
+  const headerTitle = root.querySelector('.kolnd-opencode__title')
+  headerTitle.click()
+  assert.equal(doc.activeElement, surface)
+
+  // Clique fora (área não focável do Hub) solta o foco do terminal.
+  doc.body.click()
+  assert.equal(doc.activeElement, doc.body)
+
+  // Clique fora já sem foco no terminal não altera o foco.
+  const otherHub = doc.createElement('div')
+  otherHub.focus()
+  doc.body.click()
+  assert.equal(doc.activeElement, otherHub)
+
+  // Botão focável do Hub mantém o próprio foco.
+  surface.click()
+  hubButton.focus()
+  hubButton.click()
+  assert.equal(doc.activeElement, hubButton)
+
+  // Evento sem alvo (borda defensiva) e blur que lança não quebram.
+  surface.click()
+  doc.dispatchEvent('click', { target: null })
+  assert.equal(doc.activeElement, surface)
+  surface.blur = () => {
+    throw new Error('blur bloqueado')
+  }
+  assert.doesNotThrow(() => doc.body.click())
+
+  // destroy remove o listener de clique do documento.
+  assert.equal(doc.listenerCount('click'), 1)
+  controller.destroy({ stopSession: false })
+  assert.equal(doc.listenerCount('click'), 0)
+})
+
 test('activate inicia a sessão, reproduz saída/logs, foca e não reinicia na 2ª vez', async () => {
   const ctx = createFixture()
   const { controller, root, calls } = (() => ({
