@@ -4,8 +4,10 @@ mod absolem;
 mod app_icon;
 mod big_picture;
 mod chat;
+mod diagnostic;
 mod first_run;
 mod games;
+mod hardware_report;
 mod hud;
 mod ipc;
 mod kolnd_ia;
@@ -18,6 +20,7 @@ mod single_instance;
 mod store;
 mod store_schema;
 mod system;
+mod telemetry;
 mod tray;
 mod uninstall;
 mod updates;
@@ -124,6 +127,9 @@ fn main() {
         .manage(kolnd_ia::fullscreen::TerminalFullscreenState::new())
         // Processo do Absolem gerenciado pelo Hub (lançar/parar/estado).
         .manage(absolem::AbsolemManager::new())
+        // Telemetria local (preferências em telemetry.json + fila em memória;
+        // sem envio remoto nesta versão).
+        .manage(Arc::new(telemetry::ipc::TelemetryState::open_default()))
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -369,6 +375,15 @@ fn main() {
             system::saude::ipc::saude_tendencia_clear_history,
             system::saude::ipc::saude_tendencia_get_alertas,
             system::saude::ipc::saude_tendencia_set_alertas,
+            telemetry::ipc::telemetry_get_preferences,
+            telemetry::ipc::telemetry_set_preferences,
+            telemetry::ipc::telemetry_clear_local,
+            telemetry::ipc::telemetry_enqueue_event,
+            telemetry::ipc::telemetry_send_error,
+            telemetry::ipc::telemetry_send_feedback,
+            telemetry::ipc::telemetry_refresh_remote,
+            diagnostic::ipc::diagnostic_export,
+            hardware_report::ipc::hardware_report_export,
             window::app_shutdown,
             window::window_minimize,
             window::window_toggle_maximize,
