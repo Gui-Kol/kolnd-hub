@@ -2,6 +2,7 @@
 
 mod absolem;
 mod app_icon;
+mod benchmark;
 mod big_picture;
 mod chat;
 mod diagnostic;
@@ -15,6 +16,7 @@ mod logger;
 mod migration;
 mod organizador;
 mod path_utils;
+mod prejogo;
 mod shortcuts;
 mod single_instance;
 mod store;
@@ -31,6 +33,12 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager};
 
 fn main() {
+    // Modo worker do teste de estresse do benchmark: o processo filho roda a
+    // carga contínua (stdout JSON/stdin EOF) e encerra sem inicializar o Hub.
+    if benchmark::stress::maybe_run_stress_worker() {
+        return;
+    }
+
     // Instância única: o lock é pedido ANTES de qualquer bootstrap (logger,
     // store, janela ou bandeja). Se outra instância já o segura, restaura a
     // janela existente e encerra imediatamente — sem tocar no disco.
@@ -130,6 +138,8 @@ fn main() {
         // Telemetria local (preferências em telemetry.json + fila em memória;
         // sem envio remoto nesta versão).
         .manage(Arc::new(telemetry::ipc::TelemetryState::open_default()))
+        // Checklist pré-jogo (cache LRU de 30 s + cache do driver de vídeo).
+        .manage(prejogo::PreJogoState::new())
         // Equivalente ao `ready-to-show`: exibe a janela na primeira carga concluída.
         .on_page_load(|webview, payload| {
             window::handle_page_load(webview.app_handle(), webview.label(), payload.event());
@@ -137,6 +147,12 @@ fn main() {
         .setup(|app| {
             window::init(app)?;
             tray::create(app)?;
+
+            // Teste de estresse do benchmark: gerenciador com filhos próprios
+            // em modo worker, watchdog de ack e evento de progresso 500 ms.
+            app.manage(benchmark::stress::StressManager::new_system(
+                app.handle().clone(),
+            ));
 
             // Atalhos globais únicos (HUD e Big Picture) restaurados da store;
             // falha de registro (em uso) fica no status sem travar.
@@ -384,6 +400,12 @@ fn main() {
             telemetry::ipc::telemetry_refresh_remote,
             diagnostic::ipc::diagnostic_export,
             hardware_report::ipc::hardware_report_export,
+            prejogo::ipc::prejogo_check,
+            prejogo::ipc::prejogo_open_settings,
+            benchmark::ipc::benchmark_stress_start,
+            benchmark::ipc::benchmark_stress_stop,
+            benchmark::ipc::benchmark_stress_ack,
+            benchmark::ipc::benchmark_stress_progress,
             window::app_shutdown,
             window::window_minimize,
             window::window_toggle_maximize,
@@ -398,6 +420,12 @@ fn main() {
                 // antes de sair; nenhum processo filho fica órfão.
                 app_handle.state::<kolnd_ia::KolndIaManager>().shutdown();
                 app_handle.state::<absolem::AbsolemManager>().shutdown();
+                // Mata os processos filhos do teste de estresse do benchmark.
+                if let Some(manager) =
+                    app_handle.try_state::<Arc<benchmark::stress::StressManager>>()
+                {
+                    manager.inner().shutdown();
+                }
                 // Encerra o HUD (janela da sobreposição, PresentMon direto e
                 // heartbeat para o supervisor elevado sair sozinho).
                 hud::overlay::shutdown(app_handle);
