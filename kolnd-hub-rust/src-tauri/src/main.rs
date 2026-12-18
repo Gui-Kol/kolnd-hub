@@ -98,6 +98,8 @@ fn main() {
         ))
         // Teste de velocidade da aba Rede/DNS (um por vez, cancelável).
         .manage(Arc::new(system::speedtest::SpeedTestState::new()))
+        // Rede/DNS: backup do DNS anterior (arquivo próprio) e trava de aplicar/desfazer.
+        .manage(system::rede_dns::rede_dns::RedeDnsState::open_default())
         // Stream de amostragem leve do monitor de hardware (evento system:hwmon).
         .manage(system::hwmon::HwmonStream::new())
         // Atalho global do HUD (RegisterHotKey) configuração/registro.
@@ -247,6 +249,10 @@ fn main() {
             ipc::system::system_network_get,
             ipc::system::system_speedtest_start,
             ipc::system::system_speedtest_cancel,
+            system::rede_dns::ipc::rede_dns_test,
+            system::rede_dns::ipc::rede_dns_apply,
+            system::rede_dns::ipc::rede_dns_undo,
+            system::rede_dns::ipc::rede_dns_status,
             ipc::system::system_temp_preview,
             ipc::system::system_temp_clean,
             ipc::system::system_programs_get,

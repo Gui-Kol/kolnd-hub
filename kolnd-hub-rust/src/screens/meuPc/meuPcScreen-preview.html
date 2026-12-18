@@ -108,6 +108,60 @@
           ]
         },
         videoTicket: 0,
+        redeDns: {
+          supported: true,
+          at: '2026-12-16T12:00:00.000Z',
+          adapters: [
+            {
+              index: 7,
+              alias: 'Wi-Fi (exemplo)',
+              descricao: 'Intel Wi-Fi 6',
+              enderecos: ['1.1.1.1', '8.8.8.8'],
+              virtual: false
+            },
+            {
+              index: 9,
+              alias: 'ZeroTier One',
+              descricao: 'Adaptador virtual',
+              enderecos: [],
+              virtual: true,
+              motivoIgnorado: 'adaptador virtual (ZeroTier) — ignorado'
+            }
+          ],
+          backup: null
+        },
+        redeDnsTest: {
+          supported: true,
+          at: '2026-12-16T12:00:00.000Z',
+          adapters: [],
+          principal: 7,
+          conexao: {
+            gateway: { endereco: '192.168.1.1', latenciaMs: 4.2, perdaPercent: 0, jitterMs: 0.5 },
+            internet: { latenciaMs: 12.5, perdaPercent: 25, amostras: 4 },
+            dns: { provedor: 'Cloudflare', medianaMs: 18.2, p95Ms: 25.4, sucesso: 1, consultas: 9 }
+          },
+          ranking: [
+            {
+              id: 'cloudflare',
+              nome: 'Cloudflare',
+              servidores: ['1.1.1.1', '1.0.0.1'],
+              medianaMs: 18.2,
+              p95Ms: 25.4,
+              sucesso: 1,
+              consultas: 9
+            },
+            {
+              id: 'google',
+              nome: 'Google',
+              servidores: ['8.8.8.8', '8.8.4.4'],
+              medianaMs: 30,
+              p95Ms: 40,
+              sucesso: 0.777,
+              consultas: 9
+            }
+          ],
+          melhor: 'cloudflare'
+        },
         programs: [
           {
             id: 'a1b2c3d4e5f60718',
@@ -436,6 +490,53 @@
                 }
               ]
             })
+          case 'rede_dns_status':
+            return ok(state.redeDns)
+          case 'rede_dns_test':
+            return ok(state.redeDnsTest)
+          case 'rede_dns_apply': {
+            const adapterIndex = args?.payload?.adapterIndex
+            const servers = Array.isArray(args?.payload?.servers) ? args.payload.servers : []
+            const adapter = (state.redeDns?.adapters ?? []).find(
+              (item) => item.index === adapterIndex
+            )
+            if (!adapter || adapter.virtual) {
+              return ok({ success: false, error: 'Adaptador inválido.' })
+            }
+            const backup = {
+              adapterIndex,
+              adapterAlias: adapter.alias,
+              servers: adapter.enderecos,
+              at: '2026-12-16T12:00:00.000Z'
+            }
+            state.redeDns = {
+              ...state.redeDns,
+              adapters: state.redeDns.adapters.map((item) =>
+                item.index === adapterIndex ? { ...item, enderecos: servers } : item
+              ),
+              backup
+            }
+            return ok({ success: true, backup, servers, at: '2026-12-16T12:00:00.000Z' })
+          }
+          case 'rede_dns_undo': {
+            const backup = state.redeDns?.backup
+            if (!backup) {
+              return ok({ success: false, error: 'Não há alteração de DNS para desfazer.' })
+            }
+            state.redeDns = {
+              ...state.redeDns,
+              adapters: state.redeDns.adapters.map((item) =>
+                item.index === backup.adapterIndex ? { ...item, enderecos: backup.servers } : item
+              ),
+              backup: null
+            }
+            return ok({
+              success: true,
+              backup: null,
+              servers: backup.servers,
+              at: '2026-12-16T12:00:00.000Z'
+            })
+          }
           case 'system_speedtest_start':
             return ok({
               ...state.speedtestResult,

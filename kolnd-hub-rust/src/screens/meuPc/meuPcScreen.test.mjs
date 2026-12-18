@@ -11,6 +11,14 @@ import {
   HEALTH_WINDOWS_RESULT_LABELS,
   HEALTH_WINDOWS_STAGE_IDS,
   HEALTH_WINDOWS_STAGE_LABELS,
+  REDE_DNS_MAX_SERVERS,
+  formatRedeDnsMs,
+  isValidRedeDnsIpv4,
+  normalizeRedeDnsActionResult,
+  normalizeRedeDnsBackup,
+  normalizeRedeDnsStatus,
+  normalizeRedeDnsTestResult,
+  parseRedeDnsServersInput,
   acceleratorFromKeyEvent,
   benchmarkGaugePercent,
   formatHealthElapsed,
@@ -1235,4 +1243,204 @@ test('saude tendencia: historico e alertas normalizados', () => {
     { letra: 'C:', livrePercent: 71 },
     { letra: 'D:', livrePercent: null }
   ])
+})
+
+test('rede/dns: ipv4, entrada de servidores e formatacao de ms', () => {
+  assert.equal(REDE_DNS_MAX_SERVERS, 4)
+  for (const valid of ['0.0.0.0', '255.255.255.255', '192.168.0.1', '01.02.03.04']) {
+    assert.equal(isValidRedeDnsIpv4(valid), true, valid)
+  }
+  for (const invalid of [
+    '',
+    '1.2.3',
+    '1.2.3.4.5',
+    '256.1.1.1',
+    '1.2.3.a',
+    ' 1.2.3.4',
+    '1.2.3.4 ',
+    '1.2.3.4/24',
+    '::1',
+    123,
+    null
+  ]) {
+    assert.equal(isValidRedeDnsIpv4(invalid), false, String(invalid))
+  }
+
+  assert.deepEqual(parseRedeDnsServersInput(''), {
+    servers: [],
+    error: 'Informe ao menos um servidor DNS IPv4.'
+  })
+  assert.equal(parseRedeDnsServersInput(null).error, 'Informe ao menos um servidor DNS IPv4.')
+  assert.deepEqual(parseRedeDnsServersInput('1.1.1.1, 8.8.8.8;1.1.1.1'), {
+    servers: ['1.1.1.1', '8.8.8.8'],
+    error: null
+  })
+  assert.deepEqual(parseRedeDnsServersInput('1.1.1.1\n8.8.8.8'), {
+    servers: ['1.1.1.1', '8.8.8.8'],
+    error: null
+  })
+  assert.match(parseRedeDnsServersInput('1.1.1.1 999.9.9.9').error, /IPv4 v/)
+  assert.match(
+    parseRedeDnsServersInput('1.1.1.1 1.1.1.2 1.1.1.3 1.1.1.4 1.1.1.5').error,
+    /no m.ximo 4/
+  )
+
+  assert.equal(formatRedeDnsMs(18.24), '18,2 ms')
+  assert.equal(formatRedeDnsMs(0), '0,0 ms')
+  assert.equal(formatRedeDnsMs(null), '—')
+  assert.equal(formatRedeDnsMs(-1), '—')
+  assert.equal(formatRedeDnsMs(Number.NaN), '—')
+})
+
+test('rede/dns: backup, status, resultado de teste e acao normalizados', () => {
+  assert.equal(normalizeRedeDnsBackup(null), null)
+  assert.equal(normalizeRedeDnsBackup('x'), null)
+  assert.equal(normalizeRedeDnsBackup([]), null)
+  const backup = normalizeRedeDnsBackup({
+    adapterIndex: 7,
+    adapterAlias: ' Wi-Fi ',
+    servers: ['1.1.1.1', '1.1.1.1', '8.8.8.8'],
+    at: '2026-12-16T12:00:00.000Z'
+  })
+  assert.deepEqual(backup, {
+    adapterIndex: 7,
+    adapterAlias: 'Wi-Fi',
+    servers: ['1.1.1.1', '8.8.8.8'],
+    at: '2026-12-16T12:00:00.000Z'
+  })
+  const fallbackAlias = normalizeRedeDnsBackup({
+    adapterIndex: 3,
+    servers: [],
+    at: '2026-12-16T12:00:00.000Z'
+  })
+  assert.equal(fallbackAlias.adapterAlias, 'Adaptador 3')
+  for (const invalid of [
+    { adapterIndex: '7', servers: [], at: '2026-12-16T12:00:00.000Z' },
+    { adapterIndex: 7, servers: '1.1.1.1', at: '2026-12-16T12:00:00.000Z' },
+    { adapterIndex: 7, servers: [], at: 'ontem' },
+    { adapterIndex: 7, servers: ['inválido'], at: '2026-12-16T12:00:00.000Z' },
+    {
+      adapterIndex: 7,
+      servers: ['1.1.1.1', '1.1.1.2', '1.1.1.3', '1.1.1.4', '1.1.1.5'],
+      at: '2026-12-16T12:00:00.000Z'
+    },
+    { adapterIndex: 100001, servers: [], at: '2026-12-16T12:00:00.000Z' }
+  ]) {
+    assert.equal(normalizeRedeDnsBackup(invalid), null)
+  }
+
+  assert.equal(normalizeRedeDnsStatus(null), null)
+  const status = normalizeRedeDnsStatus({
+    supported: true,
+    at: '2026-12-16T12:00:00.000Z',
+    adapters: [
+      {
+        index: 7,
+        alias: ' Wi-Fi ',
+        descricao: ' Intel ',
+        enderecos: ['1.1.1.1', '1.1.1.1', 'lixo', '8.8.8.8', '9.9.9.9', '4.4.4.4', '2.2.2.2'],
+        virtual: false
+      },
+      { index: 9, alias: '', enderecos: [], virtual: true, motivoIgnorado: ' ZeroTier ' },
+      { index: 'inválido', alias: 'Ignorado' },
+      null
+    ],
+    backup
+  })
+  assert.equal(status.supported, true)
+  assert.equal(status.adapters.length, 2)
+  assert.equal(status.adapters[0].alias, 'Wi-Fi')
+  assert.equal(status.adapters[0].descricao, 'Intel')
+  assert.deepEqual(status.adapters[0].enderecos, ['1.1.1.1', '8.8.8.8', '9.9.9.9', '4.4.4.4'])
+  assert.equal(status.adapters[1].alias, 'Adaptador 9')
+  assert.equal(status.adapters[1].virtual, true)
+  assert.equal(status.adapters[1].motivoIgnorado, 'ZeroTier')
+  assert.deepEqual(status.backup, backup)
+  assert.equal(normalizeRedeDnsStatus('x'), null)
+
+  const comErro = normalizeRedeDnsStatus({ supported: false, error: '  falha  ', backup: 'lixo' })
+  assert.equal(comErro.supported, false)
+  assert.equal(comErro.error, 'falha')
+  assert.equal(comErro.backup, null)
+  assert.equal(comErro.adapters.length, 0)
+
+  assert.equal(normalizeRedeDnsTestResult(null), null)
+  assert.equal(normalizeRedeDnsTestResult([]), null)
+  const teste = normalizeRedeDnsTestResult({
+    supported: true,
+    at: '2026-12-16T12:00:00.000Z',
+    adapters: [{ index: 7, alias: 'Wi-Fi', enderecos: ['1.1.1.1'] }],
+    principal: 7,
+    conexao: {
+      gateway: { endereco: ' 192.168.1.1 ', latenciaMs: 4.2, perdaPercent: 0, jitterMs: 0.5 },
+      internet: { latenciaMs: 12.5, perdaPercent: 25, amostras: 4 },
+      dns: { provedor: ' Cloudflare ', medianaMs: 18.2, p95Ms: 25.4, sucesso: 1.5, consultas: 9 }
+    },
+    ranking: [
+      {
+        id: 'cloudflare',
+        nome: 'Cloudflare',
+        servidores: ['1.1.1.1', '1.1.1.1', 'lixo'],
+        medianaMs: 18.2,
+        p95Ms: 25.4,
+        sucesso: 1.2,
+        consultas: 9
+      },
+      { id: 'google', nome: '', servidores: [], medianaMs: null, sucesso: 'x', consultas: -1 },
+      { nome: 'sem id' },
+      null
+    ],
+    melhor: 'cloudflare'
+  })
+  assert.equal(teste.principal, 7)
+  assert.equal(teste.conexao.gateway.endereco, '192.168.1.1')
+  assert.equal(teste.conexao.internet.amostras, 4)
+  assert.equal(teste.conexao.dns.provedor, 'Cloudflare')
+  assert.equal(teste.conexao.dns.sucesso, 1)
+  assert.equal(teste.ranking.length, 2)
+  assert.deepEqual(teste.ranking[0].servidores, ['1.1.1.1'])
+  assert.equal(teste.ranking[0].sucesso, 1)
+  assert.equal(teste.ranking[1].nome, 'google')
+  assert.equal(teste.ranking[1].medianaMs, null)
+  assert.equal(teste.ranking[1].sucesso, 0)
+  assert.equal(teste.ranking[1].consultas, 0)
+  assert.equal(teste.melhor, 'cloudflare')
+  assert.equal(teste.error, null)
+
+  const parcial = normalizeRedeDnsTestResult({
+    supported: true,
+    at: null,
+    principal: null,
+    conexao: { gateway: null, internet: null, dns: null },
+    ranking: [],
+    melhor: null,
+    error: '  Nenhum adaptador  '
+  })
+  assert.equal(parcial.conexao.gateway, null)
+  assert.equal(parcial.conexao.internet, null)
+  assert.equal(parcial.conexao.dns, null)
+  assert.equal(parcial.error, 'Nenhum adaptador')
+  assert.equal(parcial.at, null)
+
+  const semConexao = normalizeRedeDnsTestResult({ supported: false, conexao: 'x' })
+  assert.equal(semConexao.supported, false)
+  assert.equal(semConexao.conexao, null)
+
+  assert.equal(normalizeRedeDnsActionResult(null), null)
+  assert.equal(normalizeRedeDnsActionResult('x'), null)
+  const acao = normalizeRedeDnsActionResult({
+    success: true,
+    backup,
+    servers: ['1.1.1.1', '1.1.1.1', 'inválido', '8.8.8.8'],
+    at: '2026-12-16T12:00:00.000Z'
+  })
+  assert.equal(acao.success, true)
+  assert.deepEqual(acao.backup, backup)
+  assert.deepEqual(acao.servers, ['1.1.1.1', '8.8.8.8'])
+  assert.equal(acao.error, null)
+  const falha = normalizeRedeDnsActionResult({ success: false, error: ' Falhou ' })
+  assert.equal(falha.success, false)
+  assert.equal(falha.error, 'Falhou')
+  assert.equal(falha.backup, null)
+  assert.deepEqual(falha.servers, [])
 })

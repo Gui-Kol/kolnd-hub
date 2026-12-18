@@ -18,6 +18,7 @@ pub mod power;
 pub mod process;
 pub mod programs;
 pub mod ram_auto;
+pub mod rede_dns;
 pub mod saude;
 pub mod speedtest;
 pub mod startup;

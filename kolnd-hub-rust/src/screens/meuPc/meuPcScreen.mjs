@@ -532,6 +532,217 @@ export function normalizeHudItems(input) {
   return out
 }
 
+export const REDE_DNS_MAX_SERVERS = 4
+
+/** IPv4 estrito: quatro octetos 0–255, sem espaços/prefixo IPv6 (espelha o backend). */
+export function isValidRedeDnsIpv4(value) {
+  if (typeof value !== 'string') return false
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) return false
+  return value.split('.').every((part) => {
+    const octet = Number(part)
+    return Number.isInteger(octet) && octet >= 0 && octet <= 255
+  })
+}
+
+/** Interpreta o texto do campo (vírgula/espaço/ponto e vírgula) em 1–4 IPv4. */
+export function parseRedeDnsServersInput(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text) {
+    return { servers: [], error: 'Informe ao menos um servidor DNS IPv4.' }
+  }
+  const parts = text.split(/[\s,;]+/).filter((part) => part.length > 0)
+  const servers = []
+  for (const part of parts) {
+    if (!isValidRedeDnsIpv4(part)) {
+      return {
+        servers: [],
+        error: 'Informe apenas endereços IPv4 válidos (ex.: 1.1.1.1, 1.0.0.1).'
+      }
+    }
+    if (!servers.includes(part)) servers.push(part)
+  }
+  if (servers.length > REDE_DNS_MAX_SERVERS) {
+    return { servers: [], error: `Use no máximo ${REDE_DNS_MAX_SERVERS} servidores DNS.` }
+  }
+  return { servers, error: null }
+}
+
+export function normalizeRedeDnsBackup(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const adapterIndex =
+    Number.isInteger(raw.adapterIndex) && raw.adapterIndex >= 0 && raw.adapterIndex <= 100000
+      ? raw.adapterIndex
+      : null
+  const at =
+    typeof raw.at === 'string' && raw.at.trim() && !Number.isNaN(Date.parse(raw.at))
+      ? raw.at.trim().slice(0, 40)
+      : null
+  if (adapterIndex === null || !at || !Array.isArray(raw.servers)) return null
+  const servers = []
+  for (const item of raw.servers) {
+    if (!isValidRedeDnsIpv4(item)) return null
+    if (!servers.includes(item)) servers.push(item)
+  }
+  if (servers.length > REDE_DNS_MAX_SERVERS) return null
+  const adapterAlias =
+    typeof raw.adapterAlias === 'string' && raw.adapterAlias.trim()
+      ? raw.adapterAlias.trim().slice(0, 160)
+      : `Adaptador ${adapterIndex}`
+  return { adapterIndex, adapterAlias, servers, at }
+}
+
+function normalizeRedeDnsAdapter(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const index =
+    Number.isInteger(raw.index) && raw.index >= 0 && raw.index <= 100000 ? raw.index : null
+  if (index === null) return null
+  const enderecos = []
+  for (const item of Array.isArray(raw.enderecos) ? raw.enderecos : []) {
+    if (isValidRedeDnsIpv4(item) && !enderecos.includes(item)) enderecos.push(item)
+  }
+  return {
+    index,
+    alias:
+      typeof raw.alias === 'string' && raw.alias.trim()
+        ? raw.alias.trim().slice(0, 160)
+        : `Adaptador ${index}`,
+    descricao: typeof raw.descricao === 'string' ? raw.descricao.trim().slice(0, 160) : '',
+    enderecos: enderecos.slice(0, REDE_DNS_MAX_SERVERS),
+    virtual: raw.virtual === true,
+    motivoIgnorado:
+      typeof raw.motivoIgnorado === 'string' ? raw.motivoIgnorado.trim().slice(0, 240) : ''
+  }
+}
+
+/** Revalida o retorno de `rede_dns_status`. */
+export function normalizeRedeDnsStatus(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return {
+    supported: raw.supported !== false,
+    at: typeof raw.at === 'string' && raw.at.trim() ? raw.at.trim().slice(0, 40) : null,
+    adapters: (Array.isArray(raw.adapters) ? raw.adapters : [])
+      .map(normalizeRedeDnsAdapter)
+      .filter(Boolean),
+    backup: normalizeRedeDnsBackup(raw.backup),
+    error: typeof raw.error === 'string' && raw.error.trim() ? raw.error.trim().slice(0, 240) : null
+  }
+}
+
+function nonNegativeNumberOrNull(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
+  return value
+}
+
+function normalizeRedeDnsResultado(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 40) : null
+  if (!id) return null
+  const servidores = []
+  for (const item of Array.isArray(raw.servidores) ? raw.servidores : []) {
+    if (isValidRedeDnsIpv4(item) && !servidores.includes(item)) servidores.push(item)
+  }
+  const sucesso =
+    typeof raw.sucesso === 'number' && Number.isFinite(raw.sucesso)
+      ? Math.min(1, Math.max(0, raw.sucesso))
+      : 0
+  return {
+    id,
+    nome: typeof raw.nome === 'string' && raw.nome.trim() ? raw.nome.trim().slice(0, 80) : id,
+    servidores: servidores.slice(0, REDE_DNS_MAX_SERVERS),
+    medianaMs: nonNegativeNumberOrNull(raw.medianaMs),
+    p95Ms: nonNegativeNumberOrNull(raw.p95Ms),
+    sucesso,
+    consultas: Number.isInteger(raw.consultas) && raw.consultas >= 0 ? raw.consultas : 0
+  }
+}
+
+/** Revalida o retorno de `rede_dns_test`. */
+export function normalizeRedeDnsTestResult(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const conexaoRaw = raw.conexao && typeof raw.conexao === 'object' ? raw.conexao : null
+  const gatewayRaw =
+    conexaoRaw?.gateway && typeof conexaoRaw.gateway === 'object' ? conexaoRaw.gateway : null
+  const internetRaw =
+    conexaoRaw?.internet && typeof conexaoRaw.internet === 'object' ? conexaoRaw.internet : null
+  const dnsRaw = conexaoRaw?.dns && typeof conexaoRaw.dns === 'object' ? conexaoRaw.dns : null
+  const ranking = (Array.isArray(raw.ranking) ? raw.ranking : [])
+    .map(normalizeRedeDnsResultado)
+    .filter(Boolean)
+  return {
+    supported: raw.supported !== false,
+    at: typeof raw.at === 'string' && raw.at.trim() ? raw.at.trim().slice(0, 40) : null,
+    adapters: (Array.isArray(raw.adapters) ? raw.adapters : [])
+      .map(normalizeRedeDnsAdapter)
+      .filter(Boolean),
+    principal: Number.isInteger(raw.principal) && raw.principal >= 0 ? raw.principal : null,
+    conexao: conexaoRaw
+      ? {
+          gateway: gatewayRaw
+            ? {
+                endereco:
+                  typeof gatewayRaw.endereco === 'string'
+                    ? gatewayRaw.endereco.trim().slice(0, 64)
+                    : '',
+                latenciaMs: nonNegativeNumberOrNull(gatewayRaw.latenciaMs),
+                perdaPercent: nonNegativeNumberOrNull(gatewayRaw.perdaPercent),
+                jitterMs: nonNegativeNumberOrNull(gatewayRaw.jitterMs)
+              }
+            : null,
+          internet: internetRaw
+            ? {
+                latenciaMs: nonNegativeNumberOrNull(internetRaw.latenciaMs),
+                perdaPercent: nonNegativeNumberOrNull(internetRaw.perdaPercent),
+                amostras:
+                  Number.isInteger(internetRaw.amostras) && internetRaw.amostras >= 0
+                    ? internetRaw.amostras
+                    : 0
+              }
+            : null,
+          dns: dnsRaw
+            ? {
+                provedor:
+                  typeof dnsRaw.provedor === 'string' ? dnsRaw.provedor.trim().slice(0, 80) : '',
+                medianaMs: nonNegativeNumberOrNull(dnsRaw.medianaMs),
+                p95Ms: nonNegativeNumberOrNull(dnsRaw.p95Ms),
+                sucesso:
+                  typeof dnsRaw.sucesso === 'number' && Number.isFinite(dnsRaw.sucesso)
+                    ? Math.min(1, Math.max(0, dnsRaw.sucesso))
+                    : 0,
+                consultas:
+                  Number.isInteger(dnsRaw.consultas) && dnsRaw.consultas >= 0 ? dnsRaw.consultas : 0
+              }
+            : null
+        }
+      : null,
+    ranking,
+    melhor: typeof raw.melhor === 'string' && raw.melhor.trim() ? raw.melhor.trim() : null,
+    error: typeof raw.error === 'string' && raw.error.trim() ? raw.error.trim().slice(0, 240) : null
+  }
+}
+
+/** Revalida o retorno de `rede_dns_apply`/`rede_dns_undo`. */
+export function normalizeRedeDnsActionResult(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const servers = []
+  for (const item of Array.isArray(raw.servers) ? raw.servers : []) {
+    if (isValidRedeDnsIpv4(item) && !servers.includes(item)) servers.push(item)
+  }
+  return {
+    success: raw.success === true,
+    error:
+      typeof raw.error === 'string' && raw.error.trim() ? raw.error.trim().slice(0, 240) : null,
+    backup: raw.backup === null ? null : normalizeRedeDnsBackup(raw.backup),
+    servers: servers.slice(0, REDE_DNS_MAX_SERVERS),
+    at: typeof raw.at === 'string' && raw.at.trim() ? raw.at.trim().slice(0, 40) : null
+  }
+}
+
+/** Milissegundos pt-BR; ausente/inválido vira "—". */
+export function formatRedeDnsMs(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—'
+  return `${formatDecimal(Math.round(value * 10) / 10, 1)} ms`
+}
+
 /** Valida o formulário de configuração do HUD (espelha os limites do backend). */
 export function validateHudForm(input = {}) {
   const errors = {}
@@ -1574,6 +1785,16 @@ export function createMeuPcScreen(options = {}) {
     wingetTotal: 0,
     wingetDone: 0,
     network: null,
+    redeDns: {
+      status: null,
+      error: null,
+      testing: false,
+      test: null,
+      testError: null,
+      actionBusy: false,
+      actionNotice: null,
+      actionError: null
+    },
     speedtest: {
       confirming: false,
       running: false,
@@ -3231,7 +3452,380 @@ export function createMeuPcScreen(options = {}) {
   async function loadNetwork() {
     const panel = panelOf('network')
     state.network = await call('system_network_get')
+    try {
+      const status = normalizeRedeDnsStatus(await call('rede_dns_status'))
+      state.redeDns.status = status
+      state.redeDns.error = status?.error ?? null
+    } catch (err) {
+      state.redeDns.error = errorMessage(err)
+    }
     renderNetwork(panel)
+  }
+
+  function renderRedeDnsTestResult(teste) {
+    const wrap = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-result')
+    wrap.setAttribute('role', 'region')
+    wrap.setAttribute('aria-label', 'Resultado do teste de rede e DNS')
+    if (!teste.supported) {
+      wrap.append(
+        createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Rede e DNS só está disponível no Windows.')
+      )
+      return wrap
+    }
+    const conexao = teste.conexao
+    if (!conexao) {
+      wrap.append(
+        createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Nenhuma medição de conexão foi retornada.')
+      )
+    } else {
+      if (conexao.gateway) {
+        const gateway = conexao.gateway
+        wrap.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            `Gateway ${gateway.endereco || '—'}: latência ${formatRedeDnsMs(gateway.latenciaMs)}, perda ${formatPercent(gateway.perdaPercent, 1)}, jitter ${formatRedeDnsMs(gateway.jitterMs)}.`
+          )
+        )
+      } else {
+        wrap.append(
+          createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Gateway: sem gateway padrão detectado.')
+        )
+      }
+      if (conexao.internet) {
+        const internet = conexao.internet
+        wrap.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            `Internet: ${formatRedeDnsMs(internet.latenciaMs)} · perda ${formatPercent(internet.perdaPercent, 1)} em ${internet.amostras} conexões TCP neutras (1.1.1.1 e 8.8.8.8).`
+          )
+        )
+      }
+      if (conexao.dns) {
+        const dns = conexao.dns
+        wrap.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            `DNS ${dns.provedor || '—'}: mediana ${formatRedeDnsMs(dns.medianaMs)} · p95 ${formatRedeDnsMs(dns.p95Ms)} · sucesso ${formatPercent(dns.sucesso * 100, 0)}.`
+          )
+        )
+      } else {
+        wrap.append(
+          createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Nenhum resolvedor DNS respondeu no teste.')
+        )
+      }
+    }
+    if (teste.ranking.length > 0) {
+      const title = createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__meta',
+        'Ranking de resolvedores (menor mediana vence)'
+      )
+      wrap.append(title)
+      const list = createEl(doc, 'ul', 'kolnd-meu-pc__rede-dns-ranking')
+      for (const item of teste.ranking) {
+        const row = createEl(doc, 'li', 'kolnd-meu-pc__rede-dns-ranking-item')
+        const head = createEl(doc, 'span', 'kolnd-meu-pc__item-title')
+        head.append(
+          createEl(
+            doc,
+            'strong',
+            '',
+            `${item.id === 'atual' ? 'DNS atual do adaptador' : item.nome}`
+          )
+        )
+        if (item.id === teste.melhor) {
+          head.append(createBadge(doc, 'Melhor', 'accent'))
+        }
+        row.append(head)
+        row.append(
+          createEl(
+            doc,
+            'span',
+            'kolnd-meu-pc__meta',
+            `${item.servidores.length > 0 ? item.servidores.join(', ') : '—'} · mediana ${formatRedeDnsMs(item.medianaMs)} · p95 ${formatRedeDnsMs(item.p95Ms)} · sucesso ${formatPercent(item.sucesso * 100, 0)}`
+          )
+        )
+        list.append(row)
+      }
+      wrap.append(list)
+    }
+    return wrap
+  }
+
+  function renderRedeDnsSection(host) {
+    if (!host) return
+    clearNode(host)
+    const rede = state.redeDns
+    const status = rede.status
+    const card = createEl(doc, 'section', 'kolnd-meu-pc__rede-dns surface-card')
+    card.setAttribute('aria-label', 'Rede e DNS')
+    const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+    head.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Rede e DNS'))
+    head.append(
+      createBadge(doc, status?.supported === false ? 'Indisponível' : 'Sob demanda', 'accent')
+    )
+    card.append(head)
+    card.append(
+      createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note',
+        'Testa a conexão com endereços neutros, compara resolvedores DNS e aplica o melhor em um adaptador físico. Alterar o DNS pede permissão de administrador (UAC) uma única vez; nenhum domínio seu é consultado ou registrado.'
+      )
+    )
+
+    if (rede.error) {
+      const alert = createEl(doc, 'p', 'kolnd-meu-pc__rede-dns-error', rede.error)
+      alert.setAttribute('role', 'alert')
+      card.append(alert)
+    }
+
+    if (status?.supported === false) {
+      card.append(
+        createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Rede e DNS só está disponível no Windows.')
+      )
+      host.append(card)
+      return
+    }
+
+    if (status?.backup) {
+      const backup = status.backup
+      card.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__meta',
+          `Backup disponível: ${backup.adapterAlias} (#${backup.adapterIndex}) — ${backup.servers.length > 0 ? backup.servers.join(', ') : 'automático (DHCP)'} — salvo em ${backup.at}`
+        )
+      )
+    }
+
+    const adapters = Array.isArray(status?.adapters) ? status.adapters : []
+    const fisicos = adapters.filter((adapter) => !adapter.virtual)
+    const virtuais = adapters.filter((adapter) => adapter.virtual)
+    if (status && fisicos.length === 0) {
+      card.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum adaptador físico encontrado.'))
+    }
+
+    for (const adapter of fisicos) {
+      const item = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-adapter')
+      const title = createEl(
+        doc,
+        'strong',
+        'kolnd-meu-pc__item-title',
+        `${adapter.alias} (#${adapter.index})`
+      )
+      item.append(title)
+      if (adapter.descricao) {
+        item.append(createEl(doc, 'span', 'kolnd-meu-pc__meta', adapter.descricao))
+      }
+      const chips = createEl(doc, 'div', 'kolnd-meu-pc__chips')
+      if (adapter.enderecos.length === 0) {
+        chips.append(createEl(doc, 'span', 'kolnd-meu-pc__meta', 'Automático (DHCP)'))
+      } else {
+        for (const server of adapter.enderecos) {
+          chips.append(createBadge(doc, server, 'neutral'))
+        }
+      }
+      item.append(chips)
+      const form = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-form')
+      const input = createEl(doc, 'input', 'kolnd-meu-pc__rede-dns-input')
+      input.type = 'text'
+      input.id = `kolnd-rede-dns-servers-${adapter.index}`
+      input.value = adapter.enderecos.join(', ')
+      input.placeholder = '1.1.1.1, 1.0.0.1'
+      input.setAttribute('aria-label', `Servidores DNS IPv4 para ${adapter.alias}`)
+      input.disabled = rede.actionBusy
+      const applyGroup = createButton({
+        doc,
+        label: rede.actionBusy ? 'Aplicando…' : 'Aplicar DNS',
+        variant: 'secondary',
+        size: 'sm',
+        onClick: () => {
+          void applyRedeDns(adapter.index, input.value)
+        }
+      })
+      applyGroup.button.disabled = rede.actionBusy || rede.testing
+      form.append(input, applyGroup)
+      item.append(form)
+      card.append(item)
+    }
+
+    if (virtuais.length > 0) {
+      const virtBlock = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-virtual')
+      virtBlock.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', `Ignorados (${virtuais.length})`))
+      for (const adapter of virtuais) {
+        virtBlock.append(
+          createEl(
+            doc,
+            'p',
+            'kolnd-meu-pc__meta',
+            `${adapter.alias}: ${adapter.motivoIgnorado || 'adaptador virtual'} (nunca recebe alteração de DNS)`
+          )
+        )
+      }
+      card.append(virtBlock)
+    }
+
+    const actions = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-actions')
+    const testGroup = createButton({
+      doc,
+      label: rede.testing ? 'Testando…' : 'Testar rede e DNS',
+      variant: 'primary',
+      size: 'sm',
+      onClick: () => {
+        void runRedeDnsTest()
+      }
+    })
+    testGroup.button.disabled = rede.testing || rede.actionBusy
+    actions.append(testGroup)
+    if (status?.backup) {
+      const undoGroup = createButton({
+        doc,
+        label: rede.actionBusy ? 'Desfazendo…' : 'Desfazer DNS',
+        variant: 'ghost',
+        size: 'sm',
+        onClick: () => {
+          void runRedeDnsUndo()
+        }
+      })
+      undoGroup.button.disabled = rede.actionBusy || rede.testing
+      actions.append(undoGroup)
+    }
+    card.append(actions)
+
+    if (rede.actionNotice) {
+      const notice = createEl(doc, 'p', 'kolnd-meu-pc__notice', rede.actionNotice)
+      notice.setAttribute('role', 'status')
+      card.append(notice)
+    }
+    if (rede.actionError) {
+      const alert = createEl(doc, 'p', 'kolnd-meu-pc__rede-dns-error', rede.actionError)
+      alert.setAttribute('role', 'alert')
+      card.append(alert)
+    }
+    if (rede.testError) {
+      const alert = createEl(doc, 'p', 'kolnd-meu-pc__rede-dns-error', rede.testError)
+      alert.setAttribute('role', 'alert')
+      card.append(alert)
+    }
+    if (rede.test) {
+      card.append(renderRedeDnsTestResult(rede.test))
+    }
+    host.append(card)
+  }
+
+  async function reloadRedeDnsStatus() {
+    try {
+      const status = normalizeRedeDnsStatus(await call('rede_dns_status'))
+      if (status) {
+        state.redeDns.status = status
+        state.redeDns.error = status.error ?? null
+      }
+    } catch {
+      // Status é best-effort após a ação; a mensagem da ação já está na tela.
+    }
+  }
+
+  async function runRedeDnsTest() {
+    const rede = state.redeDns
+    if (rede.testing || rede.actionBusy) return
+    rede.testing = true
+    rede.testError = null
+    rede.actionError = null
+    rede.actionNotice = null
+    renderNetwork(panelOf('network'))
+    try {
+      const normalized = normalizeRedeDnsTestResult(await call('rede_dns_test'))
+      if (state.destroyed) return
+      if (!normalized) {
+        rede.test = null
+        rede.testError = 'O teste de rede respondeu em um formato inesperado.'
+      } else {
+        rede.test = normalized
+        rede.testError = normalized.error
+      }
+    } catch (err) {
+      if (!state.destroyed) rede.testError = errorMessage(err)
+    } finally {
+      if (!state.destroyed) {
+        rede.testing = false
+        renderNetwork(panelOf('network'))
+      }
+    }
+  }
+
+  async function applyRedeDns(adapterIndex, rawText) {
+    const rede = state.redeDns
+    if (rede.actionBusy) return
+    rede.actionNotice = null
+    rede.actionError = null
+    const parsed = parseRedeDnsServersInput(rawText)
+    if (parsed.error) {
+      rede.actionError = parsed.error
+      renderNetwork(panelOf('network'))
+      return
+    }
+    rede.actionBusy = true
+    renderNetwork(panelOf('network'))
+    try {
+      const result = normalizeRedeDnsActionResult(
+        await call('rede_dns_apply', {
+          payload: { adapterIndex, servers: parsed.servers }
+        })
+      )
+      if (state.destroyed) return
+      if (!result) {
+        rede.actionError = 'Resposta inesperada ao aplicar o DNS.'
+      } else if (!result.success) {
+        rede.actionError = result.error || 'Não foi possível aplicar o DNS.'
+      } else {
+        rede.actionNotice = `DNS aplicado (${result.servers.join(', ')}). Se algo não funcionar, use Desfazer DNS.`
+      }
+    } catch (err) {
+      if (!state.destroyed) rede.actionError = errorMessage(err)
+    } finally {
+      if (!state.destroyed) {
+        rede.actionBusy = false
+        await reloadRedeDnsStatus()
+        if (!state.destroyed) renderNetwork(panelOf('network'))
+      }
+    }
+  }
+
+  async function runRedeDnsUndo() {
+    const rede = state.redeDns
+    if (rede.actionBusy) return
+    rede.actionNotice = null
+    rede.actionError = null
+    rede.actionBusy = true
+    renderNetwork(panelOf('network'))
+    try {
+      const result = normalizeRedeDnsActionResult(await call('rede_dns_undo'))
+      if (state.destroyed) return
+      if (!result) {
+        rede.actionError = 'Resposta inesperada ao desfazer o DNS.'
+      } else if (!result.success) {
+        rede.actionError = result.error || 'Não foi possível desfazer o DNS.'
+      } else {
+        rede.actionNotice = result.error || 'DNS anterior restaurado. O backup foi limpo.'
+      }
+    } catch (err) {
+      if (!state.destroyed) rede.actionError = errorMessage(err)
+    } finally {
+      if (!state.destroyed) {
+        rede.actionBusy = false
+        await reloadRedeDnsStatus()
+        if (!state.destroyed) renderNetwork(panelOf('network'))
+      }
+    }
   }
 
   function renderNetwork(panel) {
@@ -3245,6 +3839,9 @@ export function createMeuPcScreen(options = {}) {
         'Leitura apenas: servidores DNS e adaptadores vêm do Windows e não são alterados aqui.'
       )
     )
+    const redeHost = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-host')
+    renderRedeDnsSection(redeHost)
+    panel.append(redeHost)
     const speedHost = createEl(doc, 'div', 'kolnd-meu-pc__speedtest-host')
     state.speedtest.host = speedHost
     renderSpeedTest(speedHost)

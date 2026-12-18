@@ -146,6 +146,75 @@ function defaultNetwork() {
   }
 }
 
+function defaultRedeDnsStatus() {
+  return {
+    supported: true,
+    at: NOW,
+    adapters: [
+      {
+        index: 7,
+        alias: 'Wi-Fi',
+        descricao: 'Intel Wi-Fi 6',
+        enderecos: ['1.1.1.1', '8.8.8.8'],
+        virtual: false
+      },
+      {
+        index: 9,
+        alias: 'ZeroTier One',
+        descricao: 'Adaptador virtual',
+        enderecos: [],
+        virtual: true,
+        motivoIgnorado: 'adaptador virtual (ZeroTier) — ignorado'
+      }
+    ],
+    backup: null
+  }
+}
+
+function defaultRedeDnsTest() {
+  return {
+    supported: true,
+    at: NOW,
+    adapters: defaultRedeDnsStatus().adapters,
+    principal: 7,
+    conexao: {
+      gateway: { endereco: '192.168.1.1', latenciaMs: 4.2, perdaPercent: 0, jitterMs: 0.5 },
+      internet: { latenciaMs: 12.5, perdaPercent: 25, amostras: 4 },
+      dns: { provedor: 'Cloudflare', medianaMs: 18.2, p95Ms: 25.4, sucesso: 1, consultas: 9 }
+    },
+    ranking: [
+      {
+        id: 'cloudflare',
+        nome: 'Cloudflare',
+        servidores: ['1.1.1.1', '1.0.0.1'],
+        medianaMs: 18.2,
+        p95Ms: 25.4,
+        sucesso: 1,
+        consultas: 9
+      },
+      {
+        id: 'google',
+        nome: 'Google',
+        servidores: ['8.8.8.8', '8.8.4.4'],
+        medianaMs: 30,
+        p95Ms: 40,
+        sucesso: 0.777,
+        consultas: 9
+      },
+      {
+        id: 'atual',
+        nome: 'DNS atual do adaptador',
+        servidores: ['1.1.1.1'],
+        medianaMs: null,
+        p95Ms: null,
+        sucesso: 0,
+        consultas: 9
+      }
+    ],
+    melhor: 'cloudflare'
+  }
+}
+
 function defaultTemp() {
   return {
     roots: ['C:\\Temp'],
@@ -410,6 +479,8 @@ function createMeuPcFixture(options = {}) {
     video: defaultVideo(),
     winget: defaultWinget(),
     network: defaultNetwork(),
+    redeDns: defaultRedeDnsStatus(),
+    redeDnsTest: defaultRedeDnsTest(),
     temp: defaultTemp(),
     programs: defaultPrograms(),
     health: defaultHealth(),
@@ -478,6 +549,44 @@ function createMeuPcFixture(options = {}) {
         return ok({ ok: true })
       case 'system_network_get':
         return ok(data.network)
+      case 'rede_dns_status':
+        return ok(data.redeDns)
+      case 'rede_dns_test':
+        return ok(data.redeDnsTest)
+      case 'rede_dns_apply': {
+        const adapterIndex = args?.payload?.adapterIndex
+        const servers = Array.isArray(args?.payload?.servers) ? args.payload.servers : []
+        const adapter = (data.redeDns?.adapters ?? []).find((item) => item.index === adapterIndex)
+        if (!adapter || adapter.virtual) {
+          return ok({ success: false, error: 'Adaptador inválido.' })
+        }
+        const backup = {
+          adapterIndex,
+          adapterAlias: adapter.alias,
+          servers: adapter.enderecos,
+          at: NOW
+        }
+        data.redeDns = {
+          ...data.redeDns,
+          adapters: data.redeDns.adapters.map((item) =>
+            item.index === adapterIndex ? { ...item, enderecos: servers } : item
+          ),
+          backup
+        }
+        return ok({ success: true, backup, servers, at: NOW })
+      }
+      case 'rede_dns_undo': {
+        const backup = data.redeDns?.backup
+        if (!backup) return ok({ success: false, error: 'Não há alteração de DNS para desfazer.' })
+        data.redeDns = {
+          ...data.redeDns,
+          adapters: data.redeDns.adapters.map((item) =>
+            item.index === backup.adapterIndex ? { ...item, enderecos: backup.servers } : item
+          ),
+          backup: null
+        }
+        return ok({ success: true, backup: null, servers: backup.servers, at: NOW })
+      }
       case 'system_speedtest_start':
         return ok(data.speedtest)
       case 'system_speedtest_cancel':
@@ -3988,4 +4097,287 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   await flushPromises()
   assert.match(panelOf(fixture, 'health').textContent, /saude caiu/)
   delete fixture.overrides.saude_discos_get
+})
+
+test('Rede/DNS: status, aplicar/desfazer, teste de conexão, validações e falhas', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  const { doc } = fixture
+  clickTab(fixture, 'network')
+  await flushPromises()
+  let panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Rede e DNS/)
+  assert.match(panel.textContent, /Wi-Fi \(#7\)/)
+  assert.match(panel.textContent, /Intel Wi-Fi 6/)
+  assert.match(panel.textContent, /Ignorados \(1\)/)
+  assert.match(panel.textContent, /ZeroTier One/)
+  assert.match(panel.textContent, /nunca recebe alteração de DNS/)
+  const initialInput = panel.querySelector('#kolnd-rede-dns-servers-7')
+  assert.ok(initialInput)
+  assert.equal(initialInput.value, '1.1.1.1, 8.8.8.8')
+
+  // Entrada inválida é recusada localmente, sem chamar o IPC.
+  initialInput.value = 'lixo'
+  buttonByText(panel, 'Aplicar DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.querySelector('[role="alert"]').textContent, /IPv4 válidos/)
+  assert.equal(fixture.calls.filter((call) => call.command === 'rede_dns_apply').length, 0)
+
+  // Aplicar DNS: estado ocupado, payload validado e backup/status atualizados.
+  const applyDeferred = deferred()
+  let applyArgs = null
+  fixture.overrides.rede_dns_apply = (args) => {
+    applyArgs = args
+    return applyDeferred.promise
+  }
+  const input = panelOf(fixture, 'network').querySelector('#kolnd-rede-dns-servers-7')
+  input.value = '1.0.0.1, 1.1.1.1'
+  buttonByText(panelOf(fixture, 'network'), 'Aplicar DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  const applyingButton = buttonByText(panel, 'Aplicando…')
+  assert.ok(applyingButton)
+  assert.equal(applyingButton.disabled, true)
+  applyingButton.dispatch('click')
+  assert.deepEqual(applyArgs, { payload: { adapterIndex: 7, servers: ['1.0.0.1', '1.1.1.1'] } })
+  assert.equal(fixture.calls.filter((call) => call.command === 'rede_dns_apply').length, 1)
+  delete fixture.overrides.rede_dns_apply
+  fixture.data.redeDns = {
+    ...defaultRedeDnsStatus(),
+    adapters: defaultRedeDnsStatus().adapters.map((item) =>
+      item.index === 7 ? { ...item, enderecos: ['1.0.0.1', '1.1.1.1'] } : item
+    ),
+    backup: {
+      adapterIndex: 7,
+      adapterAlias: 'Wi-Fi',
+      servers: ['1.1.1.1', '8.8.8.8'],
+      at: NOW
+    }
+  }
+  applyDeferred.resolve(
+    ok({
+      success: true,
+      backup: fixture.data.redeDns.backup,
+      servers: ['1.0.0.1', '1.1.1.1'],
+      at: NOW
+    })
+  )
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /DNS aplicado \(1\.0\.0\.1, 1\.1\.1\.1\)/)
+  assert.match(panel.textContent, /Backup disponível: Wi-Fi \(#7\)/)
+  assert.match(panel.textContent, /salvo em/)
+  assert.ok(buttonByText(panel, 'Desfazer DNS'))
+
+  // Desfazer DNS: sucesso limpa backup e restaura aviso.
+  buttonByText(panel, 'Desfazer DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.equal(fixture.calls.filter((call) => call.command === 'rede_dns_undo').length, 1)
+  assert.match(panel.textContent, /DNS anterior restaurado/)
+  assert.equal(buttonByText(panel, 'Desfazer DNS'), null)
+
+  // Teste de conexão: estado Testando…, resposta renderizada e ranking.
+  const testDeferred = deferred()
+  fixture.overrides.rede_dns_test = () => testDeferred.promise
+  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  const testingButton = buttonByText(panel, 'Testando…')
+  assert.ok(testingButton)
+  assert.equal(testingButton.disabled, true)
+  testingButton.dispatch('click')
+  delete fixture.overrides.rede_dns_test
+  testDeferred.resolve(ok(defaultRedeDnsTest()))
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Gateway 192\.168\.1\.1: latência 4,2 ms/)
+  assert.match(panel.textContent, /Internet: 12,5 ms · perda 25,0% em 4 conexões TCP neutras/)
+  assert.match(panel.textContent, /DNS Cloudflare: mediana 18,2 ms · p95 25,4 ms/)
+  assert.match(panel.textContent, /Ranking de resolvedores/)
+  assert.match(panel.textContent, /DNS atual do adaptador/)
+  assert.match(panel.textContent, /Melhor/)
+  assert.equal(fixture.calls.filter((call) => call.command === 'rede_dns_test').length, 1)
+
+  // Resultado de teste com erro de negócio, sem conexão e sem suporte.
+  fixture.overrides.rede_dns_test = () =>
+    Promise.resolve(
+      ok({
+        supported: true,
+        at: null,
+        adapters: [],
+        principal: null,
+        conexao: null,
+        ranking: [],
+        melhor: null,
+        error: 'Não foi possível ler os adaptadores de rede agora.'
+      })
+    )
+  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Não foi possível ler os adaptadores de rede agora\./)
+  assert.match(panel.textContent, /Nenhuma medição de conexão foi retornada\./)
+
+  fixture.overrides.rede_dns_test = () =>
+    Promise.resolve(
+      ok({
+        supported: true,
+        at: NOW,
+        adapters: [],
+        principal: 1,
+        conexao: {
+          gateway: null,
+          internet: { latenciaMs: null, perdaPercent: 100, amostras: 4 },
+          dns: null
+        },
+        ranking: [],
+        melhor: null
+      })
+    )
+  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Gateway: sem gateway padrão detectado\./)
+  assert.match(panel.textContent, /Internet: — · perda 100,0%/)
+  assert.match(panel.textContent, /Nenhum resolvedor DNS respondeu no teste\./)
+
+  fixture.overrides.rede_dns_test = () => Promise.resolve(ok({ supported: false }))
+  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Rede e DNS só está disponível no Windows\./)
+
+  // Formato inesperado e rejeição no teste.
+  fixture.overrides.rede_dns_test = () => Promise.resolve(ok('texto'))
+  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /formato inesperado/)
+  fixture.overrides.rede_dns_test = () => Promise.reject(new Error('rede caiu'))
+  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /rede caiu/)
+  delete fixture.overrides.rede_dns_test
+
+  // Falhas ao aplicar: negócio, formato inesperado, rejeição e status pós-ação.
+  fixture.overrides.rede_dns_apply = () =>
+    Promise.resolve(ok({ success: false, error: 'O adaptador escolhido não existe mais.' }))
+  buttonByText(panel, 'Aplicar DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /O adaptador escolhido não existe mais\./)
+
+  fixture.overrides.rede_dns_apply = () => Promise.resolve(ok(null))
+  buttonByText(panel, 'Aplicar DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /formato inesperado|Resposta inesperada ao aplicar o DNS\./)
+
+  fixture.overrides.rede_dns_apply = () => Promise.reject(new Error('apply caiu'))
+  buttonByText(panel, 'Aplicar DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /apply caiu/)
+
+  // Aplicar com sucesso, mas status de recarga falhando: mantém o aviso.
+  fixture.overrides.rede_dns_apply = () =>
+    Promise.resolve(ok({ success: true, servers: ['1.1.1.1'], at: NOW }))
+  fixture.overrides.rede_dns_status = () => Promise.reject(new Error('status caiu'))
+  buttonByText(panel, 'Aplicar DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /DNS aplicado \(1\.1\.1\.1\)/)
+  delete fixture.overrides.rede_dns_apply
+  delete fixture.overrides.rede_dns_status
+
+  // Falhas ao desfazer: negócio, rejeição, formato inesperado e aviso do backend.
+  fixture.data.redeDns = {
+    ...defaultRedeDnsStatus(),
+    backup: {
+      adapterIndex: 7,
+      adapterAlias: 'Wi-Fi',
+      servers: ['1.1.1.1'],
+      at: NOW
+    }
+  }
+  await fixture.screen.loadTab('network', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  fixture.overrides.rede_dns_undo = () =>
+    Promise.resolve(ok({ success: false, error: 'Falha ao restaurar.' }))
+  buttonByText(panel, 'Desfazer DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Falha ao restaurar\./)
+
+  fixture.overrides.rede_dns_undo = () => Promise.resolve(ok(123))
+  buttonByText(panel, 'Desfazer DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Resposta inesperada ao desfazer o DNS\./)
+
+  fixture.overrides.rede_dns_undo = () => Promise.reject(new Error('undo caiu'))
+  buttonByText(panel, 'Desfazer DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /undo caiu/)
+
+  fixture.overrides.rede_dns_undo = () =>
+    Promise.resolve(
+      ok({
+        success: true,
+        error: 'O DNS foi restaurado, mas não foi possível limpar o backup salvo.',
+        servers: [],
+        backup: null,
+        at: null
+      })
+    )
+  buttonByText(panel, 'Desfazer DNS').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /não foi possível limpar o backup salvo/)
+  delete fixture.overrides.rede_dns_undo
+
+  // Plataforma sem suporte, erro de status, adaptadores vazios/so virtuais.
+  fixture.data.redeDns = { ...defaultRedeDnsStatus(), supported: false }
+  await fixture.screen.loadTab('network', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Indisponível/)
+  assert.equal(buttonByText(panel, 'Aplicar DNS'), null)
+
+  fixture.data.redeDns = { ...defaultRedeDnsStatus(), error: 'Falha ao ler rede.', adapters: [] }
+  await fixture.screen.loadTab('network', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Falha ao ler rede\./)
+  assert.match(panel.textContent, /Nenhum adaptador físico encontrado\./)
+
+  fixture.data.redeDns = {
+    ...defaultRedeDnsStatus(),
+    error: null,
+    adapters: [
+      { index: 11, alias: 'Ethernet sem DNS', descricao: '', enderecos: [], virtual: false }
+    ]
+  }
+  await fixture.screen.loadTab('network', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Automático \(DHCP\)/)
+
+  fixture.overrides.rede_dns_status = () => Promise.reject(new Error('status offline'))
+  await fixture.screen.loadTab('network', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /status offline/)
+  delete fixture.overrides.rede_dns_status
+  fixture.data.redeDns = defaultRedeDnsStatus()
+  await fixture.screen.loadTab('network', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.textContent, /Testar rede e DNS/)
+  fixture.screen.destroy()
 })

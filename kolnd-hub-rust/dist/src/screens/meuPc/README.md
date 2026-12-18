@@ -59,7 +59,7 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 | Início          | `system_startup_get`, `system_startup_toggle`, `system_startup_set_importance`                                                                                                                                                                                                                                       |
 | Vídeo e energia | `system_video_get`, `system_video_power_plan_set({ payload: { id } })`, `system_video_mode_set({ payload: { displayId, width, height, refreshHz } })`, `system_video_scale_set({ payload: { displayId, percent } })`, `system_video_change_confirm`, `system_video_change_revert` + evento `system:display-reverted` |
 | Atualizações    | `system_winget_list({ force })`, `system_winget_upgrade({ payload: { id } })`, `system_winget_cancel`                                                                                                                                                                                                                |
-| Rede/DNS        | `system_network_get`, `system_speedtest_start`, `system_speedtest_cancel` + evento `system:speedtest-progress`                                                                                                                                                                                                       |
+| Rede/DNS        | `system_network_get`, `rede_dns_status`, `rede_dns_test`, `rede_dns_apply({ payload: { adapterIndex, servers } })`, `rede_dns_undo`, `system_speedtest_start`, `system_speedtest_cancel` + evento `system:speedtest-progress`                                                                                                                                                                                                       |
 | Limpeza         | `system_temp_preview`, `system_temp_clean`                                                                                                                                                                                                                                                                           |
 | Programas       | `programas_list`, `programas_uninstall_one({ payload: { id, elevated } })` (canal equivalente a `programas:list`/`programas:uninstall-one`)                                                                                                                                                                                                                                   |
 | Saúde           | `system_health_history`, `system_health_collect`, `saude_windows_start`, `saude_windows_status`, `saude_windows_cancel`, `saude_discos_get({ payload: { elevated? } })`, `saude_discos_refresh`, `saude_tendencia_get_history`, `saude_tendencia_clear_history`, `saude_tendencia_get_alertas`, `saude_tendencia_set_alertas({ payload: boolean })` + evento `saude-windows:progress` |
@@ -88,11 +88,30 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   rodapés, saída degenerada das flags `--accept-*`, markers de "nenhuma
   atualização"), atualização individual, fila "Atualizar todos" sequencial com
   progresso, cancelamento cooperativo e detalhes/erro por item.
-- **Rede/DNS**: adaptadores ativos e servidores DNS — somente leitura. Também
-  traz o **teste de velocidade** sob demanda (botão "Testar conexão" →
-  confirmação "Iniciar teste"/"Agora não"): download (~5 s) e upload (~4 s) em
-  Mbps com o primeiro ~20% descartado como aquecimento, latência (TTFB do
-  download), progresso acessível (`role="progressbar"` + `aria-live`),
+- **Rede/DNS**: adaptadores ativos e servidores DNS e, via
+  `src-tauri/src/system/rede_dns/` (`rede_dns.rs` + `ipc.rs`, sem dependências
+  novas), os canais do Electron:
+  - `rede_dns_status` lê adaptadores/rotas sem UAC
+    (`Get-DnsClientServerAddress` / `Get-NetRoute`), classifica adaptadores
+    virtuais (ZeroTier/Hyper-V/VPN/loopback) como ignorados e devolve o backup
+    local do DNS anterior (`%APPDATA%\kolnd-hub\system\rede-dns.json`);
+  - `rede_dns_test` testa gateway (ping PowerShell), Internet com TCP puro em
+    `1.1.1.1`/`8.8.8.8` e resolvedores DNS (Cloudflare/Google/Quad9/OpenDNS e o
+    atual) só em domínios neutros (`example.com`, `cloudflare.com`,
+    `wikipedia.org`), com mediana/p95/sucesso e ranking; teto global ~45 s;
+  - `rede_dns_apply` valida `{ payload: { adapterIndex, servers } }` (1–4 IPv4)
+    e grava o backup ANTES de um único UAC
+    (`Start-Process -Verb RunAs -EncodedCommand`); adaptador virtual nunca é
+    aceito; falha/cancelamento limpa o backup; releitura confirma os servidores;
+  - `rede_dns_undo` restaura o backup pelo mesmo caminho elevado (lista vazia
+    usa `-ResetServerAddresses`) e limpa o backup ao confirmar.
+  A UI mostra adaptadores físicos com campo/aplicar, virtuais ignorados com
+  motivo, backup com Desfazer, botão "Testar rede e DNS" e cards/ranking do
+  resultado; erros inline e nenhum domínio do usuário é consultado ou logado.
+  A aba também traz o **teste de velocidade** sob demanda (botão "Testar
+  conexão" → confirmação "Iniciar teste"/"Agora não"): download (~5 s) e upload
+  (~4 s) em Mbps com o primeiro ~20% descartado como aquecimento, latência
+  (TTFB do download), progresso acessível (`role="progressbar"` + `aria-live`),
   cancelamento e cards de resultado (Download/Upload/Latência). O backend
   (`src-tauri/src/system/speedtest.rs`, WinHTTP nativo sem dependências novas)
   usa os endpoints públicos `https://speed.cloudflare.com/__down?bytes=N`
@@ -196,7 +215,10 @@ da leitura de FPS, `normalizeAccelerator`/`acceleratorFromKeyEvent`/
 velocidade (`formatSpeedTestMbps`/`formatSpeedTestLatency`/
 `speedTestMeasurementDetail`/`normalizeSpeedTestProgress`/
 `normalizeSpeedTestResult`) e da limpeza automática (`validateRamAutoForm`,
-`normalizeRamAutoStatus`, `describeRamAutoState`/`NextRun`/`LastRun`); e, nos
+`normalizeRamAutoStatus`, `describeRamAutoState`/`NextRun`/`LastRun`) e de
+Rede/DNS (`isValidRedeDnsIpv4`, `parseRedeDnsServersInput`,
+`normalizeRedeDnsBackup`/`Status`/`TestResult`/`ActionResult`,
+`formatRedeDnsMs`); e, nos
 testes de fluxo com fake DOM (`../../test/fakeDom.mjs`, sem jsdom), o
 carregamento acessível (`role="status"`/`aria-busy`) e as 11 abas (Início,
 Vídeo e energia, Atualizações, Rede/DNS, Limpeza, Programas, Saúde, Memória,
@@ -220,7 +242,9 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
 3. **Atualizações** lista 2 itens; “Atualizar” e “Atualizar todos” executam a
    fila (com barra de progresso/detalhes); “Cancelar atualização em andamento”
    mostra o retorno do mock.
-4. **Rede/DNS** mostra adaptadores, chips de DNS e o cartão "Velocidade da
+4. **Rede/DNS** mostra adaptadores, chips de DNS, o cartão "Rede e DNS"
+   (aplicar DNS em adaptador físico com UAC mockado, desfazer backup, "Testar
+   rede e DNS" com cards/ranking) e o cartão "Velocidade da
    conexão": "Testar conexão" → "Iniciar teste"/"Agora não"; "Iniciar teste"
    exibe progresso/cancelar e depois os cards de Download/Upload/Latência
    (mock responde 120,4 Mbps / 45,6 Mbps / 18 ms) e "Testar novamente".
