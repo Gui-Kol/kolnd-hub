@@ -18,11 +18,6 @@ jobs:
       - name: Checkout repositório
         uses: actions/checkout@v4
 
-      - name: Instalar Node.js LTS
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
       - name: Instalar Rust (toolchain GNU)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -32,28 +27,9 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-toolchain
-
-      - name: Adicionar cargo/MSYS2/Node ao PATH
-        shell: pwsh
-        run: |
-          $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
-          $msysBin = 'C:\msys64\ucrt64\bin'
-          $nodeBin = 'C:\Program Files\nodejs'
-          $env:PATH = "$cargoBin;$msysBin;$nodeBin;$env:PATH"
-          echo "PATH=$env:PATH" >> $env:GITHUB_ENV
-
-      - name: Verificar ferramentas
-        shell: pwsh
-        run: |
-          cargo --version
-          rustup toolchain list
-          node --version
-          npx --version
+          install: mingw-w64-ucrt-x86_64-toolchain
 
       - name: Rodar gate de qualidade (fmt + check + clippy + test + build)
         shell: pwsh
         working-directory: kolnd-hub-rust
-        run: |
-          & .\scripts\ci-gate.ps1
+        run: & .\scripts\ci-gate.ps1
