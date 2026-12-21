@@ -9,6 +9,8 @@ import {
   CHAT_PARTITION_GOLIVE,
   CHAT_PARTITION_IDS,
   CHAT_PARTITION_WHATSAPP,
+  CHAT_SERVICE_DEFAULT_ENABLED,
+  CHAT_SERVICE_PREF_KEYS,
   CHAT_TABS,
   buildBoundsPayload,
   buildVisiblePayload,
@@ -16,6 +18,11 @@ import {
   createTauriInvoke,
   getChatTab,
   isChatPartition,
+  loadChatServicePrefs,
+  parseChatServicePreference,
+  resolveEnabledTabNavigation,
+  resolveServiceToggleControl,
+  saveChatServicePref,
   unwrapIpcResponse
 } from './chatScreen.mjs'
 
@@ -45,7 +52,8 @@ test('partições e abas seguem o contrato do backend', () => {
       restart: 'chat_restart',
       openInBrowser: 'chat_open_in_browser',
       goHome: 'chat_go_home',
-      clearSession: 'chat_clear_session'
+      clearSession: 'chat_clear_session',
+      setWhatsAppPrefs: 'chat_set_whatsapp_prefs'
     }
   )
   assert.equal(CHAT_BOUNDS_LIMIT, 100000)
@@ -178,6 +186,101 @@ test('unwrapIpcResponse devolve data ou lança mensagem do backend', () => {
   assert.throws(() => unwrapIpcResponse({ success: false }), /Não foi possível concluir a ação/)
   assert.throws(() => unwrapIpcResponse(null), /Resposta inválida/)
   assert.throws(() => unwrapIpcResponse([]), /Resposta inválida/)
+})
+
+test('toggles de serviço: padrão ligado e só false/0/off explícito desliga', () => {
+  assert.equal(CHAT_SERVICE_DEFAULT_ENABLED, true)
+  assert.deepEqual({ ...CHAT_SERVICE_PREF_KEYS }, {
+    golive: 'kolnd.chat.golive.enabled',
+    whatsapp: 'kolnd.chat.whatsapp.enabled'
+  })
+  for (const raw of [undefined, null, '', 'true', '1', 'on', 'lixo', true, 1, {}]) {
+    assert.equal(parseChatServicePreference(raw), true, `raw: ${String(raw)}`)
+  }
+  for (const raw of [false, 'false', 'FALSE', ' false ', '0', 'off']) {
+    assert.equal(parseChatServicePreference(raw), false, `raw: ${String(raw)}`)
+  }
+})
+
+test('load/saveChatServicePref persistem no localStorage e toleram ausência/erro', () => {
+  // Sem storage: ambos ligados por padrão e save devolve false.
+  assert.deepEqual(loadChatServicePrefs({}), { golive: true, whatsapp: true })
+  assert.equal(saveChatServicePref({}, 'golive', false), false)
+
+  const store = new Map()
+  const storage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  }
+  const win = { localStorage: storage }
+  assert.deepEqual(loadChatServicePrefs(win), { golive: true, whatsapp: true })
+  assert.equal(saveChatServicePref(win, 'whatsapp', false), true)
+  assert.equal(store.get(CHAT_SERVICE_PREF_KEYS.whatsapp), 'false')
+  assert.deepEqual(loadChatServicePrefs(win), { golive: true, whatsapp: false })
+  assert.equal(saveChatServicePref(win, 'persist:whatsapp', true), true)
+  assert.equal(store.get(CHAT_SERVICE_PREF_KEYS.whatsapp), 'true')
+  assert.equal(saveChatServicePref(win, 'nope', false), false)
+
+  // localStorage lançando (SecurityError) cai no padrão ligado sem lançar.
+  const throwingWin = {
+    localStorage: {
+      getItem: () => {
+        throw new Error('bloqueado')
+      },
+      setItem: () => {
+        throw new Error('bloqueado')
+      }
+    }
+  }
+  assert.deepEqual(loadChatServicePrefs(throwingWin), { golive: true, whatsapp: true })
+  assert.equal(saveChatServicePref(throwingWin, 'golive', false), false)
+
+  const getterThrows = {
+    get localStorage() {
+      throw new Error('sem acesso')
+    }
+  }
+  assert.deepEqual(loadChatServicePrefs(getterThrows), { golive: true, whatsapp: true })
+  assert.equal(saveChatServicePref(getterThrows, 'golive', false), false)
+})
+
+test('resolveServiceToggleControl gera switch acessível em pt-BR', () => {
+  const goliveOn = resolveServiceToggleControl('golive', true)
+  assert.equal(goliveOn.role, 'switch')
+  assert.equal(goliveOn.ariaChecked, 'true')
+  assert.equal(goliveOn.ariaLabel, 'Desativar o Chat do Go Live')
+  assert.equal(goliveOn.state, 'on')
+  assert.match(goliveOn.title, /ligado/)
+  assert.equal(goliveOn.announcement, 'Chat do Go Live ligado')
+
+  const whatsappOff = resolveServiceToggleControl('persist:whatsapp', false)
+  assert.equal(whatsappOff.id, 'whatsapp')
+  assert.equal(whatsappOff.role, 'switch')
+  assert.equal(whatsappOff.ariaChecked, 'false')
+  assert.equal(whatsappOff.ariaLabel, 'Ativar o Chat do WhatsApp Web')
+  assert.equal(whatsappOff.state, 'off')
+  assert.match(whatsappOff.title, /desligado/)
+  assert.equal(whatsappOff.announcement, 'Chat do WhatsApp Web desligado')
+
+  assert.equal(resolveServiceToggleControl('nope', true), null)
+  assert.equal(resolveServiceToggleControl(null, true), null)
+})
+
+test('resolveEnabledTabNavigation ignora abas desligadas e trata bordas', () => {
+  assert.equal(resolveEnabledTabNavigation('ArrowRight', 'golive', ['golive', 'whatsapp']), 'whatsapp')
+  assert.equal(resolveEnabledTabNavigation('ArrowRight', 'whatsapp', ['golive', 'whatsapp']), 'golive')
+  assert.equal(resolveEnabledTabNavigation('ArrowLeft', 'golive', ['golive', 'whatsapp']), 'whatsapp')
+  assert.equal(resolveEnabledTabNavigation('Home', 'whatsapp', ['golive', 'whatsapp']), 'golive')
+  assert.equal(resolveEnabledTabNavigation('End', 'golive', ['golive', 'whatsapp']), 'whatsapp')
+  // Só uma aba ligada: setas continuam nela; aba atual desconhecida cai na ponta.
+  assert.equal(resolveEnabledTabNavigation('ArrowRight', 'golive', ['golive']), 'golive')
+  assert.equal(resolveEnabledTabNavigation('ArrowLeft', 'golive', ['golive']), 'golive')
+  assert.equal(resolveEnabledTabNavigation('ArrowRight', null, ['whatsapp']), 'whatsapp')
+  assert.equal(resolveEnabledTabNavigation('ArrowLeft', 'golive', ['whatsapp']), 'whatsapp')
+  // Nenhuma aba ligada ou tecla inválida.
+  assert.equal(resolveEnabledTabNavigation('ArrowRight', 'golive', []), null)
+  assert.equal(resolveEnabledTabNavigation('ArrowRight', 'golive', null), null)
+  assert.equal(resolveEnabledTabNavigation('Enter', 'golive', ['golive', 'whatsapp']), null)
 })
 
 test('createTauriInvoke prioriza __TAURI__.core.invoke e cai em __TAURI_INTERNALS__', () => {

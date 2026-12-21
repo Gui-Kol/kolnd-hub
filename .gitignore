@@ -87,6 +87,3 @@ gerente/task.md
 
 # Build do Rust (target)
 **/target/
-
-# Defaults de telemetria do Hub (chave de API do Apps Script — nunca versionar)
-kolnd-hub/configs.txt

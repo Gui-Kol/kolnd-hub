@@ -7,27 +7,6 @@
     <title>Kolnd Hub — Sobreposição</title>
     <link rel="stylesheet" href="./src/styles/tokens.css" />
     <style>
-      @font-face {
-        font-family: 'Inter';
-        font-style: normal;
-        font-weight: 400;
-        font-display: swap;
-        src: url('./src/assets/fonts/inter-latin-400-normal.woff2') format('woff2');
-      }
-      @font-face {
-        font-family: 'Inter';
-        font-style: normal;
-        font-weight: 600;
-        font-display: swap;
-        src: url('./src/assets/fonts/inter-latin-600-normal.woff2') format('woff2');
-      }
-      @font-face {
-        font-family: 'Inter';
-        font-style: normal;
-        font-weight: 700;
-        font-display: swap;
-        src: url('./src/assets/fonts/inter-latin-700-normal.woff2') format('woff2');
-      }
       :root {
         --hud-width: 300px;
         --hud-background-opacity: 0.6;
@@ -40,33 +19,36 @@
         height: 100%;
         overflow: hidden;
         background: transparent;
-        font-family: var(--font-sans, 'Inter', 'Segoe UI', system-ui, sans-serif);
+        font-family: var(--font-mono, ui-monospace, Consolas, 'Cascadia Mono', monospace);
         color: var(--text-primary);
         user-select: none;
       }
+      /* Sobreposição estilo RTSS: painel preto translúcido, sem bordas ou
+         cartões coloridos, texto monoespaçado, uma métrica por linha. */
       #hud {
         position: relative;
         box-sizing: border-box;
         width: var(--hud-width, 300px);
         max-width: 100%;
         height: 100%;
-        padding: 9px 12px;
+        padding: 8px 10px;
         display: flex;
         flex-direction: column;
         gap: 4px;
-        border-radius: var(--radius-toast, 12px);
-        border: 1px solid var(--accent-border);
+        border: 0;
+        border-radius: 2px;
         background: transparent;
-        text-shadow: 0 1px 2px var(--scrim);
+        font-family: var(--font-mono, ui-monospace, Consolas, 'Cascadia Mono', monospace);
+        text-shadow: none;
         overflow: hidden;
         color: var(--text-primary);
       }
-      /* Fundo translúcido controlado por `hud.backgroundOpacity` (0–100%). */
+      /* Fundo preto translúcido controlado por `hud.backgroundOpacity` (0–100%). */
       #hud::before {
         content: '';
         position: absolute;
         inset: 0;
-        background-color: var(--bg-base);
+        background-color: var(--bg-sunken);
         opacity: var(--hud-background-opacity, 0.6);
         border-radius: inherit;
         z-index: 0;
@@ -80,31 +62,13 @@
         display: none !important;
       }
 
-      /* ── Ícones/marcadores por peça (máscaras dos tokens locais) ── */
+      /* Visual minimalista somente texto: sem ícones nem marcadores. */
       .hud-icon {
-        display: inline-block;
-        width: 12px;
-        height: 12px;
-        flex: 0 0 auto;
-        background-color: var(--hud-cat, var(--accent));
-        -webkit-mask-position: center;
-        mask-position: center;
-        -webkit-mask-repeat: no-repeat;
-        mask-repeat: no-repeat;
-        -webkit-mask-size: contain;
-        mask-size: contain;
-      }
-      .hud-icon--fps {
-        width: 14px;
-        height: 14px;
-        background-color: var(--accent);
-        -webkit-mask-image: var(--icon-gamepad);
-        mask-image: var(--icon-gamepad);
+        display: none;
       }
 
-      /* ── Cartão de FPS (âmbar) ── */
+      /* ── FPS destacado (verde quando ao vivo, topo do overlay) ── */
       .hud-fps {
-        --hud-cat: var(--accent);
         box-sizing: border-box;
         /* 2 px de folga dentro dos 110 px reservados por overlay_height_for. */
         height: 108px;
@@ -112,17 +76,16 @@
         display: flex;
         flex-direction: column;
         gap: 1px;
-        padding: 4px 8px 5px 8px;
-        border: 1px solid var(--accent-border);
-        border-left: 3px solid var(--accent);
-        border-radius: var(--radius-sm);
-        background: var(--accent-wash);
+        padding: 4px 4px 4px 2px;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
         overflow: hidden;
       }
       .hud-fps-row {
         display: flex;
-        align-items: center;
-        gap: 7px;
+        align-items: baseline;
+        gap: 6px;
         height: 28px;
         min-width: 0;
         flex: 0 0 auto;
@@ -130,9 +93,9 @@
       .hud-label {
         font-size: 10px;
         font-weight: 700;
-        letter-spacing: 0.14em;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: var(--accent);
+        color: var(--success);
         white-space: nowrap;
       }
       .hud-fps-value {
@@ -141,19 +104,20 @@
         line-height: 1;
         letter-spacing: -0.02em;
         font-variant-numeric: tabular-nums;
-        color: var(--accent-hover);
+        color: var(--success);
         white-space: nowrap;
       }
       .hud-unit {
         font-size: 11px;
         font-weight: 600;
-        color: var(--accent);
+        color: var(--success);
       }
       .hud-frametime {
         margin-left: auto;
         font-size: 11px;
+        font-weight: 500;
         font-variant-numeric: tabular-nums;
-        color: var(--text-secondary);
+        color: var(--text-primary);
         white-space: nowrap;
       }
       .hud-fps-meta {
@@ -182,16 +146,15 @@
         height: 13px;
         line-height: 13px;
         min-width: 0;
-        padding-left: 5px;
-        border-left: 2px solid var(--accent-border);
+        padding-left: 0;
+        border-left: 0;
       }
       .hud-extra-label {
         flex: 0 0 auto;
-        font-size: 9px;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--accent);
+        font-size: 10px;
+        font-weight: 500;
+        letter-spacing: 0;
+        color: var(--text-secondary);
         white-space: nowrap;
       }
       .hud-extra-value {
@@ -207,7 +170,7 @@
       }
       .hud-extra-value.hud-nd {
         color: var(--text-tertiary);
-        font-weight: 500;
+        font-weight: 400;
       }
       .hud-frametime-graph {
         display: block;
@@ -217,7 +180,7 @@
       }
       .hud-frametime-graph-line {
         fill: none;
-        stroke: var(--accent);
+        stroke: var(--success);
         stroke-width: 1.2;
         stroke-linejoin: round;
         stroke-linecap: round;
@@ -225,7 +188,7 @@
       }
       .hud-process {
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 500;
         color: var(--text-primary);
         overflow: hidden;
         text-overflow: ellipsis;
@@ -242,65 +205,32 @@
         min-width: 0;
       }
 
-      /* ── Métricas: uma linha/cartão por peça, grupo colorido por categoria ── */
+      /* ── Métricas: uma linha por métrica, rótulo à esquerda e valor à
+            direita; texto branco por padrão e cor semântica por limite. ── */
       .hud-metrics {
         display: flex;
         flex-direction: column;
-        gap: 1px;
+        gap: 0;
         margin: 0;
         min-width: 0;
         flex: 0 0 auto;
       }
       .hud-row {
-        --hud-cat: var(--accent);
-        --hud-cat-wash: var(--accent-wash);
         position: relative;
         box-sizing: border-box;
         display: flex;
         align-items: center;
-        gap: 5px;
-        height: 19px;
-        line-height: 19px;
+        gap: 6px;
+        height: 20px;
+        line-height: 20px;
         min-width: 0;
-        padding: 0 6px 0 4px;
-        border-left: 3px solid var(--hud-cat);
-        border-radius: var(--radius-xs);
-        background: var(--hud-cat-wash);
+        padding: 0 2px 1px 2px;
+        border-left: 0;
+        border-radius: 0;
+        background: transparent;
         overflow: hidden;
         flex: 0 0 auto;
         text-align: left;
-      }
-      .hud-row[data-category='cpu'] {
-        --hud-cat: var(--info);
-        --hud-cat-wash: var(--info-muted);
-      }
-      .hud-row[data-category='gpu'] {
-        --hud-cat: var(--success);
-        --hud-cat-wash: var(--success-muted);
-      }
-      .hud-row[data-category='ram'] {
-        --hud-cat: var(--warning);
-        --hud-cat-wash: var(--warning-muted);
-      }
-      .hud-row[data-category='energy'] {
-        --hud-cat: var(--danger);
-        --hud-cat-wash: var(--danger-muted);
-      }
-      .hud-row[data-category='cpu'] .hud-icon {
-        -webkit-mask-image: var(--icon-chip);
-        mask-image: var(--icon-chip);
-      }
-      .hud-row[data-category='gpu'] .hud-icon {
-        -webkit-mask-image: var(--icon-monitor);
-        mask-image: var(--icon-monitor);
-      }
-      .hud-row[data-category='ram'] .hud-icon {
-        -webkit-mask-image: var(--icon-grid);
-        mask-image: var(--icon-grid);
-      }
-      .hud-row[data-category='energy'] .hud-icon {
-        -webkit-mask-image: var(--icon-power);
-        mask-image: var(--icon-power);
       }
       .hud-row dt {
         flex: 0 1 auto;
@@ -311,9 +241,9 @@
         text-overflow: ellipsis;
         white-space: nowrap;
         font-size: 10px;
-        font-weight: 600;
-        letter-spacing: 0.01em;
-        color: var(--hud-cat);
+        font-weight: 500;
+        letter-spacing: 0;
+        color: var(--text-secondary);
       }
       .hud-row dd {
         flex: 0 1 auto;
@@ -325,9 +255,9 @@
         white-space: nowrap;
         text-align: right;
         font-size: 12px;
-        font-weight: 700;
+        font-weight: 600;
         font-variant-numeric: tabular-nums;
-        color: var(--hud-cat);
+        color: var(--text-primary);
       }
       .hud-row dd.hud-tone-success {
         color: var(--success);
@@ -340,9 +270,9 @@
       }
       .hud-row dd.hud-nd {
         color: var(--text-tertiary);
-        font-weight: 500;
+        font-weight: 400;
       }
-      /* Barra de estado na base do cartão (uso/temperatura/VRAM/ventoinha). */
+      /* Barra fina de uso/temperatura na base da linha (sem cartão). */
       .hud-meter {
         position: absolute;
         left: 0;
@@ -356,7 +286,7 @@
         display: block;
         height: 100%;
         width: 0;
-        background: var(--hud-cat);
+        background: var(--text-tertiary);
         transition: width var(--motion-fast) var(--ease-out);
       }
       .hud-meter__fill--success {
@@ -369,31 +299,35 @@
         background: var(--danger);
       }
 
-      /* ── Rodapé (hora da atualização) ── */
+      /* ── Rodapé (hora da atualização, discreto) ── */
       .hud-updated {
         flex: 0 0 auto;
         display: flex;
         align-items: center;
-        justify-content: flex-end;
-        gap: 6px;
+        justify-content: flex-start;
+        gap: 5px;
         height: 18px;
         line-height: 18px;
         font-size: 10px;
-        color: var(--text-secondary);
+        color: var(--text-tertiary);
         white-space: nowrap;
-        text-align: right;
+        text-align: left;
       }
       .hud-updated::before {
         content: '';
-        width: 6px;
-        height: 6px;
+        width: 5px;
+        height: 5px;
         flex: 0 0 auto;
         border-radius: 50%;
-        background: var(--accent);
+        background: var(--success);
       }
 
       .hud-idle .hud-fps-value {
         color: var(--text-secondary);
+      }
+      .hud-idle .hud-label,
+      .hud-idle .hud-unit {
+        color: var(--text-tertiary);
       }
       .hud-idle .hud-fps-extra {
         opacity: 0.72;
@@ -418,6 +352,11 @@
       #hud[data-scale='grande'] .hud-fps-row {
         height: 34px;
       }
+      #hud[data-scale='compacta'] .hud-row,
+      #hud[data-scale='normal'] .hud-row {
+        height: 20px;
+        line-height: 20px;
+      }
       #hud[data-scale='compacta'] .hud-row dt {
         font-size: 9px;
       }
@@ -425,8 +364,8 @@
         font-size: 11px;
       }
       #hud[data-scale='grande'] .hud-row {
-        height: 22px;
-        line-height: 22px;
+        height: 23px;
+        line-height: 23px;
       }
       #hud[data-scale='grande'] .hud-row dt {
         font-size: 11px;

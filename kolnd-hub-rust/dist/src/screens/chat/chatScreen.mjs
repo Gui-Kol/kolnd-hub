@@ -14,6 +14,12 @@
 // Task 19: não lidas vêm do título do site (calculadas no backend, nunca o
 // título), viram badge na aba (`•`/número/`9+`) e som local quando aumentam;
 // o `lastPath` da última sala é lido do backend ao iniciar a tela.
+//
+// Toggles de serviço: cada aba (Go Live/WhatsApp) tem um interruptor
+// (`role="switch"`). Desligado, o WebView daquela partição não é criado nem
+// exibido, a aba fica desabilitada e o estado é persistido no localStorage do
+// renderer (padrão: ambos ligados). Para o WhatsApp a preferência também é
+// espelhada no backend via `chat_set_whatsapp_prefs` (best-effort).
 
 import {
   CHAT_NOTIFICATION_SOUND_SRC,
@@ -74,7 +80,8 @@ export const CHAT_COMMANDS = Object.freeze({
   restart: 'chat_restart',
   openInBrowser: 'chat_open_in_browser',
   goHome: 'chat_go_home',
-  clearSession: 'chat_clear_session'
+  clearSession: 'chat_clear_session',
+  setWhatsAppPrefs: 'chat_set_whatsapp_prefs'
 })
 
 // Mesmo limite do backend (`CHAT_BOUNDS_LIMIT` em `ipc/chat.rs`).
@@ -113,6 +120,28 @@ export const CHAT_NAV_LABELS = Object.freeze({
 })
 export const CHAT_RELOAD_LABEL = CHAT_NAV_LABELS.reload
 export const CHAT_HOME_LABEL = CHAT_NAV_LABELS.home
+
+// Toggles de serviço (Go Live/WhatsApp): padrão ligados, persistência local.
+export const CHAT_SERVICE_DEFAULT_ENABLED = true
+export const CHAT_SERVICE_PREF_KEYS = Object.freeze({
+  golive: 'kolnd.chat.golive.enabled',
+  whatsapp: 'kolnd.chat.whatsapp.enabled'
+})
+export const CHAT_SERVICE_NAMES = Object.freeze({
+  golive: 'Go Live',
+  whatsapp: 'WhatsApp Web'
+})
+export const CHAT_SERVICE_ANNOUNCEMENTS = Object.freeze({
+  golive: Object.freeze({
+    enabled: 'Chat do Go Live ligado',
+    disabled: 'Chat do Go Live desligado'
+  }),
+  whatsapp: Object.freeze({
+    enabled: 'Chat do WhatsApp Web ligado',
+    disabled: 'Chat do WhatsApp Web desligado'
+  })
+})
+export const CHAT_NO_SERVICE_SUBTITLE = 'Nenhum serviço ativo'
 
 // ── Lógica pura (testada em `chatScreen.test.mjs` e `chatAccessibility.test.mjs`)
 
@@ -246,6 +275,106 @@ export function resolveClearSessionCopy(tab) {
     busy: 'Limpando…',
     errorFallback: 'Não foi possível limpar a sessão do Chat. Tente novamente.'
   }
+}
+
+/**
+ * Lê a preferência persistida do serviço (`'true'`/`'false'` no localStorage).
+ * Só um `false`/`0`/`off` explícito desliga; ausente, lixo ou acesso bloqueado
+ * caem no padrão ligado (compatível com o comportamento anterior).
+ */
+export function parseChatServicePreference(raw) {
+  if (raw === false) return false
+  if (typeof raw === 'string') {
+    const value = raw.trim().toLowerCase()
+    if (value === 'false' || value === '0' || value === 'off') return false
+  }
+  return CHAT_SERVICE_DEFAULT_ENABLED
+}
+
+function getChatStorage(win) {
+  try {
+    const storage = win?.localStorage
+    if (
+      storage &&
+      typeof storage.getItem === 'function' &&
+      typeof storage.setItem === 'function'
+    ) {
+      return storage
+    }
+  } catch {
+    // localStorage bloqueado/indisponível: o estado fica só em memória.
+  }
+  return null
+}
+
+/** Estado inicial dos toggles lido do localStorage (padrão: ambos ligados). */
+export function loadChatServicePrefs(win) {
+  const services = { golive: CHAT_SERVICE_DEFAULT_ENABLED, whatsapp: CHAT_SERVICE_DEFAULT_ENABLED }
+  const storage = getChatStorage(win)
+  if (!storage) return services
+  for (const tab of CHAT_TABS) {
+    try {
+      services[tab.id] = parseChatServicePreference(
+        storage.getItem(CHAT_SERVICE_PREF_KEYS[tab.id])
+      )
+    } catch {
+      services[tab.id] = CHAT_SERVICE_DEFAULT_ENABLED
+    }
+  }
+  return services
+}
+
+/** Persiste o toggle no localStorage; devolve `false` se não houver storage. */
+export function saveChatServicePref(win, value, enabled) {
+  const tab = getChatTab(value)
+  if (!tab) return false
+  const storage = getChatStorage(win)
+  if (!storage) return false
+  try {
+    storage.setItem(CHAT_SERVICE_PREF_KEYS[tab.id], enabled === true ? 'true' : 'false')
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Atributos/textos acessíveis do interruptor (`role="switch"`). */
+export function resolveServiceToggleControl(value, enabled) {
+  const tab = getChatTab(value)
+  if (!tab) return null
+  const active = enabled === true
+  const name = CHAT_SERVICE_NAMES[tab.id]
+  const announcement = CHAT_SERVICE_ANNOUNCEMENTS[tab.id]
+  const ariaLabel = active ? `Desativar o Chat do ${name}` : `Ativar o Chat do ${name}`
+  return Object.freeze({
+    id: tab.id,
+    name,
+    enabled: active,
+    role: 'switch',
+    ariaChecked: active ? 'true' : 'false',
+    ariaLabel,
+    title: active
+      ? `Chat do ${name} ligado. Desligue para economizar memória e rede.`
+      : `Chat do ${name} desligado. Ligue para abrir o serviço.`,
+    state: active ? 'on' : 'off',
+    announcement: active ? announcement.enabled : announcement.disabled
+  })
+}
+
+/**
+ * Navegação por setas/Home/End da tablist considerando só os serviços ligados.
+ * Devolve o id da próxima aba (ou `null` quando a tecla não é tratada).
+ */
+export function resolveEnabledTabNavigation(key, currentTabId, enabledTabIds) {
+  if (!Array.isArray(enabledTabIds)) return null
+  const ids = enabledTabIds.filter((id) => typeof id === 'string' && id)
+  if (ids.length === 0) return null
+  if (key === 'Home') return ids[0]
+  if (key === 'End') return ids[ids.length - 1]
+  if (key !== 'ArrowRight' && key !== 'ArrowLeft') return null
+  const index = ids.indexOf(currentTabId)
+  if (key === 'ArrowRight') return index < 0 ? ids[0] : ids[(index + 1) % ids.length]
+  return index < 0 ? ids[ids.length - 1] : ids[(index - 1 + ids.length) % ids.length]
 }
 
 // ── Lógica pura (testada em `chatScreen.test.mjs`) ──────────────────────────
@@ -386,9 +515,15 @@ export function createChatScreen({
   }
   const invoke = typeof providedInvoke === 'function' ? providedInvoke : createTauriInvoke(win)
   const screenId = ++nextChatScreenId
-  const initial = getChatTab(initialTab) ?? CHAT_TABS[0]
+  const preferredTab = getChatTab(initialTab) ?? CHAT_TABS[0]
+  const initialServices = loadChatServicePrefs(win)
+  const initial =
+    preferredTab && initialServices[preferredTab.id] === true
+      ? preferredTab
+      : (CHAT_TABS.find((tab) => initialServices[tab.id] === true) ?? null)
   const state = {
-    activeTabId: initial.id,
+    activeTabId: initial ? initial.id : null,
+    services: { ...initialServices },
     created: new Set(),
     lastBounds: new Map(),
     destroyed: false,
@@ -414,6 +549,7 @@ export function createChatScreen({
   let reloadButton = null
   let homeButton = null
   let muteButton = null
+  const serviceToggles = new Map()
   let zoomOutButton = null
   let zoomResetButton = null
   let zoomInButton = null
@@ -444,7 +580,8 @@ export function createChatScreen({
     listenEvent: providedListenEvent,
     soundSrc,
     soundEnabled,
-    activePartition: initial.id,
+    activePartition: initial ? initial.id : null,
+    servicesEnabled: initialServices,
     onUnreadChange: (snapshot, meta) => {
       syncUnreadBadges()
       if (typeof onUnreadChange === 'function') {
@@ -461,11 +598,20 @@ export function createChatScreen({
     for (const tab of CHAT_TABS) {
       const button = tabButtons.get(tab.id)
       const badge = tabBadges.get(tab.id)
-      const unreadState = unread.getUnread(tab.partition)
-      if (badge) badge.update(unreadState)
+      const enabled = state.services[tab.id] === true
+      const unreadState = enabled
+        ? unread.getUnread(tab.partition)
+        : { count: 0, hasUnread: false }
+      if (badge) badge.update(enabled ? unreadState : null)
       if (button) {
-        const label = applyChatUnreadAriaLabel(button, unreadState, tab.label)
-        button.title = label ?? tab.label
+        if (!enabled) {
+          const label = `${tab.label}, desativado nas opções do Chat`
+          button.setAttribute('aria-label', label)
+          button.title = label
+        } else {
+          const label = applyChatUnreadAriaLabel(button, unreadState, tab.label)
+          button.title = label ?? tab.label
+        }
       }
     }
   }
@@ -532,8 +678,10 @@ export function createChatScreen({
   function applyPanelA11y(tabId) {
     const panel = panels.get(tabId)
     if (!panel) return
-    const a11y = resolvePanelA11y(tabId === state.activeTabId)
+    const enabled = state.services[tabId] === true
+    const a11y = resolvePanelA11y(enabled && tabId === state.activeTabId)
     panel.dataset.chatActive = a11y.active ? 'true' : 'false'
+    panel.dataset.chatServiceEnabled = enabled ? 'true' : 'false'
     if (a11y.ariaHidden) panel.setAttribute('aria-hidden', a11y.ariaHidden)
     else panel.removeAttribute('aria-hidden')
     setInert(panel, a11y.inert)
@@ -551,7 +699,130 @@ export function createChatScreen({
   function syncHeaderSubtitle() {
     if (!subtitleEl) return
     const tab = getChatTab(state.activeTabId)
-    subtitleEl.textContent = tab ? tab.webviewLabel : ''
+    subtitleEl.textContent =
+      tab && state.services[tab.id] === true ? tab.webviewLabel : CHAT_NO_SERVICE_SUBTITLE
+  }
+
+  function enabledTabIds() {
+    return CHAT_TABS.filter((tab) => state.services[tab.id] === true).map((tab) => tab.id)
+  }
+
+  /** Seleção/estado das abas e dos painéis (aba desligada fica desabilitada). */
+  function syncTabButtonState() {
+    for (const tab of CHAT_TABS) {
+      const button = tabButtons.get(tab.id)
+      if (!button) continue
+      const enabled = state.services[tab.id] === true
+      const selected = enabled && tab.id === state.activeTabId
+      button.disabled = !enabled
+      button.setAttribute('aria-disabled', enabled ? 'false' : 'true')
+      button.setAttribute('aria-selected', selected ? 'true' : 'false')
+      button.tabIndex = selected ? 0 : -1
+      button.dataset.chatServiceEnabled = enabled ? 'true' : 'false'
+      applyPanelA11y(tab.id)
+    }
+  }
+
+  function renderServiceToggle(tabId) {
+    const button = serviceToggles.get(tabId)
+    if (!button) return
+    const control = resolveServiceToggleControl(tabId, state.services[tabId] === true)
+    if (!control) return
+    button.setAttribute('role', control.role)
+    button.setAttribute('aria-checked', control.ariaChecked)
+    button.setAttribute('aria-label', control.ariaLabel)
+    button.title = control.title
+    button.dataset.chatToggleState = control.state
+    if (button.style && typeof button.style === 'object') {
+      button.style.borderColor = control.enabled ? 'var(--accent-border)' : ''
+      button.style.backgroundColor = control.enabled ? 'var(--accent-muted)' : ''
+      button.style.color = control.enabled ? 'var(--accent)' : ''
+    }
+  }
+
+  function renderServiceToggles() {
+    for (const tab of CHAT_TABS) renderServiceToggle(tab.id)
+  }
+
+  async function syncWhatsAppPreference(enabled) {
+    if (typeof invoke !== 'function' || state.destroyed) return false
+    try {
+      const response = await resolveInvoke(CHAT_COMMANDS.setWhatsAppPrefs, {
+        args: { enabled: enabled === true }
+      })
+      unwrapIpcResponse(response)
+      return true
+    } catch {
+      // O localStorage já guarda o toggle; o espelho no backend é opcional.
+      return false
+    }
+  }
+
+  /**
+   * Liga/desliga um serviço do Chat. Desligado: esconde a partição, não cria
+   * WebView (a aba fica desabilitada) e limpa/minimiza o estado daquela aba.
+   * Ligado: volta ao fluxo normal (WebView criado sob demanda ao ativar).
+   */
+  async function setServiceEnabled(value, enabled) {
+    const tab = getChatTab(value)
+    if (!tab || state.destroyed) return false
+    const next = enabled === true
+    const previous = state.services[tab.id] === true
+    state.services[tab.id] = next
+    saveChatServicePref(win, tab.id, next)
+    if (tab.id === 'whatsapp') void syncWhatsAppPreference(next)
+    unread.setServiceEnabled(tab.id, next)
+    renderServiceToggle(tab.id)
+    syncTabButtonState()
+    syncUnreadBadges()
+    if (next !== previous) {
+      const control = resolveServiceToggleControl(tab.id, next)
+      if (control) announce(control.announcement)
+    }
+    if (!next) {
+      await hidePartition(tab.partition)
+      if (state.destroyed) return next
+      state.created.delete(tab.partition)
+      clearPartitionError(tab.partition)
+      state.loadStates.delete(tab.partition)
+      if (state.activeTabId === tab.id) {
+        const fallback = CHAT_TABS.find(
+          (candidate) => candidate.id !== tab.id && state.services[candidate.id] === true
+        )
+        if (fallback) {
+          await activateTab(fallback.id)
+        } else {
+          state.activeTabId = null
+          unread.setActivePartition(null)
+          syncTabButtonState()
+          syncHeaderSubtitle()
+          syncLoadingStatus()
+          for (const other of CHAT_TABS) await hidePartition(other.partition)
+        }
+      }
+      return next
+    }
+    await refreshErrorSnapshot(tab.partition)
+    if (state.destroyed) return next
+    if (!state.activeTabId) {
+      await activateTab(tab.id)
+      return next
+    }
+    if (state.activeTabId === tab.id) {
+      if (state.errors.has(tab.partition)) {
+        syncLoadingStatus()
+        const panel = errorPanels.get(tab.partition)
+        if (panel) panel.focusPrimary()
+      } else if (state.created.has(tab.partition)) {
+        await syncBounds(true)
+      }
+    }
+    return next
+  }
+
+  function isServiceEnabled(value) {
+    const tab = getChatTab(value)
+    return Boolean(tab && state.services[tab.id] === true)
   }
 
   function renderMuteButton() {
@@ -1132,6 +1403,7 @@ export function createChatScreen({
   }
 
   async function ensureTab(tab) {
+    if (!tab || state.services[tab.id] !== true) return false
     try {
       const response = await resolveInvoke(CHAT_COMMANDS.ensure, { partition: tab.partition })
       unwrapIpcResponse(response)
@@ -1213,17 +1485,13 @@ export function createChatScreen({
   async function activateTab(value, options = {}) {
     const tab = getChatTab(value)
     if (!tab || state.destroyed) return false
+    // Serviço desligado nunca cria/exibe WebView: a aba está desabilitada.
+    if (state.services[tab.id] !== true) return false
     const focusMode =
       options && (options.focus === 'tab' || options.focus === 'heading') ? options.focus : null
     state.activeTabId = tab.id
     unread.setActivePartition(tab.id)
-
-    for (const [tabId, button] of tabButtons) {
-      const selected = tabId === tab.id
-      button.setAttribute('aria-selected', selected ? 'true' : 'false')
-      button.tabIndex = selected ? 0 : -1
-      applyPanelA11y(tabId)
-    }
+    syncTabButtonState()
     syncHeaderSubtitle()
     syncLoadingStatus()
 
@@ -1255,15 +1523,18 @@ export function createChatScreen({
 
   function onTablistKeyDown(event) {
     if (!event || typeof event.key !== 'string') return
-    const currentIndex = CHAT_TABS.findIndex((tab) => tabButtons.get(tab.id) === event.target)
-    if (currentIndex < 0) return
-    const nextIndex = resolveTablistNavigation(event.key, currentIndex, CHAT_TABS.length)
-    if (nextIndex === null) return
+    const currentTab = CHAT_TABS.find((tab) => tabButtons.get(tab.id) === event.target)
+    if (!currentTab || state.services[currentTab.id] !== true) return
+    const nextTabId = resolveEnabledTabNavigation(
+      event.key,
+      currentTab.id,
+      enabledTabIds()
+    )
+    if (!nextTabId) return
     event.preventDefault()
-    const nextTab = CHAT_TABS[nextIndex]
-    const nextButton = tabButtons.get(nextTab.id)
+    const nextButton = tabButtons.get(nextTabId)
     if (nextButton && typeof nextButton.focus === 'function') nextButton.focus()
-    void activateTab(nextTab.id, { focus: 'tab' })
+    void activateTab(nextTabId, { focus: 'tab' })
   }
 
   function createElement(tag, className, text) {
@@ -1338,6 +1609,28 @@ export function createChatScreen({
       setSoundEnabled(!state.soundEnabled)
     })
     toolbarEl.appendChild(muteButton)
+
+    // Interruptores de serviço (Go Live/WhatsApp): desligado não cria WebView.
+    for (const tab of CHAT_TABS) {
+      const toggle = createElement('button', 'kolnd-chat-tool')
+      toggle.type = 'button'
+      toggle.dataset.chatToggle = tab.id
+      toggle.setAttribute('role', 'switch')
+      const toggleText = createElement(
+        'span',
+        'kolnd-chat-tool__text',
+        CHAT_SERVICE_NAMES[tab.id]
+      )
+      toggleText.setAttribute('aria-hidden', 'true')
+      toggle.appendChild(toggleText)
+      toggle.addEventListener('click', () => {
+        if (state.destroyed) return
+        void setServiceEnabled(tab.id, state.services[tab.id] !== true)
+      })
+      serviceToggles.set(tab.id, toggle)
+      renderServiceToggle(tab.id)
+      toolbarEl.appendChild(toggle)
+    }
 
     const zoomGroup = createElement('div', 'kolnd-chat-zoom')
     zoomGroup.setAttribute('role', 'group')
@@ -1466,6 +1759,7 @@ export function createChatScreen({
       button.appendChild(badge.element)
       tabBadges.set(tab.id, badge)
       button.addEventListener('click', () => {
+        if (state.services[tab.id] !== true) return
         unread.primeSound()
         void activateTab(tab.id, { focus: 'tab' })
       })
@@ -1520,6 +1814,8 @@ export function createChatScreen({
 
     syncHeaderSubtitle()
     renderMuteButton()
+    renderServiceToggles()
+    syncTabButtonState()
     renderZoomControls()
     syncLoadingStatus()
 
@@ -1556,6 +1852,7 @@ export function createChatScreen({
     win.addEventListener('online', onOnline)
     updateOfflineBanner()
     for (const tab of CHAT_TABS) {
+      if (state.services[tab.id] !== true) continue
       await refreshErrorSnapshot(tab.partition)
     }
     win.addEventListener('resize', scheduleSync)
@@ -1571,6 +1868,12 @@ export function createChatScreen({
     if (ResizeObserverCtor && root) {
       resizeObserver = new ResizeObserverCtor(() => scheduleSync())
       if (typeof resizeObserver.observe === 'function') resizeObserver.observe(root)
+    }
+    if (!initial) {
+      syncTabButtonState()
+      syncHeaderSubtitle()
+      syncLoadingStatus()
+      return true
     }
     return activateTab(initial.id)
   }
@@ -1658,6 +1961,7 @@ export function createChatScreen({
     reloadButton = null
     homeButton = null
     muteButton = null
+    serviceToggles.clear()
     zoomOutButton = null
     zoomResetButton = null
     zoomInButton = null
@@ -1723,6 +2027,7 @@ export function createChatScreen({
       created: [...state.created],
       lastBounds: Object.fromEntries(state.lastBounds),
       lastPath: state.lastPath,
+      services: { ...state.services },
       unread: unread.getSnapshot(),
       status: state.status,
       errors: Object.fromEntries(state.errors),
@@ -1763,6 +2068,9 @@ export function createChatScreen({
     openDevtools,
     setPageActive,
     setSoundEnabled,
+    setServiceEnabled,
+    isServiceEnabled,
+    getServices: () => ({ ...state.services }),
     setZoom: applyZoom,
     zoomIn: () => zoomBy(1),
     zoomOut: () => zoomBy(-1),

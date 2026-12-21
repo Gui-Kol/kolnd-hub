@@ -1738,3 +1738,7 @@ fn format_iso_utc(ms: i64) -> String {
     let (year, month, day) = civil_from_days(days);
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
+
+#[cfg(test)]
+#[path = "store_schema.test.rs"]
+mod tests;

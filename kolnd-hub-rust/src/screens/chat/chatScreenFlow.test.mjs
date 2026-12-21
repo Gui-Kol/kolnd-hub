@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import {
   CHAT_COMMANDS,
   CHAT_MUTE_LABELS,
+  CHAT_SERVICE_PREF_KEYS,
   createChatScreen
 } from './chatScreen.mjs'
 import {
@@ -15,7 +16,10 @@ import {
   CHAT_LOAD_STATE_EVENT,
   CHAT_OFFLINE_BANNER_TEXT
 } from './chatErrors.mjs'
-import { CHAT_UNREAD_EVENT } from './chatNotifications.mjs'
+import {
+  CHAT_UNREAD_EVENT,
+  CHAT_WHATSAPP_UNREAD_EVENT
+} from './chatNotifications.mjs'
 import {
   attachFakeTauri,
   createFakeDocument,
@@ -64,6 +68,7 @@ function createFixture(options = {}) {
       case CHAT_COMMANDS.openInBrowser:
       case CHAT_COMMANDS.goHome:
       case CHAT_COMMANDS.clearSession:
+      case CHAT_COMMANDS.setWhatsAppPrefs:
         return ok(null)
       case CHAT_COMMANDS.inspectAllowed:
         return ok(true)
@@ -107,6 +112,22 @@ function createFixture(options = {}) {
     screen,
     errors,
     unreadChanges
+  }
+}
+
+function createFakeStorage(initial = new Map()) {
+  const store = initial instanceof Map ? initial : new Map(Object.entries(initial))
+  return {
+    store,
+    getItem(key) {
+      return store.has(key) ? store.get(key) : null
+    },
+    setItem(key, value) {
+      store.set(key, String(value))
+    },
+    removeItem(key) {
+      store.delete(key)
+    }
   }
 }
 
@@ -882,4 +903,313 @@ test('listenEvent com erro na assinatura e opções da tela sem callback', async
   assert.equal(screen.getState().activeTabId, 'whatsapp')
   // Erro sem onError não lança.
   screen.destroy()
+})
+
+test('toggles de serviço: ambos ligados por padrão com role=switch acessível', async () => {
+  const ctx = createFixture()
+  assert.equal(await ctx.screen.start(), true)
+  const root = ctx.screen.getElement()
+  const goliveToggle = root.querySelector('[data-chat-toggle="golive"]')
+  const whatsappToggle = root.querySelector('[data-chat-toggle="whatsapp"]')
+  assert.ok(goliveToggle)
+  assert.ok(whatsappToggle)
+  assert.equal(goliveToggle.getAttribute('role'), 'switch')
+  assert.equal(goliveToggle.getAttribute('aria-checked'), 'true')
+  assert.equal(goliveToggle.getAttribute('aria-label'), 'Desativar o Chat do Go Live')
+  assert.equal(goliveToggle.dataset.chatToggleState, 'on')
+  assert.match(goliveToggle.title, /ligado/)
+  assert.equal(whatsappToggle.getAttribute('role'), 'switch')
+  assert.equal(whatsappToggle.getAttribute('aria-checked'), 'true')
+  assert.equal(whatsappToggle.getAttribute('aria-label'), 'Desativar o Chat do WhatsApp Web')
+  assert.equal(whatsappToggle.dataset.chatToggleState, 'on')
+  assert.deepEqual(ctx.screen.getState().services, { golive: true, whatsapp: true })
+  assert.deepEqual(ctx.screen.getServices(), { golive: true, whatsapp: true })
+  assert.equal(ctx.screen.isServiceEnabled('golive'), true)
+  assert.equal(ctx.screen.isServiceEnabled('persist:whatsapp'), true)
+  assert.equal(ctx.screen.isServiceEnabled('nope'), false)
+  const goliveTab = root.querySelector('[data-chat-tab="golive"]')
+  const whatsappTab = root.querySelector('[data-chat-tab="whatsapp"]')
+  assert.equal(goliveTab.disabled, false)
+  assert.equal(whatsappTab.disabled, false)
+  assert.equal(whatsappTab.getAttribute('aria-disabled'), 'false')
+  // Comportamento padrão: só a aba inicial cria WebView (sob demanda).
+  const ensures = ctx.calls.filter((call) => call.command === CHAT_COMMANDS.ensure)
+  assert.equal(ensures.length, 1)
+  assert.deepEqual(ensures[0].args, { partition: 'persist:golive' })
+  ctx.screen.destroy()
+})
+
+test('toggle do WhatsApp desligado não cria WebView, desabilita aba e persiste', async () => {
+  const store = new Map()
+  const ctx = createFixture({
+    winSetup: (win) => {
+      win.localStorage = createFakeStorage(store)
+    }
+  })
+  await ctx.screen.start()
+  const root = ctx.screen.getElement()
+  const toggle = root.querySelector('[data-chat-toggle="whatsapp"]')
+  const tab = root.querySelector('[data-chat-tab="whatsapp"]')
+  const panel = root.querySelector('[data-chat-panel="whatsapp"]')
+  const live = root.querySelector('[data-chat-live]')
+
+  toggle.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().services.whatsapp, false)
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  assert.equal(toggle.getAttribute('aria-label'), 'Ativar o Chat do WhatsApp Web')
+  assert.equal(toggle.dataset.chatToggleState, 'off')
+  assert.equal(live.textContent, 'Chat do WhatsApp Web desligado')
+  assert.equal(store.get(CHAT_SERVICE_PREF_KEYS.whatsapp), 'false')
+  assert.equal(tab.disabled, true)
+  assert.equal(tab.getAttribute('aria-disabled'), 'true')
+  assert.equal(tab.getAttribute('aria-selected'), 'false')
+  assert.equal(tab.getAttribute('aria-label'), 'WhatsApp, desativado nas opções do Chat')
+  assert.equal(tab.querySelector('.kolnd-chat-tab-badge').hidden, true)
+  assert.equal(panel.dataset.chatServiceEnabled, 'false')
+  assert.equal(panel.dataset.chatActive, 'false')
+  assert.equal(panel.getAttribute('aria-hidden'), 'true')
+  assert.equal(panel.hasAttribute('inert'), true)
+  const prefCalls = ctx.calls.filter((call) => call.command === CHAT_COMMANDS.setWhatsAppPrefs)
+  assert.equal(prefCalls.length, 1)
+  assert.deepEqual(prefCalls[0].args, { args: { enabled: false } })
+  // Ativar aba desligada (programático ou clique forçado) não cria WebView.
+  assert.equal(await ctx.screen.activateTab('whatsapp'), false)
+  tab.click()
+  await flushPromises()
+  assert.equal(callCount(ctx.calls, CHAT_COMMANDS.ensure), 1)
+
+  // Ligar de novo: volta ao normal e o WebView é criado só ao ativar a aba.
+  toggle.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().services.whatsapp, true)
+  assert.equal(toggle.getAttribute('aria-checked'), 'true')
+  assert.equal(toggle.getAttribute('aria-label'), 'Desativar o Chat do WhatsApp Web')
+  assert.equal(toggle.dataset.chatToggleState, 'on')
+  assert.equal(live.textContent, 'Chat do WhatsApp Web ligado')
+  assert.equal(store.get(CHAT_SERVICE_PREF_KEYS.whatsapp), 'true')
+  assert.equal(tab.disabled, false)
+  assert.equal(tab.getAttribute('aria-disabled'), 'false')
+  assert.equal(panel.dataset.chatServiceEnabled, 'true')
+  const prefCallsAfter = ctx.calls.filter((call) => call.command === CHAT_COMMANDS.setWhatsAppPrefs)
+  assert.equal(prefCallsAfter.length, 2)
+  assert.deepEqual(prefCallsAfter[1].args, { args: { enabled: true } })
+  assert.equal(callCount(ctx.calls, CHAT_COMMANDS.ensure), 1)
+  tab.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().activeTabId, 'whatsapp')
+  const ensures = ctx.calls.filter((call) => call.command === CHAT_COMMANDS.ensure)
+  assert.equal(ensures.length, 2)
+  assert.deepEqual(ensures[1].args, { partition: 'persist:whatsapp' })
+  ctx.screen.destroy()
+})
+
+test('desligar o serviço ativo troca para o outro ligado e, sem nenhum, fica sem aba ativa', async () => {
+  const store = new Map()
+  const ctx = createFixture({
+    initialTab: 'golive',
+    winSetup: (win) => {
+      win.localStorage = createFakeStorage(store)
+    }
+  })
+  await ctx.screen.start()
+  const root = ctx.screen.getElement()
+  const goliveToggle = root.querySelector('[data-chat-toggle="golive"]')
+  const whatsappToggle = root.querySelector('[data-chat-toggle="whatsapp"]')
+  const goliveTab = root.querySelector('[data-chat-tab="golive"]')
+  const whatsappTab = root.querySelector('[data-chat-tab="whatsapp"]')
+  const golivePanel = root.querySelector('[data-chat-panel="golive"]')
+
+  // Erro ativo na aba que será desligada é limpo junto com o estado da partição.
+  ctx.screen.handleLoadError({
+    partition: 'persist:golive',
+    kind: 'load',
+    reason: 'timeout',
+    message: 'Tempo esgotado'
+  })
+  assert.notEqual(ctx.screen.getError('golive'), null)
+
+  goliveToggle.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().services.golive, false)
+  assert.equal(store.get(CHAT_SERVICE_PREF_KEYS.golive), 'false')
+  assert.equal(goliveToggle.getAttribute('aria-checked'), 'false')
+  assert.equal(ctx.screen.getState().activeTabId, 'whatsapp')
+  assert.equal(whatsappTab.disabled, false)
+  assert.equal(goliveTab.disabled, true)
+  assert.equal(golivePanel.dataset.chatActive, 'false')
+  assert.equal(golivePanel.hasAttribute('inert'), true)
+  assert.equal(ctx.screen.getError('golive'), null)
+  const ensures = ctx.calls.filter((call) => call.command === CHAT_COMMANDS.ensure)
+  assert.deepEqual(
+    ensures.map((call) => call.args.partition),
+    ['persist:golive', 'persist:whatsapp']
+  )
+  assert.equal(
+    ctx.calls.some(
+      (call) =>
+        call.command === CHAT_COMMANDS.setVisible &&
+        call.args.args.partition === 'persist:golive' &&
+        call.args.args.visible === false
+    ),
+    true
+  )
+
+  // Desliga o WhatsApp também: nenhum serviço ativo, nenhuma nova criação.
+  whatsappToggle.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().services.whatsapp, false)
+  assert.equal(ctx.screen.getState().activeTabId, null)
+  assert.equal(ctx.screen.getActiveTab(), null)
+  assert.equal(root.querySelector('[data-chat-subtitle]').textContent, 'Nenhum serviço ativo')
+  assert.equal(whatsappTab.disabled, true)
+  assert.equal(goliveTab.disabled, true)
+  assert.equal(root.querySelector('[data-chat-panel="whatsapp"]').dataset.chatActive, 'false')
+  assert.equal(callCount(ctx.calls, CHAT_COMMANDS.ensure), 2)
+  assert.equal(await ctx.screen.activateTab('golive'), false)
+  assert.equal(await ctx.screen.activateTab('whatsapp'), false)
+  assert.equal(callCount(ctx.calls, CHAT_COMMANDS.ensure), 2)
+
+  // Religar sem aba ativa ativa automaticamente e cria o WebView sob demanda.
+  goliveToggle.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().services.golive, true)
+  assert.equal(ctx.screen.getState().activeTabId, 'golive')
+  const ensureCalls = ctx.calls.filter((call) => call.command === CHAT_COMMANDS.ensure)
+  assert.equal(ensureCalls.length, 3)
+  assert.deepEqual(ensureCalls[2].args, { partition: 'persist:golive' })
+  ctx.screen.destroy()
+})
+
+test('preferências persistidas decidem a aba inicial e impedem criar serviço desligado', async () => {
+  const store = new Map([[CHAT_SERVICE_PREF_KEYS.golive, 'false']])
+  const ctx = createFixture({
+    initialTab: 'golive',
+    winSetup: (win) => {
+      win.localStorage = createFakeStorage(store)
+    }
+  })
+  assert.equal(await ctx.screen.start(), true)
+  assert.equal(ctx.screen.getState().activeTabId, 'whatsapp')
+  assert.deepEqual(ctx.screen.getState().services, { golive: false, whatsapp: true })
+  assert.deepEqual(
+    ctx.calls
+      .filter((call) => call.command === CHAT_COMMANDS.ensure)
+      .map((call) => call.args.partition),
+    ['persist:whatsapp']
+  )
+  assert.equal(
+    ctx.calls.some(
+      (call) =>
+        call.command === CHAT_COMMANDS.errorStateGet &&
+        call.args?.partition === 'persist:golive'
+    ),
+    false
+  )
+  const root = ctx.screen.getElement()
+  assert.equal(root.querySelector('[data-chat-toggle="golive"]').getAttribute('aria-checked'), 'false')
+  assert.equal(root.querySelector('[data-chat-tab="golive"]').disabled, true)
+  ctx.screen.destroy()
+
+  const bothOff = new Map([
+    [CHAT_SERVICE_PREF_KEYS.golive, 'false'],
+    [CHAT_SERVICE_PREF_KEYS.whatsapp, 'false']
+  ])
+  const offCtx = createFixture({
+    winSetup: (win) => {
+      win.localStorage = createFakeStorage(bothOff)
+    }
+  })
+  assert.equal(await offCtx.screen.start(), true)
+  assert.equal(offCtx.screen.getState().activeTabId, null)
+  assert.deepEqual(offCtx.screen.getState().services, { golive: false, whatsapp: false })
+  assert.equal(callCount(offCtx.calls, CHAT_COMMANDS.ensure), 0)
+  assert.equal(callCount(offCtx.calls, CHAT_COMMANDS.setBounds), 0)
+  const offRoot = offCtx.screen.getElement()
+  assert.equal(offRoot.querySelector('[data-chat-subtitle]').textContent, 'Nenhum serviço ativo')
+  assert.equal(offRoot.querySelector('[data-chat-tab="golive"]').disabled, true)
+  assert.equal(offRoot.querySelector('[data-chat-tab="whatsapp"]').disabled, true)
+  assert.equal(
+    offRoot.querySelector('[data-chat-panel="golive"]').getAttribute('aria-hidden'),
+    'true'
+  )
+  offCtx.screen.destroy()
+})
+
+test('serviço desligado ignora não lidas/eventos e falha do espelho no backend é tolerada', async () => {
+  const store = new Map()
+  const ctx = createFixture({
+    winSetup: (win) => {
+      win.localStorage = createFakeStorage(store)
+    },
+    overrides: {
+      [CHAT_COMMANDS.setWhatsAppPrefs]: () => {
+        throw new Error('preferência indisponível')
+      }
+    }
+  })
+  await ctx.screen.start()
+  const root = ctx.screen.getElement()
+  const whatsappToggle = root.querySelector('[data-chat-toggle="whatsapp"]')
+  whatsappToggle.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().services.whatsapp, false)
+  assert.equal(store.get(CHAT_SERVICE_PREF_KEYS.whatsapp), 'false')
+
+  // Eventos de não lidas do serviço desligado são ignorados (badge/som zerados).
+  ctx.bus.emit(CHAT_WHATSAPP_UNREAD_EVENT, { count: 4, hasUnread: true })
+  assert.deepEqual(ctx.screen.getUnreadState().whatsapp, { count: 0, hasUnread: false })
+  const whatsappBadge = root
+    .querySelector('[data-chat-tab="whatsapp"]')
+    .querySelector('.kolnd-chat-tab-badge')
+  assert.equal(whatsappBadge.hidden, true)
+
+  // Ligar de novo com backend falhando mantém o toggle local (best-effort).
+  whatsappToggle.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().services.whatsapp, true)
+  assert.equal(store.get(CHAT_SERVICE_PREF_KEYS.whatsapp), 'true')
+
+  // Go Live desligado zera as não lidas e o badge externo.
+  ctx.bus.emit(CHAT_UNREAD_EVENT, { count: 2, hasUnread: true })
+  assert.equal(ctx.screen.getUnreadState().golive.count, 2)
+  const goliveToggle = root.querySelector('[data-chat-toggle="golive"]')
+  goliveToggle.click()
+  await flushPromises()
+  assert.equal(ctx.screen.getState().services.golive, false)
+  assert.deepEqual(ctx.screen.getUnreadState().golive, { count: 0, hasUnread: false })
+  ctx.screen.setPageActive(false)
+  assert.equal(ctx.screen.getChatTabBadge(), null)
+  assert.equal(ctx.screen.getChatTabAriaLabel(), 'Chat')
+  ctx.screen.setPageActive(true)
+  ctx.screen.destroy()
+})
+
+test('navegação por teclado das abas ignora serviço desligado', async () => {
+  const ctx = createFixture({
+    winSetup: (win) => {
+      win.localStorage = createFakeStorage()
+    }
+  })
+  await ctx.screen.start()
+  const root = ctx.screen.getElement()
+  root.querySelector('[data-chat-toggle="whatsapp"]').click()
+  await flushPromises()
+  const goliveTab = root.querySelector('[data-chat-tab="golive"]')
+  const whatsappTab = root.querySelector('[data-chat-tab="whatsapp"]')
+  assert.equal(whatsappTab.disabled, true)
+  const arrow = goliveTab.dispatch('keydown', { key: 'ArrowRight' })
+  assert.equal(arrow.defaultPrevented, true)
+  await flushPromises()
+  assert.equal(ctx.screen.getState().activeTabId, 'golive')
+  assert.equal(ctx.doc.activeElement, goliveTab)
+  // Teclado numa aba desligada não navega nem ativa.
+  assert.equal(whatsappTab.dispatch('keydown', { key: 'ArrowLeft' }).defaultPrevented, false)
+  assert.equal(await ctx.screen.activateTab('whatsapp'), false)
+  assert.equal(ctx.screen.getState().activeTabId, 'golive')
+  // Setas/Home/End com só uma aba ligada continuam nela.
+  assert.equal(goliveTab.dispatch('keydown', { key: 'End' }).defaultPrevented, true)
+  await flushPromises()
+  assert.equal(ctx.screen.getState().activeTabId, 'golive')
+  ctx.screen.destroy()
 })

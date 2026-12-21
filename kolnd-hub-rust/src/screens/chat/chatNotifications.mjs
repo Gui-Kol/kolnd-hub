@@ -366,6 +366,15 @@ function normalizePartitionId(partition) {
   return null
 }
 
+/** Serviços ligados por padrão (o toggle desliga explicitamente). */
+function normalizeChatServices(input) {
+  const result = { golive: true, whatsapp: true }
+  if (!isRecord(input)) return result
+  if (typeof input.golive === 'boolean') result.golive = input.golive
+  if (typeof input.whatsapp === 'boolean') result.whatsapp = input.whatsapp
+  return result
+}
+
 function unwrapIpcData(response) {
   if (!isRecord(response) || response.success !== true) return null
   return response.data
@@ -392,6 +401,7 @@ export function createChatUnreadController({
   soundEnabled = true,
   pageActive = false,
   activePartition = null,
+  servicesEnabled = null,
   label = 'Chat',
   onUnreadChange
 } = {}) {
@@ -400,6 +410,7 @@ export function createChatUnreadController({
     whatsapp: { ...CHAT_UNREAD_NONE },
     pageActive: pageActive === true,
     activePartition: normalizePartitionId(activePartition),
+    servicesEnabled: normalizeChatServices(servicesEnabled),
     soundEnabled: soundEnabled !== false,
     destroyed: false
   }
@@ -409,8 +420,8 @@ export function createChatUnreadController({
 
   function getSnapshot() {
     return {
-      golive: { ...state.golive },
-      whatsapp: { ...state.whatsapp }
+      golive: state.servicesEnabled.golive ? { ...state.golive } : { ...CHAT_UNREAD_NONE },
+      whatsapp: state.servicesEnabled.whatsapp ? { ...state.whatsapp } : { ...CHAT_UNREAD_NONE }
     }
   }
 
@@ -433,7 +444,7 @@ export function createChatUnreadController({
 
   function receive(partition, payload) {
     const id = normalizePartitionId(partition)
-    if (!id || state.destroyed) return null
+    if (!id || state.destroyed || state.servicesEnabled[id] !== true) return null
     const next = normalizeChatUnread(payload)
     if (!next) return null
 
@@ -487,8 +498,35 @@ export function createChatUnreadController({
   }
 
   function setActivePartition(partition) {
-    state.activePartition = normalizePartitionId(partition)
+    const id = normalizePartitionId(partition)
+    state.activePartition = id && state.servicesEnabled[id] ? id : null
     return state.activePartition
+  }
+
+  /**
+   * Liga/desliga o controle de não lidas de um serviço: desligado ignora
+   * eventos daquela partição (WebView desmontado/oculto) e zera o badge/som.
+   */
+  function setServiceEnabled(partition, enabled) {
+    const id = normalizePartitionId(partition)
+    if (!id) return false
+    const next = enabled === true
+    state.servicesEnabled[id] = next
+    if (!next) {
+      const previous = state[id]
+      const hadUnread = previous.count !== 0 || previous.hasUnread
+      state[id] = { ...CHAT_UNREAD_NONE }
+      if (state.activePartition === id) state.activePartition = null
+      if (hadUnread) {
+        notify({ partition: id, previous, next: state[id], increased: false, disabled: true })
+      }
+    }
+    return next
+  }
+
+  function isServiceEnabled(partition) {
+    const id = normalizePartitionId(partition)
+    return Boolean(id && state.servicesEnabled[id] === true)
   }
 
   function setSoundEnabled(enabled) {
@@ -522,8 +560,12 @@ export function createChatUnreadController({
       try {
         const response = await invoke(CHAT_PREFS_COMMANDS.unreadGet)
         const snapshot = normalizeChatUnreadSnapshot(unwrapIpcData(response))
-        state.golive = snapshot.golive
-        state.whatsapp = snapshot.whatsapp
+        state.golive = state.servicesEnabled.golive
+          ? snapshot.golive
+          : { ...CHAT_UNREAD_NONE }
+        state.whatsapp = state.servicesEnabled.whatsapp
+          ? snapshot.whatsapp
+          : { ...CHAT_UNREAD_NONE }
         notify({ partition: null, previous: null, next: null, increased: false })
       } catch {
         // Snapshot é opcional: o próximo evento atualiza o estado.
@@ -551,7 +593,7 @@ export function createChatUnreadController({
 
   function getUnread(partition) {
     const id = normalizePartitionId(partition)
-    if (!id) return { ...CHAT_UNREAD_NONE }
+    if (!id || state.servicesEnabled[id] !== true) return { ...CHAT_UNREAD_NONE }
     return { ...state[id] }
   }
 
@@ -564,13 +606,14 @@ export function createChatUnreadController({
    * Chat está ativa.
    */
   function getChatTabBadge() {
-    if (state.pageActive) return null
+    if (state.pageActive || state.servicesEnabled.golive !== true) return null
     return formatChatUnreadBadge(state.golive)
   }
 
   function getChatTabAriaLabel() {
     if (state.pageActive) return label
-    return chatUnreadAriaLabel(state.golive, label) ?? label
+    const golive = state.servicesEnabled.golive ? state.golive : CHAT_UNREAD_NONE
+    return chatUnreadAriaLabel(golive, label) ?? label
   }
 
   function primeSound() {
@@ -583,6 +626,7 @@ export function createChatUnreadController({
       ...getSnapshot(),
       pageActive: state.pageActive,
       activePartition: state.activePartition,
+      servicesEnabled: { ...state.servicesEnabled },
       soundEnabled: state.soundEnabled,
       destroyed: state.destroyed,
       partitions: [...CHAT_NOTIFICATION_PARTITIONS]
@@ -595,6 +639,8 @@ export function createChatUnreadController({
     clear,
     setPageActive,
     setActivePartition,
+    setServiceEnabled,
+    isServiceEnabled,
     setSoundEnabled,
     destroy,
     primeSound,

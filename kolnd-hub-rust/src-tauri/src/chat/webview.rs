@@ -273,43 +273,38 @@ fn handle_navigation(partition: ChatPartition, raw_url: &str) -> bool {
     }
 }
 
-/// Handler equivalente ao `setWindowOpenHandler` do Electron: nenhuma janela é
-/// criada no Hub (`Deny` sempre). Popup da própria origem navega o guest; link
-/// externo https/http/mailto abre no navegador; o resto é bloqueado.
-fn handle_new_window(partition: ChatPartition, app: &AppHandle, label: &str, raw_url: &str) {
+/// Destino de um pedido de pop-up (`window.open`/`target="_blank"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PopupAction {
+    /// Abre no navegador padrão (comportamento de navegador real).
+    OpenExternal,
+    /// Bloqueia sem abrir nem navegar o guest.
+    Block,
+}
+
+/// Política de pop-up do Hub: nenhuma janela nova é criada dentro do Hub e o
+/// guest nunca é navegado para fora da sala atual por um pop-up. Tanto o
+/// pop-up da própria origem quanto o link externo https/http/mailto abrem no
+/// navegador padrão; esquemas perigosos e URLs inválidas são bloqueados.
+fn popup_action(partition: ChatPartition, raw_url: &str) -> PopupAction {
     match classify_popup(partition, raw_url) {
-        PopupDecision::Guest => match Url::parse(raw_url) {
-            Ok(url) => {
-                let app = app.clone();
-                let label = label.to_owned();
-                let kind = partition.kind();
-                // Callback do WebView2 roda na thread principal: navegar para o
-                // popup interno é agendado fora dela (evita reentrância no evento).
-                defer_chat_effect(move || match app.get_webview(&label) {
-                    Some(webview) => {
-                        if let Err(err) = webview.navigate(url) {
-                            logger::warn(
-                                "chat",
-                                &format!("falha ao navegar popup interno ({kind}): {err}"),
-                            );
-                        }
-                    }
-                    None => logger::warn(
-                        "chat",
-                        &format!("popup interno ignorado: WebView indisponível ({kind})"),
-                    ),
-                });
-            }
-            Err(_) => logger::warn(
-                "chat",
-                &format!(
-                    "popup interno bloqueado: URL inválida ({})",
-                    partition.kind()
-                ),
-            ),
-        },
-        PopupDecision::External => open_external_chat_link(partition, raw_url),
-        PopupDecision::Block => logger::info(
+        PopupDecision::Guest | PopupDecision::External => PopupAction::OpenExternal,
+        PopupDecision::Block => PopupAction::Block,
+    }
+}
+
+/// Handler equivalente ao `setWindowOpenHandler` do Electron: nenhuma janela é
+/// criada no Hub (`Deny` sempre). Pop-up da própria origem e link externo
+/// https/http/mailto abrem no navegador padrão; o resto é bloqueado e logado.
+fn handle_new_window(partition: ChatPartition, raw_url: &str) {
+    match popup_action(partition, raw_url) {
+        PopupAction::OpenExternal => {
+            let raw = raw_url.to_owned();
+            // Callback do WebView2 roda na thread principal: abrir o navegador
+            // é agendado fora dela (evita reentrância no evento).
+            defer_chat_effect(move || open_external_chat_link(partition, &raw));
+        }
+        PopupAction::Block => logger::info(
             "chat",
             &format!(
                 "popup bloqueado ({}): {}",
@@ -473,8 +468,6 @@ pub fn ensure_chat_webview(
     let initial_url = Url::parse(&start_url).map_err(|_| ChatWebviewError::WindowUnavailable)?;
     let inspect = inspect_element_allowed();
 
-    let label_for_popup = config.label.to_owned();
-    let app_for_popup = app.clone();
     let app_for_nav = app.clone();
     let media_state = app
         .try_state::<Arc<ChatMediaState>>()
@@ -493,7 +486,7 @@ pub fn ensure_chat_webview(
             allowed
         })
         .on_new_window(move |url, _features| {
-            handle_new_window(partition, &app_for_popup, &label_for_popup, url.as_str());
+            handle_new_window(partition, url.as_str());
             // Nenhuma janela nova é criada no Hub, em nenhum caminho.
             NewWindowResponse::Deny
         })
@@ -877,6 +870,71 @@ fn open_external_url(url: &str) -> Result<(), ()> {
 #[cfg(not(windows))]
 fn open_external_url(_url: &str) -> Result<(), ()> {
     Err(())
+}
+
+// Testes inline da política de pop-up (o arquivo webview.test.rs também roda).
+#[cfg(test)]
+mod popup_tests {
+    use super::*;
+
+    #[test]
+    fn popup_da_mesma_origem_abre_no_navegador_externo() {
+        for raw in [
+            "https://golive.nemtudo.me/sala?convite=abc#topo",
+            "https://golive.nemtudo.me/",
+        ] {
+            assert_eq!(
+                popup_action(ChatPartition::GoLive, raw),
+                PopupAction::OpenExternal,
+                "valor: {raw}"
+            );
+        }
+        assert_eq!(
+            popup_action(ChatPartition::WhatsApp, "https://web.whatsapp.com/"),
+            PopupAction::OpenExternal
+        );
+    }
+
+    #[test]
+    fn popup_externo_permitido_abre_no_navegador_externo() {
+        for raw in [
+            "https://apigolive.nemtudo.me/auth/oauth/discord/start",
+            "https://discord.com/oauth2/authorize",
+            "http://exemplo.com/",
+            "mailto:suporte@exemplo.com",
+            "https://golive.nemtudo.me/app",
+        ] {
+            assert_eq!(
+                popup_action(ChatPartition::GoLive, raw),
+                PopupAction::OpenExternal,
+                "valor: {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn popup_perigoso_ou_invalido_fica_bloqueado() {
+        for raw in [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "file:///C:/Windows",
+            "ftp://exemplo.com",
+            "about:blank",
+            "",
+            "lixo",
+        ] {
+            assert_eq!(
+                popup_action(ChatPartition::GoLive, raw),
+                PopupAction::Block,
+                "valor: {raw}"
+            );
+            assert_eq!(
+                popup_action(ChatPartition::WhatsApp, raw),
+                PopupAction::Block,
+                "valor: {raw}"
+            );
+        }
+    }
 }
 
 // Testes co-localizados (configuração por partição, isolamento de pastas e estado).

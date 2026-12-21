@@ -88,3 +88,7 @@ impl Drop for InstallSession<'_> {
         self.state.installing.store(false, Ordering::Release);
     }
 }
+
+#[cfg(test)]
+#[path = "state.test.rs"]
+mod tests;

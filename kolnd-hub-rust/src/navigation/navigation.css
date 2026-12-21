@@ -218,8 +218,36 @@
   gap: 3px;
 }
 
+/* Seção "IA do Absolem": agrupa o botão IA e o submenu (Organizador). */
+.kolnd-megamenu__group {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 3px;
+  min-width: 0;
+}
+
+.kolnd-megamenu__subnav {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 0 0 4px 16px;
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.kolnd-megamenu__subheading {
+  padding: 2px 8px 4px;
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: var(--tracking-wider);
+  line-height: 1.2;
+}
+
 .kolnd-megamenu__item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 11px;
   width: 100%;
@@ -259,6 +287,16 @@
   background: var(--danger-muted);
   border-color: var(--danger-border);
   color: var(--danger);
+}
+
+.kolnd-megamenu__item--sub {
+  gap: 9px;
+  padding: 6px 8px;
+}
+
+.kolnd-megamenu__item--sub .kolnd-megamenu__item-icon {
+  width: 26px;
+  height: 26px;
 }
 
 .kolnd-megamenu__item:focus-visible {
