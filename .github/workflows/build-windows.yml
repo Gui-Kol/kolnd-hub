@@ -1,16 +1,17 @@
-name: Build Windows (Kolnd Hub Rust)
+name: CI Gate - Kolnd Hub Rust
 
 on:
   push:
+    branches: [Dev]
+  pull_request:
     branches: [Dev]
   workflow_dispatch:
 
 env:
   RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
-  TAURI_CLI_VERSION: 2.13.1
 
 jobs:
-  build:
+  gate:
     runs-on: windows-latest
 
     steps:
@@ -27,15 +28,14 @@ jobs:
         with:
           toolchain: stable-x86_64-pc-windows-gnu
 
-      - name: Instalar MSYS2 UCRT64
+      - name: Instalar MSYS2 UCRT64 (fallback sem MSVC)
         uses: msys2/setup-msys2@v2
         with:
           update: true
           install: >-
             mingw-w64-ucrt-x86_64-toolchain
-            mingw-w64-ucrt-x86_64-nsis
 
-      - name: Adicionar cargo e MSYS2 ao PATH
+      - name: Adicionar cargo/MSYS2/Node ao PATH
         shell: pwsh
         run: |
           $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
@@ -48,44 +48,12 @@ jobs:
         shell: pwsh
         run: |
           cargo --version
+          rustup toolchain list
           node --version
           npx --version
-          makensis --version
 
-      - name: Preparar Absolem (recursos embutidos)
-        shell: pwsh
-        run: |
-          $absolemDest = Join-Path $PWD 'kolnd-hub-rust\resources\programs\Absolem'
-          if (-not (Test-Path -LiteralPath (Join-Path $absolemDest 'Absolem.exe'))) {
-            Write-Host "Absolem.exe não encontrado em $absolemDest. O build do instalador requer o Absolem pré-construído."
-            exit 1
-          }
-          Write-Host "Absolem encontrado: $(Get-Item (Join-Path $absolemDest 'Absolem.exe')).Length bytes"
-
-      - name: Build do instalador .exe (Tauri NSIS)
+      - name: Rodar gate de qualidade (fmt + check + clippy + test + build)
         shell: pwsh
         working-directory: kolnd-hub-rust
         run: |
-          & .\scripts\build-installer.ps1 -SkipAbsolemSync -TauriCliVersion $env:TAURI_CLI_VERSION
-
-      - name: Gerar SHA-256SUMS do artefato
-        shell: pwsh
-        working-directory: kolnd-hub-rust
-        run: |
-          & .\scripts\gen-sha256sums.ps1
-
-      - name: Upload do instalador .exe
-        uses: actions/upload-artifact@v4
-        with:
-          name: Kolnd-Hub-Setup-1.5.0
-          path: |
-            kolnd-hub-rust/target/release/bundle/nsis/*-setup.exe
-          retention-days: 30
-
-      - name: Upload do SHA-256SUMS
-        uses: actions/upload-artifact@v4
-        with:
-          name: SHA-256SUMS
-          path: |
-            kolnd-hub-rust/target/release/bundle/nsis/SHA-256SUMS*
-          retention-days: 30
+          & .\scripts\ci-gate.ps1
