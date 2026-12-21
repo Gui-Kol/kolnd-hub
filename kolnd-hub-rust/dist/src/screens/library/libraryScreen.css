@@ -1,15 +1,15 @@
 /*
- * Tela Dashboard / Biblioteca de jogos (Task 12).
- * Consome os tokens de `styles/tokens.css` (Task 08) e os estilos dos
- * componentes base (`button.css`, `modal.css`, `toast.css`, `searchInput.css`,
+ * Tela Dashboard / Biblioteca de jogos (Task 12 — renovada visualmente).
+ * Consome os tokens de `styles/tokens.css` e os estilos dos componentes
+ * base (`button.css`, `modal.css`, `toast.css`, `searchInput.css`,
  * `errorState.css`, `actionHelp.css`), carregados antes deste arquivo.
  */
 
 .kolnd-library {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 24px;
+  gap: 18px;
+  padding: 24px 24px 32px;
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--font-size-body);
@@ -32,10 +32,24 @@
 }
 
 .kolnd-library__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
   font-size: var(--font-size-title);
   font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--tracking-tight);
   line-height: var(--line-height-tight);
+}
+
+.kolnd-library__title::before {
+  content: '';
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  background-color: var(--accent);
+  -webkit-mask: var(--icon-gamepad) center / contain no-repeat;
+  mask: var(--icon-gamepad) center / contain no-repeat;
 }
 
 .kolnd-library__subtitle {
@@ -56,10 +70,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  padding: 12px;
-  background: var(--surface-1);
+  padding: 14px;
+  background: var(--gradient-surface), var(--surface-1);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm), var(--highlight);
 }
 
 .kolnd-library__search {
@@ -87,6 +102,8 @@
 
 .kolnd-library__filters .kolnd-btn[aria-pressed='true'] {
   border-color: var(--accent-border);
+  background: var(--accent-muted);
+  color: var(--accent);
 }
 
 .kolnd-library__count {
@@ -120,10 +137,13 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 24px;
+  padding: 28px 24px;
   color: var(--text-secondary);
   font-size: var(--font-size-body-sm);
   text-align: center;
+  background: var(--surface-1);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-card);
 }
 
 .kolnd-library__empty strong {
@@ -141,22 +161,41 @@
   gap: 10px;
   min-width: 0;
   padding: 30px 14px 14px;
+  overflow: hidden;
   text-align: center;
-  background: var(--surface-1);
+  background: var(--gradient-surface), var(--surface-1);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-sm);
   transition:
     background-color var(--motion-base) var(--ease-out),
     border-color var(--motion-base) var(--ease-out),
-    box-shadow var(--motion-base) var(--ease-out);
+    box-shadow var(--motion-base) var(--ease-out),
+    transform var(--motion-base) var(--ease-out);
+}
+
+.kolnd-library__card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-border), transparent);
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--ease-out);
+  pointer-events: none;
 }
 
 .kolnd-library__card:hover,
 .kolnd-library__card:focus-within {
-  background: var(--surface-2);
+  background: var(--gradient-surface), var(--surface-2);
   border-color: var(--accent-border);
   box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+
+.kolnd-library__card:hover::before,
+.kolnd-library__card:focus-within::before {
+  opacity: 1;
 }
 
 .kolnd-library__card-top {
@@ -174,7 +213,7 @@
 .kolnd-library__card-top-group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   pointer-events: auto;
 }
 
@@ -185,10 +224,10 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid transparent;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-tertiary);
+  background: var(--surface-2);
+  color: var(--text-secondary);
   cursor: pointer;
   pointer-events: auto;
   transition:
@@ -199,6 +238,7 @@
 
 .kolnd-library__icon-btn:hover {
   background: var(--surface-3);
+  border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
@@ -209,11 +249,13 @@
 
 .kolnd-library__icon-btn--favorite[aria-pressed='true'] {
   color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-muted);
 }
 
 .kolnd-library__icon-btn--favorite[aria-pressed='true']:hover {
   background: var(--warning-muted);
-  border-color: var(--warning-border);
+  border-color: var(--warning);
   color: var(--warning);
 }
 
@@ -261,6 +303,7 @@
   max-width: 124px;
   aspect-ratio: 2 / 3;
   background: var(--surface-2);
+  box-shadow: var(--shadow-sm);
 }
 
 .kolnd-library__media--fallback {
@@ -356,9 +399,9 @@
 }
 
 .kolnd-library__badge--steam {
-  color: #8ecbff;
-  border-color: rgba(142, 203, 255, 0.3);
-  background: rgba(142, 203, 255, 0.1);
+  color: var(--info);
+  border-color: var(--info-border);
+  background: var(--info-muted);
 }
 
 .kolnd-library__badge--epic {
@@ -414,7 +457,7 @@
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--surface-2);
   color: var(--text-secondary);
   font-size: var(--font-size-caption);
@@ -456,7 +499,7 @@
 .kolnd-library__field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .kolnd-library__label {
@@ -468,17 +511,30 @@
 .kolnd-library__input {
   width: 100%;
   min-height: 40px;
-  padding: 8px 10px;
+  padding: 8px 11px;
   border-radius: var(--radius-input);
   border: 1px solid var(--border-strong);
   background: var(--bg-sunken);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--font-size-body);
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
 }
 
 .kolnd-library__input::placeholder {
   color: var(--text-tertiary);
+}
+
+.kolnd-library__input:hover:not(:disabled) {
+  border-color: var(--accent-border);
+}
+
+.kolnd-library__input:focus-visible {
+  border-color: var(--accent);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .kolnd-library__input[aria-invalid='true'] {
@@ -607,7 +663,7 @@
 
 .kolnd-library__verdict {
   margin: 0;
-  padding: 10px 12px;
+  padding: 11px 14px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-strong);
   font-weight: var(--font-weight-semibold);
@@ -716,7 +772,7 @@
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--tracking-wide);
 }
 
 .kolnd-library__hw-list {
@@ -748,7 +804,7 @@
 
 .kolnd-library__checks th,
 .kolnd-library__checks td {
-  padding: 7px 10px;
+  padding: 8px 11px;
   border-bottom: 1px solid var(--border-subtle);
   text-align: left;
   vertical-align: top;
@@ -777,7 +833,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 10px 12px;
+  padding: 11px 13px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   background: var(--surface-2);
@@ -811,7 +867,7 @@
 
 @media (max-width: 640px) {
   .kolnd-library {
-    padding: 16px;
+    padding: 18px 16px 24px;
   }
 
   .kolnd-library__count {
@@ -838,13 +894,20 @@
 @media (prefers-reduced-motion: reduce) {
   .kolnd-library__card,
   .kolnd-library__icon-btn,
-  .kolnd-library__media {
+  .kolnd-library__media,
+  .kolnd-library__input {
     transition: none;
   }
 
+  .kolnd-library__card:hover,
+  .kolnd-library__card:focus-within,
   .kolnd-library__card:hover .kolnd-library__media,
   .kolnd-library__card:focus-within .kolnd-library__media {
     transform: none;
+  }
+
+  .kolnd-library__card::before {
+    transition: none;
   }
 
   .kolnd-library__running-dot {

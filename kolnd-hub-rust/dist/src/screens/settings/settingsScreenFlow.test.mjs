@@ -39,8 +39,7 @@ function fixtureGeneral(overrides = {}) {
 
 function fixtureShortcuts() {
   return {
-    hud: { accelerator: 'Shift+Insert', registered: true },
-    bigPicture: { accelerator: 'Control+Alt+M', registered: false, error: 'Em uso por outro app.' }
+    hud: { accelerator: 'Shift+Insert', registered: true }
   }
 }
 
@@ -343,11 +342,9 @@ test('Atalhos: status, captura por teclado, validação, conflito, gravar/desati
   const panel = panelOf(fixture, 'shortcuts')
 
   const cards = panel.querySelectorAll('.kolnd-settings__card')
-  assert.equal(cards.length, 2)
+  assert.equal(cards.length, 1)
   assert.match(cards[0].textContent, /Registrado/)
   assert.match(cards[0].textContent, /Atalho atual: Shift \+ Insert/)
-  assert.match(cards[1].textContent, /Falha no registro/)
-  assert.match(cards[1].textContent, /Em uso por outro app\./)
 
   const hudCard = cards[0]
   const hudInput = panel.querySelector('#kolnd-shortcut-hud')
@@ -371,14 +368,6 @@ test('Atalhos: status, captura por teclado, validação, conflito, gravar/desati
   assert.equal(hudInput.value, 'Control+Alt+K')
   assert.equal(doc.listenerCount('keydown'), listenersBefore)
 
-  // Iniciar captura em outro cartão limpa a captura anterior.
-  buttonByText(hudCard, 'Capturar').dispatch('click')
-  const bigCard = cards[1]
-  buttonByText(bigCard, 'Capturar').dispatch('click')
-  assert.equal(doc.listenerCount('keydown'), listenersBefore + 1)
-  doc.dispatchEvent('keydown', { key: 'Escape' })
-  assert.equal(doc.listenerCount('keydown'), listenersBefore)
-
   // Entrada inválida não chama IPC e mostra erro no campo.
   hudInput.value = 'lixo'
   buttonByText(hudCard, 'Gravar atalho').dispatch('click')
@@ -386,12 +375,6 @@ test('Atalhos: status, captura por teclado, validação, conflito, gravar/desati
   assert.equal(hudError.hidden, false)
   assert.match(hudError.textContent, /Atalho inválido/)
   assert.equal(hudInput.getAttribute('aria-invalid'), 'true')
-  assert.equal(fixture.calls.filter((call) => call.command === 'shortcuts_set').length, 0)
-
-  // Conflito com outro atalho (Big Picture usa Control+Alt+M).
-  hudInput.value = 'Control+Alt+M'
-  buttonByText(hudCard, 'Gravar atalho').dispatch('click')
-  assert.match(hudCard.querySelector('.kolnd-settings__field-error').textContent, /Big Picture/)
   assert.equal(fixture.calls.filter((call) => call.command === 'shortcuts_set').length, 0)
 
   // Gravação válida atualiza estado e mostra toast.
@@ -428,11 +411,11 @@ test('Atalhos: status, captura por teclado, validação, conflito, gravar/desati
   assert.equal(lastToast(fixture), 'IPC caiu.')
   assert.equal(refusalCard.querySelector('.kolnd-settings__field-error').textContent, 'IPC caiu.')
 
-  // Desativar envia accelerator null, limpa o campo e recarrega os cartões.
+  // Desativar envia accelerator null, limpa o campo e recarrega o cartão.
   const afterError = panelOf(fixture, 'shortcuts')
-  const disableCard = afterError.querySelectorAll('.kolnd-settings__card')[1]
-  const bigInput = afterError.querySelector('#kolnd-shortcut-bigPicture')
-  bigInput.value = 'Control+Alt+B'
+  const disableCard = afterError.querySelectorAll('.kolnd-settings__card')[0]
+  const hudDisableInput = afterError.querySelector('#kolnd-shortcut-hud')
+  hudDisableInput.value = 'Control+Alt+B'
   fixture.overrides.shortcuts_set = (args, calls, state) =>
     Promise.resolve(
       ok({
@@ -443,9 +426,9 @@ test('Atalhos: status, captura por teclado, validação, conflito, gravar/desati
   buttonByText(disableCard, 'Desativar').dispatch('click')
   await flushPromises()
   const lastSet = fixture.calls.filter((call) => call.command === 'shortcuts_set').at(-1)
-  assert.deepEqual(lastSet.args, { action: 'bigPicture', accelerator: null })
+  assert.deepEqual(lastSet.args, { action: 'hud', accelerator: null })
   assert.equal(lastToast(fixture), 'Atalho atualizado.')
-  assert.equal(panelOf(fixture, 'shortcuts').querySelector('#kolnd-shortcut-bigPicture').value, '')
+  assert.equal(panelOf(fixture, 'shortcuts').querySelector('#kolnd-shortcut-hud').value, '')
 })
 
 test('Registro de uso: resumo, eventos, filtros, preferências, exportação e limpeza', async () => {

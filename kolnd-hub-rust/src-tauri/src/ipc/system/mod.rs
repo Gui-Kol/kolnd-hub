@@ -11,20 +11,21 @@
 
 #![allow(dead_code)]
 
-use crate::hud::capture::{activate_capture, CapturePaths};
+use crate::hud::capture::{
+    activate_capture, record_capture_activation, set_capture_activation_state,
+    CaptureActivationState, CapturePaths,
+};
 use crate::hud::hotkey::HotkeyManager;
 use crate::hud::{
     self, read_fps_with_engine, resolve_presentmon_for_app, validate_hud_patch, write_heartbeat,
     HudFpsReading, HudStatus,
 };
-use crate::ipc::validation::{
-    validate_bool, validate_importance_level, validate_strict_object, ValidationError,
-};
+use crate::ipc::validation::{validate_bool, validate_strict_object, ValidationError};
 use crate::ipc::{IpcError, IpcErrorCode, IpcFlowState, IpcResponse};
 use crate::logger;
 use crate::shortcuts::{ShortcutAction, ShortcutManager};
 use crate::store::ConfigStore;
-use crate::store_schema::{HudConfig, ImportanceLevel, SaudeAmostra};
+use crate::store_schema::{HudConfig, SaudeAmostra};
 use crate::system::benchmark::{
     self, append_result, clear_results, default_benchmark_path, load_results, run_cpu_benchmark,
     save_gpu_benchmark, validate_gpu_benchmark_payload, BenchmarkEntry,
@@ -57,8 +58,7 @@ use crate::system::speedtest::{
     SPEEDTEST_PROGRESS_EVENT,
 };
 use crate::system::startup::{
-    self, list_startup_items, set_startup_enabled, set_startup_importance, validate_startup_toggle,
-    StartupItem, StartupToggle,
+    list_startup_items, set_startup_enabled, validate_startup_toggle, StartupItem, StartupToggle,
 };
 use crate::system::temp_clean::{self, TempCleanResult, TempPreview};
 use crate::system::video::{self, PowerScheme, VideoInfo};
@@ -288,65 +288,6 @@ pub async fn system_startup_toggle(app: AppHandle, payload: Value) -> IpcRespons
             .map_err(|message| IpcError::new(IpcErrorCode::InvalidArgument, message))
     })
     .await
-}
-
-#[tauri::command]
-pub fn system_startup_set_importance(
-    flow: tauri::State<'_, IpcFlowState>,
-    store: tauri::State<'_, ConfigStore>,
-    payload: Value,
-) -> IpcResponse<String> {
-    if let Err(error) = ensure_unlocked(&flow) {
-        return IpcResponse::fail(error);
-    }
-    let map = match map_validation(
-        "system:startup-set-importance",
-        validate_strict_object(
-            &payload,
-            "payload",
-            &["id", "importance"],
-            &["id", "importance"],
-        ),
-    ) {
-        Ok(map) => map,
-        Err(error) => return IpcResponse::fail(error),
-    };
-    let raw_id = map.get("id").cloned().unwrap_or(Value::Null);
-    let id = match map_validation(
-        "system:startup-set-importance",
-        raw_id
-            .as_str()
-            .map(str::trim)
-            .filter(|value| startup::parse_startup_id(value).is_some())
-            .map(str::to_owned)
-            .ok_or_else(|| ValidationError::not_allowed("id")),
-    ) {
-        Ok(id) => id,
-        Err(error) => return IpcResponse::fail(error),
-    };
-    let importance_label = match map_validation(
-        "system:startup-set-importance",
-        validate_importance_level(map.get("importance").unwrap_or(&Value::Null)),
-    ) {
-        Ok(label) => label,
-        Err(error) => return IpcResponse::fail(error),
-    };
-    let Some(level) = ImportanceLevel::parse(&importance_label) else {
-        let error = IpcError::new(
-            IpcErrorCode::NotAllowed,
-            "importance: valor fora da allowlist",
-        );
-        rejected("system:startup-set-importance", &error);
-        return IpcResponse::fail(error);
-    };
-    match set_startup_importance(&store, &id, level) {
-        Ok(()) => IpcResponse::ok(startup::importance_label(level).to_owned()),
-        Err(message) => {
-            let error = IpcError::new(IpcErrorCode::InvalidArgument, message);
-            rejected("system:startup-set-importance", &error);
-            IpcResponse::fail(error)
-        }
-    }
 }
 
 // ── Vídeo e energia ───────────────────────────────────────────────────────
@@ -1308,6 +1249,7 @@ pub async fn system_hud_status(app: AppHandle) -> IpcResponse<HudStatus> {
             engine_bundled,
             fps: reading,
             shortcut_registered,
+            capture_activation: crate::hud::capture::capture_activation_state(),
         })
     })
     .await
@@ -1378,8 +1320,10 @@ pub async fn system_hud_fps_activate(
     }
     let app_for_task = app.clone();
     blocking("system:hud-fps-activate", move || {
+        set_capture_activation_state(CaptureActivationState::InProgress);
         let paths = CapturePaths::resolve(&app_for_task);
         let activation = activate_capture(&paths);
+        record_capture_activation(&activation);
         let engine_bundled = paths.presentmon.is_some();
         let sink = paths.sink;
         let reading =

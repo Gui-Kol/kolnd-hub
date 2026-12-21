@@ -16,10 +16,17 @@
 #      deste projeto fica na raiz, lida por build.rs/main.rs via
 #      `../tauri.conf.json`). O arquivo temporario e removido no finally.
 #   4. Roda `@tauri-apps/cli` (npx) `build --no-sign` (NSIS, currentUser),
-#      usando a toolchain Rust ativa. Nesta maquina sem Build Tools MSVC:
+#      usando a toolchain Rust ativa e injetando o hook NSIS
+#      scripts/nsis-hooks.nsh (desinstala o Kolnd Hub Electron antes de
+#      instalar o Rust). Nesta maquina sem Build Tools MSVC:
 #        $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
 #        $env:PATH = "$env:USERPROFILE\.cargo\bin;C:\msys64\ucrt64\bin;$env:PATH"
 #      (o script adiciona esses diretorios ao PATH quando existem).
+#   5. Injeta scripts\remove-electron.nsi no installer.nsi gerado pelo Tauri
+#      (chamada no inicio de Function .onInit) e recompila com o makensis do
+#      cache oficial do Tauri, regravando o instalador em bundle\nsis\. Assim,
+#      ao ser executado, o instalador desinstala o Kolnd Hub Electron antes de
+#      instalar o Kolnd Hub Rust.
 #
 # Uso:
 #   powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
@@ -44,6 +51,8 @@ $ConfigPath = Join-Path $HubRoot 'tauri.conf.json'
 $ResourcesDir = Join-Path $HubRoot 'resources'
 $AbsolemDest = Join-Path $ResourcesDir 'programs\Absolem'
 $DistDir = Join-Path $HubRoot 'dist'
+$NsisHooksPath = Join-Path $PSScriptRoot 'nsis-hooks.nsh'
+$RemoveElectronNsi = Join-Path $PSScriptRoot 'remove-electron.nsi'
 
 # --- Ambiente (cargo/rustup/MSYS2/Node) ------------------------------------
 $CargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
@@ -164,6 +173,10 @@ if (-not $env:NSIS_PATH) {
 }
 
 # --- 4. Build Tauri (NSIS) --------------------------------------------------
+if (-not (Test-Path -LiteralPath $NsisHooksPath)) {
+    throw "Hook NSIS nao encontrado em $NsisHooksPath."
+}
+
 Push-Location $SrcTauri
 try {
     $config = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -196,6 +209,8 @@ try {
 
     if ($null -ne $config.bundle.windows.nsis) {
         $nsis = $config.bundle.windows.nsis
+        $nsis | Add-Member -NotePropertyName 'installerHooks' -NotePropertyValue $NsisHooksPath -Force
+        Write-Host "==> Hook NSIS pre-install: $NsisHooksPath"
         foreach ($name in @('template', 'headerImage', 'sidebarImage', 'installerIcon', 'uninstallerIcon', 'uninstallerHeaderImage', 'installerHooks')) {
             $prop = $nsis.PSObject.Properties[$name]
             if (($null -ne $prop) -and (-not [string]::IsNullOrWhiteSpace([string]$prop.Value))) {
@@ -238,8 +253,127 @@ finally {
     Pop-Location
 }
 
-# --- 5. Resultado -----------------------------------------------------------
+# --- 5. Injeta a desinstalacao do Electron no instalador NSIS ---------------
+if (-not (Test-Path -LiteralPath $RemoveElectronNsi -PathType Leaf)) {
+    throw "Script NSIS auxiliar nao encontrado: $RemoveElectronNsi"
+}
+
 $profileDir = if ($DebugBuild) { 'debug' } else { 'release' }
+$NsisBuildRoot = Join-Path $HubRoot "target\$profileDir\nsis"
+$nsiFiles = @(Get-ChildItem -LiteralPath $NsisBuildRoot -Recurse -Filter 'installer.nsi' -File -ErrorAction SilentlyContinue)
+if ($nsiFiles.Count -eq 0) {
+    throw "installer.nsi gerado pelo Tauri nao encontrado em $NsisBuildRoot."
+}
+
+# Usa o makensis do cache oficial do Tauri (o do MSYS2 nao tem os stubs
+# x86-unicode exigidos pelo template NSIS do Tauri).
+$Makensis = $null
+if (-not [string]::IsNullOrWhiteSpace($env:NSIS_PATH)) {
+    $candidate = Join-Path $env:NSIS_PATH 'makensis.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $Makensis = $candidate }
+}
+if (-not $Makensis) {
+    $tauriMakensis = Join-Path $env:LOCALAPPDATA 'tauri\NSIS-3.13\makensis.exe'
+    if (Test-Path -LiteralPath $tauriMakensis -PathType Leaf) { $Makensis = $tauriMakensis }
+}
+if (-not $Makensis) {
+    $makensisCmd = Get-Command 'makensis.exe' -ErrorAction SilentlyContinue
+    if ($null -ne $makensisCmd) { $Makensis = $makensisCmd.Source }
+}
+if (-not $Makensis) {
+    throw 'makensis.exe nao encontrado. O cache oficial do Tauri deveria estar em %LOCALAPPDATA%\tauri\NSIS-3.13.'
+}
+
+# Nome do artefato: <productName>_<version>_<arch>-setup.exe (ex.:
+# "Kolnd Hub_1.5.0_x64-setup.exe"). Le a config canonica para nao depender de
+# variaveis do bloco anterior.
+$productName = 'Kolnd Hub'
+$productVersion = ''
+if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+    $canonicalConfig = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not [string]::IsNullOrWhiteSpace([string]$canonicalConfig.productName)) {
+        $productName = [string]$canonicalConfig.productName
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$canonicalConfig.version)) {
+        $productVersion = [string]$canonicalConfig.version
+    }
+}
+$bundleDir = Join-Path $HubRoot "target\$profileDir\bundle\nsis"
+if (-not (Test-Path -LiteralPath $bundleDir)) {
+    throw "Pasta de saida do instalador nao encontrada: $bundleDir"
+}
+
+foreach ($nsi in $nsiFiles) {
+    $nsiDir = $nsi.Directory.FullName
+    $arch = $nsi.Directory.Name
+    $nsiCopy = Join-Path $nsiDir 'remove-electron.nsi'
+    Copy-Item -LiteralPath $RemoveElectronNsi -Destination $nsiCopy -Force
+
+    $content = [System.IO.File]::ReadAllText($nsi.FullName, [System.Text.Encoding]::UTF8)
+    if ($content.IndexOf('; KOLND_REMOVE_ELECTRON_INJECTED') -lt 0) {
+        $newline = if ($content.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $onInitMarker = 'Function .onInit'
+        $onInitIndex = $content.IndexOf($onInitMarker)
+        if ($onInitIndex -lt 0) {
+            throw "Function .onInit nao encontrada em $($nsi.FullName); template NSIS do Tauri inesperado."
+        }
+        $includeBlock = "; KOLND_REMOVE_ELECTRON_INJECTED$newline!include `"remove-electron.nsi`"$newline$newline"
+        $content = $content.Substring(0, $onInitIndex) + $includeBlock + $content.Substring($onInitIndex)
+
+        $onInitIndex = $content.IndexOf($onInitMarker)
+        $lineEndIndex = $content.IndexOf("`n", $onInitIndex)
+        if ($lineEndIndex -lt 0) {
+            throw "Nao foi possivel localizar o fim da linha de Function .onInit em $($nsi.FullName)."
+        }
+        $callLine = "  !insertmacro KOLND_REMOVE_ELECTRON$newline"
+        $content = $content.Substring(0, $lineEndIndex + 1) + $callLine + $content.Substring($lineEndIndex + 1)
+
+        [System.IO.File]::WriteAllText($nsi.FullName, $content, (New-Object System.Text.UTF8Encoding($true)))
+        Write-Host "==> Desinstalacao do Electron injetada em $($nsi.FullName)."
+    } else {
+        Write-Host "==> Desinstalacao do Electron ja presente em $($nsi.FullName); reutilizando."
+    }
+
+    Write-Host "==> Recompilando instalador NSIS ($arch) com $Makensis ..."
+    Push-Location $nsiDir
+    try {
+        & $Makensis /V2 /INPUTCHARSET UTF8 'installer.nsi'
+        $makensisExit = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
+    if ($makensisExit -ne 0) {
+        throw "makensis falhou (codigo $makensisExit) ao recompilar $($nsi.FullName)."
+    }
+
+    $builtExe = Join-Path $nsiDir 'nsis-output.exe'
+    if (-not (Test-Path -LiteralPath $builtExe -PathType Leaf)) {
+        throw "makensis nao gerou $builtExe."
+    }
+
+    $expectedArtifact = if ([string]::IsNullOrWhiteSpace($productVersion)) {
+        ''
+    } else {
+        Join-Path $bundleDir ("{0}_{1}_{2}-setup.exe" -f $productName, $productVersion, $arch)
+    }
+    if ((-not [string]::IsNullOrWhiteSpace($expectedArtifact)) -and (Test-Path -LiteralPath $expectedArtifact -PathType Leaf)) {
+        $artifact = $expectedArtifact
+    } else {
+        $archArtifact = Get-ChildItem -LiteralPath $bundleDir -Filter "*_$arch-setup.exe" -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if (-not $archArtifact) {
+            throw "Artefato *-setup.exe para $arch nao encontrado em $bundleDir."
+        }
+        $artifact = $archArtifact.FullName
+    }
+
+    Copy-Item -LiteralPath $builtExe -Destination $artifact -Force
+    Write-Host "==> Instalador recompilado com remocao do Electron: $artifact"
+}
+
+# --- 6. Resultado -----------------------------------------------------------
 $bundleDir = Join-Path $HubRoot "target\$profileDir\bundle\nsis"
 if (-not (Test-Path -LiteralPath $bundleDir)) {
     throw "Pasta de saida do instalador nao encontrada: $bundleDir"

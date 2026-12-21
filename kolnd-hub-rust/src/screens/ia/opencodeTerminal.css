@@ -1,15 +1,19 @@
 /*
- * Terminal OpenCode / Kolnd-IA (Task 23) — sub-aba OpenCode da página IA.
- * Consome os tokens de `styles/tokens.css` (Task 08) e os estilos dos botões
- * (`components/button.css`), carregados antes deste arquivo.
+ * Terminal OpenCode / Kolnd-IA (Task 23 — renovado visualmente) — sub-aba
+ * OpenCode da página IA. Consome os tokens de `styles/tokens.css` e os
+ * estilos dos botões (`components/button.css`), carregados antes deste arquivo.
  */
 
 .kolnd-opencode {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
-  padding: 16px;
+  padding: 18px;
+  background: var(--gradient-surface), var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm), var(--highlight);
 }
 
 .kolnd-opencode [hidden] {
@@ -32,10 +36,23 @@
 }
 
 .kolnd-opencode__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: var(--font-size-title-sm);
   font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-tight);
+}
+
+.kolnd-opencode__title::before {
+  content: '';
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  background-color: var(--accent);
+  -webkit-mask: var(--icon-terminal) center / contain no-repeat;
+  mask: var(--icon-terminal) center / contain no-repeat;
 }
 
 .kolnd-opencode__subtitle {
@@ -108,7 +125,7 @@
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--danger-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--danger-muted);
   color: var(--danger);
   font-size: var(--font-size-body-sm);
@@ -124,7 +141,8 @@
   height: clamp(280px, 52vh, 620px);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  background: #05080c;
+  background: var(--terminal-bg);
+  box-shadow: var(--highlight);
   overflow: hidden;
 }
 
@@ -134,8 +152,8 @@
   width: 100%;
   height: 100%;
   padding: 10px 12px;
-  background: #05080c;
-  color: #d8e0e8;
+  background: var(--terminal-bg);
+  color: var(--terminal-fg);
   font-family: var(--font-mono);
   font-size: 13px;
   /* Altura de linha fixa na caixa de conteúdo da fonte (medida em JS e
@@ -184,7 +202,7 @@
   line-height: 15px;
   white-space: pre;
   overflow: hidden;
-  background: #05080c;
+  background: var(--terminal-bg);
 }
 
 .kolnd-terminal__run {
@@ -203,7 +221,7 @@
   z-index: 2;
   box-sizing: border-box;
   pointer-events: none;
-  background: rgba(226, 163, 63, 0.55);
+  background: var(--terminal-cursor);
   border-radius: 1px;
   animation: kolnd-terminal-cursor-blink 1.1s steps(2, start) infinite;
 }
@@ -226,9 +244,9 @@
   align-items: center;
   gap: 6px 10px;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   font-size: var(--font-size-body-sm);
 }
@@ -286,11 +304,11 @@
 .kolnd-opencode__startup {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 8px 12px;
+  gap: 10px 14px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
 }
 
@@ -326,16 +344,22 @@
 .kolnd-opencode__input {
   width: 100%;
   min-width: 0;
-  padding: 7px 9px;
+  padding: 8px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-sunken);
   color: var(--text-primary);
   font-family: var(--font-mono);
   font-size: 12px;
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.kolnd-opencode__input:hover {
+  border-color: var(--border-strong);
 }
 
 .kolnd-opencode__input:focus-visible {
+  border-color: var(--accent);
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 2px;
 }
@@ -391,7 +415,8 @@
   padding: 12px 16px 16px;
   border: 0;
   border-radius: 0;
-  background: var(--bg-base, #090e13);
+  background: var(--bg-base);
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -444,11 +469,11 @@
   flex-direction: column;
   gap: 2px;
   margin: 0;
-  padding: 8px 10px;
+  padding: 9px 12px;
   max-height: 150px;
   overflow: auto;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--bg-sunken);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -499,8 +524,18 @@
   color: var(--text-tertiary);
 }
 
+@media (max-width: 640px) {
+  .kolnd-opencode {
+    padding: 14px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kolnd-terminal__cursor {
     animation: none;
+  }
+
+  .kolnd-opencode__input {
+    transition: none;
   }
 }

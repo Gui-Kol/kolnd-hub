@@ -56,14 +56,14 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 
 | Aba             | Comandos Tauri                                                                                                                                                                                                                                                                                                       |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Início          | `system_startup_get`, `system_startup_toggle`, `system_startup_set_importance`                                                                                                                                                                                                                                       |
+| Início          | `system_startup_get`, `system_startup_toggle`                                                                                                                                                                                                                                                                        |
 | Vídeo e energia | `system_video_get`, `system_video_power_plan_set({ payload: { id } })`, `system_video_mode_set({ payload: { displayId, width, height, refreshHz } })`, `system_video_scale_set({ payload: { displayId, percent } })`, `system_video_change_confirm`, `system_video_change_revert` + evento `system:display-reverted` |
 | Atualizações    | `system_winget_list({ force })`, `system_winget_upgrade({ payload: { id } })`, `system_winget_cancel`                                                                                                                                                                                                                |
-| Rede/DNS        | `system_network_get`, `rede_dns_status`, `rede_dns_test`, `rede_dns_apply({ payload: { adapterIndex, servers } })`, `rede_dns_undo`, `system_speedtest_start`, `system_speedtest_cancel` + evento `system:speedtest-progress`                                                                                                                                                                                                       |
+| Rede            | `system_speedtest_start` (3 rodadas em sequência), `system_speedtest_cancel` + evento `system:speedtest-progress`                                                                                                                                                                                                       |
 | Limpeza         | `system_temp_preview`, `system_temp_clean`                                                                                                                                                                                                                                                                           |
 | Programas       | `programas_list`, `programas_uninstall_one({ payload: { id, elevated } })` (canal equivalente a `programas:list`/`programas:uninstall-one`)                                                                                                                                                                                                                                   |
 | Saúde           | `system_health_history`, `system_health_collect`, `saude_windows_start`, `saude_windows_status`, `saude_windows_cancel`, `saude_discos_get({ payload: { elevated? } })`, `saude_discos_refresh`, `saude_tendencia_get_history`, `saude_tendencia_clear_history`, `saude_tendencia_get_alertas`, `saude_tendencia_set_alertas({ payload: boolean })` + evento `saude-windows:progress` |
-| Memória         | `system_ram_get`, `system_ram_optimize`, `system_ram_purge`, `system_ram_auto_get`, `system_ram_auto_set({ payload: { enabled, intervalMinutes } })` + evento `system:ram-auto`                                                                                                                                      |
+| Memória         | `system_ram_get`, `system_ram_optimize`, `system_ram_auto_get`, `system_ram_auto_set({ payload: { enabled, intervalMinutes } })` + evento `system:ram-auto`                                                                                                                                      |
 | Benchmark       | `system_benchmark_results`, `system_benchmark_cpu({ payload })`, `system_benchmark_save_gpu({ payload: { score } })`, `system_benchmark_clear`                                                                                                                                                                        |
 | Monitor         | `system_hwmon_start({ payload: { intervalMs } })`, `system_hwmon_stop`, `system_hwmon_sample` + evento `system:hwmon`                                                                                                                                                                                                |
 | HUD FPS         | `system_hud_status`, `system_hud_config_set({ payload })`, `system_hud_fps`, `system_hud_fps_activate`, `system_hud_hotkey_enable`, `system_hud_hotkey_disable` + evento `system:hud-toggle`                                                                                                                           |
@@ -71,9 +71,11 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
 ## Recursos
 
 - **Inicialização**: lista Run/Run32/pastas com status `StartupApproved`, origem
-  (registro/pasta, 32/64 bits, usuário/sistema), ativa/desativa itens do usuário
-  e permite definir a importância (`critico`/`recomendado`/`opcional`/`inutil`)
-  persistida em `startupImportance`.
+  (registro/pasta, 32/64 bits, usuário/sistema) e ativa/desativa itens do
+  usuário. A importância (`critico`/`recomendado`/`opcional`/`inutil`) é
+  exibida apenas como informação (classificada automaticamente; valores legados
+  em `startupImportance` ainda são respeitados na leitura) e não pode ser
+  alterada pela interface. Itens do sistema são somente leitura.
 - **Vídeo e energia**: monitores reais (`\\.\DISPLAYn`), resoluções e taxas
   suportadas, escala DPI por monitor e plano de energia ativo (`powercfg`).
   Permite alterar: plano ativo (GUID validado contra `powercfg /list`),
@@ -88,36 +90,42 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   rodapés, saída degenerada das flags `--accept-*`, markers de "nenhuma
   atualização"), atualização individual, fila "Atualizar todos" sequencial com
   progresso, cancelamento cooperativo e detalhes/erro por item.
-- **Rede/DNS**: adaptadores ativos e servidores DNS e, via
-  `src-tauri/src/system/rede_dns/` (`rede_dns.rs` + `ipc.rs`, sem dependências
-  novas), os canais do Electron:
-  - `rede_dns_status` lê adaptadores/rotas sem UAC
-    (`Get-DnsClientServerAddress` / `Get-NetRoute`), classifica adaptadores
-    virtuais (ZeroTier/Hyper-V/VPN/loopback) como ignorados e devolve o backup
-    local do DNS anterior (`%APPDATA%\kolnd-hub\system\rede-dns.json`);
-  - `rede_dns_test` testa gateway (ping PowerShell), Internet com TCP puro em
-    `1.1.1.1`/`8.8.8.8` e resolvedores DNS (Cloudflare/Google/Quad9/OpenDNS e o
-    atual) só em domínios neutros (`example.com`, `cloudflare.com`,
-    `wikipedia.org`), com mediana/p95/sucesso e ranking; teto global ~45 s;
-  - `rede_dns_apply` valida `{ payload: { adapterIndex, servers } }` (1–4 IPv4)
-    e grava o backup ANTES de um único UAC
-    (`Start-Process -Verb RunAs -EncodedCommand`); adaptador virtual nunca é
-    aceito; falha/cancelamento limpa o backup; releitura confirma os servidores;
-  - `rede_dns_undo` restaura o backup pelo mesmo caminho elevado (lista vazia
-    usa `-ResetServerAddresses`) e limpa o backup ao confirmar.
-  A UI mostra adaptadores físicos com campo/aplicar, virtuais ignorados com
-  motivo, backup com Desfazer, botão "Testar rede e DNS" e cards/ranking do
-  resultado; erros inline e nenhum domínio do usuário é consultado ou logado.
-  A aba também traz o **teste de velocidade** sob demanda (botão "Testar
-  conexão" → confirmação "Iniciar teste"/"Agora não"): download (~5 s) e upload
-  (~4 s) em Mbps com o primeiro ~20% descartado como aquecimento, latência
-  (TTFB do download), progresso acessível (`role="progressbar"` + `aria-live`),
-  cancelamento e cards de resultado (Download/Upload/Latência). O backend
-  (`src-tauri/src/system/speedtest.rs`, WinHTTP nativo sem dependências novas)
-  usa os endpoints públicos `https://speed.cloudflare.com/__down?bytes=N`
-  (GET) e `https://speed.cloudflare.com/__up?bytes=N` (POST) com blocos
-  moderados (10 MB download / 5 MB upload, tetos de 200 MB / 100 MB), timeouts
-  por requisição, total de 20 s e um teste por vez (`IpcFlowState` +
+  Cada item também tem um checkbox acessível (`role="checkbox"`,
+  `aria-checked`, `aria-label` "Selecionar atualização …", foco visível via
+  `.kolnd-winget-check`) para marcar alguns itens e usar **Atualizar
+  selecionados**: o contador `.kolnd-winget-selection__count` mostra
+  "X itens selecionados" (ou "1 item selecionado") e o botão de lote só fica
+  habilitado com ao menos 1 marcado (`describeWingetSelection`). O lote reusa
+  a mesma fila/`system_winget_upgrade` sequencial do "Atualizar todos",
+  atualizando **apenas** os selecionados, com barra de progresso, cancelamento
+  cooperativo e resumo "Lote concluído: …" (toast + aviso inline). A seleção
+  fica só na memória da tela (`Set` de ids), é zerada ao recarregar a aba
+  (`loadTab`/`reloadActiveTab`) ou a lista após um lote, e itens em busy
+  (atualizando) ficam com checkbox desabilitado e ignoram cliques até terminar.
+  Estados/transições respeitam `prefers-reduced-motion` e alvos maiores em
+  `pointer: coarse`.
+- **Rede**: a aba exibe somente o cartão **Teste de rede**, sem adaptadores,
+  servidores, backup, ranking ou qualquer alteração de configuração de rede.
+  O botão "Testar rede" abre a confirmação ("Iniciar teste"/"Agora não") e o
+  teste roda **3 rodadas** (`SPEED_TEST_ROUNDS`) de `system_speedtest_start`,
+  cada uma com download (~5 s) e upload (~4 s) em Mbps e latência (ping em ms,
+  TTFB do download), ~30 s no total. O primeiro ~20% de cada rodada é
+  descartado como aquecimento; o resultado final é a **média** das rodadas para
+  download, upload e ping (mais estável), com jitter calculado pela diferença
+  média entre as latências. O progresso acessível mostra a rodada atual, as
+  etapas Ping/Download/Upload (`role="progressbar"` + `aria-live`), detalhe de
+  bytes/tempo e botão Cancelar; os cards finais são **Download** (Mbps),
+  **Upload** (Mbps) e **Ping** (ms). Há estado vazio inicial ("Nenhum teste de
+  rede realizado ainda.") e falhas mostram alerta `role="alert"` com "Tentar
+  novamente". A aba não chama `system_network_get` nem os comandos legados de
+  configuração de rede (que continuam registrados no backend apenas para
+  compatibilidade).
+  O backend (`src-tauri/src/system/speedtest.rs`, WinHTTP nativo sem
+  dependências novas) usa os endpoints públicos
+  `https://speed.cloudflare.com/__down?bytes=N` (GET) e
+  `https://speed.cloudflare.com/__up?bytes=N` (POST) com blocos moderados
+  (10 MB download / 5 MB upload, tetos de 200 MB / 100 MB), timeouts por
+  requisição, total de 20 s por rodada e um teste por vez (`IpcFlowState` +
   `SpeedTestState`). Nada é salvo em disco; IP/URL/host não entram em log nem
   no resultado. Erros de rede/timeout/HTTP não-2xx viram mensagens amigáveis
   com retry.
@@ -155,12 +163,27 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
     avaliação de limites (`system/saude/alertas.rs`) tem histerese, borda de
     subida e dedupe diário; ao ligar os alertas a amostra mais recente (≤ 60
     min) é avaliada na hora.
+  - **Visual da aba**: o topo mostra o cartão **Visão geral da saúde** com
+    selo de estado geral, texto ao vivo (`role="status"`) e quatro
+    indicadores (Saúde do Windows, Discos monitorados, Alertas de saúde e
+    Amostras na tendência). Abaixo vêm os cartões `.kolnd-health-card` de
+    **Saúde do Windows** (barra de progresso `role="progressbar"` com
+    `aria-valuemin/max/now` e `aria-valuetext`, etapas DISM→SFC com
+    `aria-current="step"`, resultado e log), **Saúde dos discos** (um cartão
+    por disco com tons de estado, métricas de SMART, medidor de desgaste e
+    barra de espaço livre por volume, ambos `role="progressbar"`),
+    **Tendência e alertas** (interruptor `role="switch"`, chips das
+    condições ativas e histórico) e **Histórico de saúde** (amostras legadas).
+    Estados vazios e indisponíveis têm texto próprio em pt-BR; os estilos
+    novos ficam escopados em `.kolnd-health-*` no `meuPcScreen.css` usando
+    apenas tokens de `styles/tokens.css` (sem cores literais).
   Todos os comandos são `async` + `spawn_blocking`, validam payload (Task 04) e
   checam `IpcFlowState` antes do despacho; nada de telemetria ou dado pessoal.
 - **Memória**: total/em uso/disponível/cache/standby/commit, top 10 processos
-  por working set, otimização de working sets (sem elevação) e limpeza da
-  standby list com UAC explícito (cancelar o UAC não altera nada). A seção
-  **Limpeza automática** permite ativar/desativar e programar o intervalo
+  por working set e otimização de working sets (trim, sem elevação/UAC). A
+  limpeza manual da standby list com UAC não é mais exposta na aba (o comando
+  `system_ram_purge` continua no backend, mas não é chamado pelo frontend). A
+  seção **Limpeza automática** permite ativar/desativar e programar o intervalo
   (inteiro de 1 a 60 min; padrão **ativada a cada 10 min**), com validação
   inline, feedback acessível e estado real (próxima execução, última execução e
   resultado). O backend (`src-tauri/src/system/ram_auto.rs`) persiste em
@@ -216,7 +239,14 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   a partir das linhas efetivamente visíveis (`overlay_height_for`), sem deixar
   espaços vazios. `hud.visible/width/scale/backgroundOpacity/shortcut` são
   respeitados e o atalho global (dono único `ShortcutManager`) alterna
-  mostrar/ocultar. O FPS é obrigatório: categoria e item `fps` ficam sempre
+  mostrar/ocultar. O tamanho da sobreposição pode ser ajustado por slider,
+  campo numérico (180–560 px, passo de 10) ou predefinições Compacta (180 px),
+  Normal (300 px) e Grande (560 px), e a opacidade do fundo por slider/campo
+  (0–100%, passo de 5). Esses controles, a escala e a opacidade persistem em
+  tempo real por patch parcial (`system_hud_config_set`) e são aplicados na
+  janela `hud`/no overlay local (`hud.html` define `--hud-width` e
+  `--hud-background-opacity` a partir do payload `hud:update`, com defaults
+  300 px e 60%). O FPS é obrigatório: categoria e item `fps` ficam sempre
   ligados (normalização/validação/payload forçam `true`; a UI mostra os dois
   switches fixos em ligado com a dica “Sempre ativo ao iniciar a sobreposição”),
   enquanto frametime, processo, CPU, GPU, RAM, energia e rodapé continuam
@@ -244,18 +274,24 @@ da leitura de FPS, `normalizeAccelerator`/`acceleratorFromKeyEvent`/
 `formatAcceleratorLabel`, `validateHudForm`, os helpers puros do teste de
 velocidade (`formatSpeedTestMbps`/`formatSpeedTestLatency`/
 `speedTestMeasurementDetail`/`normalizeSpeedTestProgress`/
-`normalizeSpeedTestResult`) e da limpeza automática (`validateRamAutoForm`,
-`normalizeRamAutoStatus`, `describeRamAutoState`/`NextRun`/`LastRun`) e de
-Rede/DNS (`isValidRedeDnsIpv4`, `parseRedeDnsServersInput`,
-`normalizeRedeDnsBackup`/`Status`/`TestResult`/`ActionResult`,
-`formatRedeDnsMs`); e, nos
+`normalizeSpeedTestResult`/`aggregateSpeedTestRounds`/`computePingJitterMs`/
+`SPEED_TEST_ROUNDS`) e da limpeza automática (`validateRamAutoForm`,
+`normalizeRamAutoStatus`, `describeRamAutoState`/`NextRun`/`LastRun`); e, nos
 testes de fluxo com fake DOM (`../../test/fakeDom.mjs`, sem jsdom), o
 carregamento acessível (`role="status"`/`aria-busy`) e as 11 abas (Início,
-Vídeo e energia, Atualizações, Rede/DNS, Limpeza, Programas, Saúde, Memória,
+Vídeo e energia, Atualizações, Rede, Limpeza, Programas, Saúde, Memória,
 Benchmark, Monitor e HUD FPS) com respostas realistas, ações, modais,
 erros/retry, eventos Tauri (incluindo progresso/cancelamento do teste de
 velocidade e `system:ram-auto`), fallback de polling do monitor, overlay do HUD
-e `destroy`. Abas com falha de IPC exibem `ErrorState` (`role="alert"`) com
+e `destroy`. A aba Rede cobre o estado vazio, a confirmação, o progresso das
+3 rodadas com etapas Ping/Download/Upload, o cancelamento, o agregado de
+média/ping, rodadas parciais com erro, "Tentar novamente" e a ausência de
+chamadas a adaptadores/comandos legados. Os helpers puros legados de
+normalização de rede continuam exportados porque `meuPcScreen.test.mjs` os
+testa, mas não são chamados pela aba. A aba Atualizações cobre seleção por item (checkbox/`aria-checked`,
+contador, habilitação do lote, foco), atualização em lote só dos selecionados,
+bloqueio de checkbox em busy, cancelamento e erro do lote e reset da seleção ao
+recarregar a aba. Abas com falha de IPC exibem `ErrorState` (`role="alert"`) com
 "Tentar novamente"; estados vazios e bloqueios ficam visíveis.
 
 ## Smoke manual
@@ -264,33 +300,46 @@ Servir `kolnd-hub-rust/src` por HTTP (módulos ESM não carregam via `file://`) 
 abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
 `python -m http.server` dentro de `kolnd-hub-rust/src`). Conferir:
 
-1. Abre na aba **Início** com 3 itens; alternar importância e desativar/ativar
-   “OneDrive” atualiza a lista (o item de sistema fica somente leitura).
+1. Abre na aba **Início** com 3 itens; o badge de importância é somente
+   informativo (sem seletor) e desativar/ativar “OneDrive” atualiza a lista (o
+   item de sistema fica somente leitura).
 2. **Vídeo e energia** mostra monitores, resolução/taxa/escala editáveis e
    planos de energia; alterar abre o modal "Manter estas configurações?" com
    contagem regressiva (confirmar/reverter); “Usar este plano” troca o plano.
-3. **Atualizações** lista 2 itens; “Atualizar” e “Atualizar todos” executam a
-   fila (com barra de progresso/detalhes); “Cancelar atualização em andamento”
-   mostra o retorno do mock.
-4. **Rede/DNS** mostra adaptadores, chips de DNS, o cartão "Rede e DNS"
-   (aplicar DNS em adaptador físico com UAC mockado, desfazer backup, "Testar
-   rede e DNS" com cards/ranking) e o cartão "Velocidade da
-   conexão": "Testar conexão" → "Iniciar teste"/"Agora não"; "Iniciar teste"
-   exibe progresso/cancelar e depois os cards de Download/Upload/Latência
-   (mock responde 120,4 Mbps / 45,6 Mbps / 18 ms) e "Testar novamente".
+3. **Atualizações** lista 3 itens com checkbox por item e o contador “0 itens
+   selecionados” (botão “Atualizar selecionados” desabilitado); marcar itens
+   atualiza o contador (“1 item selecionado”/“X itens selecionados”), habilita
+   o botão e mantém o foco no checkbox; “Atualizar selecionados” executa só os
+   marcados (mock com atraso de ~400 ms, barra de progresso, checkbox
+   bloqueado durante o busy e resumo “Lote concluído”), “Atualizar” e
+   “Atualizar todos” continuam funcionando e “Cancelar atualização em
+   andamento” mostra o retorno do mock; recarregar a aba zera a seleção.
+4. **Rede** mostra apenas o cartão "Teste de rede" com o estado vazio ("Nenhum
+   teste de rede realizado ainda.") e o botão "Testar rede": "Testar rede" →
+   "Iniciar teste"/"Agora não"; "Iniciar teste" exibe a rodada atual, as
+   etapas Ping/Download/Upload, barra de progresso e botão Cancelar, roda 3
+   rodadas (mock com ~350 ms por rodada) e depois mostra os cards de
+   Download/Upload/Ping (mock responde 120,4 Mbps / 45,6 Mbps / 18 ms com
+   detalhe de média de 3 rodadas e jitter). Não há adaptadores, servidores,
+   campos de entrada, backup, ranking ou ações de alteração de rede.
    **Limpeza** mostra resumo e lista; confirmar no modal destrutivo exibe o
    toast do resultado.
 5. **Programas** filtra por nome/fabricante/versão sem acento e oferece
    “Desinstalar” (modal de confirmação; mock mostra sucesso, “Executar como
    administrador” e erro com laudo).
-6. **Saúde** mostra a Saúde do Windows (iniciar/cancelar verificação mock),
-   a Saúde dos discos (leitura básica, atualizar e detalhes com administrador)
-   e a Tendência e alertas (toggle, histórico, limpar histórico), além do
-   histórico legado; “Coletar amostra agora” adiciona uma nova amostra.
+6. **Saúde** abre com o cartão "Visão geral da saúde" (estado geral, texto ao
+   vivo e indicadores de Windows/discos/alertas/tendência) e os cartões de
+   Saúde do Windows (progresso acessível, etapas DISM→SFC, iniciar/cancelar e
+   resultado), Saúde dos discos (dois discos de exemplo com estados
+   saudável/atenção, métricas SMART, medidores de desgaste e espaço livre),
+   Tendência e alertas (interruptor, chips de condições ativas, histórico e
+   limpar histórico) e Histórico de saúde; “Coletar amostra agora” adiciona
+   uma nova amostra.
 7. **Memória** mostra cartões, barra, processos e a seção "Limpeza automática"
    (ativada a cada 10 min por padrão, intervalo editável de 1 a 60 min,
-   validação inline, salvar com feedback, status/última execução); otimizar e
-   limpar standby exibem toasts (limpar standby abre confirmação).
+   validação inline, salvar com feedback, status/última execução); só há o
+   botão "Otimizar working sets" (trim sem UAC), que exibe toast com o
+   resultado. Não há botão de limpeza manual da standby list com UAC.
 8. **Benchmark** executa CPU e GPU (WebGL no Edge) e adiciona resultados.
 9. **Monitor** inicia/para a amostragem e atualiza os cartões; o cartão da
    GPU mostra o modelo real (adaptador virtual descartado), uso em tempo real
@@ -301,6 +350,9 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
     capturar atalho, 6 cartões de categoria com interruptor principal e
     interruptores individuais das 26 métricas (FPS fixo em ligado; demais
     refletidos no overlay em tempo real e persistidos em patch parcial),
+    controles de tamanho da sobreposição (slider/numérico 180–560 px e
+    predefinições Compacta/Normal/Grande) e opacidade do fundo (slider/numérico
+    0–100%) aplicados ao overlay local e à janela `hud` em tempo real,
     mostrar/ocultar (destrói a janela `hud` de verdade; ao mostrar, a captura
     de FPS é auto-ativada e só há botão de retry se falhar/cancelar) e a
     sobreposição fixa no canto superior esquerdo.

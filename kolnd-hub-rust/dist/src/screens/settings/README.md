@@ -56,7 +56,7 @@ A tela chama os comandos Tauri (equivalentes aos canais do Electron):
 | --------------------------------------------- | ------------------------------------------------------------------------ |
 | `config_general_get` / `config_general_set`   | preferências gerais (tema, idioma, aviso de crash, autostart)            |
 | `prefs_get_usage_log` / `prefs_set_usage_log` | `usageLog` (`{ enabled, retentionDays }`)                                |
-| `shortcuts_get` / `shortcuts_set`             | atalhos globais de HUD e Big Picture                                     |
+| `shortcuts_get` / `shortcuts_set`             | atalho global de HUD                                                     |
 | `usage_read` / `usage_summary`                | lista filtrada e resumo do registro de uso local                         |
 | `usage_export`                                | exportar JSON/CSV via diálogo nativo "salvar como"                       |
 | `usage_clear`                                 | apagar só arquivos `usage-AAAA-MM-DD.jsonl`                              |
@@ -98,7 +98,7 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   validado (`validateGeneralPreferences` espelha as allowlists do backend).
   Chaves legadas de `config.json` (`launchKloudOnStart`/`modoFoco`) são ignoradas
   e descartadas na migração/gravação sem quebrar a leitura.
-- **Atalhos**: cartões para HUD e Big Picture com estado
+- **Atalhos**: cartão do HUD com estado
   (Desativado/Registrado/Inativo/Falha), captura de combinação por teclado
   (Esc cancela), gravação (`shortcuts_set`) e desativação (`null`/vazio sem erro).
   Entrada inválida e conflito entre ações são detectados localmente

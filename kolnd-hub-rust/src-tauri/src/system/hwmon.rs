@@ -891,25 +891,69 @@ pub fn parse_if_table_for_test(bytes: &[u8]) -> Option<(u64, u64)> {
     win::parse_if_table(bytes)
 }
 
+/// Clock da CPU para o HUD em MHz: usa o SMBIOS quando disponível e, se
+/// ausente, converte `HardwareInfo.cpu_ghz` (registro `~MHz` cacheado) para
+/// MHz, sempre validando a faixa plausível.
+pub fn hud_cpu_clock_mhz(smbios_clock_mhz: Option<f64>, cpu_ghz: Option<f64>) -> Option<f64> {
+    if let Some(clock) = smbios_clock_mhz.filter(|value| value.is_finite() && *value > 0.0) {
+        return Some(clock);
+    }
+    let ghz = cpu_ghz.filter(|value| value.is_finite() && *value > 0.0)?;
+    let mhz = (ghz * 1000.0).round();
+    (crate::system::smbios::MIN_PLAUSIBLE_CPU_CLOCK_MHZ
+        ..=crate::system::smbios::MAX_PLAUSIBLE_CPU_CLOCK_MHZ)
+        .contains(&mhz)
+        .then_some(mhz)
+}
+
+/// Soma o consumo total do HUD SOMENTE quando todas as parcelas são medições
+/// reais (CPU, GPU e plataforma). Faltando qualquer parcela, o total fica
+/// `None` → o overlay mostra "N/D" em vez de um número enganoso.
+pub fn sum_measured_energy_watts(
+    cpu_watts: Option<f64>,
+    gpu_watts: Option<f64>,
+    platform_watts: Option<f64>,
+) -> Option<f64> {
+    let cpu = cpu_watts.filter(|value| value.is_finite() && *value >= 0.0)?;
+    let gpu = gpu_watts.filter(|value| value.is_finite() && *value >= 0.0)?;
+    let platform = platform_watts.filter(|value| value.is_finite() && *value >= 0.0)?;
+    Some(round1(cpu + gpu + platform))
+}
+
 /// Métricas leves para a sobreposição (HUD): sem listar processos, disco ou
-/// rede — só CPU/RAM/GPU, coletadas apenas enquanto a janela está visível.
+/// rede — só CPU/RAM/GPU/energia, coletadas apenas enquanto a janela está
+/// visível. Campos sem medição real ficam `None` (o overlay mostra "N/D");
+/// nunca publicamos estimativas por TDP como se fossem medição.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HudMetrics {
     pub cpu_usage_percent: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_model: Option<String>,
+    pub cpu_clock_mhz: Option<f64>,
+    pub cpu_temp_c: Option<f64>,
+    pub cpu_voltage_v: Option<f64>,
+    /// Potência real da CPU: não há leitura sem elevação → sempre `None`.
+    pub cpu_power_w: Option<f64>,
     pub ram_used_percent: f64,
     pub ram_used_bytes: u64,
     pub ram_total_bytes: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ram_clock_mhz: Option<f64>,
+    pub ram_voltage_v: Option<f64>,
     pub gpu_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_usage_percent: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_clock_mhz: Option<f64>,
+    pub gpu_temp_c: Option<f64>,
+    /// Potência real da GPU (NVML); reaproveitada em `energy_gpu_w`.
+    pub gpu_power_w: Option<f64>,
     pub gpu_vram_used_mb: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_vram_total_mb: Option<u64>,
+    pub gpu_mem_clock_mhz: Option<f64>,
+    pub gpu_fan_percent: Option<f64>,
+    pub gpu_fan_rpm: Option<u32>,
+    pub energy_total_w: Option<f64>,
+    pub energy_cpu_w: Option<f64>,
+    pub energy_gpu_w: Option<f64>,
+    pub energy_platform_w: Option<f64>,
 }
 
 /// Coleta leve para o payload `hud:update` (sem top processos/rede/disco).
@@ -917,16 +961,42 @@ pub fn collect_hud_metrics() -> HudMetrics {
     let hardware = detect_hardware();
     let memory = collect_memory_snapshot();
     let gpu = crate::system::gpu::read_gpu();
+    let smbios = crate::system::smbios::smbios_info();
+    let cpu_clock_mhz = hud_cpu_clock_mhz(smbios.cpu_clock_mhz, hardware.cpu_ghz);
+    let cpu_usage_percent = sample_cpu_usage();
+    let cpu_temp_c = read_cpu_temp_cached();
+    // Energia: só GPU tem medição real (NVML). CPU/plataforma não têm fonte
+    // real sem elevação; total só existe com todas as parcelas reais.
+    let energy_gpu_w = gpu.power_watts;
+    let energy_cpu_w: Option<f64> = None;
+    let energy_platform_w: Option<f64> = None;
+    let energy_total_w = sum_measured_energy_watts(energy_cpu_w, energy_gpu_w, energy_platform_w);
     HudMetrics {
-        cpu_usage_percent: sample_cpu_usage(),
+        cpu_usage_percent,
         cpu_model: hardware.cpu_name,
+        cpu_clock_mhz,
+        cpu_temp_c,
+        cpu_voltage_v: smbios.cpu_voltage_v,
+        cpu_power_w: energy_cpu_w,
         ram_used_percent: memory.used_percent.clamp(0.0, 100.0),
         ram_used_bytes: memory.used_bytes,
         ram_total_bytes: memory.total_bytes,
+        ram_clock_mhz: smbios.ram_clock_mhz,
+        ram_voltage_v: smbios.ram_voltage_v,
         gpu_model: gpu.model,
         gpu_usage_percent: gpu.usage_percent,
+        gpu_clock_mhz: gpu.clock_mhz,
+        gpu_temp_c: gpu.temp_c,
+        gpu_power_w: gpu.power_watts,
         gpu_vram_used_mb: gpu.vram_used_mb,
         gpu_vram_total_mb: gpu.vram_total_mb,
+        gpu_mem_clock_mhz: gpu.mem_clock_mhz,
+        gpu_fan_percent: gpu.fan_percent,
+        gpu_fan_rpm: gpu.fan_rpm,
+        energy_total_w,
+        energy_cpu_w,
+        energy_gpu_w,
+        energy_platform_w,
     }
 }
 

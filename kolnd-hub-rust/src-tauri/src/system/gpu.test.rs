@@ -116,6 +116,23 @@ fn potencia_nvml_em_mw_vira_watts_plausiveis() {
 }
 
 #[test]
+fn clocks_e_ventoinha_nvml_validam_plausibilidade() {
+    assert_eq!(nvml_clock_mhz(0), None);
+    assert_eq!(nvml_clock_mhz(99), None);
+    assert_eq!(nvml_clock_mhz(100), Some(100.0));
+    assert_eq!(nvml_clock_mhz(2_775), Some(2_775.0));
+    assert_eq!(nvml_clock_mhz(6_000), Some(6_000.0));
+    assert_eq!(nvml_clock_mhz(6_001), None);
+    assert_eq!(nvml_fan_rpm(0), Some(0));
+    assert_eq!(nvml_fan_rpm(1_500), Some(1_500));
+    assert_eq!(
+        nvml_fan_rpm(MAX_PLAUSIBLE_FAN_RPM),
+        Some(MAX_PLAUSIBLE_FAN_RPM)
+    );
+    assert_eq!(nvml_fan_rpm(MAX_PLAUSIBLE_FAN_RPM + 1), None);
+}
+
+#[test]
 fn leitura_real_da_gpu_nao_quebra_e_nao_mostra_virtual() {
     let reading = read_gpu();
     if let Some(model) = reading.model.as_deref() {
@@ -127,5 +144,14 @@ fn leitura_real_da_gpu_nao_quebra_e_nao_mostra_virtual() {
     if let (Some(used), Some(total)) = (reading.vram_used_mb, reading.vram_total_mb) {
         assert!(total > 0);
         let _ = used;
+    }
+    if let Some(clock) = reading.clock_mhz {
+        assert!((MIN_PLAUSIBLE_GPU_CLOCK_MHZ..=MAX_PLAUSIBLE_GPU_CLOCK_MHZ).contains(&clock));
+    }
+    if let Some(clock) = reading.mem_clock_mhz {
+        assert!((MIN_PLAUSIBLE_GPU_CLOCK_MHZ..=MAX_PLAUSIBLE_GPU_CLOCK_MHZ).contains(&clock));
+    }
+    if let Some(rpm) = reading.fan_rpm {
+        assert!(rpm <= MAX_PLAUSIBLE_FAN_RPM);
     }
 }

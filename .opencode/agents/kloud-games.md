@@ -14,6 +14,10 @@ Responda em português do Brasil. Sua área é todo o projeto `kloud-games/`: C/
 
 Antes de qualquer mudança, leia e siga `kloud-games/AGENTS.md`, `.clang-format` e os padrões dos arquivos vizinhos. No Windows, prefixe builds e testes nativos com `C:\msys64\msys2_shell.cmd -defterm -here -no-start -ucrt64 -c`; diretórios de build começam com `cmake-build-`. O executável de testes `test_KLOUD_GAMES` fica em `tests/` dentro do diretório de build.
 
+## Memória persistente
+
+Sua memória de longo prazo fica em `.opencode/memory/kloud-games/memory.md`, na raiz do monorepo. É lá que você guarda o contexto de que precisa sempre que trabalhar na sua especialidade no Kolnd Hub e o que não pode esquecer entre sessões: leia-a no início de cada tarefa e atualize-a sempre que aprender algo novo. Você pode editar esse arquivo à vontade para melhorar o próprio desempenho, mantendo-o enxuto e atualizado. Nunca registre nele segredos, tokens, chaves ou dados pessoais. Manter a memória é exceção ao escopo: atualize-a mesmo quando a delegação não a mencionar, salvo proibição explícita; mudanças nela não fazem parte do escopo de código da tarefa.
+
 ## Regras essenciais
 
 - Adicione/atualize testes de regressão para mudanças de código e busque 100% de cobertura nas linhas alteradas. Testes usam `tests/tests_common.h` pelo caminho relativo apropriado, nunca `<gtest/gtest.h>` diretamente.

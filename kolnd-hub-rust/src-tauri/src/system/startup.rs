@@ -1,8 +1,9 @@
 //! Inicialização do Windows (Programas de inicialização): leitura de
 //! `HKCU/HKLM\...\Run`, `Run32`, pastas de Inicialização e status em
 //! `StartupApproved`, além de ativar/desativar (somente itens do usuário) e da
-//! importância (`critico`/`recomendado`/`opcional`/`inutil`) persistida em
-//! `startupImportance` no store.
+//! importância informativa (`critico`/`recomendado`/`opcional`/`inutil`),
+//! classificada por heurística. Valores legados em `startupImportance` no store
+//! ainda são respeitados na leitura; não há mais comando de escrita.
 //!
 //! Sem telemetria e sem log de nomes/comandos: o retorno fica só na tela local.
 
@@ -10,12 +11,16 @@
 
 use crate::ipc::validation::{validate_bool, validate_strict_object, ValidationError};
 use crate::logger;
-use crate::store::{ConfigKey, ConfigStore};
 use crate::store_schema::ImportanceLevel;
 use crate::system::{base64_decode, ps_quote, run_powershell};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
+
+#[cfg(test)]
+use crate::store::{ConfigKey, ConfigStore};
+#[cfg(test)]
+use serde_json::Map;
 
 pub const STARTUP_ID_MAX_LENGTH: usize = 260;
 pub const STARTUP_NAME_MAX_LENGTH: usize = 200;
@@ -132,7 +137,8 @@ pub fn build_approved_bytes(enabled: bool) -> [u8; STARTUP_APPROVED_BYTES] {
     bytes
 }
 
-/// Classificação heurística de importância (o usuário pode sobrepor no store).
+/// Classificação heurística de importância (valores legados do store ainda
+/// sobrepõem na leitura).
 pub fn classify_importance(name: &str, _command: &str) -> ImportanceLevel {
     let lower = name.to_ascii_lowercase();
     let critical_keywords = [
@@ -464,7 +470,10 @@ pub fn set_startup_enabled(toggle: &StartupToggle) -> Result<(), String> {
     Ok(())
 }
 
-/// Aplica a importância escolhida pelo usuário na chave `startupImportance`.
+/// Mantido apenas para os testes co-localizados (`startup.test.rs`, fora do
+/// escopo desta alteração): a UI e o IPC não expõem mais a escrita da
+/// importância, portanto esta função não existe mais no build de produção.
+#[cfg(test)]
 pub fn set_startup_importance(
     store: &ConfigStore,
     id: &str,

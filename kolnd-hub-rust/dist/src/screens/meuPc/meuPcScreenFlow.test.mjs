@@ -5,7 +5,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createMeuPcScreen, listenTauriEvent } from './meuPcScreen.mjs'
+import {
+  SPEED_TEST_ROUNDS,
+  aggregateSpeedTestRounds,
+  computePingJitterMs,
+  createMeuPcScreen,
+  listenTauriEvent
+} from './meuPcScreen.mjs'
 import {
   attachFakeTauri,
   createFakeDocument,
@@ -134,84 +140,6 @@ function defaultWinget() {
       }
     ],
     fromCache: false
-  }
-}
-
-function defaultNetwork() {
-  return {
-    adapters: [
-      { id: 'a1', name: 'Wi-Fi', dhcpEnabled: true, dnsServers: ['1.1.1.1', '8.8.8.8'] },
-      { id: 'a2', name: 'Ethernet', dhcpEnabled: false, dnsServers: [] }
-    ]
-  }
-}
-
-function defaultRedeDnsStatus() {
-  return {
-    supported: true,
-    at: NOW,
-    adapters: [
-      {
-        index: 7,
-        alias: 'Wi-Fi',
-        descricao: 'Intel Wi-Fi 6',
-        enderecos: ['1.1.1.1', '8.8.8.8'],
-        virtual: false
-      },
-      {
-        index: 9,
-        alias: 'ZeroTier One',
-        descricao: 'Adaptador virtual',
-        enderecos: [],
-        virtual: true,
-        motivoIgnorado: 'adaptador virtual (ZeroTier) — ignorado'
-      }
-    ],
-    backup: null
-  }
-}
-
-function defaultRedeDnsTest() {
-  return {
-    supported: true,
-    at: NOW,
-    adapters: defaultRedeDnsStatus().adapters,
-    principal: 7,
-    conexao: {
-      gateway: { endereco: '192.168.1.1', latenciaMs: 4.2, perdaPercent: 0, jitterMs: 0.5 },
-      internet: { latenciaMs: 12.5, perdaPercent: 25, amostras: 4 },
-      dns: { provedor: 'Cloudflare', medianaMs: 18.2, p95Ms: 25.4, sucesso: 1, consultas: 9 }
-    },
-    ranking: [
-      {
-        id: 'cloudflare',
-        nome: 'Cloudflare',
-        servidores: ['1.1.1.1', '1.0.0.1'],
-        medianaMs: 18.2,
-        p95Ms: 25.4,
-        sucesso: 1,
-        consultas: 9
-      },
-      {
-        id: 'google',
-        nome: 'Google',
-        servidores: ['8.8.8.8', '8.8.4.4'],
-        medianaMs: 30,
-        p95Ms: 40,
-        sucesso: 0.777,
-        consultas: 9
-      },
-      {
-        id: 'atual',
-        nome: 'DNS atual do adaptador',
-        servidores: ['1.1.1.1'],
-        medianaMs: null,
-        p95Ms: null,
-        sucesso: 0,
-        consultas: 9
-      }
-    ],
-    melhor: 'cloudflare'
   }
 }
 
@@ -503,9 +431,6 @@ function createMeuPcFixture(options = {}) {
     startup: defaultStartup(),
     video: defaultVideo(),
     winget: defaultWinget(),
-    network: defaultNetwork(),
-    redeDns: defaultRedeDnsStatus(),
-    redeDnsTest: defaultRedeDnsTest(),
     temp: defaultTemp(),
     programs: defaultPrograms(),
     health: defaultHealth(),
@@ -533,8 +458,6 @@ function createMeuPcFixture(options = {}) {
         return ok(data.startup)
       case 'system_startup_toggle':
         return ok({ id: args?.payload?.id, enabled: args?.payload?.enabled })
-      case 'system_startup_set_importance':
-        return ok(args?.payload?.importance)
       case 'system_video_get':
         return ok(data.video)
       case 'system_video_power_plan_set': {
@@ -572,46 +495,6 @@ function createMeuPcFixture(options = {}) {
         return ok({ ok: true, exitCode: 0, log: '' })
       case 'system_winget_cancel':
         return ok({ ok: true })
-      case 'system_network_get':
-        return ok(data.network)
-      case 'rede_dns_status':
-        return ok(data.redeDns)
-      case 'rede_dns_test':
-        return ok(data.redeDnsTest)
-      case 'rede_dns_apply': {
-        const adapterIndex = args?.payload?.adapterIndex
-        const servers = Array.isArray(args?.payload?.servers) ? args.payload.servers : []
-        const adapter = (data.redeDns?.adapters ?? []).find((item) => item.index === adapterIndex)
-        if (!adapter || adapter.virtual) {
-          return ok({ success: false, error: 'Adaptador inválido.' })
-        }
-        const backup = {
-          adapterIndex,
-          adapterAlias: adapter.alias,
-          servers: adapter.enderecos,
-          at: NOW
-        }
-        data.redeDns = {
-          ...data.redeDns,
-          adapters: data.redeDns.adapters.map((item) =>
-            item.index === adapterIndex ? { ...item, enderecos: servers } : item
-          ),
-          backup
-        }
-        return ok({ success: true, backup, servers, at: NOW })
-      }
-      case 'rede_dns_undo': {
-        const backup = data.redeDns?.backup
-        if (!backup) return ok({ success: false, error: 'Não há alteração de DNS para desfazer.' })
-        data.redeDns = {
-          ...data.redeDns,
-          adapters: data.redeDns.adapters.map((item) =>
-            item.index === backup.adapterIndex ? { ...item, enderecos: backup.servers } : item
-          ),
-          backup: null
-        }
-        return ok({ success: true, backup: null, servers: backup.servers, at: NOW })
-      }
       case 'system_speedtest_start':
         return ok(data.speedtest)
       case 'system_speedtest_cancel':
@@ -683,8 +566,6 @@ function createMeuPcFixture(options = {}) {
           freedBytes: 1024 * 1024 * 1024,
           trimmedProcesses: 2
         })
-      case 'system_ram_purge':
-        return ok({ ok: true, mode: 'purge', freedBytes: 2 * 1024 * 1024 * 1024 })
       case 'system_ram_auto_get':
         return ok(data.ramAuto)
       case 'system_ram_auto_set': {
@@ -899,14 +780,16 @@ test('start mostra placeholder acessível, abas por clique/teclado, cache e relo
   assert.equal(calls.filter((call) => call.command === 'system_video_get').length, videoCalls)
 })
 
-test('aba Início: render completo, toggle, importância, erros e lista vazia', async () => {
+test('aba Início: render completo, toggle, importância informativa, erros e lista vazia', async () => {
   const fixture = createMeuPcFixture()
   await startScreen(fixture)
   const { container, screen } = fixture
   let panel = panelOf(fixture, 'startup')
   assert.match(panel.textContent, /4/)
+  assert.match(panel.textContent, /Programas na inicialização/)
   assert.match(panel.textContent, /Críticos/)
   assert.match(panel.textContent, /Opcionais\/Inúteis/)
+  assert.match(panel.textContent, /importância exibida é informativa/)
   assert.match(panel.textContent, /OneDrive/)
   assert.match(panel.textContent, /Manual/)
   assert.match(panel.textContent, /Sistema/)
@@ -914,6 +797,9 @@ test('aba Início: render completo, toggle, importância, erros e lista vazia', 
   assert.match(panel.textContent, /Atalho da pasta/)
   assert.match(panel.textContent, /Item Inútil/)
   assert.match(panel.textContent, /Pasta de Inicialização|Registro/)
+  // A importância é somente informativa: não existe mais seletor na linha do item.
+  assert.equal(panel.querySelectorAll('.kolnd-meu-pc__item select').length, 0)
+  assert.equal(panel.querySelector('select'), null)
   const items = panel.querySelectorAll('.kolnd-meu-pc__item')
   assert.equal(items.length, 4)
   assert.equal(
@@ -921,6 +807,23 @@ test('aba Início: render completo, toggle, importância, erros e lista vazia', 
     true
   )
   assert.equal(items[2].querySelector('.kolnd-meu-pc__code'), null)
+  const statusBadges = panel.querySelectorAll('.kolnd-startup__status-badge')
+  assert.deepEqual(
+    statusBadges.map((badge) => badge.textContent),
+    ['Ativado', 'Desativado', 'Ativado', 'Desativado']
+  )
+  const importanceBadges = panel.querySelectorAll('.kolnd-startup__importance-badge')
+  assert.deepEqual(
+    importanceBadges.map((badge) => badge.textContent),
+    ['Crítico', 'Opcional', 'Recomendado', 'Inútil']
+  )
+  assert.match(
+    importanceBadges[0].getAttribute('aria-label'),
+    /Importância informativa: Crítico/
+  )
+  const readOnlyNote = items[2].querySelector('.kolnd-startup__readonly')
+  assert.ok(readOnlyNote)
+  assert.match(readOnlyNote.textContent, /Somente leitura/)
   const systemButton = buttonByText(items[2], 'Desativar')
   assert.equal(systemButton.disabled, true)
   assert.match(systemButton.title, /administrador/)
@@ -947,35 +850,18 @@ test('aba Início: render completo, toggle, importância, erros e lista vazia', 
   })
   assert.equal(lastToast(fixture), 'Item ativado na inicialização.')
 
-  // Mudar importância.
-  panel = panelOf(fixture, 'startup')
-  const select = panel.querySelector('.kolnd-meu-pc__item select')
-  select.value = 'critico'
-  select.dispatch('change')
-  await flushPromises()
-  const importanceCall = fixture.calls.find(
-    (call) => call.command === 'system_startup_set_importance'
-  )
-  assert.deepEqual(importanceCall.args, {
-    payload: { id: 'run:usuario:OneDrive', importance: 'critico' }
-  })
-  assert.equal(lastToast(fixture), 'Importância definida como Crítico.')
-
-  // Erros de toggle e de importância viram toast.
+  // Erro de toggle vira toast.
   fixture.overrides.system_startup_toggle = () => Promise.resolve(fail('Toggle falhou.'))
   panel = panelOf(fixture, 'startup')
   buttonByText(panel.querySelectorAll('.kolnd-meu-pc__item')[0], 'Desativar').dispatch('click')
   await flushPromises()
   assert.equal(lastToast(fixture), 'Toggle falhou.')
 
-  fixture.overrides.system_startup_set_importance = () =>
-    Promise.reject(new Error('Importância falhou.'))
-  panel = panelOf(fixture, 'startup')
-  const select2 = panel.querySelector('.kolnd-meu-pc__item select')
-  select2.value = 'inutil'
-  select2.dispatch('change')
-  await flushPromises()
-  assert.equal(lastToast(fixture), 'Importância falhou.')
+  // O frontend não chama mais nenhum comando de alterar importância.
+  assert.equal(
+    fixture.calls.some((call) => /importance/i.test(call.command)),
+    false
+  )
 
   // Lista vazia.
   const emptyFixture = createMeuPcFixture({
@@ -1446,6 +1332,165 @@ test('Atualizações: atualizar todos em fila, cancelar, progresso e detalhes', 
   assert.ok(panelOf(fixture, 'winget').querySelector('.kolnd-meu-pc__item'))
 })
 
+test('Atualizações: seleção por item, contador, lote selecionado, busy e reset', async () => {
+  const fixture = createMeuPcFixture()
+  await startScreen(fixture)
+  clickTab(fixture, 'winget')
+  await flushPromises()
+  const { doc } = fixture
+  let panel = panelOf(fixture, 'winget')
+
+  // Estado inicial: checkboxes acessíveis, contador zerado e lote desabilitado.
+  let checks = panel.querySelectorAll('.kolnd-winget-check')
+  assert.equal(checks.length, 2)
+  assert.equal(checks[0].getAttribute('role'), 'checkbox')
+  assert.equal(checks[0].getAttribute('aria-checked'), 'false')
+  assert.match(checks[0].getAttribute('aria-label'), /Selecionar atualização 7-Zip/)
+  assert.match(checks[1].getAttribute('aria-label'), /Selecionar atualização Mozilla\.Firefox/)
+  assert.match(panel.textContent, /0 itens selecionados/)
+  let batchButton = buttonByText(panel, 'Atualizar selecionados')
+  assert.ok(batchButton)
+  assert.equal(batchButton.disabled, true)
+  // Ações existentes continuam presentes: individual e "Atualizar todos".
+  assert.ok(buttonByText(panel, 'Atualizar todos (2)'))
+  assert.equal(
+    findAll(panel, (node) => node.tagName === 'BUTTON' && node.textContent.trim() === 'Atualizar')
+      .length,
+    2
+  )
+
+  // Selecionar o primeiro item: aria-checked, contador, habilitação, foco e destaque.
+  checks[0].dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  checks = panel.querySelectorAll('.kolnd-winget-check')
+  assert.equal(checks[0].getAttribute('aria-checked'), 'true')
+  assert.equal(checks[1].getAttribute('aria-checked'), 'false')
+  assert.match(panel.textContent, /1 item selecionado/)
+  assert.equal(buttonByText(panel, 'Atualizar selecionados').disabled, false)
+  assert.equal(
+    panel.querySelectorAll('.kolnd-winget-item')[0].getAttribute('data-selected'),
+    'true'
+  )
+  assert.equal(doc.activeElement, checks[0])
+
+  // Selecionar o segundo e depois desmarcar o primeiro.
+  checks[1].dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /2 itens selecionados/)
+  panel.querySelectorAll('.kolnd-winget-check')[0].dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.equal(
+    panel.querySelectorAll('.kolnd-winget-check')[0].getAttribute('aria-checked'),
+    'false'
+  )
+  assert.equal(
+    panel.querySelectorAll('.kolnd-winget-check')[1].getAttribute('aria-checked'),
+    'true'
+  )
+  assert.match(panel.textContent, /1 item selecionado/)
+
+  // Lote selecionado envia só o item marcado; busy bloqueia checkbox/edição.
+  const selectedDeferred = deferred()
+  fixture.overrides.system_winget_upgrade = () => selectedDeferred.promise
+  buttonByText(panel, 'Atualizar selecionados').dispatch('click')
+  await flushPromises()
+  const upgradeCalls = fixture.calls.filter((call) => call.command === 'system_winget_upgrade')
+  assert.equal(upgradeCalls.length, 1)
+  assert.deepEqual(upgradeCalls[0].args, { payload: { id: 'Mozilla.Firefox' } })
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Atualizando: Mozilla\.Firefox \(1 de 1\)/)
+  assert.equal(panel.querySelector('[role="progressbar"]').getAttribute('aria-valuemax'), '1')
+  assert.equal(buttonByText(panel, 'Atualizar selecionados').disabled, true)
+  assert.equal(buttonByText(panel, 'Atualizar todos (2)').disabled, true)
+  const busyCheck = panel.querySelectorAll('.kolnd-winget-check')[1]
+  assert.equal(busyCheck.disabled, true)
+  busyCheck.dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.equal(
+    panel.querySelectorAll('.kolnd-winget-check')[1].getAttribute('aria-checked'),
+    'true'
+  )
+  assert.match(panel.textContent, /1 item selecionado/)
+  selectedDeferred.resolve(ok({ ok: true, exitCode: 0, log: 'ok' }))
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Lote concluído: 1 atualizado\(s\)\./)
+  assert.equal(lastToast(fixture), 'Lote concluído: 1 atualizado(s).')
+  // Recarregar a lista zera a seleção.
+  assert.match(panel.textContent, /0 itens selecionados/)
+  assert.equal(buttonByText(panel, 'Atualizar selecionados').disabled, true)
+  delete fixture.overrides.system_winget_upgrade
+
+  // Cancelamento no lote selecionado interrompe a fila.
+  panel.querySelectorAll('.kolnd-winget-check')[0].dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  const cancelDeferred = deferred()
+  fixture.overrides.system_winget_upgrade = () => cancelDeferred.promise
+  fixture.overrides.system_winget_cancel = () => Promise.resolve(ok({ ok: true }))
+  buttonByText(panel, 'Atualizar selecionados').dispatch('click')
+  await flushPromises()
+  buttonByText(panelOf(fixture, 'winget'), 'Cancelar atualização em andamento').dispatch('click')
+  await flushPromises()
+  assert.equal(lastToast(fixture), 'Cancelamento solicitado ao winget.')
+  cancelDeferred.resolve(ok({ ok: false, cancelled: true, exitCode: null, log: 'cancelado' }))
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Lote concluído: 0 atualizado\(s\), 1 cancelado\(s\)\./)
+  assert.equal(fixture.calls.filter((call) => call.command === 'system_winget_upgrade').length, 2)
+  delete fixture.overrides.system_winget_cancel
+  delete fixture.overrides.system_winget_upgrade
+
+  // Erro no item do lote vira resumo com erro e detalhes.
+  panel.querySelectorAll('.kolnd-winget-check')[0].dispatch('click')
+  await flushPromises()
+  fixture.overrides.system_winget_upgrade = () => Promise.reject(new Error('Lote falhou.'))
+  buttonByText(panelOf(fixture, 'winget'), 'Atualizar selecionados').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /Lote concluído: 0 atualizado\(s\), 1 com erro\./)
+  assert.match(panel.textContent, /Lote falhou\./)
+  delete fixture.overrides.system_winget_upgrade
+
+  // Item em busy no "Atualizar" individual não pode ser (des)selecionado.
+  panel.querySelectorAll('.kolnd-winget-check')[0].dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  const singleDeferred = deferred()
+  fixture.overrides.system_winget_upgrade = () => singleDeferred.promise
+  buttonByText(panel.querySelectorAll('.kolnd-winget-item')[0], 'Atualizar').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  const singleCheck = panel.querySelectorAll('.kolnd-winget-check')[0]
+  assert.equal(singleCheck.disabled, true)
+  singleCheck.dispatch('click')
+  await flushPromises()
+  assert.equal(
+    panelOf(fixture, 'winget')
+      .querySelectorAll('.kolnd-winget-check')[0]
+      .getAttribute('aria-checked'),
+    'true'
+  )
+  singleDeferred.resolve(ok({ ok: true, exitCode: 0, log: '' }))
+  await flushPromises()
+  delete fixture.overrides.system_winget_upgrade
+
+  // Recarregar a aba (force) zera a seleção.
+  panel = panelOf(fixture, 'winget')
+  panel.querySelectorAll('.kolnd-winget-check')[0].dispatch('click')
+  await flushPromises()
+  assert.match(panelOf(fixture, 'winget').textContent, /1 item selecionado/)
+  await fixture.screen.loadTab('winget', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'winget')
+  assert.match(panel.textContent, /0 itens selecionados/)
+  assert.equal(buttonByText(panel, 'Atualizar selecionados').disabled, true)
+})
+
 test('Programas: desinstalar com confirmação, sucesso, admin, erro e cancelamento', async () => {
   const fixture = createMeuPcFixture()
   await startScreen(fixture)
@@ -1747,25 +1792,40 @@ test('Atualizações (winget): lista, verificar, cancelar, atualizar/busy, estad
   assert.ok(container)
 })
 
-test('Rede/DNS e Limpeza: render, estados vazios, modal e erros', async () => {
+test('Rede e Limpeza: render, estado vazio, modal e erros', async () => {
   const fixture = createMeuPcFixture()
   await startScreen(fixture)
   const { doc } = fixture
 
+  assert.equal(tabButton(fixture, 'network').textContent, 'Rede')
+  const callsBefore = fixture.calls.length
   clickTab(fixture, 'network')
   await flushPromises()
   let panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Wi-Fi/)
-  assert.match(panel.textContent, /DHCP/)
-  assert.match(panel.textContent, /Manual/)
-  assert.match(panel.textContent, /1\.1\.1\.1/)
-  assert.match(panel.textContent, /Nenhum servidor DNS informado/)
+  assert.match(panel.textContent, /Teste de rede/)
+  assert.match(panel.textContent, /Nenhum teste de rede realizado ainda\./)
+  assert.match(panel.textContent, /download, upload e ping/)
+  assert.ok(buttonByText(panel, 'Testar rede'))
+  assert.equal(panel.querySelector('input'), null)
+  assert.equal(panel.querySelector('[role="alert"]'), null)
+  // A aba Rede não consulta adaptadores nem comandos legados ao carregar.
+  const networkCalls = fixture.calls
+    .slice(callsBefore)
+    .filter((call) => call.command.startsWith('system_network') || call.command.startsWith('rede_'))
+  assert.equal(networkCalls.length, 0)
 
-  fixture.overrides.system_network_get = () => Promise.resolve(ok({ adapters: [] }))
+  fixture.overrides.system_speedtest_start = () => Promise.reject(new Error('rede indisponível'))
+  buttonByText(panel, 'Testar rede').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
+  await flushPromises()
+  panel = panelOf(fixture, 'network')
+  assert.match(panel.querySelector('[role="alert"]').textContent, /rede indisponível/)
+  assert.ok(buttonByText(panel, 'Tentar novamente'))
+  delete fixture.overrides.system_speedtest_start
   await fixture.screen.loadTab('network', true)
   await flushPromises()
   panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Nenhum adaptador de rede ativo foi encontrado\./)
+  assert.ok(buttonByText(panel, 'Tentar novamente'))
 
   // Limpeza: preview com lista, modal, limpar e fechar.
   clickTab(fixture, 'temp')
@@ -1896,6 +1956,7 @@ test('Programas, Saúde e Memória: render, busca, ações e erros', async () =>
   clickTab(fixture, 'health')
   await flushPromises()
   panel = panelOf(fixture, 'health')
+  assert.ok(panel.querySelector('.kolnd-health-card--history'))
   assert.match(panel.textContent, /RAM em uso/)
   assert.match(panel.textContent, /55,5%/)
   assert.match(panel.textContent, /Disco do sistema/)
@@ -1936,7 +1997,7 @@ test('Programas, Saúde e Memória: render, busca, ações e erros', async () =>
   assert.match(panel.textContent, /Disco D: livre/)
   assert.match(panel.textContent, /disco D: 30,0% livre/)
 
-  // Memória: snapshot completo, otimizar, erros, standby modal.
+  // Memória: snapshot completo, otimizar sem UAC e erros.
   clickTab(fixture, 'ram')
   await flushPromises()
   panel = panelOf(fixture, 'ram')
@@ -1963,39 +2024,11 @@ test('Programas, Saúde e Memória: render, busca, ações e erros', async () =>
   await flushPromises()
   assert.equal(lastToast(fixture), 'otimizar caiu')
 
-  // Standby: cancelar e solicitar elevação (cancelado, sucesso, erro, rejeição).
-  const { doc } = fixture
-  buttonByText(panelOf(fixture, 'ram'), 'Limpar memória standby (UAC)').dispatch('click')
-  let modal = doc.body.querySelector('.kolnd-modal')
-  assert.ok(modal)
-  buttonByText(modal, 'Cancelar').dispatch('click')
-  assert.equal(doc.body.querySelector('.kolnd-modal'), null)
-
-  fixture.overrides.system_ram_purge = () =>
-    Promise.resolve(ok({ ok: false, cancelled: true, error: 'UAC cancelado.' }))
-  buttonByText(panelOf(fixture, 'ram'), 'Limpar memória standby (UAC)').dispatch('click')
-  modal = doc.body.querySelector('.kolnd-modal')
-  buttonByText(modal, 'Solicitar elevação').dispatch('click')
-  await flushPromises()
-  assert.equal(lastToast(fixture), 'UAC cancelado.')
-  modal.querySelector('.kolnd-modal__close').dispatch('click')
-
-  fixture.overrides.system_ram_purge = () =>
-    Promise.resolve(ok({ ok: true, mode: 'purge', freedBytes: 1024 * 1024 * 1024 }))
-  buttonByText(panelOf(fixture, 'ram'), 'Limpar memória standby (UAC)').dispatch('click')
-  modal = doc.body.querySelector('.kolnd-modal')
-  buttonByText(modal, 'Solicitar elevação').dispatch('click')
-  await flushPromises()
-  assert.equal(lastToast(fixture), 'Memória standby limpa: 1,00 GB liberados.')
-  modal.querySelector('.kolnd-modal__close').dispatch('click')
-
-  fixture.overrides.system_ram_purge = () => Promise.reject(new Error('purge caiu'))
-  buttonByText(panelOf(fixture, 'ram'), 'Limpar memória standby (UAC)').dispatch('click')
-  modal = doc.body.querySelector('.kolnd-modal')
-  buttonByText(modal, 'Solicitar elevação').dispatch('click')
-  await flushPromises()
-  assert.equal(lastToast(fixture), 'purge caiu')
-  modal.querySelector('.kolnd-modal__close').dispatch('click')
+  assert.doesNotMatch(panelOf(fixture, 'ram').textContent, /Limpar memória standby|Limpar standby/)
+  assert.equal(
+    fixture.calls.filter((call) => call.command === 'system_ram_purge').length,
+    0
+  )
 
   // Snapshot com erro (com/sem mensagem), campos ausentes e sem processos.
   fixture.overrides.system_ram_get = () =>
@@ -2939,6 +2972,164 @@ test('HUD: categorias independentes persistem sem apagar itens e restauram prefe
   }
 })
 
+test('HUD: tamanho e opacidade aplicam em tempo real via patch parcial e refletem no overlay', async () => {
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  let nextInterval = 0
+  globalThis.setInterval = () => ++nextInterval
+  globalThis.clearInterval = () => {}
+  try {
+    const hud = defaultHudStatus()
+    hud.config.visible = true
+    const fixture = createMeuPcFixture({ data: { hud } })
+    await startScreen(fixture)
+    clickTab(fixture, 'hud')
+    await flushPromises()
+    const panel = panelOf(fixture, 'hud')
+    const overlay = fixture.container.querySelector('.kolnd-meu-pc__hud-overlay')
+    assert.equal(overlay.hidden, false)
+    assert.equal(overlay.style.width, '300px')
+    assert.equal(overlay.getAttribute('data-hud-width'), '300')
+    assert.equal(overlay.getAttribute('data-hud-background-opacity'), '60')
+
+    // Controles acessíveis de tamanho e opacidade presentes na configuração.
+    const widthRange = inputById(fixture, 'kolnd-hud-width-range')
+    const opacityRange = inputById(fixture, 'kolnd-hud-opacity-range')
+    assert.equal(widthRange.type, 'range')
+    assert.equal(widthRange.getAttribute('aria-valuemin'), '180')
+    assert.equal(widthRange.getAttribute('aria-valuemax'), '560')
+    assert.equal(widthRange.getAttribute('aria-valuenow'), '300')
+    assert.equal(opacityRange.type, 'range')
+    assert.equal(opacityRange.getAttribute('aria-valuemin'), '0')
+    assert.equal(opacityRange.getAttribute('aria-valuemax'), '100')
+    assert.equal(opacityRange.getAttribute('aria-valuenow'), '60')
+    assert.equal(inputById(fixture, 'kolnd-hud-width').getAttribute('aria-label'), 'Tamanho da sobreposição (largura em pixels)')
+    assert.equal(inputById(fixture, 'kolnd-hud-opacity').getAttribute('aria-label'), 'Opacidade do fundo da sobreposição (%)')
+    assert.ok(panel.querySelector('[data-hud-size-control="width"]'))
+    assert.ok(panel.querySelector('[data-hud-size-control="opacity"]'))
+
+    // Predefinição de tamanho persiste patch parcial e atualiza o overlay.
+    const presetGrande = panel.querySelector('[data-hud-width-preset="560"]')
+    assert.ok(presetGrande)
+    assert.equal(presetGrande.getAttribute('aria-pressed'), 'false')
+    presetGrande.dispatch('click')
+    await flushPromises()
+    let lastSet = fixture.calls
+      .filter((call) => call.command === 'system_hud_config_set')
+      .pop()
+    assert.deepEqual(lastSet.args, { payload: { width: 560 } })
+    assert.equal(fixture.data.hud.config.width, 560)
+    assert.equal(inputById(fixture, 'kolnd-hud-width').value, '560')
+    assert.equal(presetGrande.getAttribute('aria-pressed'), 'true')
+    assert.equal(overlay.style.width, '560px')
+    assert.equal(overlay.getAttribute('data-hud-width'), '560')
+
+    // Slider de largura: input + change não duplicam o patch.
+    const setCallsBeforeWidth = fixture.calls.filter(
+      (call) => call.command === 'system_hud_config_set'
+    ).length
+    widthRange.value = '420'
+    widthRange.dispatch('input')
+    widthRange.dispatch('change')
+    await flushPromises()
+    assert.equal(
+      fixture.calls.filter((call) => call.command === 'system_hud_config_set').length,
+      setCallsBeforeWidth + 1
+    )
+    lastSet = fixture.calls.filter((call) => call.command === 'system_hud_config_set').pop()
+    assert.deepEqual(lastSet.args, { payload: { width: 420 } })
+    assert.equal(fixture.data.hud.config.width, 420)
+    assert.equal(inputById(fixture, 'kolnd-hud-width').value, '420')
+    assert.equal(widthRange.getAttribute('aria-valuenow'), '420')
+    assert.equal(overlay.style.width, '420px')
+
+    // Campo numérico de largura: digitação válida persiste normalizada e
+    // valores fora dos limites não são enviados.
+    const widthInput = inputById(fixture, 'kolnd-hud-width')
+    widthInput.value = '435'
+    widthInput.dispatch('input')
+    await flushPromises()
+    lastSet = fixture.calls.filter((call) => call.command === 'system_hud_config_set').pop()
+    assert.deepEqual(lastSet.args, { payload: { width: 440 } })
+    assert.equal(overlay.style.width, '440px')
+    const setCallsBeforeInvalid = fixture.calls.filter(
+      (call) => call.command === 'system_hud_config_set'
+    ).length
+    widthInput.value = '9999'
+    widthInput.dispatch('input')
+    widthInput.dispatch('change')
+    await flushPromises()
+    assert.equal(
+      fixture.calls.filter((call) => call.command === 'system_hud_config_set').length,
+      setCallsBeforeInvalid
+    )
+    assert.equal(widthInput.getAttribute('aria-invalid'), 'true')
+    widthInput.value = '350'
+    widthInput.dispatch('change')
+    await flushPromises()
+    assert.equal(widthInput.getAttribute('aria-invalid'), null)
+    lastSet = fixture.calls.filter((call) => call.command === 'system_hud_config_set').pop()
+    assert.deepEqual(lastSet.args, { payload: { width: 350 } })
+
+    // Opacidade por slider e campo numérico (passo de 5, 0–100%).
+    opacityRange.value = '25'
+    opacityRange.dispatch('input')
+    await flushPromises()
+    lastSet = fixture.calls.filter((call) => call.command === 'system_hud_config_set').pop()
+    assert.deepEqual(lastSet.args, { payload: { backgroundOpacity: 25 } })
+    assert.equal(fixture.data.hud.config.backgroundOpacity, 25)
+    assert.equal(inputById(fixture, 'kolnd-hud-opacity').value, '25')
+    assert.equal(opacityRange.getAttribute('aria-valuenow'), '25')
+    assert.equal(overlay.getAttribute('data-hud-background-opacity'), '25')
+    const opacityInput = inputById(fixture, 'kolnd-hud-opacity')
+    opacityInput.value = '83'
+    opacityInput.dispatch('change')
+    await flushPromises()
+    lastSet = fixture.calls.filter((call) => call.command === 'system_hud_config_set').pop()
+    assert.deepEqual(lastSet.args, { payload: { backgroundOpacity: 85 } })
+    assert.equal(inputById(fixture, 'kolnd-hud-opacity').value, '85')
+    assert.equal(overlay.getAttribute('data-hud-background-opacity'), '85')
+    const setCallsBeforeOpacityInvalid = fixture.calls.filter(
+      (call) => call.command === 'system_hud_config_set'
+    ).length
+    opacityInput.value = '200'
+    opacityInput.dispatch('change')
+    await flushPromises()
+    assert.equal(
+      fixture.calls.filter((call) => call.command === 'system_hud_config_set').length,
+      setCallsBeforeOpacityInvalid
+    )
+    assert.equal(opacityInput.getAttribute('aria-invalid'), 'true')
+    opacityInput.value = '85'
+    opacityInput.dispatch('change')
+
+    // Escala também persiste em tempo real.
+    const scaleSelect = inputById(fixture, 'kolnd-hud-scale')
+    scaleSelect.value = 'grande'
+    scaleSelect.dispatch('change')
+    await flushPromises()
+    lastSet = fixture.calls.filter((call) => call.command === 'system_hud_config_set').pop()
+    assert.deepEqual(lastSet.args, { payload: { scale: 'grande' } })
+    assert.equal(fixture.data.hud.config.scale, 'grande')
+    assert.equal(overlay.getAttribute('data-hud-scale'), 'grande')
+
+    // Erro ao persistir mostra toast e restaura o estado real do backend.
+    fixture.overrides.system_hud_config_set = () => Promise.resolve(fail('tamanho recusado'))
+    widthRange.value = '500'
+    widthRange.dispatch('input')
+    await flushPromises()
+    assert.equal(lastToast(fixture), 'tamanho recusado')
+    assert.equal(fixture.data.hud.config.width, 350)
+    assert.equal(inputById(fixture, 'kolnd-hud-width').value, '350')
+    assert.equal(overlay.style.width, '350px')
+    delete fixture.overrides.system_hud_config_set
+    fixture.screen.destroy()
+  } finally {
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
 test('HUD FPS: motor ausente, campos padrão, leitura inválida, overlay visível e erros', async () => {
   const fixture = createMeuPcFixture({
     data: {
@@ -3180,15 +3371,18 @@ test('tela sem invoke/win mostra erro de integração em todas as abas', async (
   screen.destroy()
 })
 
-test('Rede/DNS: teste de velocidade com confirmação, progresso, cancelamento, sucesso, erro e retry', async () => {
+test('Rede: teste de velocidade com 3 rodadas, ping, progresso, cancelamento, sucesso, erro e retry', async () => {
   const fixture = createMeuPcFixture()
   await startScreen(fixture)
   clickTab(fixture, 'network')
   await flushPromises()
   const { bus } = fixture
   let panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Velocidade da conexão/)
+  assert.equal(tabButton(fixture, 'network').textContent, 'Rede')
+  assert.match(panel.textContent, /Teste de rede/)
   assert.match(panel.textContent, /Sob demanda/)
+  assert.match(panel.textContent, /3 rodadas/)
+  assert.match(panel.textContent, /ping/)
   // Progresso fora de execução e inválido é ignorado sem quebrar a tela.
   bus.emit('system:speedtest-progress', {
     phase: 'download',
@@ -3199,32 +3393,48 @@ test('Rede/DNS: teste de velocidade com confirmação, progresso, cancelamento, 
     mbps: null
   })
 
-  const testButton = buttonByText(panel, 'Testar conexão')
+  const testButton = buttonByText(panel, 'Testar rede')
   assert.ok(testButton)
   testButton.dispatch('click')
   panel = panelOf(fixture, 'network')
   assert.match(panel.textContent, /O teste baixa e envia bytes anônimos/)
+  assert.match(panel.textContent, /3 rodadas/)
   assert.ok(buttonByText(panel, 'Iniciar teste'))
   buttonByText(panel, 'Agora não').dispatch('click')
   panel = panelOf(fixture, 'network')
-  assert.ok(buttonByText(panel, 'Testar conexão'))
+  assert.ok(buttonByText(panel, 'Testar rede'))
   assert.equal(fixture.calls.filter((call) => call.command === 'system_speedtest_start').length, 0)
 
   // Inicia com deferred para observar estado de execução e progresso em tempo real.
   const started = deferred()
-  fixture.overrides.system_speedtest_start = () => started.promise
-  buttonByText(panel, 'Testar conexão').dispatch('click')
+  let startCalls = 0
+  fixture.overrides.system_speedtest_start = () => {
+    startCalls += 1
+    return started.promise
+  }
+  buttonByText(panel, 'Testar rede').dispatch('click')
   buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
   await flushPromises()
   panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Conectando ao servidor neutro…/)
-  const statusNode = panel.querySelector('.kolnd-meu-pc__speedtest-status')
+  assert.match(panel.textContent, /Rodada 1 de 3 · Conectando ao servidor neutro…/)
+  const statusNode = panel.querySelector('.kolnd-network__status')
   assert.equal(statusNode.getAttribute('role'), 'status')
   assert.equal(statusNode.getAttribute('aria-live'), 'polite')
   const progressNode = panel.querySelector('[role="progressbar"]')
   assert.ok(progressNode)
   assert.equal(Number(progressNode.value), 0)
+  assert.equal(progressNode.getAttribute('aria-label'), 'Progresso do ping')
   assert.ok(buttonByText(panel, 'Cancelar'))
+  const stages = panel.querySelectorAll('.kolnd-network__stage')
+  assert.deepEqual(
+    stages.map((stage) => stage.dataset.stage),
+    ['ping', 'download', 'upload']
+  )
+  assert.equal(stages[0].dataset.state, 'current')
+  assert.equal(stages[1].dataset.state, 'pending')
+  assert.equal(stages[2].dataset.state, 'pending')
+  assert.match(panel.textContent, /Ping/)
+  assert.match(panel.textContent, /Medindo…/)
 
   bus.emit('system:speedtest-progress', {
     phase: 'download',
@@ -3248,6 +3458,10 @@ test('Rede/DNS: teste de velocidade com confirmação, progresso, cancelamento, 
   assert.equal(liveProgress.getAttribute('aria-valuenow'), '40')
   assert.equal(liveProgress.getAttribute('aria-label'), 'Progresso do download')
   assert.match(panel.textContent, /1,00 MB · 2,0 s de 5,0 s/)
+  let liveStages = panel.querySelectorAll('.kolnd-network__stage')
+  assert.equal(liveStages[0].dataset.state, 'done')
+  assert.equal(liveStages[1].dataset.state, 'current')
+  assert.equal(liveStages[2].dataset.state, 'pending')
   bus.emit('system:speedtest-progress', {
     phase: 'upload',
     bytes: 2097152,
@@ -3261,30 +3475,39 @@ test('Rede/DNS: teste de velocidade com confirmação, progresso, cancelamento, 
     panel.querySelector('[role="progressbar"]').getAttribute('aria-label'),
     'Progresso do upload'
   )
+  liveStages = panel.querySelectorAll('.kolnd-network__stage')
+  assert.equal(liveStages[1].dataset.state, 'done')
+  assert.equal(liveStages[2].dataset.state, 'current')
 
   started.resolve(ok(defaultSpeedTestResult()))
   await flushPromises()
   panel = panelOf(fixture, 'network')
+  assert.equal(startCalls, SPEED_TEST_ROUNDS)
+  assert.equal(fixture.calls.filter((call) => call.command === 'system_speedtest_start').length, 3)
   assert.match(panel.textContent, /Download/)
+  assert.match(panel.textContent, /Upload/)
+  assert.match(panel.textContent, /Ping/)
   assert.match(panel.textContent, /120,4 Mbps/)
   assert.match(panel.textContent, /45,6 Mbps/)
   assert.match(panel.textContent, /18 ms/)
-  assert.match(panel.textContent, /14,3 MB em 1,0 s/)
-  assert.ok(buttonByText(panel, 'Testar novamente'))
+  assert.match(panel.textContent, /42,9 MB em 3,0 s/)
+  assert.match(panel.textContent, /14,3 MB em 2,7 s/)
+  assert.match(panel.textContent, /Média de 3 rodadas · jitter 0 ms/)
+  assert.ok(buttonByText(panel, 'Testar rede'))
   assert.equal(panel.querySelector('[role="alert"]'), null)
 
-  // Erro de IPC na execução: mensagem amigável e retry.
+  // Erro de IPC na execução: mensagem amigável e "Tentar novamente".
   fixture.overrides.system_speedtest_start = () => Promise.reject(new Error('rede caiu'))
-  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panel, 'Testar rede').dispatch('click')
   buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
   await flushPromises()
   panel = panelOf(fixture, 'network')
   const alert = panel.querySelector('[role="alert"]')
   assert.ok(alert)
   assert.match(alert.textContent, /rede caiu/)
-  assert.ok(buttonByText(panel, 'Testar novamente'))
+  assert.ok(buttonByText(panel, 'Tentar novamente'))
 
-  // Resultado parcial (upload falhou) mostra cards + erro.
+  // Resultado parcial (upload falhou) mostra cards + erro e não repete rodadas.
   fixture.overrides.system_speedtest_start = () =>
     Promise.resolve(
       ok({
@@ -3297,13 +3520,17 @@ test('Rede/DNS: teste de velocidade com confirmação, progresso, cancelamento, 
         })
       })
     )
-  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panel, 'Tentar novamente').dispatch('click')
   buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
   await flushPromises()
   panel = panelOf(fixture, 'network')
   assert.match(panel.textContent, /120,4 Mbps/)
   assert.match(panel.textContent, /—/)
   assert.match(panel.querySelector('[role="alert"]').textContent, /O upload falhou\./)
+  assert.ok(buttonByText(panel, 'Tentar novamente'))
+  // Botão de retry abre a confirmação antes de rodar de novo.
+  buttonByText(panel, 'Tentar novamente').dispatch('click')
+  assert.ok(buttonByText(panelOf(fixture, 'network'), 'Iniciar teste'))
 
   // Cancelado: aviso de status, sem cards.
   fixture.overrides.system_speedtest_start = () =>
@@ -3320,31 +3547,32 @@ test('Rede/DNS: teste de velocidade com confirmação, progresso, cancelamento, 
         uploadMs: null,
         latencyMs: null,
         jitterMs: null,
-        error: 'Teste de velocidade cancelado.'
+        error: 'Teste de rede cancelado.'
       })
     )
-  buttonByText(panel, 'Testar novamente').dispatch('click')
   buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
   await flushPromises()
   panel = panelOf(fixture, 'network')
   const notice = panel.querySelector('[role="status"].kolnd-meu-pc__notice')
   assert.ok(notice)
-  assert.match(notice.textContent, /Teste de velocidade cancelado; nenhum resultado foi salvo\./)
+  assert.match(notice.textContent, /Teste de rede cancelado; nenhum resultado foi salvo\./)
+  assert.equal(panel.querySelector('.kolnd-network__results'), null)
 
   // Resposta em formato inesperado.
   fixture.overrides.system_speedtest_start = () => Promise.resolve(ok({ ok: 'sim' }))
-  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panel, 'Testar rede').dispatch('click')
   buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
   await flushPromises()
   panel = panelOf(fixture, 'network')
   assert.match(panel.textContent, /formato inesperado/)
+  assert.ok(buttonByText(panel, 'Tentar novamente'))
 
   // Cancelamento pelo botão: pede cancelamento, mostra Cancelando…; erro vira toast.
   const activeStart = deferred()
   fixture.overrides.system_speedtest_start = () => activeStart.promise
   let cancelDeferred = deferred()
   fixture.overrides.system_speedtest_cancel = () => cancelDeferred.promise
-  buttonByText(panel, 'Testar novamente').dispatch('click')
+  buttonByText(panel, 'Tentar novamente').dispatch('click')
   buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
   await flushPromises()
   panel = panelOf(fixture, 'network')
@@ -3383,22 +3611,25 @@ test('Rede/DNS: teste de velocidade com confirmação, progresso, cancelamento, 
       uploadMs: null,
       latencyMs: null,
       jitterMs: null,
-      error: 'Teste de velocidade cancelado.'
+      error: 'Teste de rede cancelado.'
     })
   )
   await flushPromises()
   panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Teste de velocidade cancelado; nenhum resultado foi salvo\./)
-  assert.ok(buttonByText(panel, 'Testar novamente'))
+  assert.match(panel.textContent, /Teste de rede cancelado; nenhum resultado foi salvo\./)
+  assert.ok(buttonByText(panel, 'Testar rede'))
 
-  // Sem adaptadores, o teste de velocidade continua disponível.
-  fixture.overrides.system_network_get = () => Promise.resolve(ok({ adapters: [] }))
+  // Recarregar a aba não chama adaptadores nem comandos legados; o cartão segue disponível.
+  const callsBeforeReload = fixture.calls.length
   await fixture.screen.loadTab('network', true)
   await flushPromises()
   panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Nenhum adaptador de rede ativo foi encontrado\./)
-  assert.match(panel.textContent, /Velocidade da conexão/)
-  assert.ok(buttonByText(panel, 'Testar novamente'))
+  assert.match(panel.textContent, /Teste de rede/)
+  assert.ok(buttonByText(panel, 'Testar rede'))
+  const reloadCalls = fixture.calls
+    .slice(callsBeforeReload)
+    .filter((call) => call.command.startsWith('system_network') || call.command.startsWith('rede_'))
+  assert.equal(reloadCalls.length, 0)
 })
 
 test('destruir a tela durante o teste de velocidade pede cancelamento', async () => {
@@ -3408,7 +3639,7 @@ test('destruir a tela durante o teste de velocidade pede cancelamento', async ()
   await flushPromises()
   const pending = deferred()
   fixture.overrides.system_speedtest_start = () => pending.promise
-  buttonByText(panelOf(fixture, 'network'), 'Testar conexão').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Testar rede').dispatch('click')
   buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
   await flushPromises()
   // Simula falha síncrona do invoke ao cancelar no destroy: o catch é best-effort.
@@ -3928,7 +4159,31 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   clickTab(fixture, 'health')
   await flushPromises()
   let panel = panelOf(fixture, 'health')
+  assert.ok(panel.querySelector('.kolnd-health'))
   assert.match(panel.textContent, /Saúde do Windows/)
+  assert.ok(panel.querySelector('.kolnd-health-summary'))
+  assert.ok(panel.querySelector('.kolnd-health-summary-icon'))
+  assert.match(panel.querySelector('.kolnd-health-summary').textContent, /Visão geral da saúde/)
+  assert.equal(panel.querySelector('.kolnd-health-summary-status').getAttribute('role'), 'status')
+  assert.equal(panel.querySelectorAll('.kolnd-health-overview .kolnd-health-stat').length, 4)
+  assert.equal(panel.querySelectorAll('.kolnd-health-card').length, 4)
+  assert.ok(panel.querySelector('.kolnd-health-card--windows .kolnd-health-card-icon--windows'))
+  assert.ok(panel.querySelector('.kolnd-health-card--disks .kolnd-health-card-icon--disks'))
+  assert.ok(panel.querySelector('.kolnd-health-card--trend .kolnd-health-card-icon--trend'))
+  assert.ok(panel.querySelector('.kolnd-health-card--history .kolnd-health-card-icon--history'))
+  const initialProgress = panel.querySelector('.kolnd-health-card--windows [role="progressbar"]')
+  assert.ok(initialProgress)
+  assert.equal(initialProgress.getAttribute('aria-valuemin'), '0')
+  assert.equal(initialProgress.getAttribute('aria-valuemax'), '100')
+  assert.equal(initialProgress.getAttribute('aria-valuenow'), '0')
+  assert.equal(initialProgress.getAttribute('aria-valuetext'), 'Progresso indeterminado')
+  assert.equal(initialProgress.getAttribute('data-indeterminate'), 'true')
+  const initialSteps = panel.querySelectorAll('.kolnd-health-step')
+  assert.equal(initialSteps.length, 4)
+  assert.equal(
+    initialSteps.every((step) => step.classList.contains('kolnd-health-step--pending')),
+    true
+  )
   assert.match(panel.textContent, /Aguardando início/)
   assert.match(panel.textContent, /SSD NVMe/)
   assert.match(panel.textContent, /Leitura básica \(sem administrador\)/)
@@ -3938,6 +4193,16 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   assert.match(panel.textContent, /Alertas de saúde: desativados/)
   assert.match(panel.textContent, /CPU 55,5 °C/)
   assert.match(panel.textContent, /Log: C:\\ProgramData\\Kolnd Hub\\saude\\ultimo\.log/)
+  const initialDisk = panel.querySelector('.kolnd-health-disk')
+  assert.ok(initialDisk)
+  assert.equal(initialDisk.getAttribute('data-tone'), 'success')
+  const initialVolumeMeter = panel.querySelector(
+    '.kolnd-health-volume [role="progressbar"]'
+  )
+  assert.ok(initialVolumeMeter)
+  assert.equal(initialVolumeMeter.getAttribute('aria-valuenow'), '50')
+  assert.equal(initialVolumeMeter.getAttribute('aria-valuemin'), '0')
+  assert.equal(initialVolumeMeter.getAttribute('aria-valuemax'), '100')
   let startBtn = buttonByText(panel, 'Verificar Windows (DISM + SFC)')
   let cancelBtn = buttonByText(panel, 'Cancelar verificação')
   assert.equal(startBtn.disabled, false)
@@ -3960,6 +4225,11 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   panel = panelOf(fixture, 'health')
   assert.match(panel.textContent, /Preparando \(UAC\)/)
   assert.match(panel.textContent, /indeterminado/)
+  assert.equal(panel.querySelector('.kolnd-health-summary').getAttribute('data-tone'), 'accent')
+  assert.match(
+    panel.querySelector('.kolnd-health-summary-badge').textContent,
+    /Verificação em andamento/
+  )
   startBtn = buttonByText(panel, 'Verificar Windows (DISM + SFC)')
   cancelBtn = buttonByText(panel, 'Cancelar verificação')
   assert.equal(startBtn.disabled, true)
@@ -3981,6 +4251,15 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   assert.match(panel.textContent, /SFC — verificação de arquivos/)
   assert.match(panel.textContent, /100%/)
   assert.match(panel.textContent, /1 min 35 s/)
+  const progressNode = panel.querySelector('.kolnd-health-card--windows [role="progressbar"]')
+  assert.equal(progressNode.getAttribute('aria-valuenow'), '100')
+  assert.equal(progressNode.getAttribute('aria-valuetext'), '100%')
+  assert.equal(progressNode.getAttribute('data-indeterminate'), null)
+  assert.equal(progressNode.querySelector('.kolnd-health-progress-fill').style.width, '100%')
+  const progressSteps = panel.querySelectorAll('.kolnd-health-step')
+  assert.equal(progressSteps[2].classList.contains('kolnd-health-step--done'), true)
+  assert.equal(progressSteps[3].classList.contains('kolnd-health-step--active'), true)
+  assert.equal(progressSteps[3].getAttribute('aria-current'), 'step')
 
   cancelBtn = buttonByText(panel, 'Cancelar verificação')
   cancelBtn.dispatch('click')
@@ -4002,6 +4281,16 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   })
   panel = panelOf(fixture, 'health')
   assert.match(panel.textContent, /Reparado: Reparos aplicados\./)
+  const doneResult = panel.querySelector('.kolnd-health-result')
+  assert.equal(doneResult.hidden, false)
+  assert.equal(doneResult.getAttribute('data-tone'), 'success')
+  assert.equal(
+    panel
+      .querySelectorAll('.kolnd-health-step')
+      .every((step) => step.classList.contains('kolnd-health-step--done')),
+    true
+  )
+  assert.equal(panel.querySelector('.kolnd-health-summary').getAttribute('data-tone'), 'success')
   assert.equal(buttonByText(panel, 'Cancelar verificação').hidden, true)
   assert.equal(buttonByText(panel, 'Verificar Windows (DISM + SFC)').disabled, false)
 
@@ -4125,6 +4414,13 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   assert.match(panel.textContent, /82%/)
   assert.match(panel.textContent, /1\.234 h/)
   assert.match(panel.textContent, /45,0 °C/)
+  const wearMeter = panel.querySelector('[aria-label="Desgaste do disco SSD NVMe"]')
+  assert.ok(wearMeter)
+  assert.equal(wearMeter.getAttribute('role'), 'progressbar')
+  assert.equal(wearMeter.getAttribute('aria-valuenow'), '82')
+  assert.equal(wearMeter.getAttribute('aria-valuemin'), '0')
+  assert.equal(wearMeter.getAttribute('aria-valuemax'), '100')
+  assert.equal(wearMeter.getAttribute('data-tone'), 'warning')
   assert.ok(
     fixture.calls.filter((item) => item.command === 'saude_tendencia_get_history').length >
       trendCallsBefore
@@ -4246,6 +4542,10 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   assert.match(panel.textContent, /Nenhuma amostra de tendência registrada ainda\./)
   assert.match(panel.textContent, /Última amostra/)
   assert.match(panel.textContent, /Sem métricas|Sem amostras/)
+  const alertChips = panel.querySelectorAll('.kolnd-health-alert-chip')
+  assert.equal(alertChips.length, 1)
+  assert.match(alertChips[0].textContent, /Temperatura da CPU alta/)
+  assert.ok(panel.querySelector('.kolnd-health-card--trend .kolnd-health-controls [role="switch"]'))
 
   // Amostra sem métricas (fallback "Sem métricas").
   fixture.data.healthTrend = [
@@ -4306,287 +4606,153 @@ test('Saúde: Windows (DISM/SFC), discos, tendência e alertas', async () => {
   delete fixture.overrides.saude_discos_get
 })
 
-test('Rede/DNS: status, aplicar/desfazer, teste de conexão, validações e falhas', async () => {
+test('Rede: aba somente com teste de rede, helpers de média/ping e rodadas parciais', async () => {
+  assert.ok(SPEED_TEST_ROUNDS >= 3)
+  assert.equal(computePingJitterMs([10, 20, 15]), 8)
+  assert.equal(computePingJitterMs([18]), null)
+  assert.equal(computePingJitterMs(null), null)
+  assert.equal(computePingJitterMs([18, 'x', -1]), null)
+
+  const aggregate = aggregateSpeedTestRounds([
+    {
+      ok: true,
+      at: NOW,
+      downloadMbps: 100,
+      uploadMbps: 20,
+      downloadBytes: 1000,
+      uploadBytes: 200,
+      downloadMs: 1000,
+      uploadMs: 500,
+      latencyMs: 10,
+      jitterMs: null
+    },
+    {
+      ok: true,
+      at: NOW,
+      downloadMbps: 200,
+      uploadMbps: 40,
+      downloadBytes: 2000,
+      uploadBytes: 400,
+      downloadMs: 1000,
+      uploadMs: 500,
+      latencyMs: 20,
+      jitterMs: null
+    },
+    {
+      ok: true,
+      at: NOW,
+      downloadMbps: 120,
+      uploadMbps: 60,
+      downloadBytes: 3000,
+      uploadBytes: 600,
+      downloadMs: 1000,
+      uploadMs: 500,
+      latencyMs: 30,
+      jitterMs: null
+    }
+  ])
+  assert.equal(aggregate.ok, true)
+  assert.equal(aggregate.downloadMbps, 140)
+  assert.equal(aggregate.uploadMbps, 40)
+  assert.equal(aggregate.downloadBytes, 6000)
+  assert.equal(aggregate.uploadBytes, 1200)
+  assert.equal(aggregate.downloadMs, 3000)
+  assert.equal(aggregate.uploadMs, 1500)
+  assert.equal(aggregate.latencyMs, 20)
+  assert.equal(aggregate.jitterMs, 10)
+  assert.equal('error' in aggregate, false)
+
+  const partial = aggregateSpeedTestRounds(
+    [
+      {
+        ok: true,
+        at: NOW,
+        downloadMbps: 90,
+        uploadMbps: 30,
+        downloadBytes: 1000,
+        uploadBytes: 200,
+        downloadMs: 1000,
+        uploadMs: 500,
+        latencyMs: 12,
+        jitterMs: null
+      }
+    ],
+    'Upload falhou.'
+  )
+  assert.equal(partial.ok, false)
+  assert.equal(partial.downloadMbps, 90)
+  assert.equal(partial.latencyMs, 12)
+  assert.equal(partial.error, 'Upload falhou.')
+  assert.equal(aggregateSpeedTestRounds([]), null)
+  assert.equal(aggregateSpeedTestRounds([{ ok: false, error: 'sem medição' }]), null)
+  assert.equal(aggregateSpeedTestRounds(null), null)
+
   const fixture = createMeuPcFixture()
   await startScreen(fixture)
-  const { doc } = fixture
   clickTab(fixture, 'network')
   await flushPromises()
-  let panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Rede e DNS/)
-  assert.match(panel.textContent, /Wi-Fi \(#7\)/)
-  assert.match(panel.textContent, /Intel Wi-Fi 6/)
-  assert.match(panel.textContent, /Ignorados \(1\)/)
-  assert.match(panel.textContent, /ZeroTier One/)
-  assert.match(panel.textContent, /nunca recebe alteração de DNS/)
-  const initialInput = panel.querySelector('#kolnd-rede-dns-servers-7')
-  assert.ok(initialInput)
-  assert.equal(initialInput.value, '1.1.1.1, 8.8.8.8')
-
-  // Entrada inválida é recusada localmente, sem chamar o IPC.
-  initialInput.value = 'lixo'
-  buttonByText(panel, 'Aplicar DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.querySelector('[role="alert"]').textContent, /IPv4 válidos/)
-  assert.equal(fixture.calls.filter((call) => call.command === 'rede_dns_apply').length, 0)
-
-  // Aplicar DNS: estado ocupado, payload validado e backup/status atualizados.
-  const applyDeferred = deferred()
-  let applyArgs = null
-  fixture.overrides.rede_dns_apply = (args) => {
-    applyArgs = args
-    return applyDeferred.promise
-  }
-  const input = panelOf(fixture, 'network').querySelector('#kolnd-rede-dns-servers-7')
-  input.value = '1.0.0.1, 1.1.1.1'
-  buttonByText(panelOf(fixture, 'network'), 'Aplicar DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  const applyingButton = buttonByText(panel, 'Aplicando…')
-  assert.ok(applyingButton)
-  assert.equal(applyingButton.disabled, true)
-  applyingButton.dispatch('click')
-  assert.deepEqual(applyArgs, { payload: { adapterIndex: 7, servers: ['1.0.0.1', '1.1.1.1'] } })
-  assert.equal(fixture.calls.filter((call) => call.command === 'rede_dns_apply').length, 1)
-  delete fixture.overrides.rede_dns_apply
-  fixture.data.redeDns = {
-    ...defaultRedeDnsStatus(),
-    adapters: defaultRedeDnsStatus().adapters.map((item) =>
-      item.index === 7 ? { ...item, enderecos: ['1.0.0.1', '1.1.1.1'] } : item
+  const panel = panelOf(fixture, 'network')
+  assert.equal(tabButton(fixture, 'network').textContent, 'Rede')
+  assert.match(panel.textContent, /Teste de rede/)
+  assert.match(panel.textContent, /download e upload em Mbps e ping em ms/)
+  assert.match(panel.textContent, /Nenhum teste de rede realizado ainda\./)
+  assert.ok(buttonByText(panel, 'Testar rede'))
+  assert.ok(panel.querySelector('.kolnd-network__card'))
+  assert.equal(panel.querySelectorAll('.kolnd-meu-pc__item').length, 0)
+  assert.equal(panel.querySelector('input'), null)
+  assert.equal(panel.querySelector('select'), null)
+  assert.equal(
+    fixture.calls.some(
+      (call) => call.command.startsWith('rede_') || call.command.startsWith('system_network')
     ),
-    backup: {
-      adapterIndex: 7,
-      adapterAlias: 'Wi-Fi',
-      servers: ['1.1.1.1', '8.8.8.8'],
-      at: NOW
-    }
-  }
-  applyDeferred.resolve(
-    ok({
-      success: true,
-      backup: fixture.data.redeDns.backup,
-      servers: ['1.0.0.1', '1.1.1.1'],
-      at: NOW
-    })
+    false
   )
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /DNS aplicado \(1\.0\.0\.1, 1\.1\.1\.1\)/)
-  assert.match(panel.textContent, /Backup disponível: Wi-Fi \(#7\)/)
-  assert.match(panel.textContent, /salvo em/)
-  assert.ok(buttonByText(panel, 'Desfazer DNS'))
 
-  // Desfazer DNS: sucesso limpa backup e restaura aviso.
-  buttonByText(panel, 'Desfazer DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.equal(fixture.calls.filter((call) => call.command === 'rede_dns_undo').length, 1)
-  assert.match(panel.textContent, /DNS anterior restaurado/)
-  assert.equal(buttonByText(panel, 'Desfazer DNS'), null)
-
-  // Teste de conexão: estado Testando…, resposta renderizada e ranking.
-  const testDeferred = deferred()
-  fixture.overrides.rede_dns_test = () => testDeferred.promise
-  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  const testingButton = buttonByText(panel, 'Testando…')
-  assert.ok(testingButton)
-  assert.equal(testingButton.disabled, true)
-  testingButton.dispatch('click')
-  delete fixture.overrides.rede_dns_test
-  testDeferred.resolve(ok(defaultRedeDnsTest()))
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Gateway 192\.168\.1\.1: latência 4,2 ms/)
-  assert.match(panel.textContent, /Internet: 12,5 ms · perda 25,0% em 4 conexões TCP neutras/)
-  assert.match(panel.textContent, /DNS Cloudflare: mediana 18,2 ms · p95 25,4 ms/)
-  assert.match(panel.textContent, /Ranking de resolvedores/)
-  assert.match(panel.textContent, /DNS atual do adaptador/)
-  assert.match(panel.textContent, /Melhor/)
-  assert.equal(fixture.calls.filter((call) => call.command === 'rede_dns_test').length, 1)
-
-  // Resultado de teste com erro de negócio, sem conexão e sem suporte.
-  fixture.overrides.rede_dns_test = () =>
-    Promise.resolve(
-      ok({
-        supported: true,
-        at: null,
-        adapters: [],
-        principal: null,
-        conexao: null,
-        ranking: [],
-        melhor: null,
-        error: 'Não foi possível ler os adaptadores de rede agora.'
-      })
-    )
-  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Não foi possível ler os adaptadores de rede agora\./)
-  assert.match(panel.textContent, /Nenhuma medição de conexão foi retornada\./)
-
-  fixture.overrides.rede_dns_test = () =>
-    Promise.resolve(
-      ok({
-        supported: true,
-        at: NOW,
-        adapters: [],
-        principal: 1,
-        conexao: {
-          gateway: null,
-          internet: { latenciaMs: null, perdaPercent: 100, amostras: 4 },
-          dns: null
-        },
-        ranking: [],
-        melhor: null
-      })
-    )
-  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Gateway: sem gateway padrão detectado\./)
-  assert.match(panel.textContent, /Internet: — · perda 100,0%/)
-  assert.match(panel.textContent, /Nenhum resolvedor DNS respondeu no teste\./)
-
-  fixture.overrides.rede_dns_test = () => Promise.resolve(ok({ supported: false }))
-  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Rede e DNS só está disponível no Windows\./)
-
-  // Formato inesperado e rejeição no teste.
-  fixture.overrides.rede_dns_test = () => Promise.resolve(ok('texto'))
-  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /formato inesperado/)
-  fixture.overrides.rede_dns_test = () => Promise.reject(new Error('rede caiu'))
-  buttonByText(panel, 'Testar rede e DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /rede caiu/)
-  delete fixture.overrides.rede_dns_test
-
-  // Falhas ao aplicar: negócio, formato inesperado, rejeição e status pós-ação.
-  fixture.overrides.rede_dns_apply = () =>
-    Promise.resolve(ok({ success: false, error: 'O adaptador escolhido não existe mais.' }))
-  buttonByText(panel, 'Aplicar DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /O adaptador escolhido não existe mais\./)
-
-  fixture.overrides.rede_dns_apply = () => Promise.resolve(ok(null))
-  buttonByText(panel, 'Aplicar DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /formato inesperado|Resposta inesperada ao aplicar o DNS\./)
-
-  fixture.overrides.rede_dns_apply = () => Promise.reject(new Error('apply caiu'))
-  buttonByText(panel, 'Aplicar DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /apply caiu/)
-
-  // Aplicar com sucesso, mas status de recarga falhando: mantém o aviso.
-  fixture.overrides.rede_dns_apply = () =>
-    Promise.resolve(ok({ success: true, servers: ['1.1.1.1'], at: NOW }))
-  fixture.overrides.rede_dns_status = () => Promise.reject(new Error('status caiu'))
-  buttonByText(panel, 'Aplicar DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /DNS aplicado \(1\.1\.1\.1\)/)
-  delete fixture.overrides.rede_dns_apply
-  delete fixture.overrides.rede_dns_status
-
-  // Falhas ao desfazer: negócio, rejeição, formato inesperado e aviso do backend.
-  fixture.data.redeDns = {
-    ...defaultRedeDnsStatus(),
-    backup: {
-      adapterIndex: 7,
-      adapterAlias: 'Wi-Fi',
-      servers: ['1.1.1.1'],
-      at: NOW
+  // Segunda rodada falha com erro: para e mantém a média parcial das rodadas válidas.
+  let round = 0
+  fixture.overrides.system_speedtest_start = () => {
+    round += 1
+    if (round === 1) return Promise.resolve(ok(defaultSpeedTestResult()))
+    if (round === 2) {
+      return Promise.resolve(
+        ok(
+          defaultSpeedTestResult({
+            downloadMbps: 180.4,
+            uploadMbps: 85.6,
+            latencyMs: 26,
+            downloadBytes: 30_000_000,
+            uploadBytes: 10_000_000
+          })
+        )
+      )
     }
-  }
-  await fixture.screen.loadTab('network', true)
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  fixture.overrides.rede_dns_undo = () =>
-    Promise.resolve(ok({ success: false, error: 'Falha ao restaurar.' }))
-  buttonByText(panel, 'Desfazer DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Falha ao restaurar\./)
-
-  fixture.overrides.rede_dns_undo = () => Promise.resolve(ok(123))
-  buttonByText(panel, 'Desfazer DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Resposta inesperada ao desfazer o DNS\./)
-
-  fixture.overrides.rede_dns_undo = () => Promise.reject(new Error('undo caiu'))
-  buttonByText(panel, 'Desfazer DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /undo caiu/)
-
-  fixture.overrides.rede_dns_undo = () =>
-    Promise.resolve(
+    return Promise.resolve(
       ok({
-        success: true,
-        error: 'O DNS foi restaurado, mas não foi possível limpar o backup salvo.',
-        servers: [],
-        backup: null,
-        at: null
+        ok: false,
+        at: null,
+        downloadMbps: null,
+        uploadMbps: null,
+        downloadBytes: 0,
+        uploadBytes: 0,
+        downloadMs: null,
+        uploadMs: null,
+        latencyMs: null,
+        jitterMs: null,
+        error: 'A terceira rodada falhou.'
       })
     )
-  buttonByText(panel, 'Desfazer DNS').dispatch('click')
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /não foi possível limpar o backup salvo/)
-  delete fixture.overrides.rede_dns_undo
-
-  // Plataforma sem suporte, erro de status, adaptadores vazios/so virtuais.
-  fixture.data.redeDns = { ...defaultRedeDnsStatus(), supported: false }
-  await fixture.screen.loadTab('network', true)
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Indisponível/)
-  assert.equal(buttonByText(panel, 'Aplicar DNS'), null)
-
-  fixture.data.redeDns = { ...defaultRedeDnsStatus(), error: 'Falha ao ler rede.', adapters: [] }
-  await fixture.screen.loadTab('network', true)
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Falha ao ler rede\./)
-  assert.match(panel.textContent, /Nenhum adaptador físico encontrado\./)
-
-  fixture.data.redeDns = {
-    ...defaultRedeDnsStatus(),
-    error: null,
-    adapters: [
-      { index: 11, alias: 'Ethernet sem DNS', descricao: '', enderecos: [], virtual: false }
-    ]
   }
-  await fixture.screen.loadTab('network', true)
+  buttonByText(panel, 'Testar rede').dispatch('click')
+  buttonByText(panelOf(fixture, 'network'), 'Iniciar teste').dispatch('click')
   await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Automático \(DHCP\)/)
-
-  fixture.overrides.rede_dns_status = () => Promise.reject(new Error('status offline'))
-  await fixture.screen.loadTab('network', true)
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /status offline/)
-  delete fixture.overrides.rede_dns_status
-  fixture.data.redeDns = defaultRedeDnsStatus()
-  await fixture.screen.loadTab('network', true)
-  await flushPromises()
-  panel = panelOf(fixture, 'network')
-  assert.match(panel.textContent, /Testar rede e DNS/)
-  fixture.screen.destroy()
+  const updated = panelOf(fixture, 'network')
+  assert.equal(round, 3)
+  assert.match(updated.querySelector('[role="alert"]').textContent, /A terceira rodada falhou\./)
+  assert.match(updated.textContent, /150,4 Mbps/)
+  assert.match(updated.textContent, /65,6 Mbps/)
+  assert.match(updated.textContent, /22 ms/)
+  assert.match(updated.textContent, /Média de 2 rodadas/) // hmm: 2 rodadas usáveis? ver abaixo
+  assert.ok(buttonByText(updated, 'Tentar novamente'))
 })
 
 test('Monitor completo: bateria, temperatura, energia, modelos, uptime, sparklines e tempo de CPU', async () => {

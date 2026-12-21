@@ -2,30 +2,38 @@
 # (somente Windows PowerShell 5.1+ / PowerShell 7; sem dependencias novas).
 #
 # Fluxo:
-#   1. Inicia scripts\serve-dev.ps1 em segundo plano (porta padrao 1420).
-#   2. Aguarda o servidor responder em http://localhost:<Porta>/ (ate 30 tentativas de 1s).
-#   3. Inicia o backend Tauri com: cargo run --package kolnd-hub --locked
+#   1. Sincroniza src/ -> dist/src/ (e src/hud/hud.html -> dist/hud.html) para
+#      que a copia empacotada/embutida esteja sempre com o codigo atual.
+#   2. Encerra uma instancia anterior do Kolnd Hub (dev ou instalada), se houver,
+#      para que o lock de instancia unica nao restaure a janela antiga.
+#   3. Encerra qualquer servidor dev anterior (serve-dev.ps1) e inicia um novo
+#      em segundo plano (porta padrao 1420), sempre finalizado ao sair.
+#   4. Aguarda o servidor responder em http://localhost:<Porta>/ (ate 30 tentativas de 1s).
+#   5. Inicia o backend Tauri com: cargo run --package kolnd-hub --locked
 #      a partir da raiz de kolnd-hub-rust/.
-#   4. Aguarda o processo do Tauri terminar; ao sair, encerra o servidor dev.
-#   5. Ctrl+C interrompe o Tauri e o servidor dev e encerra ambos com limpeza.
+#   6. Aguarda o processo do Tauri terminar; ao sair, encerra o servidor dev.
+#   7. Ctrl+C interrompe o Tauri e o servidor dev e encerra ambos com limpeza.
 #
 # Uso:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-dev.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-dev.ps1 -Port 1420
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-dev.ps1 -SkipSync
 #
-# Se ja houver um servidor respondendo na URL (por exemplo, outro serve-dev),
-# este script o reutiliza e nao o encerra ao final.
+# O servidor dev nunca e reutilizado entre execucoes: o anterior e encerrado e
+# um novo (com o PID pai monitorado) e iniciado, para nao ficar orfao.
 
 [CmdletBinding()]
 param(
     [ValidateRange(1, 65535)]
-    [int]$Port = 1420
+    [int]$Port = 1420,
+    [switch]$SkipSync
 )
 
 $ErrorActionPreference = 'Stop'
 
 $HubRoot = Split-Path -Parent $PSScriptRoot            # kolnd-hub-rust/
 $ServeScript = Join-Path $PSScriptRoot 'serve-dev.ps1'
+$SyncScript = Join-Path $PSScriptRoot 'sync-dist.ps1'
 $DistIndex = Join-Path $HubRoot 'dist\index.html'
 $DevUrl = "http://localhost:$Port/"
 
@@ -72,8 +80,71 @@ function Stop-ProcessTree {
     } catch { }
 }
 
+function Stop-RunningHubInstances {
+    # O app usa instancia unica (mutex Local\com.kolnd.hub.single-instance) e o
+    # X da janela apenas oculta para a bandeja. Sem encerrar uma instancia
+    # anterior, o novo processo so restaura a janela antiga (codigo antigo).
+    $processes = @()
+    foreach ($name in @('kolnd-hub', 'Kolnd Hub')) {
+        try {
+            $found = Get-Process -Name $name -ErrorAction SilentlyContinue
+            if ($null -ne $found) { $processes += $found }
+        } catch { }
+    }
+    $stopped = 0
+    foreach ($process in $processes) {
+        try {
+            if ($process.HasExited) { continue }
+            Write-Host "[aviso] Encerrando instancia anterior do Kolnd Hub (PID $($process.Id)) para abrir com o codigo atual." -ForegroundColor Yellow
+            Stop-Process -Id $process.Id -Force -ErrorAction Stop
+            $stopped += 1
+        } catch { }
+    }
+    if ($stopped -gt 0) {
+        Start-Sleep -Milliseconds 1000
+    }
+    return $stopped
+}
+
+function Stop-ExistingDevServers {
+    # Nunca reutiliza um servidor antigo: encerra todo serve-dev.ps1 deste
+    # projeto para que o servidor iniciado agora seja o dono da porta e seja
+    # finalizado junto com o app.
+    param([string]$ScriptPath, [string]$Url)
+    $stopped = 0
+    $procs = @()
+    try {
+        $procs = Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue
+    } catch {
+        $procs = @()
+    }
+    if ($null -eq $procs) { $procs = @() }
+    foreach ($proc in $procs) {
+        try {
+            if ($proc.ProcessId -eq $PID) { continue }
+            $cmd = [string]$proc.CommandLine
+            if ([string]::IsNullOrWhiteSpace($cmd)) { continue }
+            if ($cmd.IndexOf($ScriptPath, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+            Write-Host "[info] Encerrando servidor dev anterior (PID $($proc.ProcessId))..." -ForegroundColor Yellow
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop
+            $stopped += 1
+        } catch { }
+    }
+    if ($stopped -gt 0) {
+        for ($wait = 1; $wait -le 10; $wait++) {
+            if (-not (Test-DevServer -Url $Url)) { break }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+    return $stopped
+}
+
 if (-not (Test-Path -LiteralPath $ServeScript -PathType Leaf)) {
     Write-Host "[erro] Script do servidor dev nao encontrado: $ServeScript" -ForegroundColor Red
+    exit 1
+}
+if (-not $SkipSync -and -not (Test-Path -LiteralPath $SyncScript -PathType Leaf)) {
+    Write-Host "[erro] Script de sincronizacao nao encontrado: $SyncScript" -ForegroundColor Red
     exit 1
 }
 if (-not (Test-Path -LiteralPath $DistIndex -PathType Leaf)) {
@@ -109,12 +180,44 @@ try {
     }
     Write-Host ''
 
-    if (Test-DevServer -Url $DevUrl) {
-        Write-Host "[aviso] Ja existe um servidor respondendo em $DevUrl; reutilizando-o." -ForegroundColor Yellow
-        Write-Host '        Ele nao sera encerrado ao final (nao foi iniciado por este script).'
+    if (-not $SkipSync) {
+        Write-Host '==> Sincronizando src/ -> dist/src/ (e dist/hud.html)...'
+        & $ServerExe -NoProfile -ExecutionPolicy Bypass -File $SyncScript
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[erro] Falha ao sincronizar dist/ com src/ (codigo $LASTEXITCODE)." -ForegroundColor Red
+            $exitCode = 1
+        } else {
+            Write-Host '[ok] dist/ sincronizado com o codigo mais recente.' -ForegroundColor Green
+        }
+    }
+
+    if ($exitCode -eq 0) {
+        $closedInstances = Stop-RunningHubInstances
+        if ($closedInstances -gt 0) {
+            # Da um instante para o start-dev anterior derrubar o servidor dele.
+            for ($wait = 1; $wait -le 5; $wait++) {
+                if (-not (Test-DevServer -Url $DevUrl)) { break }
+                Start-Sleep -Milliseconds 400
+            }
+        }
+    }
+
+    if ($exitCode -eq 0) {
+        $stoppedServers = Stop-ExistingDevServers -ScriptPath $ServeScript -Url $DevUrl
+        if ($stoppedServers -gt 0) {
+            Write-Host '[ok] Servidor dev anterior encerrado.' -ForegroundColor Green
+        }
+    }
+
+    if ($exitCode -ne 0) {
+        # Falha de sincronizacao ja reportada acima.
+    } elseif (Test-DevServer -Url $DevUrl) {
+        Write-Host "[erro] A porta $Port ja esta em uso por outro processo que nao e o servidor dev do Kolnd Hub." -ForegroundColor Red
+        Write-Host '       Encerre esse processo e tente novamente.' -ForegroundColor Yellow
+        $exitCode = 1
     } else {
         Write-Host "==> Iniciando servidor dev em segundo plano (scripts\serve-dev.ps1 -Port $Port)..."
-        $serverArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$ServeScript`" -Port $Port"
+        $serverArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$ServeScript`" -Port $Port -ParentPid $PID"
         $serverProcess = Start-Process -FilePath $ServerExe -ArgumentList $serverArgs -WorkingDirectory $HubRoot -WindowStyle Hidden -PassThru
         $startedServer = $true
 

@@ -754,7 +754,7 @@ test('destroy fecha o modal aberto e remove listeners', async () => {
   assert.equal(chat.getState().destroyed, true)
 })
 
-test('resize não reexibe o WebView enquanto a página está inativa (Big Picture)', async () => {
+test('resize não reexibe o WebView enquanto a página está inativa (outra aba ou tela cheia)', async () => {
   const { chat, win, calls } = await createStartedScreen()
   const fireResize = () => {
     for (const handler of win.listeners.get('resize') ?? []) handler({})

@@ -1,15 +1,15 @@
 /*
- * Organizador (Kanban) — estilos com os tokens da Task 08 (tokens.css).
- * Superfícies, acento âmbar, bordas e foco vêm todos dos tokens; nenhuma cor
- * literal fora dos estados funcionais já previstos no tema.
+ * Organizador (Kanban) — estilos com os tokens de `styles/tokens.css`.
+ * Superfícies, acento âmbar, bordas, foco e motion vêm todos dos tokens;
+ * nenhuma cor literal.
  */
 
 .kolnd-organizer {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
   min-height: 100%;
-  padding: 4px 2px 24px;
+  padding: 24px 24px 32px;
   color: var(--text-primary);
   font-family: var(--font-sans);
 }
@@ -27,17 +27,30 @@
 }
 
 .kolnd-organizer__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
   font-size: var(--font-size-title);
   font-weight: var(--font-weight-semibold);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-tight);
   color: var(--text-primary);
+}
+
+.kolnd-organizer__title::before {
+  content: '';
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  background-color: var(--accent);
+  -webkit-mask: var(--icon-kanban) center / contain no-repeat;
+  mask: var(--icon-kanban) center / contain no-repeat;
 }
 
 .kolnd-organizer__subtitle {
   margin: 4px 0 0;
   max-width: 70ch;
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-body-sm);
   line-height: var(--line-height-normal);
   color: var(--text-secondary);
 }
@@ -53,29 +66,31 @@
   display: inline-flex;
   align-self: flex-start;
   gap: 4px;
-  padding: 4px;
+  padding: 5px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
+  border-radius: var(--radius-card);
+  background: var(--bg-sunken);
+  box-shadow: var(--shadow-sm);
 }
 
 .kolnd-organizer__tab {
-  padding: 6px 12px;
+  padding: 7px 14px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--font-size-body-sm);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   cursor: pointer;
   transition:
-    background var(--dur-2) var(--ease-standard),
-    color var(--dur-2) var(--ease-standard);
+    background-color var(--dur-2) var(--ease-standard),
+    color var(--dur-2) var(--ease-standard),
+    border-color var(--dur-2) var(--ease-standard);
 }
 
 .kolnd-organizer__tab:hover {
-  background: var(--surface-3);
+  background: var(--surface-2);
   color: var(--text-primary);
 }
 
@@ -108,7 +123,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 11px 14px;
   border: 1px solid var(--warning-border);
   border-radius: var(--radius-card);
   background: var(--warning-muted);
@@ -124,8 +139,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px;
+  gap: 10px;
   margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--gradient-surface), var(--surface-1);
+  box-shadow: var(--shadow-sm);
 }
 
 .kolnd-organizer__filters .kolnd-organizer__input,
@@ -139,7 +159,7 @@
 .kolnd-organizer__textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 8px 10px;
+  padding: 8px 11px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-input);
   background: var(--bg-sunken);
@@ -148,7 +168,7 @@
   font-size: var(--font-size-body-sm);
   transition:
     border-color var(--dur-2) var(--ease-standard),
-    background var(--dur-2) var(--ease-standard);
+    background-color var(--dur-2) var(--ease-standard);
 }
 
 .kolnd-organizer__textarea {
@@ -243,9 +263,9 @@
 .kolnd-organizer__board {
   display: flex;
   align-items: stretch;
-  gap: 12px;
+  gap: 14px;
   overflow-x: auto;
-  padding: 2px 2px 10px;
+  padding: 2px 2px 12px;
 }
 
 .kolnd-organizer__column {
@@ -256,6 +276,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   background: var(--bg-sunken);
+  box-shadow: var(--shadow-sm);
 }
 
 .kolnd-organizer__column-header {
@@ -263,8 +284,10 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--gradient-surface);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
 }
 
 .kolnd-organizer__column-heading {
@@ -275,11 +298,12 @@
   margin: 0;
   font-size: var(--font-size-body-sm);
   font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.01em;
   color: var(--text-primary);
 }
 
 .kolnd-organizer__column-desc {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
   font-size: var(--font-size-caption);
   line-height: 1.35;
   color: var(--text-tertiary);
@@ -287,7 +311,7 @@
 
 .kolnd-organizer__count {
   flex-shrink: 0;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
   background: var(--surface-2);
@@ -302,7 +326,7 @@
   flex: 1;
   flex-direction: column;
   gap: 8px;
-  padding: 8px;
+  padding: 10px;
 }
 
 .kolnd-organizer__empty {
@@ -314,7 +338,7 @@
   gap: 4px;
   min-height: 140px;
   padding: 16px 10px;
-  border: 1px dashed var(--border-subtle);
+  border: 1px dashed var(--border-strong);
   border-radius: var(--radius-control);
   text-align: center;
 }
@@ -329,19 +353,21 @@
 .kolnd-organizer__card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px;
+  gap: 7px;
+  padding: 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
-  background: var(--surface-1);
+  background: var(--gradient-surface), var(--surface-1);
   box-shadow: var(--shadow-sm);
   transition:
     border-color var(--dur-1) var(--ease-standard),
-    background var(--dur-1) var(--ease-standard);
+    background-color var(--dur-1) var(--ease-standard),
+    box-shadow var(--dur-1) var(--ease-standard);
 }
 
 .kolnd-organizer__card:hover {
   border-color: var(--accent-border);
+  box-shadow: var(--shadow-md);
 }
 
 .kolnd-organizer__card[aria-label*='parada há mais de 7 dias'] {
@@ -373,7 +399,7 @@
 .kolnd-organizer__card-title:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .kolnd-organizer__card-desc {
@@ -400,7 +426,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px;
+  padding: 2px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
   background: var(--surface-2);
@@ -472,9 +498,9 @@
 }
 
 .kolnd-organizer__tag {
-  padding: 1px 5px;
+  padding: 1px 6px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--surface-2);
   color: var(--text-tertiary);
   font-size: 10px;
@@ -532,7 +558,7 @@
 }
 
 .kolnd-organizer__manage-item {
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   background: var(--surface-2);
@@ -595,11 +621,11 @@
   flex-direction: column;
   gap: 14px;
   max-width: 980px;
-  padding: 16px;
+  padding: 20px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-sm);
+  background: var(--gradient-surface), var(--surface-1);
+  box-shadow: var(--shadow-sm), var(--highlight);
 }
 
 .kolnd-organizer__panel-title {
@@ -631,7 +657,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   background: var(--surface-2);
@@ -648,7 +674,7 @@
   gap: 8px;
   align-items: end;
   padding: 12px;
-  border: 1px dashed var(--border-subtle);
+  border: 1px dashed var(--border-strong);
   border-radius: var(--radius-control);
 }
 
@@ -664,7 +690,7 @@
   grid-template-columns: minmax(140px, 1.2fr) repeat(3, minmax(110px, 1fr));
   gap: 8px;
   align-items: end;
-  padding: 10px;
+  padding: 11px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   background: var(--surface-2);
@@ -676,7 +702,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   background: var(--surface-2);
@@ -727,6 +753,16 @@
   }
   .kolnd-organizer__column {
     flex-basis: 260px;
+  }
+}
+
+@media (max-width: 640px) {
+  .kolnd-organizer {
+    padding: 18px 16px 24px;
+  }
+
+  .kolnd-organizer__panel-inner {
+    padding: 16px;
   }
 }
 

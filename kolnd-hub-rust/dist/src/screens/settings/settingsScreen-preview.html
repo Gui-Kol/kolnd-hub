@@ -62,8 +62,7 @@
           autostartSupported: true
         },
         shortcuts: {
-          hud: { accelerator: 'Shift+Insert', registered: true },
-          bigPicture: { accelerator: null, registered: false }
+          hud: { accelerator: 'Shift+Insert', registered: true }
         },
         events: [
           {
@@ -199,7 +198,7 @@
           case 'shortcuts_set': {
             const action = args?.action
             const input = args?.accelerator
-            if (!['hud', 'bigPicture'].includes(action)) {
+            if (!['hud'].includes(action)) {
               return fail('action: valor fora da allowlist')
             }
             let next = null
@@ -210,7 +209,7 @@
                 if (!next) return fail('accelerator: formato inválido')
               }
             }
-            for (const other of ['hud', 'bigPicture']) {
+            for (const other of ['hud']) {
               if (other === action) continue
               const current = state.shortcuts[other].accelerator
               if (next && current && normalizeMockAccelerator(current) === next) {

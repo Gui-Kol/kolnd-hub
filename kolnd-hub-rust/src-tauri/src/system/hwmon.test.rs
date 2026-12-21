@@ -173,6 +173,101 @@ fn coleta_amostra_real_com_campos_plausiveis() {
 }
 
 #[test]
+fn clock_da_cpu_prefere_smbios_e_cai_para_registro_em_mhz() {
+    assert_eq!(hud_cpu_clock_mhz(Some(3400.0), Some(4.2)), Some(3400.0));
+    assert_eq!(hud_cpu_clock_mhz(None, Some(3.4)), Some(3400.0));
+    assert_eq!(hud_cpu_clock_mhz(Some(0.0), Some(2.55)), Some(2550.0));
+    assert_eq!(hud_cpu_clock_mhz(None, None), None);
+    assert_eq!(hud_cpu_clock_mhz(None, Some(0.0)), None);
+    assert_eq!(hud_cpu_clock_mhz(None, Some(-1.0)), None);
+    assert_eq!(hud_cpu_clock_mhz(None, Some(f64::NAN)), None);
+    assert_eq!(hud_cpu_clock_mhz(None, Some(0.05)), None);
+    assert_eq!(hud_cpu_clock_mhz(None, Some(99.0)), None);
+}
+
+#[test]
+fn energia_total_so_existe_com_todas_as_parcelas_reais() {
+    assert_eq!(sum_measured_energy_watts(None, Some(120.0), None), None);
+    assert_eq!(
+        sum_measured_energy_watts(Some(65.0), None, Some(30.0)),
+        None
+    );
+    assert_eq!(
+        sum_measured_energy_watts(Some(65.0), Some(120.0), None),
+        None
+    );
+    assert_eq!(sum_measured_energy_watts(None, None, None), None);
+    assert_eq!(
+        sum_measured_energy_watts(Some(65.4), Some(120.2), Some(30.0)),
+        Some(215.6)
+    );
+    assert_eq!(
+        sum_measured_energy_watts(Some(-1.0), Some(100.0), Some(30.0)),
+        None
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn metricas_do_hud_nao_inventam_energia_e_reaproveitam_gpu() {
+    let metrics = collect_hud_metrics();
+    // CPU/plataforma não têm medição real sem elevação → None e total None.
+    assert_eq!(metrics.cpu_power_w, None);
+    assert_eq!(metrics.energy_cpu_w, None);
+    assert_eq!(metrics.energy_platform_w, None);
+    assert_eq!(metrics.energy_total_w, None);
+    // Clock da CPU sempre tem fonte real no Windows (SMBIOS ou registro ~MHz).
+    let cpu_clock = metrics
+        .cpu_clock_mhz
+        .expect("clock da CPU deve existir no Windows");
+    assert!((crate::system::smbios::MIN_PLAUSIBLE_CPU_CLOCK_MHZ
+        ..=crate::system::smbios::MAX_PLAUSIBLE_CPU_CLOCK_MHZ)
+        .contains(&cpu_clock));
+    assert!(metrics.cpu_model.is_some());
+    // Potência da GPU é a mesma leitura NVML em `gpu.power` e `energy.gpu`.
+    assert_eq!(metrics.energy_gpu_w, metrics.gpu_power_w);
+    assert_eq!(metrics.cpu_power_w, metrics.energy_cpu_w);
+    assert!(metrics.ram_used_percent >= 0.0 && metrics.ram_used_percent <= 100.0);
+    if let Some(temp) = metrics.cpu_temp_c {
+        assert!((MIN_PLAUSIBLE_CPU_TEMP_C..=MAX_PLAUSIBLE_CPU_TEMP_C).contains(&temp));
+    }
+    if let Some(clock) = metrics.cpu_clock_mhz {
+        assert!((crate::system::smbios::MIN_PLAUSIBLE_CPU_CLOCK_MHZ
+            ..=crate::system::smbios::MAX_PLAUSIBLE_CPU_CLOCK_MHZ)
+            .contains(&clock));
+    }
+    if let Some(clock) = metrics.ram_clock_mhz {
+        assert!((crate::system::smbios::MIN_PLAUSIBLE_RAM_CLOCK_MHZ
+            ..=crate::system::smbios::MAX_PLAUSIBLE_RAM_CLOCK_MHZ)
+            .contains(&clock));
+    }
+    if let Some(voltage) = metrics.ram_voltage_v {
+        assert!((crate::system::smbios::MIN_PLAUSIBLE_RAM_VOLTAGE_V
+            ..=crate::system::smbios::MAX_PLAUSIBLE_RAM_VOLTAGE_V)
+            .contains(&voltage));
+    }
+    let json = serde_json::to_value(&metrics).unwrap();
+    for key in [
+        "cpuClockMhz",
+        "cpuVoltageV",
+        "cpuPowerW",
+        "ramClockMhz",
+        "ramVoltageV",
+        "gpuClockMhz",
+        "gpuPowerW",
+        "gpuMemClockMhz",
+        "gpuFanPercent",
+        "gpuFanRpm",
+        "energyTotalW",
+        "energyCpuW",
+        "energyGpuW",
+        "energyPlatformW",
+    ] {
+        assert!(json.get(key).is_some(), "campo ausente no payload: {key}");
+    }
+}
+
+#[test]
 fn bateria_interpreta_flags_e_percentual() {
     let absent = parse_battery_status(1, 128, 255);
     assert!(!absent.present);

@@ -8,12 +8,14 @@
 //!   supervisor elevado para sozinho após ~5 s sem heartbeat);
 //! - tenta rodar o PresentMon direto quando o Hub já está elevado (ou quando a
 //!   sessão ETW é permitida); se o Windows recusar (`access denied`), registra
-//!   `direct_blocked` e espera a ativação explícita;
-//! - na ativação (`system_hud_fps_activate`, um único UAC), faz o estágio
-//!   protegido em `%ProgramData%\Kolnd Hub\capture` (ACL antes da cópia e
-//!   SHA-256 do destino), por `-EncodedCommand`, e inicia o supervisor
-//!   (`fps-agent.ps1` protegido) que lê o stdout CSV do PresentMon, agrega por
-//!   PID em janelas de 1 s e grava `latest.json` de forma atômica.
+//!   `direct_blocked` e aguarda a ativação elevada;
+//! - ao exibir a sobreposição, a ativação é disparada automaticamente (uma vez
+//!   por execução, em background; `system_hud_fps_activate` continua disponível
+//!   para retry). Ela usa um único UAC, faz o estágio protegido em
+//!   `%ProgramData%\Kolnd Hub\capture` (ACL antes da cópia e SHA-256 do
+//!   destino), por `-EncodedCommand`, e inicia o supervisor (`fps-agent.ps1`
+//!   protegido) que lê o stdout CSV do PresentMon, agrega por PID em janelas
+//!   de 1 s e grava `latest.json` de forma atômica.
 //!
 //! Nada é baixado em runtime e nenhum nome de processo/linha do sink é logado.
 
@@ -985,6 +987,49 @@ impl CaptureActivation {
             error: Some(message.to_owned()),
         }
     }
+}
+
+/// Estado da ativação da captura elevada (exposto no status do HUD).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptureActivationState {
+    #[default]
+    Idle,
+    InProgress,
+    Active,
+    Cancelled,
+    Failed,
+}
+
+static ACTIVATION_STATE: Mutex<CaptureActivationState> = Mutex::new(CaptureActivationState::Idle);
+
+/// `true` para qualquer resultado que não seja sucesso (cancelado ou falha).
+pub fn activation_state_for(result: &CaptureActivation) -> CaptureActivationState {
+    if result.ok {
+        CaptureActivationState::Active
+    } else if result.cancelled {
+        CaptureActivationState::Cancelled
+    } else {
+        CaptureActivationState::Failed
+    }
+}
+
+/// Registra o estado global da última tentativa de ativação da captura.
+pub fn set_capture_activation_state(state: CaptureActivationState) {
+    if let Ok(mut guard) = ACTIVATION_STATE.lock() {
+        *guard = state;
+    }
+}
+
+pub fn capture_activation_state() -> CaptureActivationState {
+    ACTIVATION_STATE
+        .lock()
+        .map(|guard| *guard)
+        .unwrap_or_default()
+}
+
+pub fn record_capture_activation(result: &CaptureActivation) {
+    set_capture_activation_state(activation_state_for(result));
 }
 
 #[cfg(windows)]

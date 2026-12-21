@@ -20,8 +20,12 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\serve-dev.ps1 -Port 1420
 #
 # Em outro terminal, rode o app Tauri em modo de desenvolvimento:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-dev.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-dev.ps1
 #   (ou cargo run --package kolnd-hub --locked, com a toolchain ja configurada)
+#
+# Ciclo de vida: o servidor se encerra sozinho quando o processo pai
+# (-ParentPid) termina ou quando um Kolnd Hub visto rodando (dev ou instalado)
+# deixa de existir — nunca fica orfao em segundo plano.
 #
 # Sem npm/Node.js, sem telemetria e sem acessar a rede externa: escuta apenas
 # em localhost. Pressione Ctrl+C para encerrar.
@@ -29,7 +33,8 @@
 [CmdletBinding()]
 param(
     [ValidateRange(1, 65535)]
-    [int]$Port = 1420
+    [int]$Port = 1420,
+    [int]$ParentPid = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -179,6 +184,27 @@ function Serve-Request {
     }
 }
 
+function Test-HubProcessRunning {
+    # Inclui o executavel de dev (kolnd-hub) e o instalado (Kolnd Hub).
+    foreach ($name in @('kolnd-hub', 'Kolnd Hub')) {
+        try {
+            $found = Get-Process -Name $name -ErrorAction SilentlyContinue
+            if ($null -ne $found) { return $true }
+        } catch { }
+    }
+    return $false
+}
+
+function Test-ParentProcessAlive {
+    if ($ParentPid -le 0) { return $true }
+    try {
+        $parent = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
+        return ($null -ne $parent)
+    } catch {
+        return $false
+    }
+}
+
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("http://localhost:$Port/")
 
@@ -208,14 +234,39 @@ Write-Host 'Pressione Ctrl+C para encerrar.'
 Write-Host '===================================================================='
 
 try {
+    # Se um Hub ja estiver aberto ao iniciar, fecha quando ele sair.
+    $appSeen = Test-HubProcessRunning
     while ($listener.IsListening) {
+        $asyncResult = $listener.BeginGetContext($null, $null)
+        $stopRequested = $false
+        while (-not $asyncResult.AsyncWaitHandle.WaitOne(500)) {
+            if (-not (Test-ParentProcessAlive)) {
+                Write-Host ''
+                Write-Host '==> Processo pai encerrado; fechando servidor dev...' -ForegroundColor Yellow
+                $stopRequested = $true
+                break
+            }
+            if (Test-HubProcessRunning) {
+                $appSeen = $true
+            } elseif ($appSeen) {
+                Write-Host ''
+                Write-Host '==> Kolnd Hub encerrado; fechando servidor dev...' -ForegroundColor Yellow
+                $stopRequested = $true
+                break
+            }
+        }
+        if ($stopRequested) { break }
+        if (-not $listener.IsListening) { break }
+
         $context = $null
         try {
-            $context = $listener.GetContext()
+            $context = $listener.EndGetContext($asyncResult)
         } catch [System.Net.HttpListenerException] {
             break
         } catch [System.ObjectDisposedException] {
             break
+        } catch {
+            continue
         }
         if ($null -eq $context) { continue }
         try {

@@ -1,6 +1,6 @@
 /*
- * Estilos da tela Chat (Task 17).
- * Depende dos tokens/base da Task 08 (`../../styles/index.css` vinculado antes).
+ * Estilos da tela Chat (Task 17 — renovado visualmente).
+ * Depende dos tokens/base (`../../styles/index.css` vinculado antes).
  * O WebView2 de cada guest é nativo (filho da janela), desenhado por cima do
  * placeholder `.kolnd-chat-host`; a tela só reserva a área e desenha as abas.
  */
@@ -34,17 +34,31 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  padding: 8px 16px;
+  padding: 10px 18px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface-1);
+  background: linear-gradient(180deg, var(--surface-1) 0%, var(--bg-base) 100%);
 }
 
 .kolnd-chat-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   color: var(--text-primary);
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.01em;
   line-height: 1.3;
+}
+
+.kolnd-chat-title::before {
+  content: '';
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  background-color: var(--accent);
+  -webkit-mask: var(--icon-chat) center / contain no-repeat;
+  mask: var(--icon-chat) center / contain no-repeat;
 }
 
 .kolnd-chat-subtitle {
@@ -62,6 +76,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
 }
 
 .kolnd-chat-nav {
@@ -84,10 +102,10 @@
   align-items: center;
   justify-content: center;
   min-width: 32px;
-  min-height: 32px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -96,11 +114,12 @@
   cursor: pointer;
   transition:
     color var(--motion-fast) var(--ease-out),
-    background var(--motion-fast) var(--ease-out);
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
 }
 
 .kolnd-chat-tool:hover:not([disabled]) {
-  background: var(--surface-2);
+  background: var(--surface-3);
   color: var(--text-primary);
 }
 
@@ -110,7 +129,8 @@
 }
 
 .kolnd-chat-tool[aria-pressed='true'] {
-  border-color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-muted);
   color: var(--accent);
 }
 
@@ -125,6 +145,7 @@
   color: var(--text-primary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 /* Menu "Mais opções": popup HTML (não é o guest; `hidden` é permitido). */
@@ -135,10 +156,11 @@
   z-index: var(--z-dropdown);
   display: flex;
   flex-direction: column;
-  min-width: 190px;
-  padding: 4px;
+  gap: 2px;
+  min-width: 200px;
+  padding: 5px;
   border: 1px solid var(--surface-popover-border);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-popover);
   background: var(--surface-popover-bg);
   box-shadow: var(--surface-popover-shadow);
 }
@@ -153,13 +175,14 @@
   min-height: 34px;
   padding: 0 10px;
   border: 0;
-  border-radius: calc(var(--radius-control) - 4px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   font: inherit;
   font-size: var(--font-size-body-sm);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .kolnd-chat-menu__item:hover,
@@ -222,7 +245,7 @@
   flex-shrink: 0;
   align-items: center;
   gap: 4px;
-  padding: 0 12px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-1);
 }
@@ -232,8 +255,8 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
-  padding: 0 12px;
+  min-height: 42px;
+  padding: 0 14px;
   border: 0;
   border-radius: var(--radius-control) var(--radius-control) 0 0;
   background: transparent;
@@ -244,7 +267,7 @@
   cursor: pointer;
   transition:
     color var(--motion-fast) var(--ease-out),
-    background var(--motion-fast) var(--ease-out);
+    background-color var(--motion-fast) var(--ease-out);
 }
 
 .kolnd-chat-tab:hover {
@@ -308,7 +331,7 @@
 
 .kolnd-chat-status {
   margin: 0;
-  padding: 8px 16px;
+  padding: 9px 18px;
   border-bottom: 1px solid var(--danger-border);
   background: var(--danger-muted);
   color: var(--danger);
@@ -324,10 +347,10 @@
 .kolnd-chat-offline {
   flex-shrink: 0;
   margin: 0;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface-2);
-  color: var(--text-secondary);
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--warning-border);
+  background: var(--warning-muted);
+  color: var(--warning);
   font-size: var(--font-size-body-sm);
   line-height: var(--line-height-normal);
 }
@@ -346,7 +369,8 @@
   justify-content: center;
   padding: 24px;
   overflow: auto;
-  background: var(--bg-base);
+  background:
+    radial-gradient(120% 120% at 50% 0%, var(--accent-wash), transparent 55%), var(--bg-base);
 }
 
 .kolnd-chat-error-layer[hidden] {
@@ -410,7 +434,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .kolnd-chat-tab,
-  .kolnd-chat-tool {
+  .kolnd-chat-tool,
+  .kolnd-chat-menu__item {
     transition: none;
   }
 }

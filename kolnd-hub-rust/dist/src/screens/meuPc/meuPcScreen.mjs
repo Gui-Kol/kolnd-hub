@@ -35,7 +35,7 @@ export const TABS = Object.freeze([
   Object.freeze({ id: 'startup', label: 'Início' }),
   Object.freeze({ id: 'video', label: 'Vídeo e energia' }),
   Object.freeze({ id: 'winget', label: 'Atualizações' }),
-  Object.freeze({ id: 'network', label: 'Rede/DNS' }),
+  Object.freeze({ id: 'network', label: 'Rede' }),
   Object.freeze({ id: 'temp', label: 'Limpeza' }),
   Object.freeze({ id: 'programs', label: 'Programas' }),
   Object.freeze({ id: 'health', label: 'Saúde' }),
@@ -56,7 +56,15 @@ export const HUD_WIDTH_MIN = 180
 export const HUD_WIDTH_MAX = 560
 export const HUD_WIDTH_STEP = 10
 export const HUD_DEFAULT_WIDTH = 300
+export const HUD_OPACITY_MIN = 0
+export const HUD_OPACITY_MAX = 100
+export const HUD_OPACITY_STEP = 5
 export const HUD_DEFAULT_BACKGROUND_OPACITY = 60
+export const HUD_WIDTH_PRESETS = Object.freeze([
+  Object.freeze({ id: 'compacta', label: 'Compacta', width: 180 }),
+  Object.freeze({ id: 'normal', label: 'Normal', width: 300 }),
+  Object.freeze({ id: 'grande', label: 'Grande', width: 560 })
+])
 export const MIN_SHUTDOWN_MINUTES = 1
 export const MAX_SHUTDOWN_MINUTES = 1440
 
@@ -364,6 +372,13 @@ export function describeWingetList(result) {
   const suffix = result.fromCache ? ' (do cache de 10 min)' : ''
   if (items.length === 0) return `Nenhuma atualização disponível${suffix}.`
   return `${items.length === 1 ? '1 atualização disponível' : `${items.length} atualizações disponíveis`}${suffix}.`
+}
+
+/** Contador pt-BR de itens selecionados na aba Atualizações. */
+export function describeWingetSelection(count) {
+  const number = Number(count)
+  const total = Number.isFinite(number) && number > 0 ? Math.floor(number) : 0
+  return total === 1 ? '1 item selecionado' : `${total} itens selecionados`
 }
 
 /** Resumo em pt-BR do resultado de otimização de memória. */
@@ -852,6 +867,24 @@ export function formatRedeDnsMs(value) {
   return `${formatDecimal(Math.round(value * 10) / 10, 1)} ms`
 }
 
+/** Normaliza a largura do HUD para o passo/limites do backend. */
+export function normalizeHudWidthValue(raw, fallback = HUD_DEFAULT_WIDTH) {
+  if (raw === null || raw === undefined || raw === '') return fallback
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return fallback
+  const stepped = Math.round(value / HUD_WIDTH_STEP) * HUD_WIDTH_STEP
+  return Math.min(HUD_WIDTH_MAX, Math.max(HUD_WIDTH_MIN, stepped))
+}
+
+/** Normaliza a opacidade do fundo do HUD (0–100%, passo de 5). */
+export function normalizeHudOpacityValue(raw, fallback = HUD_DEFAULT_BACKGROUND_OPACITY) {
+  if (raw === null || raw === undefined || raw === '') return fallback
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return fallback
+  const stepped = Math.round(value / HUD_OPACITY_STEP) * HUD_OPACITY_STEP
+  return Math.min(HUD_OPACITY_MAX, Math.max(HUD_OPACITY_MIN, stepped))
+}
+
 /** Valida o formulário de configuração do HUD (espelha os limites do backend). */
 export function validateHudForm(input = {}) {
   const errors = {}
@@ -1071,6 +1104,95 @@ export function normalizeSpeedTestResult(input) {
     latencyMs: latencyMs === null ? null : Math.round(latencyMs),
     jitterMs: jitterMs === null ? null : Math.round(jitterMs),
     ...(error ? { error } : {})
+  }
+}
+
+/** Rodadas padrão do teste de rede: mais amostras para médias estáveis. */
+export const SPEED_TEST_ROUNDS = 3
+
+function averageFinite(values) {
+  const valid = (Array.isArray(values) ? values : []).filter(
+    (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0
+  )
+  if (valid.length === 0) return null
+  return valid.reduce((sum, value) => sum + value, 0) / valid.length
+}
+
+/** Jitter (ms) pela diferença média absoluta entre latências consecutivas. */
+export function computePingJitterMs(latencies) {
+  const values = (Array.isArray(latencies) ? latencies : []).filter(
+    (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0
+  )
+  if (values.length < 2) return null
+  let total = 0
+  for (let index = 1; index < values.length; index += 1) {
+    total += Math.abs(values[index] - values[index - 1])
+  }
+  return Math.round(total / (values.length - 1))
+}
+
+/**
+ * Agrega as rodadas de `system_speedtest_start` em uma média estável de
+ * download, upload e ping (latência). Campos ausentes/inválidos são ignorados
+ * e nenhum número é inventado: sem nenhuma medição devolve `null`.
+ */
+export function aggregateSpeedTestRounds(samples, error = null) {
+  const list = (Array.isArray(samples) ? samples : []).filter(
+    (sample) => sample && typeof sample === 'object' && !Array.isArray(sample)
+  )
+  const usable = list.filter(
+    (sample) =>
+      typeof sample.downloadMbps === 'number' ||
+      typeof sample.uploadMbps === 'number' ||
+      typeof sample.latencyMs === 'number'
+  )
+  if (usable.length === 0) return null
+  const sumOf = (field) =>
+    usable.reduce((sum, sample) => {
+      const value = sample[field]
+      return typeof value === 'number' && Number.isFinite(value) && value > 0 ? sum + value : sum
+    }, 0)
+  const mbpsOf = (mbpsField, bytesField, msField) => {
+    const average = averageFinite(usable.map((sample) => sample[mbpsField]))
+    if (average !== null) return Math.round(average * 100) / 100
+    const bytes = sumOf(bytesField)
+    const durationMs = sumOf(msField)
+    if (bytes > 0 && durationMs > 0) {
+      return Math.round(((bytes * 8) / (durationMs / 1000) / 1_000_000) * 100) / 100
+    }
+    return null
+  }
+  const downloadBytes = sumOf('downloadBytes')
+  const uploadBytes = sumOf('uploadBytes')
+  const downloadMs = sumOf('downloadMs')
+  const uploadMs = sumOf('uploadMs')
+  const latencies = usable
+    .map((sample) => sample.latencyMs)
+    .filter((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)
+  const averageLatency = averageFinite(latencies)
+  const message = typeof error === 'string' && error.trim() ? error.trim().slice(0, 240) : ''
+  const allOk =
+    usable.length === list.length && list.every((sample) => sample.ok !== false) && !message
+  let at = null
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const value = list[index].at
+    if (typeof value === 'string' && value.trim()) {
+      at = value.trim().slice(0, 40)
+      break
+    }
+  }
+  return {
+    ok: allOk,
+    at,
+    downloadMbps: mbpsOf('downloadMbps', 'downloadBytes', 'downloadMs'),
+    uploadMbps: mbpsOf('uploadMbps', 'uploadBytes', 'uploadMs'),
+    downloadBytes: Math.round(downloadBytes),
+    uploadBytes: Math.round(uploadBytes),
+    downloadMs: downloadMs > 0 ? Math.round(downloadMs) : null,
+    uploadMs: uploadMs > 0 ? Math.round(uploadMs) : null,
+    latencyMs: averageLatency === null ? null : Math.round(averageLatency),
+    jitterMs: computePingJitterMs(latencies),
+    ...(message ? { error: message } : {})
   }
 }
 
@@ -1783,6 +1905,19 @@ export const HEALTH_ALERTA_TIPOS = Object.freeze([
   'disco-desgaste-critico',
   'disco-livre-baixo'
 ])
+export const HEALTH_ALERTA_LABELS = Object.freeze({
+  'cpu-temp-alta': 'Temperatura da CPU alta',
+  'gpu-temp-alta': 'Temperatura da GPU alta',
+  'disco-desgaste-alto': 'Desgaste alto em disco',
+  'disco-desgaste-critico': 'Desgaste crítico em disco',
+  'disco-livre-baixo': 'Pouco espaço livre em disco'
+})
+export const HEALTH_WINDOWS_STEPS = Object.freeze([
+  Object.freeze({ id: 'dism-checkhealth', label: 'DISM CheckHealth' }),
+  Object.freeze({ id: 'dism-scanhealth', label: 'DISM ScanHealth' }),
+  Object.freeze({ id: 'dism-restorehealth', label: 'DISM RestoreHealth' }),
+  Object.freeze({ id: 'sfc', label: 'SFC /scannow' })
+])
 const HEALTH_WINDOWS_SUMMARY_MAX = 240
 
 function healthFinite(value) {
@@ -2015,6 +2150,154 @@ function healthValorText(valor, format) {
   return '—'
 }
 
+function healthWindowsResultTone(status) {
+  if (status === 'ok' || status === 'repaired') return 'success'
+  if (status === 'repair-needed') return 'warning'
+  if (status === 'failed') return 'danger'
+  return 'neutral'
+}
+
+function healthWindowsTone(status) {
+  if (!status) return 'neutral'
+  if (status.running) return 'accent'
+  if (status.error) return 'danger'
+  if (status.lastResult) return healthWindowsResultTone(status.lastResult.status)
+  return 'neutral'
+}
+
+function healthWindowsBadgeLabel(status) {
+  if (!status) return 'Aguardando início'
+  if (status.running) return status.cancelRequested ? 'Cancelando…' : 'Em execução'
+  if (status.error) return 'Falha'
+  if (status.lastResult) {
+    return HEALTH_WINDOWS_RESULT_LABELS[status.lastResult.status] ?? status.lastResult.status
+  }
+  return HEALTH_WINDOWS_STAGE_LABELS[status.stage] ?? 'Aguardando início'
+}
+
+function healthDiskTone(saude) {
+  if (saude === 'ok') return 'success'
+  if (saude === 'atencao') return 'warning'
+  if (saude === 'critico') return 'danger'
+  return 'neutral'
+}
+
+function healthWearTone(percent) {
+  if (typeof percent !== 'number' || !Number.isFinite(percent)) return 'neutral'
+  if (percent >= 90) return 'danger'
+  if (percent >= 70) return 'warning'
+  return 'success'
+}
+
+function healthFreeSpaceTone(percent) {
+  if (typeof percent !== 'number' || !Number.isFinite(percent)) return 'neutral'
+  if (percent <= 10) return 'danger'
+  if (percent <= 20) return 'warning'
+  return 'success'
+}
+
+function healthWindowsStepStates(status) {
+  const ids = HEALTH_WINDOWS_STEPS.map((step) => step.id)
+  const states = ids.map(() => 'pending')
+  if (!status) return states
+  if (status.stage === 'done') {
+    const completed =
+      status.lastResult?.status === 'ok' || status.lastResult?.status === 'repaired'
+    if (completed) {
+      for (let index = 0; index < states.length; index += 1) states[index] = 'done'
+    }
+    return states
+  }
+  const current = ids.indexOf(status.stage)
+  if (current >= 0) {
+    for (let index = 0; index < current; index += 1) states[index] = 'done'
+    states[current] = status.running ? 'active' : 'done'
+  }
+  return states
+}
+
+function summarizeHealthWindowsForOverview(status) {
+  if (!status || !status.supported) {
+    return { value: 'Indisponível', detail: 'Exclusivo do Windows' }
+  }
+  if (status.running) {
+    return {
+      value: 'Em execução',
+      detail: HEALTH_WINDOWS_STAGE_LABELS[status.stage] ?? status.stage
+    }
+  }
+  if (status.lastResult) {
+    const label = HEALTH_WINDOWS_RESULT_LABELS[status.lastResult.status] ?? status.lastResult.status
+    const stage = HEALTH_WINDOWS_STAGE_LABELS[status.lastResult.stage] ?? status.lastResult.stage
+    return { value: label, detail: status.lastResult.summary || `Etapa: ${stage}` }
+  }
+  if (status.error) return { value: 'Falha', detail: status.error }
+  return { value: 'Não verificado', detail: 'Aguardando início' }
+}
+
+function deriveHealthOverview(windows, discos, alertas, trend) {
+  const status = windows ?? {
+    supported: false,
+    running: false,
+    stage: 'idle',
+    lastResult: null,
+    error: null
+  }
+  const disksList = Array.isArray(discos?.disks) ? discos.disks : []
+  const diskCritical = disksList.filter((disk) => disk.saude === 'critico').length
+  const diskAttention = disksList.filter((disk) => disk.saude === 'atencao').length
+  const allDisksOk = disksList.length > 0 && disksList.every((disk) => disk.saude === 'ok')
+  const activeAlerts = Object.values(alertas?.estados ?? {}).filter(
+    (estado) => estado?.ativo === true
+  ).length
+  const trendCount = Array.isArray(trend) ? trend.length : 0
+  const lastStatus = status.lastResult?.status ?? null
+  let tone = 'neutral'
+  let label = 'Aguardando verificações'
+  let detail = 'Nenhuma verificação concluída ainda. Use os cartões abaixo para começar.'
+  if (!status.supported && discos && discos.supported === false) {
+    tone = 'neutral'
+    label = 'Indisponível neste sistema'
+    detail = 'Os recursos de saúde são exclusivos do Windows. Nada foi alterado.'
+  } else if (status.running) {
+    tone = 'accent'
+    label = status.cancelRequested ? 'Cancelando verificação' : 'Verificação em andamento'
+    detail = `Saúde do Windows: ${HEALTH_WINDOWS_STAGE_LABELS[status.stage] ?? status.stage}.`
+  } else if (diskCritical > 0 || lastStatus === 'failed') {
+    tone = 'danger'
+    label = 'Atenção crítica'
+    detail =
+      diskCritical > 0
+        ? `${diskCritical} disco(s) em estado crítico${lastStatus === 'failed' ? ' e verificação do Windows não concluída' : ''}.`
+        : 'A verificação do Windows não foi concluída.'
+  } else if (diskAttention > 0 || lastStatus === 'repair-needed' || typeof status.error === 'string') {
+    tone = 'warning'
+    label = 'Pontos de atenção'
+    detail =
+      diskAttention > 0
+        ? `${diskAttention} disco(s) pedem atenção${lastStatus === 'repair-needed' ? ' e há reparo pendente no Windows' : ''}.`
+        : 'Há um ponto de atenção pendente.'
+  } else if (lastStatus === 'ok' || lastStatus === 'repaired' || (allDisksOk && !lastStatus)) {
+    tone = 'success'
+    label = 'Tudo certo'
+    detail =
+      lastStatus === 'repaired'
+        ? 'Reparos aplicados e discos monitorados sem alertas críticos.'
+        : 'Nenhum problema encontrado nas últimas verificações.'
+  }
+  return {
+    tone,
+    label,
+    detail,
+    diskCount: disksList.length,
+    diskCritical,
+    diskAttention,
+    activeAlerts,
+    trendCount,
+    alertsEnabled: alertas?.habilitado === true
+  }
+}
+
 // ── Helpers de DOM (sem innerHTML) ────────────────────────────────────────
 
 function createEl(doc, tag, className, text) {
@@ -2154,22 +2437,16 @@ export function createMeuPcScreen(options = {}) {
     wingetSummary: null,
     wingetTotal: 0,
     wingetDone: 0,
-    network: null,
-    redeDns: {
-      status: null,
-      error: null,
-      testing: false,
-      test: null,
-      testError: null,
-      actionBusy: false,
-      actionNotice: null,
-      actionError: null
-    },
+    wingetSelected: new Set(),
     speedtest: {
       confirming: false,
       running: false,
       cancelling: false,
+      round: 0,
+      rounds: SPEED_TEST_ROUNDS,
       progress: null,
+      samples: [],
+      resultRounds: 0,
       result: null,
       error: null,
       notice: null,
@@ -3553,6 +3830,9 @@ export function createMeuPcScreen(options = {}) {
 
   async function loadWinget(force = false) {
     const panel = panelOf('winget')
+    // Recarregar a aba (ou a lista após um lote) descarta a seleção anterior:
+    // os itens são re-fetchados e a seleção vive apenas na memória da tela.
+    state.wingetSelected = new Set()
     try {
       state.winget = await call('system_winget_list', { force: Boolean(force) })
     } finally {
@@ -3562,11 +3842,41 @@ export function createMeuPcScreen(options = {}) {
     renderWinget(panel)
   }
 
+  function toggleWingetSelection(id) {
+    if (state.wingetRunning || state.wingetBusyId) return
+    if (typeof id !== 'string' || !id) return
+    const next = new Set(state.wingetSelected)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    state.wingetSelected = next
+    renderWinget(panelOf('winget'))
+    focusWingetCheckbox(id)
+  }
+
+  function focusWingetCheckbox(id) {
+    const panel = panelOf('winget')
+    if (!panel) return
+    for (const node of panel.querySelectorAll('.kolnd-winget-check')) {
+      if (node.getAttribute('data-winget-id') !== id) continue
+      if (typeof node.focus === 'function') node.focus()
+      return
+    }
+  }
+
   function renderWinget(panel) {
     clearNode(panel)
     const result = state.winget || {}
     const items = Array.isArray(result.items) ? result.items : []
     const running = Boolean(state.wingetRunning)
+    const busyOrRunning = running || Boolean(state.wingetBusyId)
+    if (state.wingetSelected.size > 0) {
+      const validIds = new Set(items.map((item) => item.id))
+      const kept = new Set()
+      for (const id of state.wingetSelected) {
+        if (validIds.has(id)) kept.add(id)
+      }
+      state.wingetSelected = kept
+    }
     const headBar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
     const summary = createEl(doc, 'p', 'kolnd-meu-pc__note', describeWingetList(result))
     const checkGroup = createButton({
@@ -3611,8 +3921,37 @@ export function createMeuPcScreen(options = {}) {
           void upgradeAll()
         }
       })
-      upgradeAllGroup.button.disabled = running || Boolean(state.wingetBusyId)
+      upgradeAllGroup.button.disabled = busyOrRunning
       headBar.append(upgradeAllGroup)
+
+      const selectedCount = state.wingetSelected.size
+      const selectionBar = createEl(doc, 'div', 'kolnd-winget-selection')
+      selectionBar.setAttribute('role', 'group')
+      selectionBar.setAttribute('aria-label', 'Atualização em lote')
+      const selectionCount = createEl(
+        doc,
+        'span',
+        'kolnd-winget-selection__count tnum',
+        describeWingetSelection(selectedCount)
+      )
+      selectionCount.setAttribute('role', 'status')
+      selectionCount.setAttribute('aria-live', 'polite')
+      const upgradeSelectedGroup = createButton({
+        doc,
+        label: 'Atualizar selecionados',
+        variant: 'primary',
+        ariaLabel: 'Atualizar selecionados',
+        onClick: () => {
+          void upgradeSelected()
+        }
+      })
+      upgradeSelectedGroup.button.disabled = busyOrRunning || selectedCount === 0
+      if (selectedCount === 0) {
+        upgradeSelectedGroup.button.title =
+          'Selecione ao menos uma atualização para atualizar em lote.'
+      }
+      selectionBar.append(selectionCount, upgradeSelectedGroup)
+      headBar.append(selectionBar)
     }
     panel.append(headBar)
 
@@ -3690,13 +4029,33 @@ export function createMeuPcScreen(options = {}) {
       panel.append(progressWrap)
     }
 
-    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-winget-list')
+    list.setAttribute('aria-label', 'Atualizações disponíveis')
     for (const item of items) {
-      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
-      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
+      const busy = state.wingetBusyId === item.id
+      const selected = state.wingetSelected.has(item.id)
+      const li = createEl(
+        doc,
+        'li',
+        `kolnd-meu-pc__item surface-card kolnd-winget-item${selected ? ' kolnd-winget-item--selected' : ''}${busy ? ' kolnd-winget-item--busy' : ''}`
+      )
+      li.setAttribute('data-winget-id', item.id)
+      li.setAttribute('data-selected', selected ? 'true' : 'false')
+      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head kolnd-winget-item__head')
+      const checkbox = createEl(doc, 'button', 'kolnd-winget-check')
+      checkbox.type = 'button'
+      checkbox.setAttribute('role', 'checkbox')
+      checkbox.setAttribute('aria-checked', selected ? 'true' : 'false')
+      checkbox.setAttribute('aria-label', `Selecionar atualização ${item.name || item.id}`)
+      checkbox.setAttribute('data-winget-id', item.id)
+      checkbox.disabled = busyOrRunning
+      const mark = createEl(doc, 'span', 'kolnd-winget-check__mark', '✓')
+      mark.setAttribute('aria-hidden', 'true')
+      checkbox.append(mark)
+      checkbox.addEventListener('click', () => toggleWingetSelection(item.id))
+      head.append(checkbox)
       head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', item.name || item.id))
       const outcome = state.wingetOutcomes?.[item.id]
-      const busy = state.wingetBusyId === item.id
       if (outcome) {
         const tone =
           outcome.status === 'concluido'
@@ -3726,7 +4085,7 @@ export function createMeuPcScreen(options = {}) {
           void upgradeSingle(item)
         }
       })
-      upgradeGroup.button.disabled = Boolean(state.wingetBusyId) || running
+      upgradeGroup.button.disabled = busyOrRunning
       li.append(upgradeGroup)
       if (
         outcome &&
@@ -3806,24 +4165,48 @@ export function createMeuPcScreen(options = {}) {
   }
 
   async function upgradeAll() {
-    if (state.wingetRunning || state.wingetBusyId) return
     const current = state.winget || {}
     const items = Array.isArray(current.items) ? current.items : []
     if (items.length === 0) return
+    await runWingetBatch(items, { summaryPrefix: 'Fila concluída', preserveOutcomes: false })
+  }
+
+  async function upgradeSelected() {
+    const current = state.winget || {}
+    const items = Array.isArray(current.items) ? current.items : []
+    const selectedItems = items.filter((item) => state.wingetSelected.has(item.id))
+    if (selectedItems.length === 0) return
+    await runWingetBatch(selectedItems, {
+      summaryPrefix: 'Lote concluído',
+      preserveOutcomes: true
+    })
+  }
+
+  async function runWingetBatch(items, options = {}) {
+    if (state.wingetRunning || state.wingetBusyId) return
+    const list = Array.isArray(items) ? items.filter((item) => item && item.id) : []
+    if (list.length === 0) return
+    const summaryPrefix =
+      typeof options.summaryPrefix === 'string' && options.summaryPrefix.trim()
+        ? options.summaryPrefix.trim()
+        : 'Fila concluída'
     state.wingetRunning = true
     state.wingetCancelRequested = false
     state.wingetSummary = null
-    state.wingetTotal = items.length
+    state.wingetTotal = list.length
     state.wingetDone = 0
-    state.wingetOutcomes = Object.fromEntries(
-      items.map((item) => [item.id, { status: 'aguardando' }])
+    const waitingOutcomes = Object.fromEntries(
+      list.map((item) => [item.id, { status: 'aguardando' }])
     )
+    state.wingetOutcomes = options.preserveOutcomes
+      ? { ...state.wingetOutcomes, ...waitingOutcomes }
+      : waitingOutcomes
     renderWinget(panelOf('winget'))
 
     let okCount = 0
     let errorCount = 0
     let cancelledCount = 0
-    for (const item of items) {
+    for (const item of list) {
       if (state.wingetCancelRequested) break
       state.wingetBusyId = item.id
       state.wingetOutcomes = {
@@ -3885,7 +4268,7 @@ export function createMeuPcScreen(options = {}) {
     if (cancelledCount > 0) parts.push(`${cancelledCount} cancelado(s)`)
     if (errorCount > 0) parts.push(`${errorCount} com erro`)
     const tone = errorCount > 0 || cancelledCount > 0 ? (okCount > 0 ? 'warning' : 'error') : 'ok'
-    state.wingetSummary = { text: `Fila concluída: ${parts.join(', ')}.`, tone }
+    state.wingetSummary = { text: `${summaryPrefix}: ${parts.join(', ')}.`, tone }
     showToast(
       tone === 'ok' ? 'success' : tone === 'warning' ? 'info' : 'error',
       state.wingetSummary.text
@@ -3908,454 +4291,91 @@ export function createMeuPcScreen(options = {}) {
     renderWinget(panelOf('winget'))
   }
 
-  // ── Rede/DNS ───────────────────────────────────────────────────────────
+  // ── Rede (teste de download, upload e ping) ───────────────────────────
 
   async function loadNetwork() {
     const panel = panelOf('network')
-    state.network = await call('system_network_get')
-    try {
-      const status = normalizeRedeDnsStatus(await call('rede_dns_status'))
-      state.redeDns.status = status
-      state.redeDns.error = status?.error ?? null
-    } catch (err) {
-      state.redeDns.error = errorMessage(err)
-    }
     renderNetwork(panel)
   }
 
-  function renderRedeDnsTestResult(teste) {
-    const wrap = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-result')
-    wrap.setAttribute('role', 'region')
-    wrap.setAttribute('aria-label', 'Resultado do teste de rede e DNS')
-    if (!teste.supported) {
-      wrap.append(
-        createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Rede e DNS só está disponível no Windows.')
-      )
-      return wrap
-    }
-    const conexao = teste.conexao
-    if (!conexao) {
-      wrap.append(
-        createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Nenhuma medição de conexão foi retornada.')
-      )
-    } else {
-      if (conexao.gateway) {
-        const gateway = conexao.gateway
-        wrap.append(
-          createEl(
-            doc,
-            'p',
-            'kolnd-meu-pc__meta',
-            `Gateway ${gateway.endereco || '—'}: latência ${formatRedeDnsMs(gateway.latenciaMs)}, perda ${formatPercent(gateway.perdaPercent, 1)}, jitter ${formatRedeDnsMs(gateway.jitterMs)}.`
-          )
-        )
-      } else {
-        wrap.append(
-          createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Gateway: sem gateway padrão detectado.')
-        )
-      }
-      if (conexao.internet) {
-        const internet = conexao.internet
-        wrap.append(
-          createEl(
-            doc,
-            'p',
-            'kolnd-meu-pc__meta',
-            `Internet: ${formatRedeDnsMs(internet.latenciaMs)} · perda ${formatPercent(internet.perdaPercent, 1)} em ${internet.amostras} conexões TCP neutras (1.1.1.1 e 8.8.8.8).`
-          )
-        )
-      }
-      if (conexao.dns) {
-        const dns = conexao.dns
-        wrap.append(
-          createEl(
-            doc,
-            'p',
-            'kolnd-meu-pc__meta',
-            `DNS ${dns.provedor || '—'}: mediana ${formatRedeDnsMs(dns.medianaMs)} · p95 ${formatRedeDnsMs(dns.p95Ms)} · sucesso ${formatPercent(dns.sucesso * 100, 0)}.`
-          )
-        )
-      } else {
-        wrap.append(
-          createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Nenhum resolvedor DNS respondeu no teste.')
-        )
-      }
-    }
-    if (teste.ranking.length > 0) {
-      const title = createEl(
-        doc,
-        'p',
-        'kolnd-meu-pc__meta',
-        'Ranking de resolvedores (menor mediana vence)'
-      )
-      wrap.append(title)
-      const list = createEl(doc, 'ul', 'kolnd-meu-pc__rede-dns-ranking')
-      for (const item of teste.ranking) {
-        const row = createEl(doc, 'li', 'kolnd-meu-pc__rede-dns-ranking-item')
-        const head = createEl(doc, 'span', 'kolnd-meu-pc__item-title')
-        head.append(
-          createEl(
-            doc,
-            'strong',
-            '',
-            `${item.id === 'atual' ? 'DNS atual do adaptador' : item.nome}`
-          )
-        )
-        if (item.id === teste.melhor) {
-          head.append(createBadge(doc, 'Melhor', 'accent'))
-        }
-        row.append(head)
-        row.append(
-          createEl(
-            doc,
-            'span',
-            'kolnd-meu-pc__meta',
-            `${item.servidores.length > 0 ? item.servidores.join(', ') : '—'} · mediana ${formatRedeDnsMs(item.medianaMs)} · p95 ${formatRedeDnsMs(item.p95Ms)} · sucesso ${formatPercent(item.sucesso * 100, 0)}`
-          )
-        )
-        list.append(row)
-      }
-      wrap.append(list)
-    }
-    return wrap
-  }
-
-  function renderRedeDnsSection(host) {
-    if (!host) return
-    clearNode(host)
-    const rede = state.redeDns
-    const status = rede.status
-    const card = createEl(doc, 'section', 'kolnd-meu-pc__rede-dns surface-card')
-    card.setAttribute('aria-label', 'Rede e DNS')
-    const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
-    head.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Rede e DNS'))
-    head.append(
-      createBadge(doc, status?.supported === false ? 'Indisponível' : 'Sob demanda', 'accent')
-    )
-    card.append(head)
-    card.append(
-      createEl(
-        doc,
-        'p',
-        'kolnd-meu-pc__note',
-        'Testa a conexão com endereços neutros, compara resolvedores DNS e aplica o melhor em um adaptador físico. Alterar o DNS pede permissão de administrador (UAC) uma única vez; nenhum domínio seu é consultado ou registrado.'
-      )
-    )
-
-    if (rede.error) {
-      const alert = createEl(doc, 'p', 'kolnd-meu-pc__rede-dns-error', rede.error)
-      alert.setAttribute('role', 'alert')
-      card.append(alert)
-    }
-
-    if (status?.supported === false) {
-      card.append(
-        createEl(doc, 'p', 'kolnd-meu-pc__meta', 'Rede e DNS só está disponível no Windows.')
-      )
-      host.append(card)
-      return
-    }
-
-    if (status?.backup) {
-      const backup = status.backup
-      card.append(
-        createEl(
-          doc,
-          'p',
-          'kolnd-meu-pc__meta',
-          `Backup disponível: ${backup.adapterAlias} (#${backup.adapterIndex}) — ${backup.servers.length > 0 ? backup.servers.join(', ') : 'automático (DHCP)'} — salvo em ${backup.at}`
-        )
-      )
-    }
-
-    const adapters = Array.isArray(status?.adapters) ? status.adapters : []
-    const fisicos = adapters.filter((adapter) => !adapter.virtual)
-    const virtuais = adapters.filter((adapter) => adapter.virtual)
-    if (status && fisicos.length === 0) {
-      card.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum adaptador físico encontrado.'))
-    }
-
-    for (const adapter of fisicos) {
-      const item = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-adapter')
-      const title = createEl(
-        doc,
-        'strong',
-        'kolnd-meu-pc__item-title',
-        `${adapter.alias} (#${adapter.index})`
-      )
-      item.append(title)
-      if (adapter.descricao) {
-        item.append(createEl(doc, 'span', 'kolnd-meu-pc__meta', adapter.descricao))
-      }
-      const chips = createEl(doc, 'div', 'kolnd-meu-pc__chips')
-      if (adapter.enderecos.length === 0) {
-        chips.append(createEl(doc, 'span', 'kolnd-meu-pc__meta', 'Automático (DHCP)'))
-      } else {
-        for (const server of adapter.enderecos) {
-          chips.append(createBadge(doc, server, 'neutral'))
-        }
-      }
-      item.append(chips)
-      const form = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-form')
-      const input = createEl(doc, 'input', 'kolnd-meu-pc__rede-dns-input')
-      input.type = 'text'
-      input.id = `kolnd-rede-dns-servers-${adapter.index}`
-      input.value = adapter.enderecos.join(', ')
-      input.placeholder = '1.1.1.1, 1.0.0.1'
-      input.setAttribute('aria-label', `Servidores DNS IPv4 para ${adapter.alias}`)
-      input.disabled = rede.actionBusy
-      const applyGroup = createButton({
-        doc,
-        label: rede.actionBusy ? 'Aplicando…' : 'Aplicar DNS',
-        variant: 'secondary',
-        size: 'sm',
-        onClick: () => {
-          void applyRedeDns(adapter.index, input.value)
-        }
-      })
-      applyGroup.button.disabled = rede.actionBusy || rede.testing
-      form.append(input, applyGroup)
-      item.append(form)
-      card.append(item)
-    }
-
-    if (virtuais.length > 0) {
-      const virtBlock = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-virtual')
-      virtBlock.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', `Ignorados (${virtuais.length})`))
-      for (const adapter of virtuais) {
-        virtBlock.append(
-          createEl(
-            doc,
-            'p',
-            'kolnd-meu-pc__meta',
-            `${adapter.alias}: ${adapter.motivoIgnorado || 'adaptador virtual'} (nunca recebe alteração de DNS)`
-          )
-        )
-      }
-      card.append(virtBlock)
-    }
-
-    const actions = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-actions')
-    const testGroup = createButton({
-      doc,
-      label: rede.testing ? 'Testando…' : 'Testar rede e DNS',
-      variant: 'primary',
-      size: 'sm',
-      onClick: () => {
-        void runRedeDnsTest()
-      }
-    })
-    testGroup.button.disabled = rede.testing || rede.actionBusy
-    actions.append(testGroup)
-    if (status?.backup) {
-      const undoGroup = createButton({
-        doc,
-        label: rede.actionBusy ? 'Desfazendo…' : 'Desfazer DNS',
-        variant: 'ghost',
-        size: 'sm',
-        onClick: () => {
-          void runRedeDnsUndo()
-        }
-      })
-      undoGroup.button.disabled = rede.actionBusy || rede.testing
-      actions.append(undoGroup)
-    }
-    card.append(actions)
-
-    if (rede.actionNotice) {
-      const notice = createEl(doc, 'p', 'kolnd-meu-pc__notice', rede.actionNotice)
-      notice.setAttribute('role', 'status')
-      card.append(notice)
-    }
-    if (rede.actionError) {
-      const alert = createEl(doc, 'p', 'kolnd-meu-pc__rede-dns-error', rede.actionError)
-      alert.setAttribute('role', 'alert')
-      card.append(alert)
-    }
-    if (rede.testError) {
-      const alert = createEl(doc, 'p', 'kolnd-meu-pc__rede-dns-error', rede.testError)
-      alert.setAttribute('role', 'alert')
-      card.append(alert)
-    }
-    if (rede.test) {
-      card.append(renderRedeDnsTestResult(rede.test))
-    }
-    host.append(card)
-  }
-
-  async function reloadRedeDnsStatus() {
-    try {
-      const status = normalizeRedeDnsStatus(await call('rede_dns_status'))
-      if (status) {
-        state.redeDns.status = status
-        state.redeDns.error = status.error ?? null
-      }
-    } catch {
-      // Status é best-effort após a ação; a mensagem da ação já está na tela.
-    }
-  }
-
-  async function runRedeDnsTest() {
-    const rede = state.redeDns
-    if (rede.testing || rede.actionBusy) return
-    rede.testing = true
-    rede.testError = null
-    rede.actionError = null
-    rede.actionNotice = null
-    renderNetwork(panelOf('network'))
-    try {
-      const normalized = normalizeRedeDnsTestResult(await call('rede_dns_test'))
-      if (state.destroyed) return
-      if (!normalized) {
-        rede.test = null
-        rede.testError = 'O teste de rede respondeu em um formato inesperado.'
-      } else {
-        rede.test = normalized
-        rede.testError = normalized.error
-      }
-    } catch (err) {
-      if (!state.destroyed) rede.testError = errorMessage(err)
-    } finally {
-      if (!state.destroyed) {
-        rede.testing = false
-        renderNetwork(panelOf('network'))
-      }
-    }
-  }
-
-  async function applyRedeDns(adapterIndex, rawText) {
-    const rede = state.redeDns
-    if (rede.actionBusy) return
-    rede.actionNotice = null
-    rede.actionError = null
-    const parsed = parseRedeDnsServersInput(rawText)
-    if (parsed.error) {
-      rede.actionError = parsed.error
-      renderNetwork(panelOf('network'))
-      return
-    }
-    rede.actionBusy = true
-    renderNetwork(panelOf('network'))
-    try {
-      const result = normalizeRedeDnsActionResult(
-        await call('rede_dns_apply', {
-          payload: { adapterIndex, servers: parsed.servers }
-        })
-      )
-      if (state.destroyed) return
-      if (!result) {
-        rede.actionError = 'Resposta inesperada ao aplicar o DNS.'
-      } else if (!result.success) {
-        rede.actionError = result.error || 'Não foi possível aplicar o DNS.'
-      } else {
-        rede.actionNotice = `DNS aplicado (${result.servers.join(', ')}). Se algo não funcionar, use Desfazer DNS.`
-      }
-    } catch (err) {
-      if (!state.destroyed) rede.actionError = errorMessage(err)
-    } finally {
-      if (!state.destroyed) {
-        rede.actionBusy = false
-        await reloadRedeDnsStatus()
-        if (!state.destroyed) renderNetwork(panelOf('network'))
-      }
-    }
-  }
-
-  async function runRedeDnsUndo() {
-    const rede = state.redeDns
-    if (rede.actionBusy) return
-    rede.actionNotice = null
-    rede.actionError = null
-    rede.actionBusy = true
-    renderNetwork(panelOf('network'))
-    try {
-      const result = normalizeRedeDnsActionResult(await call('rede_dns_undo'))
-      if (state.destroyed) return
-      if (!result) {
-        rede.actionError = 'Resposta inesperada ao desfazer o DNS.'
-      } else if (!result.success) {
-        rede.actionError = result.error || 'Não foi possível desfazer o DNS.'
-      } else {
-        rede.actionNotice = result.error || 'DNS anterior restaurado. O backup foi limpo.'
-      }
-    } catch (err) {
-      if (!state.destroyed) rede.actionError = errorMessage(err)
-    } finally {
-      if (!state.destroyed) {
-        rede.actionBusy = false
-        await reloadRedeDnsStatus()
-        if (!state.destroyed) renderNetwork(panelOf('network'))
-      }
-    }
-  }
-
   function renderNetwork(panel) {
+    if (!panel) return
     clearNode(panel)
-    const adapters = Array.isArray(state.network?.adapters) ? state.network.adapters : []
-    panel.append(
-      createEl(
-        doc,
-        'p',
-        'kolnd-meu-pc__note',
-        'Leitura apenas: servidores DNS e adaptadores vêm do Windows e não são alterados aqui.'
-      )
+    const host = createEl(doc, 'div', 'kolnd-network')
+    state.speedtest.host = host
+    renderSpeedTest(host)
+    panel.append(host)
+  }
+
+  function updateSpeedTestStageNodes() {
+    const refs = state.speedtest.refs
+    if (!refs || !refs.stageEls) return
+    const st = state.speedtest
+    const current = st.progress
+    const phase = current?.phase ?? null
+    const latencies = (Array.isArray(st.samples) ? st.samples : [])
+      .map((sample) => sample?.latencyMs)
+      .filter((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)
+    const averageLatency =
+      latencies.length > 0
+        ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length
+        : null
+    const setStage = (key, stateName, value) => {
+      const stage = refs.stageEls[key]
+      if (!stage) return
+      stage.row.dataset.state = stateName
+      if (stage.valueEl) stage.valueEl.textContent = value
+    }
+    setStage(
+      'ping',
+      phase ? 'done' : 'current',
+      phase
+        ? averageLatency === null
+          ? 'Concluído'
+          : formatSpeedTestLatency(averageLatency)
+        : 'Medindo…'
     )
-    const redeHost = createEl(doc, 'div', 'kolnd-meu-pc__rede-dns-host')
-    renderRedeDnsSection(redeHost)
-    panel.append(redeHost)
-    const speedHost = createEl(doc, 'div', 'kolnd-meu-pc__speedtest-host')
-    state.speedtest.host = speedHost
-    renderSpeedTest(speedHost)
-    panel.append(speedHost)
-    if (adapters.length === 0) {
-      panel.append(
-        createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum adaptador de rede ativo foi encontrado.')
-      )
-      return
-    }
-    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
-    for (const adapter of adapters) {
-      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
-      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
-      head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', adapter.name || 'Adaptador'))
-      head.append(
-        createBadge(
-          doc,
-          adapter.dhcpEnabled ? 'DHCP' : 'Manual',
-          adapter.dhcpEnabled ? 'accent' : 'neutral'
-        )
-      )
-      li.append(head)
-      const dns = Array.isArray(adapter.dnsServers) ? adapter.dnsServers : []
-      const chips = createEl(doc, 'div', 'kolnd-meu-pc__chips')
-      if (dns.length === 0)
-        chips.append(createEl(doc, 'span', 'kolnd-meu-pc__meta', 'Nenhum servidor DNS informado'))
-      else for (const server of dns) chips.append(createBadge(doc, server, 'neutral'))
-      li.append(chips)
-      list.append(li)
-    }
-    panel.append(list)
+    setStage(
+      'download',
+      !phase ? 'pending' : phase === 'download' ? 'current' : 'done',
+      phase === 'download'
+        ? `${current.percent}% · ${formatSpeedTestMbps(current.mbps)}`
+        : phase === 'upload'
+          ? 'Concluído'
+          : 'Aguardando'
+    )
+    setStage(
+      'upload',
+      phase === 'upload' ? 'current' : 'pending',
+      phase === 'upload'
+        ? `${current.percent}% · ${formatSpeedTestMbps(current.mbps)}`
+        : 'Aguardando'
+    )
   }
 
   function updateSpeedTestProgressNodes(progress) {
     const refs = state.speedtest.refs
     if (!refs || !refs.statusEl) return
-    const current = progress ?? state.speedtest.progress
+    const st = state.speedtest
+    const current = progress ?? st.progress
+    const totalRounds = Math.max(1, Number(st.rounds) || SPEED_TEST_ROUNDS)
+    const round = Math.min(totalRounds, Math.max(1, Number(st.round) || 1))
     if (!current) {
-      refs.statusEl.textContent = 'Conectando ao servidor neutro…'
+      refs.statusEl.textContent = `Rodada ${round} de ${totalRounds} · Conectando ao servidor neutro…`
       if (refs.progressEl) {
         refs.progressEl.value = 0
         refs.progressEl.setAttribute('aria-valuenow', '0')
-        refs.progressEl.setAttribute('aria-label', 'Progresso do download')
+        refs.progressEl.setAttribute('aria-label', 'Progresso do ping')
       }
       if (refs.detailEl) {
         refs.detailEl.textContent =
-          'O primeiro ~20% do tempo é descartado como aquecimento; nada é salvo.'
+          'O primeiro ~20% de cada rodada é descartado como aquecimento; nada é salvo.'
       }
+      updateSpeedTestStageNodes()
       return
     }
     const phaseLabel = current.phase === 'upload' ? 'Enviando' : 'Baixando'
-    refs.statusEl.textContent = `${phaseLabel}… ${current.percent}% · ${formatSpeedTestMbps(current.mbps)}`
+    refs.statusEl.textContent = `Rodada ${round} de ${totalRounds} · ${phaseLabel}… ${current.percent}% · ${formatSpeedTestMbps(current.mbps)}`
     if (refs.progressEl) {
       refs.progressEl.value = current.percent
       refs.progressEl.setAttribute('aria-valuenow', String(current.percent))
@@ -4366,51 +4386,73 @@ export function createMeuPcScreen(options = {}) {
       const total = formatDecimal(Math.max(0, Number(current.totalMs) || 0) / 1000, 1)
       refs.detailEl.textContent = `${formatBytes(current.bytes)} · ${elapsed} s de ${total} s · o primeiro ~20% do tempo é descartado`
     }
+    updateSpeedTestStageNodes()
   }
 
   function renderSpeedTest(host) {
     if (!host) return
     clearNode(host)
     const st = state.speedtest
-    const card = createEl(doc, 'section', 'kolnd-meu-pc__speedtest surface-card')
-    card.setAttribute('aria-label', 'Teste de velocidade da conexão')
+    const totalRounds = Math.max(1, Number(st.rounds) || SPEED_TEST_ROUNDS)
+    const round = Math.min(totalRounds, Math.max(1, Number(st.round) || 1))
+    const card = createEl(doc, 'section', 'kolnd-network__card surface-card')
+    card.setAttribute('aria-label', 'Teste de rede')
     card.setAttribute('aria-busy', st.running ? 'true' : 'false')
-    const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
-    head.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Velocidade da conexão'))
-    head.append(createBadge(doc, 'Sob demanda', 'accent'))
-    card.append(head)
-    card.append(
+    const head = createEl(doc, 'div', 'kolnd-network__head')
+    const heading = createEl(doc, 'div', 'kolnd-network__heading')
+    heading.append(createEl(doc, 'h3', 'kolnd-network__title', 'Teste de rede'))
+    heading.append(
       createEl(
         doc,
         'p',
-        'kolnd-meu-pc__note',
-        'Download e upload em Mbps, com aquecimento descartado e possibilidade de cancelar. Só roda quando você confirma; nenhum dado pessoal é enviado ou salvo.'
+        'kolnd-network__note',
+        `Mede download e upload em Mbps e ping em ms com ${totalRounds} rodadas para uma média mais estável. Só roda quando você confirma; nenhum dado pessoal é enviado ou salvo.`
       )
     )
+    head.append(heading, createBadge(doc, 'Sob demanda', 'accent'))
+    card.append(head)
 
     if (st.running) {
-      const wrap = createEl(doc, 'div', 'kolnd-meu-pc__speedtest-running')
+      const wrap = createEl(doc, 'div', 'kolnd-network__running')
       const status = createEl(
         doc,
         'p',
-        'kolnd-meu-pc__speedtest-status',
-        'Conectando ao servidor neutro…'
+        'kolnd-network__status',
+        `Rodada ${round} de ${totalRounds} · Conectando ao servidor neutro…`
       )
       status.setAttribute('role', 'status')
       status.setAttribute('aria-live', 'polite')
-      const progress = createEl(doc, 'progress', 'kolnd-meu-pc__progress')
+      const progress = createEl(doc, 'progress', 'kolnd-network__progress')
       progress.max = 100
       progress.value = 0
       progress.setAttribute('role', 'progressbar')
       progress.setAttribute('aria-valuemin', '0')
       progress.setAttribute('aria-valuemax', '100')
       progress.setAttribute('aria-valuenow', '0')
-      progress.setAttribute('aria-label', 'Progresso do download')
+      progress.setAttribute('aria-label', 'Progresso do ping')
+      const stages = createEl(doc, 'ul', 'kolnd-network__stages')
+      stages.setAttribute('role', 'list')
+      stages.setAttribute('aria-label', 'Etapas do teste de rede')
+      const stageEls = {}
+      const addStage = (key, label) => {
+        const row = createEl(doc, 'li', 'kolnd-network__stage')
+        row.dataset.stage = key
+        row.dataset.state = 'pending'
+        row.append(
+          createEl(doc, 'span', 'kolnd-network__stage-label', label),
+          createEl(doc, 'span', 'kolnd-network__stage-value', 'Aguardando')
+        )
+        stageEls[key] = { row, valueEl: row.querySelector('.kolnd-network__stage-value') }
+        stages.append(row)
+      }
+      addStage('ping', 'Ping')
+      addStage('download', 'Download')
+      addStage('upload', 'Upload')
       const detail = createEl(
         doc,
         'p',
-        'kolnd-meu-pc__meta',
-        'O primeiro ~20% do tempo é descartado como aquecimento; nada é salvo.'
+        'kolnd-network__meta',
+        'O primeiro ~20% de cada rodada é descartado como aquecimento; nada é salvo.'
       )
       const cancelGroup = createButton({
         doc,
@@ -4422,27 +4464,29 @@ export function createMeuPcScreen(options = {}) {
         }
       })
       cancelGroup.button.disabled = Boolean(st.cancelling)
-      wrap.append(status, progress, detail, cancelGroup)
+      wrap.append(status, progress, stages, detail, cancelGroup)
       card.append(wrap)
       st.refs = {
         statusEl: status,
         progressEl: progress,
         detailEl: detail,
+        stageEls,
         cancelButton: cancelGroup.button
       }
       updateSpeedTestProgressNodes(st.progress)
     } else {
       st.refs = null
       if (st.confirming) {
-        const confirmWrap = createEl(doc, 'div', 'kolnd-meu-pc__speedtest-confirm')
+        const confirmWrap = createEl(doc, 'div', 'kolnd-network__confirm')
         confirmWrap.append(
           createEl(
             doc,
             'p',
-            'kolnd-meu-pc__note',
-            'O teste baixa e envia bytes anônimos por cerca de 10 s (download ~5 s, upload ~4 s) para um servidor neutro (Cloudflare Speed). Nenhum dado pessoal é enviado ou salvo; o resultado não é gravado em disco.'
+            'kolnd-network__note',
+            `O teste baixa e envia bytes anônimos a um servidor neutro (Cloudflare Speed) em ${totalRounds} rodadas (~30 s no total; download ~5 s e upload ~4 s por rodada) e mede também o ping. Nenhum dado pessoal é enviado ou salvo; o resultado não é gravado em disco.`
           )
         )
+        const confirmActions = createEl(doc, 'div', 'kolnd-network__actions')
         const startGroup = createButton({
           doc,
           label: 'Iniciar teste',
@@ -4460,13 +4504,25 @@ export function createMeuPcScreen(options = {}) {
             renderSpeedTest(host)
           }
         })
-        confirmWrap.append(startGroup, dismissGroup)
+        confirmActions.append(startGroup, dismissGroup)
+        confirmWrap.append(confirmActions)
         card.append(confirmWrap)
       } else {
         const hasOutcome = Boolean(st.result || st.error || st.notice)
+        if (!hasOutcome) {
+          card.append(
+            createEl(
+              doc,
+              'p',
+              'kolnd-network__empty',
+              'Nenhum teste de rede realizado ainda. Use "Testar rede" para medir download, upload e ping.'
+            )
+          )
+        }
+        const actions = createEl(doc, 'div', 'kolnd-network__actions')
         const testGroup = createButton({
           doc,
-          label: hasOutcome ? 'Testar novamente' : 'Testar conexão',
+          label: st.error ? 'Tentar novamente' : 'Testar rede',
           variant: 'secondary',
           onClick: () => {
             if (state.speedtest.running) return
@@ -4476,13 +4532,14 @@ export function createMeuPcScreen(options = {}) {
             renderSpeedTest(host)
           }
         })
-        card.append(testGroup)
+        actions.append(testGroup)
+        card.append(actions)
         card.append(
           createEl(
             doc,
             'p',
-            'kolnd-meu-pc__meta',
-            'Download por ~5 s e upload por ~4 s, com o primeiro trecho descartado como aquecimento. Em conexões rápidas o teste pode passar de dezenas de MB.'
+            'kolnd-network__meta',
+            `O teste roda ${totalRounds} rodadas (~30 s no total), com download de ~5 s e upload de ~4 s em cada uma, e usa a média para download, upload e ping. Em conexões rápidas pode transferir centenas de MB.`
           )
         )
       }
@@ -4507,8 +4564,17 @@ export function createMeuPcScreen(options = {}) {
         card.append(notice)
       }
       const result = st.result
-      if (result && (result.downloadMbps !== null || result.uploadMbps !== null)) {
-        const results = createEl(doc, 'div', 'kolnd-meu-pc__stats kolnd-meu-pc__speedtest-results')
+      if (
+        result &&
+        (result.downloadMbps !== null || result.uploadMbps !== null || result.latencyMs !== null)
+      ) {
+        const resultRounds = Math.max(1, Number(st.resultRounds) || 1)
+        const jitter =
+          result.jitterMs !== null && result.jitterMs !== undefined
+            ? ` · jitter ${Math.round(result.jitterMs)} ms`
+            : ''
+        const pingDetail = `${resultRounds > 1 ? `Média de ${resultRounds} rodadas` : 'Latência medida'}${jitter}`
+        const results = createEl(doc, 'div', 'kolnd-meu-pc__stats kolnd-network__results')
         results.append(
           createInfoCard(
             doc,
@@ -4522,19 +4588,14 @@ export function createMeuPcScreen(options = {}) {
             formatSpeedTestMbps(result.uploadMbps),
             speedTestMeasurementDetail(result.uploadBytes, result.uploadMs)
           ),
-          createInfoCard(
-            doc,
-            'Latência',
-            formatSpeedTestLatency(result.latencyMs),
-            'TTFB do download'
-          )
+          createInfoCard(doc, 'Ping', formatSpeedTestLatency(result.latencyMs), pingDetail)
         )
         card.append(results)
         card.append(
           createEl(
             doc,
             'p',
-            'kolnd-meu-pc__meta',
+            'kolnd-network__meta',
             'O resultado é descartado ao fechar a aba e não é salvo em disco.'
           )
         )
@@ -4554,38 +4615,86 @@ export function createMeuPcScreen(options = {}) {
     st.confirming = false
     st.running = true
     st.cancelling = false
+    st.rounds = SPEED_TEST_ROUNDS
+    st.round = 1
     st.progress = null
+    st.samples = []
+    st.resultRounds = 0
     st.result = null
     st.error = null
     st.notice = null
     renderSpeedTest(host)
-    try {
-      const raw = await call('system_speedtest_start')
-      if (state.destroyed) return
-      const result = normalizeSpeedTestResult(raw)
+    const finish = () => {
       st.running = false
       st.cancelling = false
       st.progress = null
       st.refs = null
-      if (!result) {
-        st.result = null
-        st.error = 'O teste de velocidade respondeu em um formato inesperado.'
-      } else {
-        st.result = result
-        if (result.cancelled) {
-          st.notice = 'Teste de velocidade cancelado; nenhum resultado foi salvo.'
-        } else if (!result.ok) {
-          st.error = result.error || 'O teste de velocidade não foi concluído.'
+    }
+    try {
+      for (let round = 1; round <= SPEED_TEST_ROUNDS; round += 1) {
+        if (state.destroyed) return
+        st.round = round
+        st.progress = null
+        if (round > 1) renderSpeedTestIfCurrent(host)
+        const raw = await call('system_speedtest_start')
+        if (state.destroyed) return
+        const result = normalizeSpeedTestResult(raw)
+        if (!result) {
+          finish()
+          st.result = null
+          st.resultRounds = 0
+          st.error = 'O teste de rede respondeu em um formato inesperado.'
+          renderSpeedTestIfCurrent(host)
+          return
         }
+        if (result.cancelled) {
+          finish()
+          st.result = null
+          st.resultRounds = 0
+          st.notice = 'Teste de rede cancelado; nenhum resultado foi salvo.'
+          renderSpeedTestIfCurrent(host)
+          return
+        }
+        if (!result.ok) {
+          const samples = [...st.samples, result]
+          const aggregate = aggregateSpeedTestRounds(
+            samples,
+            result.error || 'O teste de rede não foi concluído.'
+          )
+          const normalized = aggregate ? normalizeSpeedTestResult(aggregate) : null
+          const usableSamples = samples.filter(
+            (sample) =>
+              typeof sample.downloadMbps === 'number' ||
+              typeof sample.uploadMbps === 'number' ||
+              typeof sample.latencyMs === 'number'
+          ).length
+          finish()
+          st.result = normalized
+          st.resultRounds = normalized ? usableSamples : 0
+          st.error = result.error || 'O teste de rede não foi concluído.'
+          renderSpeedTestIfCurrent(host)
+          return
+        }
+        st.samples.push(result)
+      }
+      const aggregate = aggregateSpeedTestRounds(st.samples)
+      const normalized = aggregate ? normalizeSpeedTestResult(aggregate) : null
+      const sampleCount = st.samples.length
+      finish()
+      if (!normalized) {
+        st.result = null
+        st.resultRounds = 0
+        st.error = 'O teste de rede não retornou medições.'
+      } else {
+        st.result = normalized
+        st.resultRounds = sampleCount
       }
       renderSpeedTestIfCurrent(host)
     } catch (err) {
       if (state.destroyed) return
-      st.running = false
-      st.cancelling = false
-      st.progress = null
-      st.refs = null
+      finish()
       st.result = null
+      st.resultRounds = 0
       st.error = errorMessage(err)
       renderSpeedTestIfCurrent(host)
     }
@@ -5004,19 +5113,60 @@ export function createMeuPcScreen(options = {}) {
     const refs = state.healthRefs
     const status = state.healthWindows
     if (!refs || !status) return
-    refs.statusLine.textContent = healthWindowsStatusText(status)
+    const overview = deriveHealthOverview(
+      status,
+      state.healthDiscos,
+      state.healthAlertas,
+      state.healthTrend
+    )
+    if (refs.summary) refs.summary.setAttribute('data-tone', overview.tone)
+    if (refs.summaryBadge) {
+      refs.summaryBadge.className = `kolnd-meu-pc__badge kolnd-meu-pc__badge--${overview.tone} kolnd-health-summary-badge`
+      refs.summaryBadge.textContent = overview.label
+    }
+    if (refs.summaryStatus) refs.summaryStatus.textContent = overview.detail
+    if (refs.summaryWindowsValue || refs.summaryWindowsDetail) {
+      const winSummary = summarizeHealthWindowsForOverview(status)
+      if (refs.summaryWindowsValue) refs.summaryWindowsValue.textContent = winSummary.value
+      if (refs.summaryWindowsDetail) refs.summaryWindowsDetail.textContent = winSummary.detail
+    }
+    if (refs.statusLine) refs.statusLine.textContent = healthWindowsStatusText(status)
     const percent = status.percent
     if (refs.progress) {
-      refs.progress.hidden = percent === null
-      if (percent !== null) refs.progress.value = percent
+      refs.progress.setAttribute('aria-valuenow', String(percent ?? 0))
+      refs.progress.setAttribute(
+        'aria-valuetext',
+        percent === null ? 'Progresso indeterminado' : `${percent}%`
+      )
+      if (percent === null) refs.progress.setAttribute('data-indeterminate', 'true')
+      else refs.progress.removeAttribute('data-indeterminate')
     }
+    if (refs.progressFill) refs.progressFill.style.width = percent === null ? '' : `${percent}%`
+    if (refs.progressValue) refs.progressValue.textContent = percent === null ? '—' : `${percent}%`
     if (refs.indeterminate) refs.indeterminate.hidden = percent !== null
+    if (refs.windowsBadge) {
+      refs.windowsBadge.className = `kolnd-meu-pc__badge kolnd-meu-pc__badge--${healthWindowsTone(status)} kolnd-health-card-badge`
+      refs.windowsBadge.textContent = healthWindowsBadgeLabel(status)
+    }
+    if (Array.isArray(refs.stepRefs)) {
+      const states = healthWindowsStepStates(status)
+      refs.stepRefs.forEach((step, index) => {
+        const stepState = states[index] ?? 'pending'
+        step.node.className = `kolnd-health-step kolnd-health-step--${stepState}`
+        if (stepState === 'active') step.node.setAttribute('aria-current', 'step')
+        else step.node.removeAttribute('aria-current')
+      })
+    }
     if (refs.resultLine) {
       const last = status.lastResult
       refs.resultLine.hidden = !last
       if (last) {
         const label = HEALTH_WINDOWS_RESULT_LABELS[last.status] ?? last.status
         refs.resultLine.textContent = `${label}: ${last.summary || 'sem resumo.'} (${formatTimestamp(last.at)})`
+        refs.resultLine.setAttribute('data-tone', healthWindowsResultTone(last.status))
+      } else {
+        refs.resultLine.textContent = ''
+        refs.resultLine.removeAttribute('data-tone')
       }
     }
     if (refs.errorLine) {
@@ -5030,9 +5180,7 @@ export function createMeuPcScreen(options = {}) {
       refs.logLine.textContent = status.logPath ? `Log: ${status.logPath}` : ''
     }
     const busy = state.healthWindowsBusy === true
-    if (refs.startButton) {
-      refs.startButton.disabled = busy || status.running
-    }
+    if (refs.startButton) refs.startButton.disabled = busy || status.running
     if (refs.cancelButton) {
       refs.cancelButton.hidden = !status.running
       refs.cancelButton.disabled = busy || status.cancelRequested || !status.running
@@ -5077,46 +5225,180 @@ export function createMeuPcScreen(options = {}) {
     }
   }
 
-  function renderHealthWindowsSection() {
-    const section = createEl(doc, 'section', 'kolnd-meu-pc__health-section surface-card')
-    section.setAttribute('aria-label', 'Saúde do Windows')
-    section.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Saúde do Windows'))
-    section.append(
+  function createHealthCard(modifier, ariaLabel, icon, title, description) {
+    const section = createEl(doc, 'section', `kolnd-health-card kolnd-health-card--${modifier} surface-card`)
+    section.setAttribute('aria-label', ariaLabel)
+    const head = createEl(doc, 'div', 'kolnd-health-card-head')
+    const iconNode = createEl(doc, 'span', `kolnd-health-card-icon kolnd-health-card-icon--${icon}`)
+    iconNode.setAttribute('aria-hidden', 'true')
+    const copy = createEl(doc, 'div', 'kolnd-health-card-heading')
+    copy.append(createEl(doc, 'h3', 'kolnd-health-card-title', title))
+    if (description) {
+      copy.append(createEl(doc, 'p', 'kolnd-meu-pc__note kolnd-health-card-desc', description))
+    }
+    const badges = createEl(doc, 'div', 'kolnd-health-badges')
+    head.append(iconNode, copy, badges)
+    section.append(head)
+    return { section, badges }
+  }
+
+  function createHealthMeter(label, percent, tone) {
+    const track = createEl(doc, 'div', 'kolnd-health-meter')
+    track.setAttribute('role', 'progressbar')
+    track.setAttribute('aria-label', label)
+    track.setAttribute('aria-valuemin', '0')
+    track.setAttribute('aria-valuemax', '100')
+    track.setAttribute('aria-valuenow', String(percent))
+    track.setAttribute('data-tone', tone)
+    const fill = createEl(doc, 'div', 'kolnd-health-meter-fill')
+    fill.setAttribute('aria-hidden', 'true')
+    fill.style.width = `${percent}%`
+    track.append(fill)
+    return track
+  }
+
+  function createHealthMetric(label, value, tone = null) {
+    const tile = createEl(doc, 'div', 'kolnd-health-metric')
+    if (tone) tile.setAttribute('data-tone', tone)
+    tile.append(createEl(doc, 'span', 'kolnd-health-metric-label', `${label}: `))
+    tile.append(createEl(doc, 'strong', 'kolnd-health-metric-value tnum', value))
+    return tile
+  }
+
+  function renderHealthSummary() {
+    const windows = state.healthWindows ?? defaultHealthWindowsProgress()
+    const discos = state.healthDiscos
+    const alertas = state.healthAlertas ?? { habilitado: false, estados: {} }
+    const trend = Array.isArray(state.healthTrend) ? state.healthTrend : []
+    const overview = deriveHealthOverview(windows, discos, alertas, trend)
+    const summary = createEl(doc, 'header', 'kolnd-health-summary')
+    summary.setAttribute('data-tone', overview.tone)
+    const head = createEl(doc, 'div', 'kolnd-health-summary-head')
+    const icon = createEl(doc, 'span', 'kolnd-health-summary-icon')
+    icon.setAttribute('aria-hidden', 'true')
+    const copy = createEl(doc, 'div', 'kolnd-health-summary-copy')
+    copy.append(
+      createEl(doc, 'h2', 'kolnd-health-summary-title', 'Visão geral da saúde'),
       createEl(
         doc,
         'p',
-        'kolnd-meu-pc__note',
-        'DISM (CheckHealth → ScanHealth → RestoreHealth) e depois SFC, na ordem recomendada pela Microsoft. O Windows pede permissão de administrador (UAC) uma única vez; nada roda sozinho.'
+        'kolnd-health-summary-desc',
+        'Resumo das verificações do Windows, dos discos e dos alertas de tendência. Tudo fica salvo apenas neste PC.'
       )
+    )
+    const badge = createBadge(doc, overview.label, overview.tone)
+    badge.classList.add('kolnd-health-summary-badge')
+    head.append(icon, copy, badge)
+    const statusText = createEl(doc, 'p', 'kolnd-health-summary-status', overview.detail)
+    statusText.setAttribute('role', 'status')
+    statusText.setAttribute('aria-live', 'polite')
+    summary.append(head, statusText)
+    const winSummary = summarizeHealthWindowsForOverview(windows)
+    const diskLabel = `${overview.diskCount} ${overview.diskCount === 1 ? 'disco' : 'discos'}`
+    let diskDetail = 'Sem discos detectados'
+    if (overview.diskCritical > 0) diskDetail = `${overview.diskCritical} crítico(s)`
+    else if (overview.diskAttention > 0) diskDetail = `${overview.diskAttention} com atenção`
+    else if (overview.diskCount > 0) diskDetail = 'Monitorados'
+    const alertasDetail =
+      overview.activeAlerts > 0
+        ? `${overview.activeAlerts} condição(ões) ativa(s)`
+        : 'Nenhuma condição ativa'
+    const trendDetail = trend[0]?.at ? `Última: ${formatTimestamp(trend[0].at)}` : 'Sem amostras'
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats kolnd-health-overview')
+    const winCard = createInfoCard(doc, 'Saúde do Windows', winSummary.value, winSummary.detail, {
+      className: 'kolnd-health-stat',
+      attrs: { 'data-health-stat': 'windows' }
+    })
+    stats.append(
+      winCard,
+      createInfoCard(doc, 'Discos monitorados', diskLabel, diskDetail, {
+        className: 'kolnd-health-stat',
+        attrs: { 'data-health-stat': 'disks' }
+      }),
+      createInfoCard(
+        doc,
+        'Alertas de saúde',
+        overview.alertsEnabled ? 'Ativados' : 'Desativados',
+        alertasDetail,
+        { className: 'kolnd-health-stat', attrs: { 'data-health-stat': 'alerts' } }
+      ),
+      createInfoCard(doc, 'Amostras na tendência', String(overview.trendCount), trendDetail, {
+        className: 'kolnd-health-stat',
+        attrs: { 'data-health-stat': 'trend' }
+      })
+    )
+    summary.append(stats)
+    state.healthRefs = {
+      ...(state.healthRefs ?? {}),
+      summary,
+      summaryBadge: badge,
+      summaryStatus: statusText,
+      summaryWindowsValue: winCard.querySelector('.kolnd-meu-pc__stat-value'),
+      summaryWindowsDetail: winCard.querySelector('.kolnd-meu-pc__stat-detail')
+    }
+    return summary
+  }
+
+  function renderHealthWindowsSection() {
+    const { section, badges } = createHealthCard(
+      'windows',
+      'Saúde do Windows',
+      'windows',
+      'Saúde do Windows',
+      'DISM (CheckHealth → ScanHealth → RestoreHealth) e depois SFC, na ordem recomendada pela Microsoft. O Windows pede permissão de administrador (UAC) uma única vez; nada roda sozinho.'
     )
     const status = state.healthWindows ?? defaultHealthWindowsProgress()
     if (!status.supported) {
+      badges.append(createBadge(doc, 'Indisponível', 'neutral'))
       section.append(
         createEl(
           doc,
           'p',
-          'kolnd-meu-pc__empty',
+          'kolnd-meu-pc__empty kolnd-health-empty',
           'Exclusivo do Windows — a Saúde do Windows usa DISM e SFC, ferramentas que só existem no Windows. Nada foi alterado neste sistema.'
         )
       )
       return section
     }
-    const statusLine = createEl(doc, 'p', 'kolnd-meu-pc__meta tnum')
+    const statusBadge = createBadge(doc, healthWindowsBadgeLabel(status), healthWindowsTone(status))
+    statusBadge.classList.add('kolnd-health-card-badge')
+    badges.append(statusBadge)
+    const statusLine = createEl(doc, 'p', 'kolnd-health-statusline tnum')
     statusLine.setAttribute('role', 'status')
     statusLine.setAttribute('aria-live', 'polite')
-    const progress = createEl(doc, 'progress', 'kolnd-meu-pc__progress')
-    progress.max = 100
+    const progressWrap = createEl(doc, 'div', 'kolnd-health-progress-wrap')
+    const progress = createEl(doc, 'div', 'kolnd-health-progress')
+    progress.setAttribute('role', 'progressbar')
     progress.setAttribute('aria-label', 'Progresso da Saúde do Windows')
+    progress.setAttribute('aria-valuemin', '0')
+    progress.setAttribute('aria-valuemax', '100')
+    progress.setAttribute('aria-valuenow', '0')
+    const progressFill = createEl(doc, 'div', 'kolnd-health-progress-fill')
+    progressFill.setAttribute('aria-hidden', 'true')
+    progress.append(progressFill)
+    const progressValue = createEl(doc, 'span', 'kolnd-health-progress-value tnum')
+    progressWrap.append(progress, progressValue)
     const indeterminate = createEl(
       doc,
       'p',
-      'kolnd-meu-pc__note',
+      'kolnd-meu-pc__note kolnd-health-note',
       'Percentual ainda indeterminado — o Windows informa quando disponível.'
     )
-    const resultLine = createEl(doc, 'p', 'kolnd-meu-pc__meta')
-    const errorLine = createEl(doc, 'p', 'kolnd-meu-pc__health-error')
-    const logLine = createEl(doc, 'p', 'kolnd-meu-pc__note')
-    const actions = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    const stepsList = createEl(doc, 'ol', 'kolnd-health-steps')
+    stepsList.setAttribute('aria-label', 'Etapas da verificação do Windows')
+    const stepRefs = HEALTH_WINDOWS_STEPS.map((step, index) => {
+      const item = createEl(doc, 'li', 'kolnd-health-step kolnd-health-step--pending')
+      const number = createEl(doc, 'span', 'kolnd-health-step-index tnum', String(index + 1))
+      number.setAttribute('aria-hidden', 'true')
+      const label = createEl(doc, 'span', 'kolnd-health-step-label', step.label)
+      item.append(number, label)
+      stepsList.append(item)
+      return { id: step.id, node: item }
+    })
+    const resultLine = createEl(doc, 'p', 'kolnd-health-result')
+    const errorLine = createEl(doc, 'p', 'kolnd-meu-pc__health-error kolnd-health-error')
+    const logLine = createEl(doc, 'p', 'kolnd-meu-pc__note kolnd-health-log')
+    const actions = createEl(doc, 'div', 'kolnd-health-actions')
     const startGroup = createButton({
       doc,
       label: 'Verificar Windows (DISM + SFC)',
@@ -5134,11 +5416,25 @@ export function createMeuPcScreen(options = {}) {
       }
     })
     actions.append(startGroup, cancelGroup)
-    section.append(statusLine, progress, indeterminate, resultLine, errorLine, logLine, actions)
+    section.append(
+      statusLine,
+      progressWrap,
+      indeterminate,
+      stepsList,
+      resultLine,
+      errorLine,
+      logLine,
+      actions
+    )
     state.healthRefs = {
+      ...(state.healthRefs ?? {}),
+      windowsBadge: statusBadge,
       statusLine,
       progress,
+      progressFill,
+      progressValue,
       indeterminate,
+      stepRefs,
       resultLine,
       errorLine,
       logLine,
@@ -5150,24 +5446,21 @@ export function createMeuPcScreen(options = {}) {
   }
 
   function renderHealthDiscosSection() {
-    const section = createEl(doc, 'section', 'kolnd-meu-pc__health-section surface-card')
-    section.setAttribute('aria-label', 'Saúde dos discos')
-    section.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Saúde dos discos'))
-    section.append(
-      createEl(
-        doc,
-        'p',
-        'kolnd-meu-pc__note',
-        'A leitura básica não pede administrador. Os contadores SMART (desgaste, horas ligado e temperatura) exigem a leitura com administrador (UAC) e só são lidos quando você clicar.'
-      )
+    const { section, badges } = createHealthCard(
+      'disks',
+      'Saúde dos discos',
+      'disks',
+      'Saúde dos discos',
+      'A leitura básica não pede administrador. Os contadores SMART (desgaste, horas ligado e temperatura) exigem a leitura com administrador (UAC) e só são lidos quando você clicar.'
     )
     const snapshot = state.healthDiscos
     if (!snapshot || !snapshot.supported) {
+      badges.append(createBadge(doc, 'Indisponível', 'neutral'))
       section.append(
         createEl(
           doc,
           'p',
-          'kolnd-meu-pc__empty',
+          'kolnd-meu-pc__empty kolnd-health-empty',
           'A Saúde dos discos está disponível apenas no Windows.'
         )
       )
@@ -5178,12 +5471,24 @@ export function createMeuPcScreen(options = {}) {
         ? 'Detalhes com administrador (UAC)'
         : 'Leitura básica (sem administrador)'
     const atLabel = snapshot.at ? ` • ${formatTimestamp(snapshot.at)}` : ''
-    const toolbar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
+    badges.append(
+      createBadge(
+        doc,
+        snapshot.source === 'admin' ? 'Administrador' : 'Sem administrador',
+        snapshot.source === 'admin' ? 'accent' : 'neutral'
+      ),
+      createBadge(
+        doc,
+        `${snapshot.disks.length} ${snapshot.disks.length === 1 ? 'disco' : 'discos'}`,
+        'neutral'
+      )
+    )
+    const toolbar = createEl(doc, 'div', 'kolnd-health-toolbar')
     toolbar.append(
       createEl(
         doc,
         'p',
-        'kolnd-meu-pc__meta',
+        'kolnd-meu-pc__meta kolnd-health-toolbar-info',
         `${sourceLabel}${atLabel} • ${snapshot.disks.length} disco(s)`
       )
     )
@@ -5207,78 +5512,124 @@ export function createMeuPcScreen(options = {}) {
     })
     refreshGroup.button.disabled = state.healthDiscosBusy === true
     elevatedGroup.button.disabled = state.healthDiscosBusy === true
-    toolbar.append(refreshGroup, elevatedGroup)
+    const toolbarActions = createEl(doc, 'div', 'kolnd-health-toolbar-actions')
+    toolbarActions.append(refreshGroup, elevatedGroup)
+    toolbar.append(toolbarActions)
     section.append(toolbar)
     if (snapshot.error) {
-      const errorNode = createEl(doc, 'p', 'kolnd-meu-pc__health-error', snapshot.error)
+      const errorNode = createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__health-error kolnd-health-error',
+        snapshot.error
+      )
       errorNode.setAttribute('role', 'alert')
       section.append(errorNode)
     }
     if (snapshot.disks.length === 0) {
       if (!snapshot.error) {
-        section.append(createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum disco encontrado.'))
+        section.append(
+          createEl(doc, 'p', 'kolnd-meu-pc__empty kolnd-health-empty', 'Nenhum disco encontrado.')
+        )
       }
       return section
     }
-    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+    const list = createEl(doc, 'ul', 'kolnd-health-disks')
     for (const disco of snapshot.disks) {
-      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
-      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
-      head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', disco.nome))
-      head.append(
-        createBadge(doc, HEALTH_DISCO_TIPO_LABELS[disco.tipo] ?? 'Desconhecido', 'neutral')
+      const tone = healthDiskTone(disco.saude)
+      const li = createEl(doc, 'li', 'kolnd-health-disk')
+      li.setAttribute('data-tone', tone)
+      const head = createEl(doc, 'div', 'kolnd-health-disk-head')
+      head.append(createEl(doc, 'strong', 'kolnd-health-disk-title', disco.nome))
+      const diskBadges = createEl(doc, 'div', 'kolnd-health-disk-badges')
+      diskBadges.append(
+        createBadge(doc, HEALTH_DISCO_TIPO_LABELS[disco.tipo] ?? 'Desconhecido', 'neutral'),
+        createBadge(doc, HEALTH_DISCO_NIVEL_LABELS[disco.saude] ?? 'Desconhecido', tone)
       )
-      const tone =
-        disco.saude === 'ok'
-          ? 'success'
-          : disco.saude === 'atencao'
-            ? 'warning'
-            : disco.saude === 'critico'
-              ? 'danger'
-              : 'neutral'
-      head.append(createBadge(doc, HEALTH_DISCO_NIVEL_LABELS[disco.saude] ?? 'Desconhecido', tone))
+      head.append(diskBadges)
       li.append(head)
       const detailParts = []
       if (disco.tipoMotivo) detailParts.push(`Tipo: ${disco.tipoMotivo}`)
       if (disco.saudeDetalhe) detailParts.push(`Saúde: ${disco.saudeDetalhe}`)
       else if (disco.saudeMotivo) detailParts.push(`Saúde: ${disco.saudeMotivo}`)
       if (detailParts.length) {
-        li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', detailParts.join(' • ')))
+        li.append(
+          createEl(doc, 'p', 'kolnd-meu-pc__meta kolnd-health-disk-detail', detailParts.join(' • '))
+        )
       }
-      li.append(
-        createEl(
-          doc,
-          'p',
-          'kolnd-meu-pc__meta tnum',
-          [
-            `Tamanho: ${healthValorText(disco.tamanhoBytes, formatBytes)}`,
-            `Desgaste: ${healthValorText(disco.desgaste, (value) => formatPercent(value, 0))}`,
-            `Horas ligado: ${healthValorText(disco.horasLigado, (value) => `${formatNumber(value)} h`)}`,
-            `Temperatura: ${healthValorText(disco.temperaturaC, (value) => `${formatDecimal(value, 1)} °C`)}`
-          ].join(' • ')
+      const desgasteValor = disco.desgaste?.valor
+      const errosLeitura = disco.errosLeitura?.valor
+      const errosEscrita = disco.errosEscrita?.valor
+      const metrics = createEl(doc, 'div', 'kolnd-health-metrics')
+      metrics.append(
+        createHealthMetric('Tamanho', healthValorText(disco.tamanhoBytes, formatBytes)),
+        createHealthMetric(
+          'Desgaste',
+          healthValorText(disco.desgaste, (value) => formatPercent(value, 0)),
+          desgasteValor === null || desgasteValor === undefined
+            ? null
+            : healthWearTone(desgasteValor)
+        ),
+        createHealthMetric(
+          'Horas ligado',
+          healthValorText(disco.horasLigado, (value) => `${formatNumber(value)} h`)
+        ),
+        createHealthMetric(
+          'Temperatura',
+          healthValorText(disco.temperaturaC, (value) => `${formatDecimal(value, 1)} °C`)
+        ),
+        createHealthMetric(
+          'Erros de leitura',
+          healthValorText(disco.errosLeitura, formatNumber),
+          typeof errosLeitura === 'number' && errosLeitura > 0 ? 'warning' : null
+        ),
+        createHealthMetric(
+          'Erros de escrita',
+          healthValorText(disco.errosEscrita, formatNumber),
+          typeof errosEscrita === 'number' && errosEscrita > 0 ? 'warning' : null
         )
       )
-      li.append(
-        createEl(
-          doc,
-          'p',
-          'kolnd-meu-pc__meta tnum',
-          `Erros de leitura: ${healthValorText(disco.errosLeitura, formatNumber)} • Erros de escrita: ${healthValorText(disco.errosEscrita, formatNumber)}`
+      li.append(metrics)
+      if (desgasteValor !== null && desgasteValor !== undefined) {
+        const desgastePct = Math.min(100, Math.max(0, Math.round(desgasteValor)))
+        li.append(
+          createHealthMeter(
+            `Desgaste do disco ${disco.nome}`,
+            desgastePct,
+            healthWearTone(desgastePct)
+          )
         )
-      )
+      }
       if (disco.volumes.length > 0) {
-        const volumesList = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-meu-pc__list--compact')
+        const volumesList = createEl(doc, 'ul', 'kolnd-health-volumes')
         for (const volume of disco.volumes) {
-          const row = createEl(doc, 'li', 'kolnd-meu-pc__file-row')
+          const row = createEl(doc, 'li', 'kolnd-health-volume')
+          const volumeHead = createEl(doc, 'div', 'kolnd-health-volume-head')
           const nameParts = [volume.letra ?? 'Sem letra']
           if (volume.rotulo) nameParts.push(volume.rotulo)
           if (volume.sistemaArquivos) nameParts.push(volume.sistemaArquivos)
-          row.append(createEl(doc, 'span', 'kolnd-meu-pc__file-name', nameParts.join(' • ')))
+          volumeHead.append(
+            createEl(doc, 'span', 'kolnd-health-volume-name', nameParts.join(' • '))
+          )
           const sizeParts = [
             `${healthValorText(volume.livrePercent, (value) => `${formatPercent(value, 0)} livre`)}`,
             `${healthValorText(volume.livreBytes, formatBytes)} livres de ${healthValorText(volume.tamanhoBytes, formatBytes)}`
           ]
-          row.append(createEl(doc, 'span', 'kolnd-meu-pc__file-size', sizeParts.join(' • ')))
+          volumeHead.append(
+            createEl(doc, 'span', 'kolnd-health-volume-size tnum', sizeParts.join(' • '))
+          )
+          row.append(volumeHead)
+          const livrePct = volume.livrePercent?.valor
+          if (livrePct !== null && livrePct !== undefined) {
+            const pct = Math.min(100, Math.max(0, Math.round(livrePct)))
+            row.append(
+              createHealthMeter(
+                `Espaço livre em ${volume.letra ?? 'volume'}`,
+                pct,
+                healthFreeSpaceTone(pct)
+              )
+            )
+          }
           volumesList.append(row)
         }
         li.append(volumesList)
@@ -5291,7 +5642,12 @@ export function createMeuPcScreen(options = {}) {
         .map((volume) => volume.letra ?? 'sem letra')
         .join(', ')
       section.append(
-        createEl(doc, 'p', 'kolnd-meu-pc__note', `Volumes sem disco associado: ${semDisco}.`)
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__note kolnd-health-note',
+          `Volumes sem disco associado: ${semDisco}.`
+        )
       )
     }
     return section
@@ -5344,23 +5700,29 @@ export function createMeuPcScreen(options = {}) {
   }
 
   function renderHealthTrendSection() {
-    const section = createEl(doc, 'section', 'kolnd-meu-pc__health-section surface-card')
-    section.setAttribute('aria-label', 'Tendência e alertas de saúde')
-    section.append(createEl(doc, 'h3', 'kolnd-meu-pc__section-title', 'Tendência e alertas'))
-    section.append(
-      createEl(
-        doc,
-        'p',
-        'kolnd-meu-pc__note',
-        'Histórico local com até 500 amostras / 30 dias. Somente métricas agregadas (temperaturas, RAM, desgaste e letras de volume); nenhum dado pessoal é gravado.'
-      )
+    const { section, badges } = createHealthCard(
+      'trend',
+      'Tendência e alertas de saúde',
+      'trend',
+      'Tendência e alertas',
+      'Histórico local com até 500 amostras / 30 dias. Somente métricas agregadas (temperaturas, RAM, desgaste e letras de volume); nenhum dado pessoal é gravado.'
     )
     const alertas = state.healthAlertas ?? { habilitado: false, estados: {} }
-    const activeCount = Object.values(alertas.estados ?? {}).filter((estado) => estado.ativo).length
-    const controls = createEl(doc, 'div', 'kolnd-meu-pc__health-controls')
-    const toggleLabel = createEl(doc, 'label', 'kolnd-meu-pc__toggle')
+    const activeTypes = Object.entries(alertas.estados ?? {})
+      .filter(([, estado]) => estado?.ativo === true)
+      .map(([tipo]) => tipo)
+    const activeCount = activeTypes.length
+    badges.append(
+      createBadge(
+        doc,
+        alertas.habilitado ? 'Alertas ativados' : 'Alertas desativados',
+        alertas.habilitado ? 'success' : 'neutral'
+      )
+    )
+    const controls = createEl(doc, 'div', 'kolnd-health-controls')
+    const toggleLabel = createEl(doc, 'label', 'kolnd-meu-pc__toggle kolnd-health-switch')
     toggleLabel.htmlFor = 'kolnd-health-alertas'
-    const checkbox = createEl(doc, 'input', 'kolnd-meu-pc__checkbox')
+    const checkbox = createEl(doc, 'input', 'kolnd-meu-pc__checkbox kolnd-health-checkbox')
     checkbox.id = 'kolnd-health-alertas'
     checkbox.type = 'checkbox'
     checkbox.checked = Boolean(alertas.habilitado)
@@ -5370,7 +5732,7 @@ export function createMeuPcScreen(options = {}) {
     checkbox.addEventListener('change', () => {
       void setHealthAlertas(Boolean(checkbox.checked))
     })
-    toggleLabel.append(checkbox, createEl(doc, 'span', null, 'Alertas de saúde ativados'))
+    toggleLabel.append(checkbox, createEl(doc, 'span', null, 'Alertas de saúde'))
     const clearGroup = createButton({
       doc,
       label: 'Limpar histórico de saúde',
@@ -5385,19 +5747,34 @@ export function createMeuPcScreen(options = {}) {
       createEl(
         doc,
         'p',
-        'kolnd-meu-pc__meta',
+        'kolnd-meu-pc__meta kolnd-health-alertas-meta',
         `Alertas de saúde: ${alertas.habilitado ? 'ativados' : 'desativados'}${activeCount > 0 ? ` • ${activeCount} condição(ões) ativa(s)` : ''}`
       )
     )
+    if (activeTypes.length > 0) {
+      const alertList = createEl(doc, 'ul', 'kolnd-health-alert-list')
+      alertList.setAttribute('aria-label', 'Condições de alerta ativas')
+      for (const tipo of activeTypes) {
+        const li = createEl(doc, 'li', 'kolnd-health-alert-item')
+        const chip = createBadge(doc, HEALTH_ALERTA_LABELS[tipo] ?? tipo, 'warning')
+        chip.classList.add('kolnd-health-alert-chip')
+        li.append(chip)
+        alertList.append(li)
+      }
+      section.append(alertList)
+    }
     const history = Array.isArray(state.healthTrend) ? state.healthTrend : []
-    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats kolnd-health-trend-stats')
     stats.append(
-      createInfoCard(doc, 'Amostras na tendência', String(history.length)),
+      createInfoCard(doc, 'Amostras na tendência', String(history.length), null, {
+        className: 'kolnd-health-stat'
+      }),
       createInfoCard(
         doc,
         'Última amostra',
         history[0]?.at ? formatTimestamp(history[0].at) : '—',
-        history[0] ? healthSampleSummary(history[0]) : 'Sem amostras'
+        history[0] ? healthSampleSummary(history[0]) : 'Sem amostras',
+        { className: 'kolnd-health-stat' }
       )
     )
     section.append(stats)
@@ -5406,17 +5783,19 @@ export function createMeuPcScreen(options = {}) {
         createEl(
           doc,
           'p',
-          'kolnd-meu-pc__empty',
+          'kolnd-meu-pc__empty kolnd-health-empty',
           'Nenhuma amostra de tendência registrada ainda.'
         )
       )
       return section
     }
-    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-meu-pc__list--compact')
+    const list = createEl(doc, 'ul', 'kolnd-health-history')
     for (const sample of history.slice(0, MAX_HEALTH_SAMPLES_RENDER)) {
-      const li = createEl(doc, 'li', 'kolnd-meu-pc__file-row')
-      li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-name', formatTimestamp(sample.at)))
-      li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-size', healthSampleSummary(sample)))
+      const li = createEl(doc, 'li', 'kolnd-health-sample')
+      li.append(createEl(doc, 'span', 'kolnd-health-sample-time tnum', formatTimestamp(sample.at)))
+      li.append(
+        createEl(doc, 'span', 'kolnd-health-sample-metrics tnum', healthSampleSummary(sample))
+      )
       list.append(li)
     }
     section.append(list)
@@ -5494,8 +5873,15 @@ export function createMeuPcScreen(options = {}) {
     })
   }
 
-  function renderHealthLegacySection(panel) {
+  function renderHealthLegacySection() {
     const history = Array.isArray(state.health) ? state.health : []
+    const { section, badges } = createHealthCard(
+      'history',
+      'Histórico de saúde',
+      'history',
+      'Histórico de saúde',
+      'Histórico local com até 500 amostras / 30 dias. Somente métricas agregadas (RAM, disco e temperaturas quando disponíveis); nenhum dado pessoal é gravado.'
+    )
     const collectGroup = createButton({
       doc,
       label: 'Coletar amostra agora',
@@ -5510,68 +5896,84 @@ export function createMeuPcScreen(options = {}) {
         }
       }
     })
-    const bar = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
-    bar.append(
-      createEl(
-        doc,
-        'p',
-        'kolnd-meu-pc__note',
-        'Histórico local com até 500 amostras / 30 dias. Somente métricas agregadas (RAM, disco e temperaturas quando disponíveis); nenhum dado pessoal é gravado.'
-      ),
-      collectGroup
-    )
-    panel.append(bar)
+    const actions = createEl(doc, 'div', 'kolnd-health-actions')
+    actions.append(collectGroup)
+    section.append(actions)
     if (history.length === 0) {
-      panel.append(
-        createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhuma amostra de saúde registrada ainda.')
+      badges.append(createBadge(doc, 'Sem amostras', 'neutral'))
+      section.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty kolnd-health-empty',
+          'Nenhuma amostra de saúde registrada ainda.'
+        )
       )
-      return
+      return section
     }
+    badges.append(
+      createBadge(
+        doc,
+        `${history.length} ${history.length === 1 ? 'amostra' : 'amostras'}`,
+        'neutral'
+      )
+    )
     const latest = history[0]
     const volume = Array.isArray(latest.discos?.[0]?.volumes) ? latest.discos[0].volumes[0] : null
-    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats kolnd-health-legacy-stats')
     stats.append(
       createInfoCard(
         doc,
         'RAM em uso',
         formatPercent(latest.ramUsedPercent, 1),
-        latest.at ? formatTimestamp(latest.at) : undefined
+        latest.at ? formatTimestamp(latest.at) : undefined,
+        { className: 'kolnd-health-stat' }
       ),
       createInfoCard(
         doc,
         volume ? `Disco ${volume.letra} livre` : 'Disco do sistema',
         volume ? formatPercent(volume.livrePercent, 1) : '—',
-        'Volume do sistema'
+        'Volume do sistema',
+        { className: 'kolnd-health-stat' }
       ),
-      createInfoCard(doc, 'Amostras no histórico', String(history.length)),
+      createInfoCard(doc, 'Amostras no histórico', String(history.length), null, {
+        className: 'kolnd-health-stat'
+      }),
       createInfoCard(
         doc,
         'Temperaturas',
         latest.cpuTempC != null || latest.gpuTempC != null ? 'Disponíveis' : '—',
-        'Leituras térmicas exigem sensores locais'
+        'Leituras térmicas exigem sensores locais',
+        { className: 'kolnd-health-stat' }
       )
     )
-    panel.append(stats)
-    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-meu-pc__list--compact')
+    section.append(stats)
+    const list = createEl(doc, 'ul', 'kolnd-health-history')
     for (const sample of history.slice(0, MAX_HEALTH_SAMPLES_RENDER)) {
-      const li = createEl(doc, 'li', 'kolnd-meu-pc__file-row')
-      li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-name', formatTimestamp(sample.at)))
+      const li = createEl(doc, 'li', 'kolnd-health-sample')
+      li.append(createEl(doc, 'span', 'kolnd-health-sample-time tnum', formatTimestamp(sample.at)))
       const disk = sample.discos?.[0]?.volumes?.[0]
       const parts = [`RAM ${formatPercent(sample.ramUsedPercent, 1)}`]
       if (disk) parts.push(`disco ${disk.letra} ${formatPercent(disk.livrePercent, 1)} livre`)
-      li.append(createEl(doc, 'span', 'kolnd-meu-pc__file-size', parts.join(' • ')))
+      li.append(createEl(doc, 'span', 'kolnd-health-sample-metrics tnum', parts.join(' • ')))
       list.append(li)
     }
-    panel.append(list)
+    section.append(list)
+    return section
   }
 
   function renderHealth(panel) {
     clearNode(panel)
     state.healthRefs = null
-    panel.append(renderHealthWindowsSection())
-    panel.append(renderHealthDiscosSection())
-    panel.append(renderHealthTrendSection())
-    renderHealthLegacySection(panel)
+    const wrap = createEl(doc, 'div', 'kolnd-health')
+    wrap.append(
+      renderHealthSummary(),
+      renderHealthWindowsSection(),
+      renderHealthDiscosSection(),
+      renderHealthTrendSection(),
+      renderHealthLegacySection()
+    )
+    panel.append(wrap)
   }
 
   function formatTimestamp(iso) {
@@ -5885,13 +6287,7 @@ export function createMeuPcScreen(options = {}) {
         }
       }
     })
-    const purgeGroup = createButton({
-      doc,
-      label: 'Limpar memória standby (UAC)',
-      variant: 'secondary',
-      onClick: () => confirmRamPurge()
-    })
-    actions.append(optimizeGroup, purgeGroup)
+    actions.append(optimizeGroup)
     panel.append(actions)
     renderRamAutoSection(panel)
 
@@ -5920,45 +6316,6 @@ export function createMeuPcScreen(options = {}) {
       section.append(list)
       panel.append(section)
     }
-  }
-
-  function confirmRamPurge() {
-    openModal({
-      title: 'Limpar memória standby?',
-      description:
-        'O Windows pedirá permissão de administrador (UAC). Nenhum programa é fechado; se você cancelar, nada é alterado.',
-      content: [
-        createEl(
-          doc,
-          'p',
-          'kolnd-meu-pc__meta',
-          'A limpeza da standby list é uma operação avançada do Windows. A otimização de working sets não exige administrador.'
-        )
-      ],
-      actions: [
-        { key: 'cancel', label: 'Cancelar', variant: 'secondary', cancel: true },
-        {
-          key: 'purge',
-          label: 'Solicitar elevação',
-          variant: 'primary',
-          primary: true,
-          closeOnClick: false,
-          onClick: async () => {
-            try {
-              const result = await call('system_ram_purge')
-              showToast(
-                result?.ok ? 'success' : result?.cancelled ? 'info' : 'error',
-                describeRamOptimize(result)
-              )
-              await loadRam()
-            } catch (err) {
-              showToast('error', errorMessage(err))
-            }
-            return true
-          }
-        }
-      ]
-    })
   }
 
   // ── Benchmark CPU/GPU ──────────────────────────────────────────────────
@@ -7283,6 +7640,8 @@ export function createMeuPcScreen(options = {}) {
     clearNode(panel)
     const status = state.hud || {}
     const config = status.config || {}
+    const currentWidth = normalizeHudWidthValue(config.width)
+    const currentOpacity = normalizeHudOpacityValue(config.backgroundOpacity)
     const engineOk = Boolean(status.engineBundled)
     const captureActivation =
       typeof status.captureActivation === 'string' ? status.captureActivation : 'idle'
@@ -7333,7 +7692,7 @@ export function createMeuPcScreen(options = {}) {
         doc,
         'Sobreposição',
         config.visible ? 'Visível' : 'Oculta',
-        `Largura ${config.width ?? HUD_DEFAULT_WIDTH} px • ${HUD_SCALE_LABELS[config.scale] ?? 'Normal'}`
+        `Largura ${currentWidth} px • ${HUD_SCALE_LABELS[config.scale] ?? 'Normal'} • Fundo ${currentOpacity}%`
       )
     )
     panel.append(stats)
@@ -7369,20 +7728,210 @@ export function createMeuPcScreen(options = {}) {
       id: 'kolnd-hud-width',
       label: `Largura (${HUD_WIDTH_MIN}–${HUD_WIDTH_MAX} px)`,
       type: 'number',
-      value: String(config.width ?? HUD_DEFAULT_WIDTH),
+      value: String(currentWidth),
       min: HUD_WIDTH_MIN,
       max: HUD_WIDTH_MAX,
       step: HUD_WIDTH_STEP
     })
+    widthField.input.setAttribute('aria-label', 'Tamanho da sobreposição (largura em pixels)')
+    const widthRange = createEl(doc, 'input', 'kolnd-meu-pc__hud-range')
+    widthRange.type = 'range'
+    widthRange.id = 'kolnd-hud-width-range'
+    widthRange.min = String(HUD_WIDTH_MIN)
+    widthRange.max = String(HUD_WIDTH_MAX)
+    widthRange.step = String(HUD_WIDTH_STEP)
+    widthRange.value = String(currentWidth)
+    widthRange.setAttribute('data-hud-size-control', 'width')
+    widthRange.setAttribute('aria-label', 'Tamanho da sobreposição (largura em pixels)')
+    widthRange.setAttribute('aria-valuemin', String(HUD_WIDTH_MIN))
+    widthRange.setAttribute('aria-valuemax', String(HUD_WIDTH_MAX))
+    widthRange.setAttribute('aria-valuenow', String(currentWidth))
+    widthRange.setAttribute('aria-valuetext', `${currentWidth} px`)
+    const widthRangeValue = createEl(
+      doc,
+      'output',
+      'kolnd-meu-pc__hud-range-value',
+      `${currentWidth} px`
+    )
+    widthRangeValue.setAttribute('for', 'kolnd-hud-width-range')
+    widthRangeValue.setAttribute('aria-live', 'polite')
+    const widthRangeRow = createEl(doc, 'div', 'kolnd-meu-pc__hud-range-row')
+    widthRangeRow.append(widthRange, widthRangeValue)
+    const widthPresets = createEl(doc, 'div', 'kolnd-meu-pc__hud-size-presets')
+    widthPresets.setAttribute('role', 'group')
+    widthPresets.setAttribute('aria-label', 'Tamanhos predefinidos da sobreposição')
+    const widthPresetButtons = new Map()
+    for (const preset of HUD_WIDTH_PRESETS) {
+      const presetGroup = createButton({
+        doc,
+        label: `${preset.label} (${preset.width} px)`,
+        variant: 'ghost',
+        size: 'sm',
+        className: 'kolnd-meu-pc__hud-size-preset',
+        ariaLabel: `Tamanho ${preset.label}: ${preset.width} pixels`,
+        onClick: () => applyHudWidth(preset.width, { syncNumber: true, persist: true })
+      })
+      presetGroup.button.setAttribute('data-hud-width-preset', String(preset.width))
+      presetGroup.button.setAttribute(
+        'aria-pressed',
+        preset.width === currentWidth ? 'true' : 'false'
+      )
+      widthPresetButtons.set(preset.width, presetGroup.button)
+      widthPresets.append(presetGroup)
+    }
+    const sizeFieldset = createEl(doc, 'fieldset', 'kolnd-meu-pc__hud-size')
+    sizeFieldset.setAttribute('aria-label', 'Tamanho da sobreposição')
+    sizeFieldset.append(
+      createEl(doc, 'legend', 'kolnd-meu-pc__label', 'Tamanho da sobreposição'),
+      widthField.wrap,
+      widthRangeRow,
+      widthPresets
+    )
     const opacityField = createField(doc, {
       id: 'kolnd-hud-opacity',
       label: 'Opacidade do fundo (0–100%)',
       type: 'number',
-      value: String(config.backgroundOpacity ?? HUD_DEFAULT_BACKGROUND_OPACITY),
-      min: 0,
-      max: 100,
-      step: 5
+      value: String(currentOpacity),
+      min: HUD_OPACITY_MIN,
+      max: HUD_OPACITY_MAX,
+      step: HUD_OPACITY_STEP
     })
+    opacityField.input.setAttribute('aria-label', 'Opacidade do fundo da sobreposição (%)')
+    const opacityRange = createEl(doc, 'input', 'kolnd-meu-pc__hud-range')
+    opacityRange.type = 'range'
+    opacityRange.id = 'kolnd-hud-opacity-range'
+    opacityRange.min = String(HUD_OPACITY_MIN)
+    opacityRange.max = String(HUD_OPACITY_MAX)
+    opacityRange.step = String(HUD_OPACITY_STEP)
+    opacityRange.value = String(currentOpacity)
+    opacityRange.setAttribute('data-hud-size-control', 'opacity')
+    opacityRange.setAttribute('aria-label', 'Opacidade do fundo da sobreposição (%)')
+    opacityRange.setAttribute('aria-valuemin', String(HUD_OPACITY_MIN))
+    opacityRange.setAttribute('aria-valuemax', String(HUD_OPACITY_MAX))
+    opacityRange.setAttribute('aria-valuenow', String(currentOpacity))
+    opacityRange.setAttribute('aria-valuetext', `${currentOpacity}%`)
+    const opacityRangeValue = createEl(
+      doc,
+      'output',
+      'kolnd-meu-pc__hud-range-value',
+      `${currentOpacity}%`
+    )
+    opacityRangeValue.setAttribute('for', 'kolnd-hud-opacity-range')
+    opacityRangeValue.setAttribute('aria-live', 'polite')
+    const opacityRangeRow = createEl(doc, 'div', 'kolnd-meu-pc__hud-range-row')
+    opacityRangeRow.append(opacityRange, opacityRangeValue)
+    const opacityFieldset = createEl(doc, 'fieldset', 'kolnd-meu-pc__hud-size')
+    opacityFieldset.setAttribute('aria-label', 'Opacidade do fundo da sobreposição')
+    opacityFieldset.append(
+      createEl(doc, 'legend', 'kolnd-meu-pc__label', 'Opacidade do fundo'),
+      opacityField.wrap,
+      opacityRangeRow
+    )
+    const appearanceControls = createEl(doc, 'div', 'kolnd-meu-pc__hud-appearance')
+    appearanceControls.append(sizeFieldset, opacityFieldset)
+
+    function syncHudWidthControls(value) {
+      widthRange.value = String(value)
+      widthRange.setAttribute('aria-valuenow', String(value))
+      widthRange.setAttribute('aria-valuetext', `${value} px`)
+      widthRangeValue.textContent = `${value} px`
+      for (const [presetWidth, button] of widthPresetButtons) {
+        button.setAttribute('aria-pressed', presetWidth === value ? 'true' : 'false')
+      }
+    }
+
+    function applyHudWidth(raw, { syncNumber = true, persist = true } = {}) {
+      const previous = normalizeHudWidthValue(state.hud?.config?.width)
+      const value = normalizeHudWidthValue(raw, previous)
+      if (syncNumber) widthField.input.value = String(value)
+      syncHudWidthControls(value)
+      if (syncNumber) setFieldError(widthField, '')
+      mergeHudConfig({ width: value })
+      updateOverlay()
+      if (persist && previous !== value) {
+        void persistHudPatch({ width: value }, () => {
+          const restored = normalizeHudWidthValue(state.hud?.config?.width)
+          widthField.input.value = String(restored)
+          syncHudWidthControls(restored)
+          updateOverlay()
+        })
+      }
+      return value
+    }
+
+    function syncHudOpacityControls(value) {
+      opacityRange.value = String(value)
+      opacityRange.setAttribute('aria-valuenow', String(value))
+      opacityRange.setAttribute('aria-valuetext', `${value}%`)
+      opacityRangeValue.textContent = `${value}%`
+    }
+
+    function applyHudOpacity(raw, { syncNumber = true, persist = true } = {}) {
+      const previous = normalizeHudOpacityValue(state.hud?.config?.backgroundOpacity)
+      const value = normalizeHudOpacityValue(raw, previous)
+      if (syncNumber) opacityField.input.value = String(value)
+      syncHudOpacityControls(value)
+      if (syncNumber) setFieldError(opacityField, '')
+      mergeHudConfig({ backgroundOpacity: value })
+      updateOverlay()
+      if (persist && previous !== value) {
+        void persistHudPatch({ backgroundOpacity: value }, () => {
+          const restored = normalizeHudOpacityValue(state.hud?.config?.backgroundOpacity)
+          opacityField.input.value = String(restored)
+          syncHudOpacityControls(restored)
+          updateOverlay()
+        })
+      }
+      return value
+    }
+
+    widthField.input.addEventListener('input', () => {
+      const raw = widthField.input.value
+      if (raw === '') return
+      const value = Number(raw)
+      if (!Number.isFinite(value) || value < HUD_WIDTH_MIN || value > HUD_WIDTH_MAX) return
+      applyHudWidth(value, { syncNumber: false, persist: true })
+    })
+    widthField.input.addEventListener('change', () => {
+      const raw = widthField.input.value
+      const value = Number(raw)
+      if (raw === '' || !Number.isFinite(value) || value < HUD_WIDTH_MIN || value > HUD_WIDTH_MAX) {
+        setFieldError(widthField, `A largura deve ficar entre ${HUD_WIDTH_MIN} e ${HUD_WIDTH_MAX} px.`)
+        return
+      }
+      setFieldError(widthField, '')
+      applyHudWidth(value, { syncNumber: true, persist: true })
+    })
+    widthRange.addEventListener('input', () =>
+      applyHudWidth(Number(widthRange.value), { syncNumber: true, persist: true })
+    )
+    widthRange.addEventListener('change', () =>
+      applyHudWidth(Number(widthRange.value), { syncNumber: true, persist: true })
+    )
+    opacityField.input.addEventListener('input', () => {
+      const raw = opacityField.input.value
+      if (raw === '') return
+      const value = Number(raw)
+      if (!Number.isFinite(value) || value < HUD_OPACITY_MIN || value > HUD_OPACITY_MAX) return
+      applyHudOpacity(value, { syncNumber: false, persist: true })
+    })
+    opacityField.input.addEventListener('change', () => {
+      const raw = opacityField.input.value
+      const value = Number(raw)
+      if (raw === '' || !Number.isFinite(value) || value < HUD_OPACITY_MIN || value > HUD_OPACITY_MAX) {
+        setFieldError(opacityField, 'A opacidade deve ficar entre 0 e 100%.')
+        return
+      }
+      setFieldError(opacityField, '')
+      applyHudOpacity(value, { syncNumber: true, persist: true })
+    })
+    opacityRange.addEventListener('input', () =>
+      applyHudOpacity(Number(opacityRange.value), { syncNumber: true, persist: true })
+    )
+    opacityRange.addEventListener('change', () =>
+      applyHudOpacity(Number(opacityRange.value), { syncNumber: true, persist: true })
+    )
+
     const scaleWrap = createEl(doc, 'div', 'kolnd-meu-pc__field')
     const scaleLabel = createEl(doc, 'label', 'kolnd-meu-pc__label', 'Escala')
     scaleLabel.htmlFor = 'kolnd-hud-scale'
@@ -7394,6 +7943,20 @@ export function createMeuPcScreen(options = {}) {
       if (scale === (config.scale ?? 'normal')) option.selected = true
       scaleSelect.append(option)
     }
+    scaleSelect.value = HUD_SCALES.includes(config.scale) ? config.scale : 'normal'
+    scaleSelect.addEventListener('change', () => {
+      const previous = state.hud?.config?.scale ?? 'normal'
+      const scale = HUD_SCALES.includes(scaleSelect.value) ? scaleSelect.value : 'normal'
+      scaleSelect.value = scale
+      mergeHudConfig({ scale })
+      updateOverlay()
+      if (scale !== previous) {
+        void persistHudPatch({ scale }, () => {
+          scaleSelect.value = state.hud?.config?.scale ?? 'normal'
+          updateOverlay()
+        })
+      }
+    })
     scaleWrap.append(scaleLabel, scaleSelect)
 
     const visibleField = createEl(doc, 'div', 'kolnd-meu-pc__field')
@@ -7539,9 +8102,8 @@ export function createMeuPcScreen(options = {}) {
     form.append(
       shortcutField.wrap,
       shortcutRow,
-      widthField.wrap,
+      appearanceControls,
       scaleWrap,
-      opacityField.wrap,
       visibleField,
       cardsFieldset
     )
@@ -7799,9 +8361,25 @@ export function createMeuPcScreen(options = {}) {
     }
   }
 
+  function setOverlayStyle(name, value) {
+    if (!overlay.style) return
+    if (typeof overlay.style.setProperty === 'function') overlay.style.setProperty(name, value)
+    else overlay.style[name] = value
+  }
+
   function updateOverlay() {
     const show = state.hudOverlayVisible === true && state.activeTab === 'hud'
     overlay.hidden = !show
+    const config = state.hud?.config || {}
+    const width = normalizeHudWidthValue(config.width)
+    const opacity = normalizeHudOpacityValue(config.backgroundOpacity)
+    const scale = HUD_SCALES.includes(config.scale) ? config.scale : 'normal'
+    overlay.style.width = `${width}px`
+    setOverlayStyle('--kolnd-hud-overlay-width', `${width}px`)
+    setOverlayStyle('--kolnd-hud-overlay-opacity', String(opacity / 100))
+    overlay.setAttribute('data-hud-width', String(width))
+    overlay.setAttribute('data-hud-background-opacity', String(opacity))
+    overlay.setAttribute('data-hud-scale', scale)
     const info = formatFpsReading(state.hudReading ?? state.hud?.fps)
     overlayTitle.textContent = info.value
     overlayDetail.textContent = info.detail

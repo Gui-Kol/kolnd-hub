@@ -20,6 +20,7 @@ pub mod programs;
 pub mod ram_auto;
 pub mod rede_dns;
 pub mod saude;
+pub mod smbios;
 pub mod speedtest;
 pub mod startup;
 pub mod temp_clean;

@@ -52,6 +52,12 @@ pub struct GpuReading {
     pub fan_percent: Option<f64>,
     /// Potência medida pela NVML (`nvmlDeviceGetPowerUsage` em mW → W).
     pub power_watts: Option<f64>,
+    /// Clock gráfico atual medido pela NVML (`nvmlDeviceGetClockInfo`), em MHz.
+    pub clock_mhz: Option<f64>,
+    /// Clock da memória (VRAM) medido pela NVML, em MHz.
+    pub mem_clock_mhz: Option<f64>,
+    /// Rotação da ventoinha em RPM (quando o driver expõe a leitura).
+    pub fan_rpm: Option<u32>,
 }
 
 /// Métricas lidas da NVML (quando disponível).
@@ -64,11 +70,33 @@ pub struct NvmlMetrics {
     pub temp_c: Option<f64>,
     pub fan_percent: Option<f64>,
     pub power_watts: Option<f64>,
+    pub clock_mhz: Option<f64>,
+    pub mem_clock_mhz: Option<f64>,
+    pub fan_rpm: Option<u32>,
 }
 
 /// Teto de sanidade para a potência da GPU (2 kW cobre qualquer placa de
 /// consumidor; acima disso a leitura é ruído do driver).
 pub const MAX_PLAUSIBLE_GPU_POWER_MW: u32 = 2_000_000;
+/// Faixa plausível para clocks reportados pela NVML (MHz).
+pub const MIN_PLAUSIBLE_GPU_CLOCK_MHZ: f64 = 100.0;
+pub const MAX_PLAUSIBLE_GPU_CLOCK_MHZ: f64 = 6_000.0;
+/// Teto de sanidade para rotação de ventoinha reportada pelo driver (RPM).
+pub const MAX_PLAUSIBLE_FAN_RPM: u32 = 20_000;
+
+/// Converte um clock NVML (MHz) validando plausibilidade.
+pub fn nvml_clock_mhz(value: u32) -> Option<f64> {
+    let mhz = f64::from(value);
+    if !(MIN_PLAUSIBLE_GPU_CLOCK_MHZ..=MAX_PLAUSIBLE_GPU_CLOCK_MHZ).contains(&mhz) {
+        return None;
+    }
+    Some(mhz.round())
+}
+
+/// Valida a rotação de ventoinha (RPM) reportada pela NVML.
+pub fn nvml_fan_rpm(value: u32) -> Option<u32> {
+    (value <= MAX_PLAUSIBLE_FAN_RPM).then_some(value)
+}
 
 /// Converte a leitura da NVML (mW) em watts arredondados a 0,1 W.
 pub fn nvml_power_mw_to_watts(milliwatts: u32) -> Option<f64> {
@@ -216,6 +244,9 @@ pub fn read_gpu() -> GpuReading {
         temp_c: nvml.as_ref().and_then(|metrics| metrics.temp_c),
         fan_percent: nvml.as_ref().and_then(|metrics| metrics.fan_percent),
         power_watts: nvml.as_ref().and_then(|metrics| metrics.power_watts),
+        clock_mhz: nvml.as_ref().and_then(|metrics| metrics.clock_mhz),
+        mem_clock_mhz: nvml.as_ref().and_then(|metrics| metrics.mem_clock_mhz),
+        fan_rpm: nvml.as_ref().and_then(|metrics| metrics.fan_rpm),
     }
 }
 
@@ -269,7 +300,13 @@ mod nvml {
     type TempFn = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32;
     type PowerFn = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
     type FanFn = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
+    type FanRpmFn = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
+    type ClockFn = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32;
     type NameFn = unsafe extern "C" fn(*mut c_void, *mut u8, u32) -> i32;
+
+    /// `nvmlClockType_t`: gráfico e memória (VRAM).
+    const NVML_CLOCK_GRAPHICS: u32 = 0;
+    const NVML_CLOCK_MEM: u32 = 2;
 
     struct NvmlApi {
         device: *mut c_void,
@@ -278,6 +315,8 @@ mod nvml {
         temp: Option<TempFn>,
         power: Option<PowerFn>,
         fan: Option<FanFn>,
+        fan_rpm: Option<FanRpmFn>,
+        clock: Option<ClockFn>,
         name: Option<NameFn>,
     }
 
@@ -350,6 +389,9 @@ mod nvml {
             let power: Option<PowerFn> =
                 resolve_symbol!(module, PowerFn, "nvmlDeviceGetPowerUsage");
             let fan: Option<FanFn> = resolve_symbol!(module, FanFn, "nvmlDeviceGetFanSpeed");
+            let fan_rpm: Option<FanRpmFn> =
+                resolve_symbol!(module, FanRpmFn, "nvmlDeviceGetFanSpeedRPM");
+            let clock: Option<ClockFn> = resolve_symbol!(module, ClockFn, "nvmlDeviceGetClockInfo");
             let name: Option<NameFn> = resolve_symbol!(module, NameFn, "nvmlDeviceGetName");
             // SAFETY: `init` foi resolvido acima; retorno 0 = sucesso.
             if unsafe { init() } != 0 {
@@ -392,6 +434,8 @@ mod nvml {
                 temp,
                 power,
                 fan,
+                fan_rpm,
+                clock,
                 name,
             })
         })();
@@ -477,6 +521,25 @@ mod nvml {
                 None
             }
         });
+        let read_clock = |clock_type: u32| -> Option<f64> {
+            let read = api.clock?;
+            let mut value = 0u32;
+            // SAFETY: handle e ponteiro de saída válidos.
+            if unsafe { read(api.device, clock_type, &mut value) } == 0 {
+                super::nvml_clock_mhz(value)
+            } else {
+                None
+            }
+        };
+        let fan_rpm = api.fan_rpm.and_then(|read| {
+            let mut value = 0u32;
+            // SAFETY: handle e ponteiro de saída válidos.
+            if unsafe { read(api.device, &mut value) } == 0 {
+                super::nvml_fan_rpm(value)
+            } else {
+                None
+            }
+        });
         NvmlMetrics {
             name: read_name(api),
             usage_percent: usage,
@@ -485,6 +548,9 @@ mod nvml {
             temp_c,
             fan_percent,
             power_watts,
+            clock_mhz: read_clock(NVML_CLOCK_GRAPHICS),
+            mem_clock_mhz: read_clock(NVML_CLOCK_MEM),
+            fan_rpm,
         }
     }
 

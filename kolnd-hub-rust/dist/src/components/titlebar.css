@@ -1,9 +1,8 @@
 /*
  * Estilos da titlebar custom do Kolnd Hub (janela sem decorações nativas).
  * Depende dos tokens de `../styles/tokens.css` (vinculado antes no index.html).
- * Espelha a titlebar de 40 px do app Electron: marca âmbar, nome do app,
- * região arrastável e controles minimizar/maximizar/restaurar/fechar.
- * Nenhuma cor literal: tudo via tokens.
+ * Mantém a barra de 40 px: marca âmbar, nome do app, região arrastável e
+ * controles minimizar/maximizar/restaurar/fechar. Nenhuma cor literal.
  */
 
 .kolnd-titlebar {
@@ -13,9 +12,9 @@
   justify-content: space-between;
   gap: 12px;
   height: 40px;
-  padding: 0 8px 0 16px;
+  padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface-sunken);
+  background: linear-gradient(180deg, var(--bg-sunken) 0%, var(--surface-1) 100%);
   color: var(--text-primary);
   font-family: var(--font-sans);
   user-select: none;
@@ -39,8 +38,9 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-sm);
-  background: var(--accent);
+  background: var(--gradient-accent);
   color: var(--accent-contrast);
+  box-shadow: var(--shadow-sm);
 }
 
 .kolnd-titlebar__title {
@@ -57,14 +57,14 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .kolnd-titlebar__control {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
+  width: 34px;
   height: 28px;
   padding: 0;
   border: 0;
@@ -92,7 +92,7 @@
 }
 
 .kolnd-titlebar__control--close {
-  color: var(--danger);
+  color: var(--text-secondary);
 }
 
 .kolnd-titlebar__control--close:hover,
@@ -111,6 +111,13 @@
 .kolnd-titlebar__brand .kolnd-titlebar__icon {
   width: 13px;
   height: 13px;
+}
+
+@media (pointer: coarse) {
+  .kolnd-titlebar__control {
+    min-width: 44px;
+    min-height: 40px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

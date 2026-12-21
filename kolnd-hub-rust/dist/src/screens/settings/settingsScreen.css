@@ -49,9 +49,7 @@
   gap: 16px 20px;
   padding: 22px 24px;
   overflow: hidden;
-  background:
-    radial-gradient(ellipse at 12% 0%, var(--accent-muted), transparent 58%),
-    linear-gradient(180deg, var(--surface-1), var(--bg-base));
+  background: var(--gradient-hero);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-sm), var(--highlight);
@@ -63,7 +61,7 @@
   inset: 0;
   pointer-events: none;
   border-radius: inherit;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  box-shadow: var(--highlight);
 }
 
 .kolnd-settings__hero {
@@ -83,8 +81,23 @@
   color: var(--accent);
   background: var(--accent-muted);
   border: 1px solid var(--accent-border);
-  border-radius: var(--radius-control);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  border-radius: var(--radius-card);
+  box-shadow: var(--highlight);
+}
+
+/* A engrenagem (⚙️) identifica Configurações no herói, mantendo o SVG do
+   componente oculto apenas visualmente (o DOM e o a11y seguem intactos). */
+.kolnd-settings__hero-icon svg {
+  display: none;
+}
+
+.kolnd-settings__hero-icon::before {
+  content: '';
+  width: 26px;
+  height: 26px;
+  background-color: currentColor;
+  -webkit-mask: var(--icon-settings) center / contain no-repeat;
+  mask: var(--icon-settings) center / contain no-repeat;
 }
 
 .kolnd-settings__heading {
@@ -158,7 +171,7 @@
   background: var(--bg-sunken);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
-  box-shadow: inset 0 1px 2px rgba(2, 8, 16, 0.35);
+  box-shadow: var(--shadow-sm);
   scrollbar-width: none;
 }
 
@@ -207,7 +220,7 @@
 
 .kolnd-settings__tab[aria-selected='true'] {
   color: var(--accent-contrast);
-  background: var(--accent);
+  background: var(--gradient-accent);
   border-color: var(--accent-border);
   box-shadow: var(--shadow-sm);
 }
@@ -224,7 +237,7 @@
   color: var(--danger);
   background: var(--danger-muted);
   border-color: var(--danger-border);
-  box-shadow: inset 0 0 0 1px rgba(240, 96, 72, 0.08);
+  box-shadow: var(--highlight);
 }
 
 .kolnd-settings__tab--danger[aria-selected='true']:hover {
@@ -330,8 +343,9 @@
   color: var(--text-secondary);
   background: var(--surface-1);
   border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--accent-border);
+  border-left: 3px solid var(--accent);
   border-radius: var(--radius-control);
+  box-shadow: var(--highlight);
   font-size: var(--font-size-body-sm);
 }
 
@@ -371,12 +385,16 @@
   gap: 16px;
   padding: 20px;
   min-width: 0;
+  background: var(--gradient-surface), var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm), var(--highlight);
   transition: border-color var(--motion-base) var(--ease-standard);
 }
 
 .kolnd-settings__card--actions {
   padding: 16px 20px;
-  background: var(--surface-1);
+  background: var(--gradient-surface), var(--surface-1);
 }
 
 .kolnd-settings__section {
@@ -586,7 +604,7 @@
   appearance: none;
   -webkit-appearance: none;
   padding-right: 36px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23a8b3bd' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23aab5c1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 10px center;
   cursor: pointer;
@@ -649,7 +667,8 @@
 }
 
 .kolnd-settings__toggle:hover {
-  border-color: var(--border-strong);
+  border-color: var(--accent-border);
+  background: var(--surface-2);
 }
 
 .kolnd-settings__checkbox {
@@ -686,7 +705,7 @@
 }
 
 .kolnd-settings__checkbox:checked {
-  background: var(--accent);
+  background: var(--gradient-accent);
   border-color: transparent;
 }
 
@@ -762,11 +781,13 @@
   gap: 4px;
   padding: 14px 16px;
   min-width: 0;
-  background: var(--surface-1);
-  border-color: var(--border-subtle);
+  background: var(--gradient-surface), var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
   box-shadow:
     inset 0 2px 0 var(--accent-border),
-    var(--shadow-sm);
+    var(--shadow-sm),
+    var(--highlight);
 }
 
 .kolnd-settings__stat-label {
@@ -805,6 +826,7 @@
   min-width: 0;
   background: var(--surface-2);
   border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
 }
 
 .kolnd-settings__list {
@@ -917,12 +939,12 @@
 /* ── Zona de perigo ─────────────────────────────────────────────────────── */
 
 .kolnd-settings__danger-card {
-  background:
-    linear-gradient(180deg, rgba(240, 96, 72, 0.07), rgba(240, 96, 72, 0.015) 55%), var(--surface-1);
+  background: var(--gradient-danger);
   border-color: var(--danger-border);
   box-shadow:
     inset 0 2px 0 var(--danger-border),
-    var(--shadow-sm);
+    var(--shadow-sm),
+    var(--highlight);
 }
 
 .kolnd-settings__danger-card .kolnd-settings__warning {
@@ -934,7 +956,7 @@
 .kolnd-settings__danger-item {
   background: var(--surface-2);
   border-color: var(--danger-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  box-shadow: var(--highlight);
 }
 
 .kolnd-settings__danger-item .kolnd-settings__warning {

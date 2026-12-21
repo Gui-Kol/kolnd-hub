@@ -87,7 +87,7 @@ handleControlPageOpen({ kind: 'page.open', page: 'absolem' }, { navigate, iaPage
 ```
 
 A topbar aceita `currentPage: 'absolem'` como alias e destaca **IA**. O mega menu
-chama `onClose` antes de executar a ação (navegar/buscar/Big Picture/sair). A
+chama `onClose` antes de executar a ação (navegar/buscar/sair). A
 busca chama `onClose(reason)` ao fechar (`escape`, `backdrop`, `select`) e
 `onNavigate(page, { iaTab, absolemTab, source: 'search' })` ao escolher.
 
@@ -103,6 +103,6 @@ sem host (ou com host sem `replaceChildren`) cai em toast de erro.
 `runShellScreenStart({ screen, onStarted, onFailure })` executa `start()`
 (síncrono ou assíncrono), encadeia `onStarted` e encaminha qualquer falha a
 `onFailure` sem unhandled rejection. O shell (`dist/app.mjs`) usa os dois para
-`biblioteca`, `inicializacao`, `settings`, `ia` e `chat`, e para o `start()` do
-Big Picture (toast de erro). Testes em `shellErrors.test.mjs` com o fake DOM de
+`biblioteca`, `inicializacao`, `settings`, `ia` e `chat`. Testes em
+`shellErrors.test.mjs` com o fake DOM de
 `../test/fakeDom.mjs`.

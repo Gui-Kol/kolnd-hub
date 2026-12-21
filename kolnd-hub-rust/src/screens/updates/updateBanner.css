@@ -1,8 +1,8 @@
 /*
- * Estilos do banner de atualização do Hub (Task 15).
- * Depende dos tokens/base da Task 08 (`../../styles/index.css` vinculado antes)
- * e do Button da Task 09 (`../../components/button.css`).
- * Faixa fixa sob a topbar, tokens de acento âmbar, sem cores literais.
+ * Estilos do banner de atualização do Hub (Task 15 — renovado visualmente).
+ * Depende dos tokens/base (`../../styles/index.css` vinculado antes) e do
+ * Button (`../../components/button.css`). Faixa fixa sob a topbar, tokens de
+ * acento âmbar, sem cores literais.
  */
 
 .kolnd-update-banner {
@@ -11,9 +11,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  padding: 10px 16px;
+  padding: 10px 18px;
   border-bottom: 1px solid var(--accent-border);
-  background: var(--accent-muted);
+  background:
+    linear-gradient(90deg, var(--accent-muted), transparent 72%), var(--surface-1);
   color: var(--text-primary);
   font-family: var(--font-sans);
 }
@@ -70,18 +71,18 @@
 .kolnd-update-banner__progress {
   width: 100%;
   max-width: 420px;
-  height: 4px;
+  height: 5px;
   margin-top: 6px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--surface-2);
+  background: var(--surface-3);
 }
 
 .kolnd-update-banner__progress-bar {
   height: 100%;
   width: 0;
   border-radius: var(--radius-pill);
-  background: var(--accent);
+  background: var(--gradient-accent);
   transition: width var(--motion-base) var(--ease-standard);
 }
 

@@ -235,8 +235,10 @@ fn patch_de_itens_valida_objeto_estrito_e_preserva_nao_enviados() {
         "items": { "fps": false, "frametime": false, "process": true, "gpu.usage": false }
     }))
     .unwrap();
-    assert_eq!(patch["items"]["fps"], json!(false));
+    // FPS é obrigatório: pedido para desligar é normalizado para ligado.
+    assert_eq!(patch["items"]["fps"], json!(true));
     assert_eq!(patch["items"]["frametime"], json!(false));
+    assert_eq!(patch["items"]["process"], json!(true));
     assert_eq!(patch["items"]["gpu.usage"], json!(false));
 
     assert!(validate_hud_patch(&json!({ "items": {} })).is_err());
@@ -251,22 +253,149 @@ fn patch_de_itens_valida_objeto_estrito_e_preserva_nao_enviados() {
     ));
     let store = ConfigStore::at(&path);
     let updated = update_hud_config(&store, &patch).unwrap();
-    assert!(!updated.items.fps);
+    assert!(updated.items.fps);
     assert!(!updated.items.frametime);
     assert!(updated.items.process);
     assert!(!updated.items.gpu_usage);
     // Itens não enviados mantêm o default atual.
     assert!(updated.items.cpu_usage);
     assert!(updated.items.ram_usage);
+    // Categoria FPS também permanece ligada.
+    assert!(updated.categories.fps);
     let _ = fs::remove_file(path);
+}
+
+#[test]
+fn fps_e_obrigatorio_mesmo_com_patch_ou_config_antiga_desligando() {
+    let patch = validate_hud_patch(&json!({ "items": { "fps": false } })).unwrap();
+    assert_eq!(patch["items"]["fps"], json!(true));
+    let patch_cat = validate_hud_patch(&json!({ "categories": { "fps": false } })).unwrap();
+    assert_eq!(patch_cat["categories"]["fps"], json!(true));
+    // Pedido com tipo inválido continua rejeitado.
+    assert!(validate_hud_patch(&json!({ "items": { "fps": "nao" } })).is_err());
+
+    let old = crate::store_schema::normalize_hud_config(&json!({
+        "visible": true,
+        "items": { "fps": false, "frametime": false, "process": true },
+        "categories": { "fps": false, "cpu": false }
+    }));
+    assert!(old.items.fps);
+    assert!(old.categories.fps);
+    // Demais preferências são preservadas.
+    assert!(!old.items.frametime);
+    assert!(old.items.process);
+    assert!(!old.categories.cpu);
+    assert!(old.visible);
+
+    let path = std::env::temp_dir().join(format!(
+        "kolnd-hud-fps-obrigatorio-{}-{}.json",
+        std::process::id(),
+        crate::store_schema::now_ms()
+    ));
+    let store = ConfigStore::at(&path);
+    let stored = store
+        .set_key(
+            ConfigKey::Hud,
+            &json!({
+                "visible": true,
+                "items": { "fps": false, "frametime": false },
+                "categories": { "fps": false, "gpu": false }
+            }),
+        )
+        .unwrap();
+    assert!(stored.hud.items.fps);
+    assert!(stored.hud.categories.fps);
+    assert!(!stored.hud.items.frametime);
+    assert!(!stored.hud.categories.gpu);
+    assert!(stored.hud.visible);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn patch_de_categorias_valida_parcial_e_preserva_itens() {
+    let patch = validate_hud_patch(&json!({
+        "categories": { "cpu": false, "energy": false }
+    }))
+    .unwrap();
+    assert_eq!(patch["categories"]["cpu"], json!(false));
+    assert_eq!(patch["categories"]["energy"], json!(false));
+    assert!(validate_hud_patch(&json!({ "categories": {} })).is_err());
+    assert!(validate_hud_patch(&json!({ "categories": { "cpu": "nao" } })).is_err());
+    assert!(validate_hud_patch(&json!({ "categories": { "mouse": true } })).is_err());
+    assert!(validate_hud_patch(&json!({ "categories": true })).is_err());
+    // Categoria FPS não pode ser desligada por patch.
+    let fps_cat = validate_hud_patch(&json!({ "categories": { "fps": false } })).unwrap();
+    assert_eq!(fps_cat["categories"]["fps"], json!(true));
+
+    let path = std::env::temp_dir().join(format!(
+        "kolnd-hud-categories-{}-{}.json",
+        std::process::id(),
+        crate::store_schema::now_ms()
+    ));
+    let store = ConfigStore::at(&path);
+    let items_patch = validate_hud_patch(&json!({
+        "items": { "cpu.usage": false, "gpu.usage": false }
+    }))
+    .unwrap();
+    let first = update_hud_config(&store, &items_patch).unwrap();
+    assert!(!first.items.cpu_usage);
+    assert!(first.categories.cpu);
+
+    let disabled = update_hud_config(&store, &patch).unwrap();
+    // Categoria desligada não apaga os itens individuais.
+    assert!(!disabled.categories.cpu);
+    assert!(!disabled.categories.energy);
+    assert!(disabled.categories.fps);
+    assert!(disabled.categories.footer);
+    assert!(!disabled.items.cpu_usage);
+    assert!(disabled.items.cpu_clock);
+    assert!(disabled.items.energy_total);
+
+    // Reativar a categoria restaura os itens como estavam.
+    let enable_cpu = validate_hud_patch(&json!({ "categories": { "cpu": true } })).unwrap();
+    let reenabled = update_hud_config(&store, &enable_cpu).unwrap();
+    assert!(reenabled.categories.cpu);
+    assert!(!reenabled.categories.energy);
+    assert!(!reenabled.items.cpu_usage);
+    assert!(reenabled.items.cpu_clock);
+
+    // Arquivo recarrega o campo persistido.
+    let reloaded = ConfigStore::at(&path).snapshot().hud;
+    assert_eq!(reloaded.categories, reenabled.categories);
+    assert_eq!(reloaded.items, reenabled.items);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn categorias_normalizam_compativel_com_config_antiga() {
+    let old = crate::store_schema::normalize_hud_config(&json!({
+        "items": { "fps": false }
+    }));
+    assert!(old.categories.fps);
+    assert!(old.categories.cpu);
+    assert!(old.categories.gpu);
+    assert!(old.categories.ram);
+    assert!(old.categories.energy);
+    assert!(old.categories.footer);
+    let mixed = crate::store_schema::normalize_hud_config(&json!({
+        "categories": { "fps": false, "ram": false, "footer": "x", "desconhecida": false }
+    }));
+    assert!(mixed.categories.fps);
+    assert!(!mixed.categories.ram);
+    assert!(mixed.categories.footer);
+    let serialized = serde_json::to_value(&mixed).unwrap();
+    assert_eq!(serialized["categories"]["ram"], json!(false));
+    assert_eq!(serialized["categories"]["fps"], json!(true));
 }
 
 #[test]
 fn hud_items_novos_tem_default_ligado_e_normalizam_tipo() {
     let items = crate::store_schema::normalize_hud_items(&json!({
+        "fps": false,
         "frametime": false,
         "process": "x"
     }));
+    assert!(items.fps);
     assert!(!items.frametime);
     assert!(items.process);
     let default = crate::store_schema::HudItems::default();
@@ -403,5 +532,6 @@ fn status_monta_config_motor_leitura_e_atalho() {
     let json = serde_json::to_value(&status).unwrap();
     assert!(json.get("engineBundled").is_some());
     assert!(json.get("shortcutRegistered").is_some());
+    assert!(json.get("captureActivation").is_some());
     let _ = fs::remove_dir_all(&dir);
 }

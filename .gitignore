@@ -79,5 +79,14 @@ token*.json
 gerente/memory.md
 gerente/task.md
 
+# Memoria dos agentes de IA do OpenCode (contexto local por agente; nao versionar)
+.opencode/memory/
+
+# OpenCode task tracking (arquivos de trabalho, nao versionar)
+.opencode/tasks/
+
+# Build do Rust (target)
+**/target/
+
 # Defaults de telemetria do Hub (chave de API do Apps Script — nunca versionar)
 kolnd-hub/configs.txt

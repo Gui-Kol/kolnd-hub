@@ -44,13 +44,14 @@ pub const FPS_MAX_FRAMETIME_MS: f64 = 1_000.0;
 pub const FPS_MAX_PROCESS_NAME_LENGTH: usize = 260;
 
 pub const HUD_SCALES: [&str; 3] = ["compacta", "normal", "grande"];
-pub const HUD_PATCH_KEYS: [&str; 6] = [
+pub const HUD_PATCH_KEYS: [&str; 7] = [
     "shortcut",
     "visible",
     "width",
     "scale",
     "backgroundOpacity",
     "items",
+    "categories",
 ];
 /// Chaves aceitas no patch parcial de `hud.items` (todas as do `HudItems`).
 pub const HUD_ITEM_KEYS: [&str; 26] = [
@@ -103,6 +104,10 @@ pub struct HudStatus {
     pub engine_bundled: bool,
     pub fps: HudFpsReading,
     pub shortcut_registered: bool,
+    /// Estado da ativação automática da captura de FPS (`idle`, `inProgress`,
+    /// `active`, `cancelled` ou `failed`) para a UI mostrar retry se falhou.
+    #[serde(default)]
+    pub capture_activation: crate::hud::capture::CaptureActivationState,
 }
 
 /// Leitura neutra (`—`) com motivo opcional; nunca carrega número.
@@ -483,6 +488,7 @@ pub fn build_status(
         engine_bundled,
         fps: read_fps(sink, now_ms_value),
         shortcut_registered,
+        capture_activation: crate::hud::capture::capture_activation_state(),
     }
 }
 
@@ -553,9 +559,36 @@ pub fn validate_hud_patch(payload: &Value) -> Result<Map<String, Value>, Validat
             let Some(flag) = entry.as_bool() else {
                 return Err(ValidationError::invalid_type("items"));
             };
+            // FPS é obrigatório na sobreposição: nunca persiste desligado.
+            let flag = if key == "fps" { true } else { flag };
             items.insert(key.clone(), Value::Bool(flag));
         }
         out.insert("items".to_owned(), Value::Object(items));
+    }
+    if let Some(value) = map.get("categories") {
+        let Some(categories_obj) = value.as_object() else {
+            return Err(ValidationError::invalid_type("categories"));
+        };
+        if categories_obj.is_empty() {
+            return Err(ValidationError::invalid_format("categories"));
+        }
+        let mut categories = Map::new();
+        for (key, entry) in categories_obj {
+            if !crate::store_schema::HUD_CATEGORY_KEYS.contains(&key.as_str()) {
+                return Err(ValidationError {
+                    field: "categories",
+                    failure: crate::ipc::validation::ValidationFailure::UnknownField,
+                    message: "campo desconhecido em categories".to_owned(),
+                });
+            }
+            let Some(flag) = entry.as_bool() else {
+                return Err(ValidationError::invalid_type("categories"));
+            };
+            // Categoria FPS é obrigatória junto com o item `fps`.
+            let flag = if key == "fps" { true } else { flag };
+            categories.insert(key.clone(), Value::Bool(flag));
+        }
+        out.insert("categories".to_owned(), Value::Object(categories));
     }
     Ok(out)
 }
@@ -591,10 +624,10 @@ pub fn update_hud_config(
     let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| Value::Object(Map::new()));
     if let Value::Object(map) = &mut merged {
         for (key, entry) in patch {
-            if key == "items" {
-                // Patch parcial de itens: preserva os toggles não enviados.
+            if key == "items" || key == "categories" {
+                // Patch parcial de itens/categorias: preserva os toggles não enviados.
                 if let (Some(Value::Object(target)), Value::Object(source)) =
-                    (map.get_mut("items"), entry)
+                    (map.get_mut(key.as_str()), entry)
                 {
                     for (item_key, flag) in source {
                         target.insert(item_key.clone(), flag.clone());

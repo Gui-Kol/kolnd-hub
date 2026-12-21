@@ -29,10 +29,10 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* Quase plano: bg-base → bg-sunken + vinheta fria ≤ 8% (mesma cor de --shadow-*) */
-  background:
-    radial-gradient(ellipse at center, transparent 55%, rgba(2, 8, 16, 0.08) 100%),
-    linear-gradient(180deg, var(--bg-base) 0%, var(--bg-sunken) 100%);
+  text-rendering: optimizeLegibility;
+  /* Fundo composto: calor âmbar ambiente no topo + vinheta fria + base. */
+  background: var(--gradient-app);
+  background-attachment: fixed;
 }
 
 /* Foco visível obrigatório (WCAG 2.4.7): anel de 2px --focus-ring com offset
@@ -47,10 +47,10 @@ body {
   color: var(--text-primary);
 }
 
-/* Scrollbar nativa — tokens (thumb surface-3 → hover accent-muted + borda) */
+/* Scrollbar nativa — tokens (trilho sunken, thumb discreto e hover âmbar) */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-track {
@@ -58,38 +58,45 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--surface-3);
+  border: 2px solid transparent;
   border-radius: var(--radius-pill);
-  transition: background var(--motion-fast) var(--ease-out);
+  background: var(--surface-3);
+  background-clip: padding-box;
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--accent-muted);
-  border: 1px solid var(--border-strong);
+  background-clip: padding-box;
+  border: 2px solid transparent;
 }
 
-/* ── Superfícies por camada (tasks 09–11) ──
+::-webkit-scrollbar-corner {
+  background: var(--bg-sunken);
+}
+
+/* ── Superfícies por camada ──
    Card/Modal/Toast/Popover reaproveitam estes tokens de camada via classes
-   base. Borda 1px + sombra fria curta; sem glow/gradiente. */
+   base. Borda 1px + sombra fria curta + brilho superior discreto; sem glow. */
 .surface-card {
   background: var(--surface-card-bg);
   border: 1px solid var(--surface-card-border);
   border-radius: var(--radius-card);
-  box-shadow: var(--surface-card-shadow);
+  box-shadow: var(--surface-card-shadow), var(--highlight);
 }
 
 .surface-popover {
   background: var(--surface-popover-bg);
   border: 1px solid var(--surface-popover-border);
   border-radius: var(--radius-popover);
-  box-shadow: var(--surface-popover-shadow);
+  box-shadow: var(--surface-popover-shadow), var(--highlight);
 }
 
 .surface-toast {
   background: var(--surface-toast-bg);
   border: 1px solid var(--surface-toast-border);
   border-radius: var(--radius-toast);
-  box-shadow: var(--surface-toast-shadow);
+  box-shadow: var(--surface-toast-shadow), var(--highlight);
 }
 
 .surface-modal {
@@ -103,6 +110,17 @@ body {
 .focus-ring:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
+}
+
+/* Máscara de ícone local (usa os tokens --icon-* de tokens.css) */
+.kolnd-icon-mask {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  -webkit-mask: var(--icon, var(--icon-monitor)) center / contain no-repeat;
+  mask: var(--icon, var(--icon-monitor)) center / contain no-repeat;
 }
 
 /* Números tabulares: contadores não "pulam" ao mudar o dígito */
@@ -123,7 +141,7 @@ body {
   border: 0;
 }
 
-/* Skeleton discreto (task 11 usa em carregamentos) */
+/* Skeleton discreto (usado em carregamentos) */
 .skeleton {
   background: var(--surface-2);
   border-radius: var(--radius-sm);
@@ -156,7 +174,7 @@ body {
   }
 }
 
-/* ── Reduced motion (T8 / acessibilidade) ──
+/* ── Reduced motion (acessibilidade) ──
    Quem pediu menos movimento recebe menos movimento: tokens de duração
    zerados + animações/transições CSS praticamente instantâneas. */
 @media (prefers-reduced-motion: reduce) {
@@ -187,5 +205,3 @@ body {
     animation: none !important;
   }
 }
-
-
