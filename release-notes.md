@@ -76,7 +76,7 @@ Para manter a versão 1.5 focada e estável, algumas funcionalidades do Electron
 Confira o hash do instalador antes de executar:
 
 ```
-SHA-256: 33C4DE3B16E3A067BF98330268E0FE6BF10686F24034FE81D34FC9F3BC1B32C2
+SHA-256: 5FEE6EEA81C10E149379A4DC312F825E93DB791D7902F1C93380F9AE6E6C5814
 ```
 
 O arquivo `SHA-256SUMS.txt` é gerado junto com o instalador em `target\release\bundle\nsis\`.
