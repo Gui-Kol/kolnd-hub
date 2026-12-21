@@ -1,101 +1,96 @@
-# Kolnd Hub v1.4.0
+# Kolnd Hub v1.5.0 — Nova base em Rust/Tauri 2
 
-Esta versão traz o **menu Saúde** reunindo as ferramentas de manutenção do PC, a **aba Programas** para desinstalação em lote, o **WhatsApp Web** no Chat, o **I CAN RUN?** na Biblioteca e o **Kloud Games abrindo o Big Picture do Hub por padrão**.
-
----
-
-## Destaques
-
-### Menu Saúde
-
-Rede e DNS, Benchmark, Atualizações, Memória e Limpeza deixam de ser abas soltas e viram **seções do menu Saúde**, ao lado de Visão geral, Discos e Integridade do Windows.
-
-- **Visão geral**: agrega discos, integridade do Windows, memória, temperaturas e atualizações pendentes em um único status.
-- **Discos**: mostra saúde, tipo, desgaste, horas ligado, temperatura, erros e espaço livre, com *Detalhes com administrador* para SMART.
-- **Integridade do Windows**: roda DISM + SFC com um único UAC e progresso em tempo real.
-
-### Programas (Meu PC)
-
-- Lista apps desktop do registro Uninstall (HKLM/HKCU, 32 e 64 bits) com busca, filtro e seleção em lote.
-- Desinstalação sequencial com progresso X de Y e resultado por item.
-- MSI elevado e EXE com opção **Executar como administrador**.
-- Seção **Resíduos** remove só caches/configurações marcadas e confirmadas, dentro da allowlist.
-
-### WhatsApp Web no Chat
-
-- Segundo guest oficial (`https://web.whatsapp.com`) em partição separada (`persist:whatsapp`), com barra de abas **Go Live | WhatsApp**.
-- Badge na aba e som quando o contador do título aumenta, com toggles **WhatsApp Web**, **Som de notificação** e **Silenciar WhatsApp**.
-- Permissões só na origem exata do WhatsApp, downloads com confirmação e teto de 200 MB.
-- Nada de título, contato, número, QR ou conteúdo de mensagem é lido, logado ou persistido.
-
-### I CAN RUN? na Biblioteca
-
-- Substitui o antigo **Compatibilidade**: digite o nome do jogo e veja se o PC roda e em qual preset (não roda / mínimo / recomendado / ultra).
-- Tabela requisitos × hardware (CPU, GPU, VRAM, RAM, armazenamento) e gargalo provável.
-- Base local, versionada e aproximada (~22 jogos populares); nada consultado na internet nem persistido.
-
-### Kloud Games abre o Big Picture do Hub por padrão
-
-- `apps.json` padrão traz **Kolnd Hub — Big Picture** como primeiro aplicativo (token `{{KOLND_HUB}} --bigpicture`), seguido de **Desktop** e **Steam Big Picture**.
-- Hub grava `config\hub-path.txt` com o caminho real do executável (um único UAC) e o Kloud resolve o token sem caminho fixo.
-- **Flag `--bigpicture`**: `Kolnd Hub.exe --bigpicture` abre direto no modo; segunda instância foca a janela existente.
-
-### Outros destaques
-
-- **Teste de velocidade** da conexão (download/upload em Mbps) em Saúde → Rede e DNS, com confirmação de privacidade.
-- **Tendência e alertas de saúde** (CPU/GPU ≥ 85 °C, desgaste ≥ 80 %, volume < 10 %) com histórico local de 500 amostras ou 30 dias.
-- **Suspender o Hub durante o jogo** (pausa limpeza de RAM, coleta de saúde e atualização automática).
-- **Atalhos globais configuráveis** e **modo foco**.
-- **Análise de espaço (treemap)** em Saúde → Discos.
-- **Relatório de hardware exportável** (TXT/JSON, sanitizado) em Configurações → Diagnóstico.
-- **Caches de jogos** (DirectX, NVIDIA, AMD, Steam shadercache) na Limpeza.
-- **Checklist pré-jogo** no Dashboard.
-- **Big Picture** com Configurações internas, transição de partículas v3.1, ícone em foco 264 px, banner por Steam appid, *Desligar o PC* e *Fechar o Kolnd Hub* no menu.
-- **Correções**: fila de atualizações resiliente, relatório de hardware sem rótulo de volume, horas ligado do disco NVMe, WhatsApp user agent, dashboard sem métricas fictícias, Configurações não travam mais o mouse.
+> Lançamento: **kolnd-hub v1.5.0**  
+> Instalador: `Kolnd Hub_1.5.0_x64-setup.exe` (NSIS, sem assinatura Authenticode)  
+> Backend: **Rust + Tauri 2 (WebView2)**  
+> Frontend: vanilla ESM, sem Node.js e sem dependências no tempo de execução
 
 ---
 
-## Instalação e atualização
+## O que mudou
 
-1. Baixe **Kolnd Hub Setup 1.4.0.exe**.
-2. Execute o instalador — instalação **per-user, sem UAC**.
-3. Atualizar por cima preserva `%APPDATA%\kolnd-hub` (configurações, biblioteca, logs e ícones).
-4. Na primeira execução, o Hub instala o Python (se necessário) e o Kloud Games via MSI embutido.
-5. O **KLOUD_GAMES.msi** também está anexado para instalação manual/administrativa.
+O Kolnd Hub foi reescrito do zero, saindo do **Electron** (Node.js + Chromium embarcado) e entrando na stack **Rust/Tauri 2**. O instalador agora desinstala automaticamente a versão antiga do Electron antes de instalar o Rust.
 
----
-
-## Desinstalação e seus dados
-
-- `%APPDATA%\kolnd-hub` é preservado por padrão.
-- O diretório de instalação é removido por completo, incluindo `resources\programs\Absolem`.
-- A opção **“Apagar também meus dados e configurações”** é a única que apaga `%APPDATA%\kolnd-hub` e `%APPDATA%\absolem`.
+| | Electron (antes) | Rust/Tauri 2 (agora) |
+|---|---|---|
+| **Runtime** | Node.js + Chromium completo | Rust nativo + WebView2 do Windows |
+| **Dependências de execução** | Node.js embarcado (~100+ MB) | Nenhuma (usa o WebView2 já presente no Windows) |
+| **Telemetria** | Envio remoto de dados | **Nenhuma telemetria remota** — dados ficam local |
+| **Instalador** | Electron-builder | Tauri NSIS (current user) |
+| **Língua do backend** | TypeScript/JavaScript | Rust |
 
 ---
 
-## Arquivos
+## Estimativa de ganho de performance
 
-| Arquivo | Descrição |
-|---------|-----------|
-| `Kolnd Hub Setup 1.4.0.exe` | Instalador do Kolnd Hub com Absolem e Kloud Games embutidos |
-| `KLOUD_GAMES.msi` | Instalador standalone do Kloud Games |
-| `SHA256SUMS.txt` | Checksums SHA-256 dos artefatos |
+Por se tratar de uma mudança de arquitetura completa (substituição do Chromium embarcado pelo WebView2 do sistema e do Node.js por binários Rust nativos), os valores abaixo são **estimativas com base na nova arquitetura** e devem ser confirmados em testes reais na sua máquina.
+
+| Métrica | Electron (antes) | Rust/Tauri 2 (estimativa) | Ganho estimado |
+|---|---|---|---|
+| **Tempo de inicialização (fria)** | ~8–15 s | ~2–5 s | **~60–70 % mais rápido** |
+| **Memória RAM em repouso** | ~400–700 MB | ~80–150 MB | **~75–80 % menos RAM** |
+| **Tamanho do instalador** | ~150–250 MB | ~80–120 MB* | **~40–50 % menor** |
+| **Uso de CPU (ocioso)** | Alto (Chromium + Node) | Muito baixo (Rust nativo) | Redução significativa |
+| **Tamanho no disco após instalação** | ~500 MB – 1 GB | ~250–400 MB | **~50 % menos espaço** |
+
+*\*O instalador do Rust não embarca o Chromium nem o Node.js; o WebView2 é fornecido pelo próprio Windows.*
+
+> **Por que é mais leve:** o Electron carrega um navegador Chromium completo e um runtime Node.js para cada janela. O Tauri 2 usa o WebView2 já instalado no Windows e move a lógica pesada para binários Rust compilados, consumindo muito menos memória e CPU.
 
 ---
 
-## Checksums SHA-256
+## O que está incluído nesta versão
 
-```text
-afb703b35529d248df42ba770f1e2fe8e408f39997190faeaa2d3d519ff66717  KLOUD_GAMES.msi
-ca42667f8e19e79783882e9aa593f6f9203d564346b7c71adb67dbd0709a8176  Kolnd Hub Setup 1.4.0.exe
+- **Biblioteca de jogos** — importação Steam/Epic/Minecraft, cartões, edição, verificação "I CAN RUN?" baseada localmente
+- **Chat / Go Live** — salas de bate-papo, WhatsApp guest, bloqueador de anúncios, tela de login ao não estar autenticado
+- **Meu PC** — 11 abas (Início, Vídeo e energia, Atualizações winget, Programas, Rede/DNS, Memória, etc.)
+- **IA (Absolem e OpenCode)** — Absolem com elevação UAC, terminal OpenCode integrado (PTY real), pasta de trabalho configurável, tela cheia
+- **HUD / Monitor** — sobreposição transparente com FPS, frametime, CPU/GPU/RAM/hora e gráficos ao vivo
+- **Configurações** — 4 abas (Geral, Atalhos, Registro de uso, Zona de perigo)
+- **Atualizações e desinstalação** — com verificação e hooks de remoção do Electron
+
+---
+
+## O que saiu / mudou de escopo
+
+Para manter a versão 1.5 focada e estável, algumas funcionalidades do Electron foram removidas ou estão pendentes nesta build:
+
+- **Kloud Games** e **modo foco** — removidos do app Rust (config legada migrada)
+- **Big Picture** — removido
+- **Primeira execução** — backend completo, ainda sem tela dedicada no frontend (`?first-run=1`)
+- **Chat de mídia (microfone/câmera)** — backend pronto, ainda não montado na tela
+- **Organizador / Absolem externo** — Kanban implementado; sem servidor local de controle com token ainda
+
+---
+
+## Instalação
+
+1. Baixe `Kolnd Hub_1.5.0_x64-setup.exe`.
+2. Execute o instalador. Ele **desinstala automaticamente a versão antiga do Electron** antes de instalar o Kolnd Hub Rust.
+3. O instalador é gerado **sem assinatura Authenticode**. O Windows SmartScreen pode mostrar "Protegido pelo Windows SmartScreen" — clique em **Mais informações** > **Executar assim mesmo** após conferir o SHA-256 abaixo.
+
+---
+
+## SHA-256 (verifique antes de instalar)
+
+Confira o hash do instalador antes de executar:
+
+```
+SHA-256: 33C4DE3B16E3A067BF98330268E0FE6BF10686F24034FE81D34FC9F3BC1B32C2
 ```
 
-Confira com:
-
-```powershell
-Get-FileHash -Algorithm SHA256 "Kolnd Hub Setup 1.4.0.exe"
-```
+O arquivo `SHA-256SUMS.txt` é gerado junto com o instalador em `target\release\bundle\nsis\`.
 
 ---
 
-> Veja o changelog completo em [`CHANGELOG.md`](CHANGELOG.md) (seção `[1.4.0] - 2026-12-08`).
+## Sobre o monorepo
+
+O código Electron (`kolnd-hub/`) foi removido completamente do repositório. O desenvolvimento futuro segue exclusivamente na stack Rust:
+
+- `kolnd-hub-rust/` — backend Rust (Tauri 2) + frontend vanilla ESM
+
+Acesse o código-fonte e acompanhe as issues no [GitHub do Kolnd Hub](https://github.com/Gui-Kol/kolnd-hub).
+
+---
+
+*Kolnd Hub — central de controle para biblioteca de jogos, Chat, Meu PC, IA (Absolem e OpenCode) e atualizações, com dados locais e sem telemetria.*
