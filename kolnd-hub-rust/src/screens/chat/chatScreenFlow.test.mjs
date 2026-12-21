@@ -1213,3 +1213,55 @@ test('navegação por teclado das abas ignora serviço desligado', async () => {
   assert.equal(ctx.screen.getState().activeTabId, 'golive')
   ctx.screen.destroy()
 })
+
+test('login do Go Live: sem sessão o guest abre na aba ativa e o fluxo normal continua', async () => {
+  // Sem `lastPath` o backend cria o guest já na tela de login (`/login`).
+  const loginCtx = createFixture({ data: { prefs: { lastPath: '' } } })
+  assert.equal(await loginCtx.screen.start(), true)
+  const root = loginCtx.screen.getElement()
+  const panel = root.querySelector('[data-chat-panel="golive"]')
+  const host = root.querySelector('[data-chat-host="persist:golive"]')
+  assert.equal(loginCtx.screen.getState().activeTabId, 'golive')
+  assert.equal(loginCtx.screen.getState().lastPath, '')
+  assert.equal(loginCtx.screen.getError('golive'), null)
+  assert.equal(panel.dataset.chatActive, 'true')
+  assert.equal(panel.hasAttribute('inert'), false)
+  assert.equal(host.dataset.chatOrigin, 'https://golive.nemtudo.me')
+  // O guest de login é criado e posicionado/visível (não fica bloqueado).
+  const ensures = loginCtx.calls.filter((call) => call.command === CHAT_COMMANDS.ensure)
+  assert.deepEqual(ensures.map((call) => call.args), [{ partition: 'persist:golive' }])
+  const bounds = loginCtx.calls.filter((call) => call.command === CHAT_COMMANDS.setBounds)
+  assert.equal(bounds.length, 1)
+  assert.equal(bounds[0].args.args.partition, 'persist:golive')
+  assert.equal(bounds[0].args.args.visible, true)
+  // Eventos de carga da tela de login (backend) não geram erro nem overlay.
+  loginCtx.screen.handleLoadState({ partition: 'persist:golive', state: 'loading' })
+  assert.equal(loginCtx.screen.getState().loadingMessage, 'Carregando Chat do Go Live…')
+  assert.equal(root.querySelector('[data-chat-error="persist:golive"]').hidden, true)
+  loginCtx.screen.handleLoadState({ partition: 'persist:golive', state: 'loaded' })
+  assert.equal(loginCtx.screen.getState().loadingMessage, '')
+  assert.equal(loginCtx.screen.getState().loadStates['persist:golive'], 'loaded')
+  loginCtx.screen.destroy()
+
+  // Depois do login, a próxima montagem restaura o último caminho válido.
+  const loggedCtx = createFixture({ data: { prefs: { lastPath: '/groups' } } })
+  assert.equal(await loggedCtx.screen.start(), true)
+  assert.equal(loggedCtx.screen.getState().activeTabId, 'golive')
+  assert.equal(loggedCtx.screen.getState().lastPath, '/groups')
+  assert.equal(callCount(loggedCtx.calls, CHAT_COMMANDS.ensure), 1)
+  assert.equal(loggedCtx.screen.getError('golive'), null)
+  loggedCtx.screen.destroy()
+
+  // Com `lastPath` válido (sala), a tela continua normal e o backend usa o
+  // gate de login para retomar a sala via `?next=`.
+  const roomCtx = createFixture({ data: { prefs: { lastPath: '/rooms/42' } } })
+  assert.equal(await roomCtx.screen.start(), true)
+  assert.equal(roomCtx.screen.getState().lastPath, '/rooms/42')
+  assert.equal(roomCtx.screen.getState().activeTabId, 'golive')
+  assert.equal(await roomCtx.screen.retryLoad('golive'), true)
+  assert.deepEqual(
+    roomCtx.calls.filter((call) => call.command === CHAT_COMMANDS.loadRetry).map((call) => call.args),
+    [{ partition: 'persist:golive' }]
+  )
+  roomCtx.screen.destroy()
+})

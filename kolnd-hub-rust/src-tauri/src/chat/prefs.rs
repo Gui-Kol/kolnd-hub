@@ -18,7 +18,7 @@
 
 #![allow(dead_code)]
 
-use super::origin::{is_golive_url, GOLIVE_HOST, GOLIVE_URL};
+use super::origin::{is_golive_url, GOLIVE_HOST, GOLIVE_LOGIN_URL};
 use crate::logger;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -107,14 +107,29 @@ pub fn normalize_chat_last_path(raw: &str) -> String {
     pathname.to_owned()
 }
 
-/// URL inicial do guest Go Live: `https://golive.nemtudo.me<lastPath>` ou
-/// `CHAT_URL` (`/groups`, Início) quando não há caminho válido.
+/// URL inicial do guest Go Live: `https://golive.nemtudo.me<lastPath>` ou a
+/// tela de login (`/login`) quando não há caminho válido (sem sessão).
 pub fn golive_start_url(last_path: &str) -> String {
     let normalized = normalize_chat_last_path(last_path);
     if normalized.is_empty() {
-        return GOLIVE_URL.to_owned();
+        return GOLIVE_LOGIN_URL.to_owned();
     }
     format!("https://{GOLIVE_HOST}{normalized}")
+}
+
+/// URL de entrada do guest Go Live: começa sempre pela tela de login
+/// (`/login`), que o próprio site redireciona para a home quando já há sessão.
+/// Com um `lastPath` válido, leva `?next=<caminho>` para o site retomar a
+/// última sala depois do login (o query não é persistido no disco).
+pub fn golive_login_gate_url(last_path: &str) -> String {
+    let normalized = normalize_chat_last_path(last_path);
+    let Ok(mut url) = tauri::Url::parse(GOLIVE_LOGIN_URL) else {
+        return GOLIVE_LOGIN_URL.to_owned();
+    };
+    if !normalized.is_empty() {
+        url.query_pairs_mut().append_pair("next", &normalized);
+    }
+    url.to_string()
 }
 
 /// Caminho do arquivo de sessão do Chat a partir de uma raiz de dados do app.

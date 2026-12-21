@@ -1,9 +1,11 @@
 //! Política pura de origem, navegação e popup do Chat (Task 17).
 //!
-//! Espelha o contrato do `shared/chat.ts`/`main/chat.ts` do Electron, com a
-//! restrição explícita da task: o guest só navega para a origem exata da própria
-//! partição (`golive.nemtudo.me` ou `web.whatsapp.com`). Nada de hosts de login
-//! ou subdomínios. Links externos https/http/mailto continuam podendo ser
+//! O guest do WhatsApp Web só navega para a origem exata da própria partição
+//! (`web.whatsapp.com`). O guest do Go Live pode navegar pelo site
+//! (`golive.nemtudo.me`) e pelos hosts fixos do login/OAuth (`apigolive.nemtudo.me`
+//! e `discord.com`), para o fluxo “Continuar com Discord” concluir dentro da
+//! própria partição. Permissões de mídia/notificação continuam restritas à
+//! origem exata do site; links externos https/http/mailto continuam podendo ser
 //! abertos no navegador do sistema (mesma allowlist de esquema do IPC), mas
 //! nunca navegam dentro do WebView do Hub.
 
@@ -16,12 +18,22 @@ use tauri::Url;
 pub const GOLIVE_PARTITION: &str = "persist:golive";
 /// Partição persistente do WhatsApp Web (mesmo nome do Electron).
 pub const WHATSAPP_PARTITION: &str = "persist:whatsapp";
-/// Host exato permitido para o guest do Go Live.
+/// Host exato do site do Go Live (origem da partição e das permissões).
 pub const GOLIVE_HOST: &str = "golive.nemtudo.me";
+/// Host exato da API/login do Go Live (o OAuth começa em `/auth/oauth/...`).
+pub const GOLIVE_API_HOST: &str = "apigolive.nemtudo.me";
+/// Host exato do provedor OAuth do Discord usado pelo login do Go Live.
+pub const DISCORD_OAUTH_HOST: &str = "discord.com";
+/// Allowlist fechada de hosts que podem navegar DENTRO do guest do Go Live:
+/// o site, a API/login e o provedor OAuth do Discord. Permissões de mídia e
+/// notificação continuam só para `GOLIVE_HOST`.
+pub const GOLIVE_GUEST_HOSTS: [&str; 3] = [GOLIVE_HOST, GOLIVE_API_HOST, DISCORD_OAUTH_HOST];
 /// Host exato permitido para o guest do WhatsApp Web.
 pub const WHATSAPP_HOST: &str = "web.whatsapp.com";
 /// URL inicial do Go Live (Início → /groups).
 pub const GOLIVE_URL: &str = "https://golive.nemtudo.me/groups";
+/// Tela de login do Go Live (primeira tela quando não há sessão/lastPath).
+pub const GOLIVE_LOGIN_URL: &str = "https://golive.nemtudo.me/login";
 /// URL inicial do WhatsApp Web.
 pub const WHATSAPP_URL: &str = "https://web.whatsapp.com/";
 /// Allowlist fechada de partições aceitas no IPC.
@@ -112,7 +124,7 @@ impl ChatPartition {
 /// Decide o destino de uma navegação disparada pelo site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatNavigationDecision {
-    /// Continua dentro do guest (origem exata da partição).
+    /// Continua dentro do guest (origem exata ou hosts de login/OAuth no Go Live).
     Allow,
     /// Bloqueia no WebView e abre no navegador do sistema (https/http/mailto).
     External,
@@ -123,7 +135,7 @@ pub enum ChatNavigationDecision {
 /// Decide o destino de um `window.open`/`target="_blank"` disparado pelo site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupDecision {
-    /// Nenhuma janela nova: a própria WebView navega para a URL (mesma origem).
+    /// Nenhuma janela nova: a própria WebView do guest navega para a URL.
     Guest,
     /// Abre no navegador do sistema (https/http/mailto).
     External,
@@ -164,9 +176,26 @@ fn is_https_host(raw: &str, expected_host: &str) -> bool {
     }
 }
 
-/// `true` só para https no host exato do Go Live.
+fn is_https_host_in(raw: &str, expected_hosts: &[&str]) -> bool {
+    match parse_strict_https(raw) {
+        Some(url) => url.host_str().is_some_and(|host| {
+            expected_hosts
+                .iter()
+                .any(|expected| host.eq_ignore_ascii_case(expected))
+        }),
+        None => false,
+    }
+}
+
+/// `true` só para https no host exato do Go Live (origem/permissões/lastPath).
 pub fn is_golive_url(raw: &str) -> bool {
     is_https_host(raw, GOLIVE_HOST)
+}
+
+/// `true` para https nos hosts fixos de NAVEGAÇÃO do guest Go Live: site,
+/// API/login (`/auth/oauth/...`) e OAuth do Discord. Nunca libera permissões.
+pub fn is_golive_guest_url(raw: &str) -> bool {
+    is_https_host_in(raw, &GOLIVE_GUEST_HOSTS)
 }
 
 /// `true` só para https no host exato do WhatsApp Web.
@@ -174,7 +203,8 @@ pub fn is_whatsapp_url(raw: &str) -> bool {
     is_https_host(raw, WHATSAPP_HOST)
 }
 
-/// `true` só para a origem exata da partição informada.
+/// `true` só para a origem exata da partição (usada pelas permissões de mídia
+/// e pela validação do site). No Go Live é somente `golive.nemtudo.me`.
 pub fn is_allowed_url_for(partition: ChatPartition, raw: &str) -> bool {
     match partition {
         ChatPartition::GoLive => is_golive_url(raw),
@@ -182,10 +212,20 @@ pub fn is_allowed_url_for(partition: ChatPartition, raw: &str) -> bool {
     }
 }
 
-/// Classifica uma navegação para a partição: só a origem exata continua no
-/// guest; http/https/mailto fora dela é externo; o resto é bloqueado.
+/// `true` para URLs que podem carregar DENTRO do guest da partição: o Go Live
+/// aceita o site e os hosts fixos de login/OAuth; o WhatsApp só a origem exata.
+pub fn is_allowed_navigation_url_for(partition: ChatPartition, raw: &str) -> bool {
+    match partition {
+        ChatPartition::GoLive => is_golive_guest_url(raw),
+        ChatPartition::WhatsApp => is_whatsapp_url(raw),
+    }
+}
+
+/// Classifica uma navegação para a partição: os hosts permitidos do guest
+/// continuam nele (no Go Live, site + login/OAuth); http/https/mailto fora
+/// deles é externo; o resto é bloqueado.
 pub fn classify_navigation(partition: ChatPartition, raw: &str) -> ChatNavigationDecision {
-    if is_allowed_url_for(partition, raw) {
+    if is_allowed_navigation_url_for(partition, raw) {
         return ChatNavigationDecision::Allow;
     }
     if is_allowed_external_url(raw) {
@@ -194,10 +234,11 @@ pub fn classify_navigation(partition: ChatPartition, raw: &str) -> ChatNavigatio
     ChatNavigationDecision::Block
 }
 
-/// Classifica um popup para a partição: mesma origem navega o próprio guest,
-/// http/https/mailto externo abre no navegador, o resto é bloqueado.
+/// Classifica um popup para a partição: URL permitida no guest navega o
+/// próprio guest (inclusive o popup de OAuth do Go Live), http/https/mailto
+/// externo abre no navegador, o resto é bloqueado.
 pub fn classify_popup(partition: ChatPartition, raw: &str) -> PopupDecision {
-    if is_allowed_url_for(partition, raw) {
+    if is_allowed_navigation_url_for(partition, raw) {
         return PopupDecision::Guest;
     }
     if is_allowed_external_url(raw) {

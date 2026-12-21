@@ -99,7 +99,7 @@ fn respeita_limite_de_300_caracteres() {
 }
 
 #[test]
-fn url_inicial_do_golive_usa_last_path_ou_groups() {
+fn url_inicial_do_golive_usa_last_path_ou_login() {
     assert_eq!(
         golive_start_url("/rooms/42"),
         "https://golive.nemtudo.me/rooms/42"
@@ -108,19 +108,44 @@ fn url_inicial_do_golive_usa_last_path_ou_groups() {
         golive_start_url("https://golive.nemtudo.me/rooms/42?x=1"),
         "https://golive.nemtudo.me/rooms/42"
     );
-    assert_eq!(golive_start_url(""), "https://golive.nemtudo.me/groups");
+    assert_eq!(golive_start_url(""), "https://golive.nemtudo.me/login");
     assert_eq!(
         golive_start_url("/login"),
-        "https://golive.nemtudo.me/groups"
+        "https://golive.nemtudo.me/login"
     );
     assert_eq!(
         golive_start_url("/oauth?state=1"),
-        "https://golive.nemtudo.me/groups"
+        "https://golive.nemtudo.me/login"
     );
     assert_eq!(
         golive_start_url("https://evil.com/rooms"),
-        "https://golive.nemtudo.me/groups"
+        "https://golive.nemtudo.me/login"
     );
+}
+
+#[test]
+fn entrada_do_golive_abre_login_e_retoma_ultima_sala_por_next() {
+    assert_eq!(golive_login_gate_url(""), "https://golive.nemtudo.me/login");
+    assert_eq!(
+        golive_login_gate_url("/login"),
+        "https://golive.nemtudo.me/login"
+    );
+    assert_eq!(
+        golive_login_gate_url("/oauth?state=1"),
+        "https://golive.nemtudo.me/login"
+    );
+    assert_eq!(
+        golive_login_gate_url("https://evil.com/rooms"),
+        "https://golive.nemtudo.me/login"
+    );
+    assert_eq!(
+        golive_login_gate_url("/rooms/42"),
+        "https://golive.nemtudo.me/login?next=%2Frooms%2F42"
+    );
+    // Query/hash (convite/token) nunca entram no parâmetro `next`.
+    let gate = golive_login_gate_url("https://golive.nemtudo.me/rooms/42?token=abc#x");
+    assert_eq!(gate, "https://golive.nemtudo.me/login?next=%2Frooms%2F42");
+    assert!(!gate.contains("token"));
 }
 
 #[test]

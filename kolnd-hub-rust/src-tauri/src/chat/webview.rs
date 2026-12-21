@@ -20,11 +20,11 @@ use super::media::{
     ChatMediaState, MediaPermissionStates, CHAT_MEDIA_PERMISSION_EVENT,
 };
 use super::origin::{
-    classify_navigation, classify_popup, inspect_element_allowed, is_allowed_url_for,
+    classify_navigation, classify_popup, inspect_element_allowed, is_allowed_navigation_url_for,
     is_golive_url, redact_chat_url, ChatNavigationDecision, ChatPartition, PopupDecision,
 };
 use super::preferences::ChatPreferencesState;
-use super::prefs::{golive_start_url, ChatPrefsState};
+use super::prefs::{golive_login_gate_url, ChatPrefsState};
 use super::unread::{handle_chat_title_with_focus, reset_chat_unread};
 use crate::ipc::validation::is_allowed_external_url;
 use crate::logger;
@@ -276,28 +276,72 @@ fn handle_navigation(partition: ChatPartition, raw_url: &str) -> bool {
 /// Destino de um pedido de pop-up (`window.open`/`target="_blank"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PopupAction {
+    /// A própria WebView do guest navega para a URL (site/login/OAuth).
+    NavigateGuest,
     /// Abre no navegador padrão (comportamento de navegador real).
     OpenExternal,
     /// Bloqueia sem abrir nem navegar o guest.
     Block,
 }
 
-/// Política de pop-up do Hub: nenhuma janela nova é criada dentro do Hub e o
-/// guest nunca é navegado para fora da sala atual por um pop-up. Tanto o
-/// pop-up da própria origem quanto o link externo https/http/mailto abrem no
-/// navegador padrão; esquemas perigosos e URLs inválidas são bloqueados.
+/// Política de pop-up do Hub: nenhuma janela nova é criada dentro do Hub.
+/// Pop-up da allowlist do guest (site e hosts de login/OAuth do Go Live) navega
+/// o próprio guest — é o caminho do “Continuar com Discord”, que abre
+/// `apigolive.nemtudo.me/auth/oauth/discord/start`; link externo https/http/mailto
+/// abre no navegador padrão; esquemas perigosos e URLs inválidas são bloqueados.
 fn popup_action(partition: ChatPartition, raw_url: &str) -> PopupAction {
     match classify_popup(partition, raw_url) {
-        PopupDecision::Guest | PopupDecision::External => PopupAction::OpenExternal,
+        PopupDecision::Guest => PopupAction::NavigateGuest,
+        PopupDecision::External => PopupAction::OpenExternal,
         PopupDecision::Block => PopupAction::Block,
     }
 }
 
 /// Handler equivalente ao `setWindowOpenHandler` do Electron: nenhuma janela é
-/// criada no Hub (`Deny` sempre). Pop-up da própria origem e link externo
-/// https/http/mailto abrem no navegador padrão; o resto é bloqueado e logado.
-fn handle_new_window(partition: ChatPartition, raw_url: &str) {
+/// criada no Hub (`Deny` sempre). Pop-up permitido no guest navega a própria
+/// WebView; link externo https/http/mailto abre no navegador padrão; o resto é
+/// bloqueado e logado.
+fn handle_new_window(app: &AppHandle, partition: ChatPartition, raw_url: &str) {
     match popup_action(partition, raw_url) {
+        PopupAction::NavigateGuest => {
+            let raw = raw_url.to_owned();
+            let app = app.clone();
+            // Callback do WebView2 roda na thread principal: navegar o guest
+            // é agendado fora dela (evita reentrância no evento).
+            defer_chat_effect(move || {
+                let Some(webview) = app.get_webview(partition.webview_label()) else {
+                    logger::warn(
+                        "chat",
+                        &format!(
+                            "popup interno ignorado: WebView não encontrado ({})",
+                            partition.kind()
+                        ),
+                    );
+                    return;
+                };
+                let Ok(url) = Url::parse(&raw) else {
+                    logger::warn(
+                        "chat",
+                        &format!("popup interno inválido ({})", partition.kind()),
+                    );
+                    return;
+                };
+                match webview.navigate(url) {
+                    Ok(()) => logger::info(
+                        "chat",
+                        &format!(
+                            "popup interno navega o guest ({}): {}",
+                            partition.kind(),
+                            redact_chat_url(&raw)
+                        ),
+                    ),
+                    Err(_) => logger::warn(
+                        "chat",
+                        &format!("falha ao navegar popup interno ({})", partition.kind()),
+                    ),
+                }
+            });
+        }
         PopupAction::OpenExternal => {
             let raw = raw_url.to_owned();
             // Callback do WebView2 roda na thread principal: abrir o navegador
@@ -423,8 +467,9 @@ fn handle_document_title_changed(
     }
 }
 
-/// URL inicial da partição: Go Live restaura a última sala válida ou cai em
-/// `/groups` (Início); WhatsApp usa a URL fixa da partição.
+/// URL inicial da partição: Go Live começa pela tela de login (`/login`) e o
+/// próprio site redireciona para a última sala válida (`?next=`) quando já há
+/// sessão; WhatsApp usa a URL fixa da partição.
 fn start_url_for_partition(app: &AppHandle, partition: ChatPartition) -> String {
     match partition {
         ChatPartition::GoLive => {
@@ -432,7 +477,7 @@ fn start_url_for_partition(app: &AppHandle, partition: ChatPartition) -> String 
                 .try_state::<ChatPrefsState>()
                 .map(|prefs| prefs.last_path())
                 .unwrap_or_default();
-            golive_start_url(&last_path)
+            golive_login_gate_url(&last_path)
         }
         ChatPartition::WhatsApp => ChatPartition::WhatsApp.initial_url().to_owned(),
     }
@@ -463,12 +508,13 @@ pub fn ensure_chat_webview(
     if std::fs::create_dir_all(&data_dir).is_err() {
         return Err(ChatWebviewError::DataDirCreateFailed);
     }
-    // Go Live restaura a última sala válida (só pathname) ou Início (`/groups`).
+    // Go Live começa na tela de login (que retoma a última sala via site).
     let start_url = start_url_for_partition(app, partition);
     let initial_url = Url::parse(&start_url).map_err(|_| ChatWebviewError::WindowUnavailable)?;
     let inspect = inspect_element_allowed();
 
     let app_for_nav = app.clone();
+    let app_for_popup = app.clone();
     let media_state = app
         .try_state::<Arc<ChatMediaState>>()
         .map(|state| Arc::clone(state.inner()));
@@ -486,13 +532,13 @@ pub fn ensure_chat_webview(
             allowed
         })
         .on_new_window(move |url, _features| {
-            handle_new_window(partition, url.as_str());
+            handle_new_window(&app_for_popup, partition, url.as_str());
             // Nenhuma janela nova é criada no Hub, em nenhum caminho.
             NewWindowResponse::Deny
         })
         .on_page_load(move |webview, payload| {
             let app = webview.app_handle();
-            let allowed = is_allowed_url_for(partition, payload.url().as_str());
+            let allowed = is_allowed_navigation_url_for(partition, payload.url().as_str());
             if allowed && partition == ChatPartition::GoLive {
                 remember_chat_path_from_url(app, payload.url().as_str());
             }
@@ -757,8 +803,14 @@ pub fn clear_chat_session(
         webview
             .clear_all_browsing_data()
             .map_err(|err| dispatch_error(partition, "limpar a sessão", err))?;
-        let url =
-            Url::parse(partition.initial_url()).map_err(|_| ChatWebviewError::WindowUnavailable)?;
+        // Go Live volta à tela de login (sem sessão); as demais partições
+        // voltam à URL inicial fixa.
+        let target = if partition == ChatPartition::GoLive {
+            golive_login_gate_url("")
+        } else {
+            partition.initial_url().to_owned()
+        };
+        let url = Url::parse(&target).map_err(|_| ChatWebviewError::WindowUnavailable)?;
         webview
             .navigate(url)
             .map_err(|err| dispatch_error(partition, "voltar ao início", err))?;
@@ -878,10 +930,39 @@ mod popup_tests {
     use super::*;
 
     #[test]
-    fn popup_da_mesma_origem_abre_no_navegador_externo() {
+    fn popup_do_guest_navega_o_proprio_webview_inclusive_login_oauth() {
         for raw in [
             "https://golive.nemtudo.me/sala?convite=abc#topo",
             "https://golive.nemtudo.me/",
+            "https://golive.nemtudo.me/login",
+            "https://apigolive.nemtudo.me/auth/oauth/discord/start?returnTo=%2Flogin",
+            "https://discord.com/oauth2/authorize",
+        ] {
+            assert_eq!(
+                popup_action(ChatPartition::GoLive, raw),
+                PopupAction::NavigateGuest,
+                "valor: {raw}"
+            );
+        }
+        for raw in [
+            "https://web.whatsapp.com/",
+            "https://web.whatsapp.com/login",
+        ] {
+            assert_eq!(
+                popup_action(ChatPartition::WhatsApp, raw),
+                PopupAction::NavigateGuest,
+                "valor: {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn popup_externo_permitido_abre_no_navegador_externo() {
+        for raw in [
+            "https://discord.com.evil.com/oauth2/authorize",
+            "https://exemplo.com/",
+            "http://exemplo.com/",
+            "mailto:suporte@exemplo.com",
         ] {
             assert_eq!(
                 popup_action(ChatPartition::GoLive, raw),
@@ -889,23 +970,15 @@ mod popup_tests {
                 "valor: {raw}"
             );
         }
-        assert_eq!(
-            popup_action(ChatPartition::WhatsApp, "https://web.whatsapp.com/"),
-            PopupAction::OpenExternal
-        );
-    }
-
-    #[test]
-    fn popup_externo_permitido_abre_no_navegador_externo() {
+        // No WhatsApp só a própria origem fica no guest; o resto permitido é externo.
         for raw in [
+            "https://golive.nemtudo.me/groups",
             "https://apigolive.nemtudo.me/auth/oauth/discord/start",
             "https://discord.com/oauth2/authorize",
-            "http://exemplo.com/",
             "mailto:suporte@exemplo.com",
-            "https://golive.nemtudo.me/app",
         ] {
             assert_eq!(
-                popup_action(ChatPartition::GoLive, raw),
+                popup_action(ChatPartition::WhatsApp, raw),
                 PopupAction::OpenExternal,
                 "valor: {raw}"
             );

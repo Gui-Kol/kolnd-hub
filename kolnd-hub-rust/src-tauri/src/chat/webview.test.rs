@@ -1,7 +1,7 @@
 //! Testes co-localizados da configuração/isolamento/estado dos WebViews do Chat.
 
 use super::*;
-use crate::chat::origin::is_allowed_url_for;
+use crate::chat::origin::{is_allowed_navigation_url_for, is_allowed_url_for};
 
 #[test]
 fn configuracao_por_particao_usa_rotulos_urls_e_pastas_distintos() {
@@ -110,4 +110,40 @@ fn erro_de_webview_nao_carrega_url() {
     let message = err.to_string();
     assert!(message.contains("não foi possível criar o WebView do Chat"));
     assert!(!message.contains("https://"));
+}
+
+#[test]
+fn navegacao_do_golive_aceita_login_oauth_sem_ampliar_permissoes() {
+    for raw in [
+        "https://golive.nemtudo.me/login",
+        "https://golive.nemtudo.me/oauth/callback#token=abc",
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start",
+        "https://discord.com/oauth2/authorize",
+    ] {
+        assert!(
+            is_allowed_navigation_url_for(ChatPartition::GoLive, raw),
+            "deveria navegar no guest: {raw}"
+        );
+    }
+    assert!(is_allowed_url_for(
+        ChatPartition::GoLive,
+        "https://golive.nemtudo.me/login"
+    ));
+    // Permissões de mídia/notificação continuam só na origem exata do site.
+    assert!(!is_allowed_url_for(
+        ChatPartition::GoLive,
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start"
+    ));
+    assert!(!is_allowed_url_for(
+        ChatPartition::GoLive,
+        "https://discord.com/oauth2/authorize"
+    ));
+    assert!(!is_allowed_navigation_url_for(
+        ChatPartition::GoLive,
+        "https://discord.com.evil.com/oauth2/authorize"
+    ));
+    assert!(!is_allowed_navigation_url_for(
+        ChatPartition::WhatsApp,
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start"
+    ));
 }

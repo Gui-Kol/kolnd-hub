@@ -40,6 +40,9 @@ fn golive_aceita_somente_https_no_host_exato() {
         "https://golive.nemtudo.me",
         "https://golive.nemtudo.me/",
         "https://golive.nemtudo.me/groups",
+        "https://golive.nemtudo.me/login",
+        "https://golive.nemtudo.me/oauth/callback#token=abc",
+        "https://golive.nemtudo.me/auth/discord",
         "https://golive.nemtudo.me/groups/123?tab=voz#sala",
         "HTTPS://GOLIVE.NEMTUDO.ME/groups",
         "https://golive.nemtudo.me:443/groups",
@@ -49,6 +52,8 @@ fn golive_aceita_somente_https_no_host_exato() {
     for raw in [
         "http://golive.nemtudo.me/groups",
         "https://app.golive.nemtudo.me/groups",
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start",
+        "https://discord.com/oauth2/authorize",
         "https://golive.nemtudo.me.evil.com/groups",
         "https://evil.golive.nemtudo.me/groups",
         "https://golive.nemtudo.me:8443/groups",
@@ -66,6 +71,42 @@ fn golive_aceita_somente_https_no_host_exato() {
         "não é url",
     ] {
         assert!(!is_golive_url(raw), "não deveria aceitar: {raw:?}");
+    }
+}
+
+#[test]
+fn golive_guest_aceita_site_e_hosts_fixos_de_login_oauth() {
+    for raw in [
+        "https://golive.nemtudo.me/login",
+        "https://golive.nemtudo.me/login?next=%2Fgroups",
+        "https://golive.nemtudo.me/oauth/callback#token=abc",
+        "https://golive.nemtudo.me/auth/callback",
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start",
+        "https://apigolive.nemtudo.me/auth/oauth/discord/callback?code=1",
+        "https://discord.com/oauth2/authorize?client_id=1",
+        "https://discord.com/login",
+        "HTTPS://DISCORD.COM/oauth2/authorize",
+    ] {
+        assert!(is_golive_guest_url(raw), "deveria aceitar: {raw}");
+    }
+    for raw in [
+        "http://golive.nemtudo.me/login",
+        "http://apigolive.nemtudo.me/auth/oauth/discord/start",
+        "http://discord.com/oauth2/authorize",
+        "https://api.golive.nemtudo.me/auth",
+        "https://apigolive.nemtudo.me.evil.com/auth",
+        "https://evil.apigolive.nemtudo.me/auth",
+        "https://discord.com.evil.com/oauth2/authorize",
+        "https://cdn.discordapp.com/attachments/1",
+        "https://web.whatsapp.com/",
+        "https://golive.nemtudo.me:8443/login",
+        "https://user@apigolive.nemtudo.me/auth",
+        "javascript:alert(1)",
+        "file:///C:/Windows",
+        "about:blank",
+        "",
+    ] {
+        assert!(!is_golive_guest_url(raw), "não deveria aceitar: {raw:?}");
     }
 }
 
@@ -101,9 +142,22 @@ fn allowlist_e_por_particao_e_nao_cruza_origens() {
         ChatPartition::GoLive,
         "https://golive.nemtudo.me/groups"
     ));
+    assert!(is_allowed_url_for(
+        ChatPartition::GoLive,
+        "https://golive.nemtudo.me/login"
+    ));
     assert!(!is_allowed_url_for(
         ChatPartition::GoLive,
         "https://web.whatsapp.com/"
+    ));
+    // Permissões/origem exata: hosts de login/OAuth nunca entram aqui.
+    assert!(!is_allowed_url_for(
+        ChatPartition::GoLive,
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start"
+    ));
+    assert!(!is_allowed_url_for(
+        ChatPartition::GoLive,
+        "https://discord.com/oauth2/authorize"
     ));
     assert!(is_allowed_url_for(
         ChatPartition::WhatsApp,
@@ -113,6 +167,36 @@ fn allowlist_e_por_particao_e_nao_cruza_origens() {
         ChatPartition::WhatsApp,
         "https://golive.nemtudo.me/groups"
     ));
+
+    // Navegação do guest: Go Live inclui só os hosts fixos de login/OAuth.
+    assert!(is_allowed_navigation_url_for(
+        ChatPartition::GoLive,
+        "https://golive.nemtudo.me/login"
+    ));
+    assert!(is_allowed_navigation_url_for(
+        ChatPartition::GoLive,
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start"
+    ));
+    assert!(is_allowed_navigation_url_for(
+        ChatPartition::GoLive,
+        "https://discord.com/oauth2/authorize"
+    ));
+    assert!(!is_allowed_navigation_url_for(
+        ChatPartition::GoLive,
+        "https://discord.com.evil.com/oauth2/authorize"
+    ));
+    assert!(!is_allowed_navigation_url_for(
+        ChatPartition::GoLive,
+        "https://web.whatsapp.com/"
+    ));
+    assert!(is_allowed_navigation_url_for(
+        ChatPartition::WhatsApp,
+        "https://web.whatsapp.com/"
+    ));
+    assert!(!is_allowed_navigation_url_for(
+        ChatPartition::WhatsApp,
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start"
+    ));
 }
 
 #[test]
@@ -121,6 +205,13 @@ fn navegacao_permitida_somente_na_origem_da_particao() {
     for raw in [
         "https://golive.nemtudo.me/groups",
         "https://golive.nemtudo.me/rooms/abc?x=1#y",
+        "https://golive.nemtudo.me/login",
+        "https://golive.nemtudo.me/login?next=%2Fgroups",
+        "https://golive.nemtudo.me/oauth/callback#token=abc",
+        "https://golive.nemtudo.me/auth/callback",
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start",
+        "https://apigolive.nemtudo.me/auth/oauth/discord/callback?code=1",
+        "https://discord.com/oauth2/authorize",
     ] {
         assert_eq!(
             classify_navigation(golive, raw),
@@ -131,10 +222,10 @@ fn navegacao_permitida_somente_na_origem_da_particao() {
     // Outros hosts https/http/mailto são externos (nunca navegam no guest).
     for raw in [
         "https://web.whatsapp.com/",
-        "https://apigolive.nemtudo.me/auth/oauth/discord/start",
-        "https://discord.com/oauth2/authorize",
+        "https://discord.com.evil.com/oauth2/authorize",
         "https://exemplo.com/pagina",
         "http://golive.nemtudo.me/groups",
+        "http://discord.com/oauth2/authorize",
         "mailto:suporte@exemplo.com",
     ] {
         assert_eq!(
@@ -172,6 +263,13 @@ fn navegacao_permitida_somente_na_origem_da_particao() {
         ChatNavigationDecision::External
     );
     assert_eq!(
+        classify_navigation(
+            whatsapp,
+            "https://apigolive.nemtudo.me/auth/oauth/discord/start"
+        ),
+        ChatNavigationDecision::External
+    );
+    assert_eq!(
         classify_navigation(whatsapp, "http://web.whatsapp.com/"),
         ChatNavigationDecision::External
     );
@@ -184,12 +282,21 @@ fn navegacao_permitida_somente_na_origem_da_particao() {
 #[test]
 fn popup_nunca_abre_janela_nova_e_classifica_como_eletron() {
     let golive = ChatPartition::GoLive;
-    assert_eq!(
-        classify_popup(golive, "https://golive.nemtudo.me/sala?convite=abc#topo"),
-        PopupDecision::Guest
-    );
     for raw in [
+        "https://golive.nemtudo.me/sala?convite=abc#topo",
+        "https://golive.nemtudo.me/login",
+        "https://golive.nemtudo.me/oauth/callback#token=abc",
+        "https://apigolive.nemtudo.me/auth/oauth/discord/start?returnTo=%2Flogin",
         "https://discord.com/oauth2/authorize",
+    ] {
+        assert_eq!(
+            classify_popup(golive, raw),
+            PopupDecision::Guest,
+            "valor: {raw}"
+        );
+    }
+    for raw in [
+        "https://discord.com.evil.com/oauth2/authorize",
         "https://exemplo.com/",
         "http://exemplo.com/",
         "mailto:suporte@exemplo.com",
@@ -222,6 +329,17 @@ fn popup_nunca_abre_janela_nova_e_classifica_como_eletron() {
     );
     assert_eq!(
         classify_popup(whatsapp, "https://golive.nemtudo.me/groups"),
+        PopupDecision::External
+    );
+    assert_eq!(
+        classify_popup(
+            whatsapp,
+            "https://apigolive.nemtudo.me/auth/oauth/discord/start"
+        ),
+        PopupDecision::External
+    );
+    assert_eq!(
+        classify_popup(whatsapp, "https://discord.com/oauth2/authorize"),
         PopupDecision::External
     );
     assert_eq!(
