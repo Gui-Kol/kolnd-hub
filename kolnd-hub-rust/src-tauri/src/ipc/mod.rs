@@ -20,7 +20,6 @@
 
 pub mod app;
 pub mod app_config;
-pub mod big_picture;
 pub mod chat;
 pub mod chat_errors;
 pub mod chat_media;
@@ -140,7 +139,7 @@ impl IpcResponse<()> {
 /// Estado compartilhado das invariantes de fluxo do IPC.
 ///
 /// Durante a desinstalação destrutiva (`try_begin_destructive`), comandos
-/// normais (fechar janela, sair, big picture etc.) ficam bloqueados via
+/// normais (fechar janela, sair etc.) ficam bloqueados via
 /// `ensure_unlocked`/`run_normal_command`, e uma segunda entrada em fluxo
 /// destrutivo é recusada com `Busy` (reentrância). O lock é liberado pelo Drop
 /// do `DestructiveLock`, inclusive em caminho de erro.

@@ -11,16 +11,11 @@
 import { createActionHelp } from './src/components/actionHelp.mjs'
 import { createTitlebar } from './src/components/titlebar.mjs'
 import { createToast, createToastRegion } from './src/components/toast.mjs'
-import { createBigPicture } from './src/screens/bigPicture/bigPicture.mjs'
 import { createTopbar } from './src/navigation/topbar.mjs'
 import { createMegaMenu } from './src/navigation/megaMenu.mjs'
 import { createGlobalSearch } from './src/navigation/globalSearch.mjs'
 import { resolveNavigationTarget } from './src/navigation/navigation.mjs'
-import {
-  createShellPageErrors,
-  describeShellPageError,
-  runShellScreenStart
-} from './src/navigation/shellErrors.mjs'
+import { createShellPageErrors, runShellScreenStart } from './src/navigation/shellErrors.mjs'
 import { createLibraryScreen } from './src/screens/library/libraryScreen.mjs'
 import { createMeuPcScreen } from './src/screens/meuPc/meuPcScreen.mjs'
 import { createSettingsScreen } from './src/screens/settings/settingsScreen.mjs'
@@ -70,14 +65,13 @@ function boot() {
     settings: null,
     ia: null,
     organizer: null,
-    chat: null,
-    bigPicture: null
+    chat: null
   }
 
   // Ajuda contextual global (botões com helpId disparam kolnd:action-help).
   createActionHelp({ doc, win })
 
-  // Região de toasts do shell (erros do Big Picture fora do overlay etc.).
+  // Região de toasts do shell.
   const toastRegion = createToastRegion({ doc, container: doc.body })
   function showShellToast(kind, message) {
     try {
@@ -123,10 +117,6 @@ function boot() {
     onOpenOrganizer: () => {
       navigate('organizador')
     },
-    onEnterBigPicture: () => {
-      closeMega()
-      void state.bigPicture?.enter()
-    },
     onToggleMenu: () => {
       toggleMega()
     }
@@ -144,91 +134,12 @@ function boot() {
     onOpenSearch: () => {
       openSearch()
     },
-    onEnterBigPicture: () => {
-      void state.bigPicture?.enter()
-    },
     onExit: () => {
       // Encerramento explícito pelo backend (equivalente ao "Sair" da bandeja).
       void invokeBackend('app_shutdown').catch(() => {})
     },
     onClose: () => {
       closeMega()
-    }
-  })
-
-  // Modo Big Picture: overlay em tela cheia controlado pelo backend Rust
-  // (janela/tela cheia/monitor) e por eventos (`big-picture:*`, inclusive do
-  // atalho global). O shell fica inerte e o WebView do Chat é escondido
-  // enquanto o overlay está aberto.
-  const appRoot = doc.getElementById('app')
-  let chatHiddenForBigPicture = false
-
-  function setShellHidden(hidden) {
-    if (!appRoot) return
-    if (hidden) {
-      appRoot.setAttribute('inert', '')
-      appRoot.setAttribute('aria-hidden', 'true')
-    } else {
-      appRoot.removeAttribute('inert')
-      appRoot.removeAttribute('aria-hidden')
-    }
-  }
-
-  state.bigPicture = createBigPicture({
-    doc,
-    win,
-    container: doc.body,
-    invoke: invokeBackend,
-    onOpen: () => {
-      closeMega()
-      // O Big Picture manda na tela cheia/janela: sai antes do overlay de
-      // tela cheia do terminal OpenCode (se ativo) para não empilhar inerts.
-      if (state.ia) {
-        try {
-          state.ia.getOpencodeTerminal?.()?.exitFullscreen?.()
-        } catch {
-          // best-effort
-        }
-      }
-      if (state.search) {
-        try {
-          state.search.destroy?.()
-        } catch {
-          // best-effort
-        }
-        state.search = null
-      }
-      setShellHidden(true)
-      if (state.currentPage === 'chat' && state.chat) {
-        chatHiddenForBigPicture = true
-        state.chat.setPageActive(false)
-        const tab = state.chat.getActiveTab?.()
-        if (tab?.partition) {
-          Promise.resolve(state.chat.hidePartition(tab.partition)).catch(() => {})
-        }
-      }
-    },
-    onClose: () => {
-      setShellHidden(false)
-      if (chatHiddenForBigPicture && state.currentPage === 'chat' && state.chat) {
-        state.chat.setPageActive(true)
-        const sync = () => {
-          if (state.currentPage !== 'chat' || !state.chat) return
-          Promise.resolve(state.chat.syncBounds(true)).catch(() => {})
-        }
-        if (typeof win.requestAnimationFrame === 'function') win.requestAnimationFrame(sync)
-        else sync()
-      }
-      chatHiddenForBigPicture = false
-    },
-    onError: (message) => {
-      showShellToast('error', message)
-    }
-  })
-  void runShellScreenStart({
-    screen: state.bigPicture,
-    onFailure: (error) => {
-      showShellToast('error', describeShellPageError(error))
     }
   })
 
@@ -518,7 +429,6 @@ function boot() {
 
   doc.addEventListener('keydown', (event) => {
     if (event.defaultPrevented) return
-    if (state.bigPicture?.getState?.().open) return
     if (event.key === 'Escape' && state.megaOpen) {
       event.preventDefault()
       closeMega()
@@ -570,12 +480,10 @@ function boot() {
   win.__kolndApp = {
     navigate,
     openSearch,
-    openBigPicture: () => state.bigPicture?.enter(),
     getState: () => ({
       currentPage: state.currentPage,
       megaOpen: state.megaOpen,
       hasSearch: Boolean(state.search),
-      bigPictureOpen: Boolean(state.bigPicture?.getState?.().open),
       created: {
         biblioteca: Boolean(state.library),
         chat: Boolean(state.chat),

@@ -51,7 +51,6 @@ fn constantes_cobrem_todos_os_canais_do_preload() {
         "firstRun:log",
         "firstRun:complete",
         "organizador:changed",
-        "bigPicture:enter-requested",
     ];
     assert_eq!(ALL_EVENT_NAMES.len(), expected.len());
     for name in expected {
@@ -63,10 +62,6 @@ fn constantes_cobrem_todos_os_canais_do_preload() {
     assert_eq!(unique.len(), ALL_EVENT_NAMES.len());
     assert_eq!(EVENT_COMMANDS.len(), ALL_EVENT_NAMES.len());
     assert_eq!(EVENT_HUD_STATUS, "hud:status");
-    assert_eq!(
-        EVENT_BIG_PICTURE_ENTER_REQUESTED,
-        "bigPicture:enter-requested"
-    );
 }
 
 #[test]
@@ -95,7 +90,6 @@ fn emissao_usa_janela_principal_emit_to_e_spawn_blocking() {
 #[test]
 fn fluxos_reais_publicam_aliases_do_preload() {
     assert!(include_str!("ipc/app.rs").contains("EVENT_APP_STATUS_CHANGED"));
-    assert!(include_str!("big_picture.rs").contains("EVENT_BIG_PICTURE_ENTER_REQUESTED"));
     assert!(include_str!("first_run.rs").contains("EVENT_FIRST_RUN_PROGRESS"));
     let system = include_str!("ipc/system/mod.rs");
     for alias in [
@@ -725,33 +719,4 @@ fn validate_organizador_changed_aceita_e_rejeita() {
     let mut wrong = valid;
     wrong["frentes"] = json!({});
     assert_invalid(validate_organizador_changed, wrong);
-}
-
-#[test]
-fn validate_big_picture_enter_requested_aceita_e_rejeita() {
-    assert_valid(validate_big_picture_enter_requested, json!({}));
-    assert_valid(
-        validate_big_picture_enter_requested,
-        json!({ "captureDataUrl": null, "captureWidth": null, "captureHeight": null }),
-    );
-    assert_valid(
-        validate_big_picture_enter_requested,
-        json!({
-            "captureDataUrl": "data:image/png;base64,AA==",
-            "captureWidth": 1920,
-            "captureHeight": 1080
-        }),
-    );
-    assert_invalid(
-        validate_big_picture_enter_requested,
-        json!({ "captureDataUrl": "http://exemplo/imagem.png" }),
-    );
-    assert_invalid(
-        validate_big_picture_enter_requested,
-        json!({ "captureWidth": -1 }),
-    );
-    assert_invalid(
-        validate_big_picture_enter_requested,
-        json!({ "captureHeight": 200000 }),
-    );
 }

@@ -164,7 +164,6 @@ fn janela_principal_e_resolvida_por_get_window_mesmo_com_webviews_filhos() {
     // contra a regressão em todos os pontos que operam a janela principal.
     let sources = [
         ("window.rs", include_str!("window.rs")),
-        ("big_picture.rs", include_str!("big_picture.rs")),
         ("ipc/uninstall.rs", include_str!("ipc/uninstall.rs")),
     ];
     for (name, source) in sources {
@@ -175,6 +174,5 @@ fn janela_principal_e_resolvida_por_get_window_mesmo_com_webviews_filhos() {
         );
     }
     assert!(include_str!("window.rs").contains("app.get_window(MAIN_WINDOW_LABEL)"));
-    assert!(include_str!("big_picture.rs").contains("main_window(app)"));
     assert!(include_str!("ipc/uninstall.rs").contains("crate::window::main_window("));
 }

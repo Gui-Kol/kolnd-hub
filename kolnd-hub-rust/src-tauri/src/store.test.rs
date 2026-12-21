@@ -47,7 +47,7 @@ fn defaults_seguros_para_config_vazia() {
     assert_eq!(config.hud.background_opacity, 60);
     assert_eq!(config.hud.items, HudItems::default());
 
-    assert_eq!(config.atalhos, ShortcutPrefs { big_picture: None });
+    assert_eq!(config.atalhos, ShortcutPrefs::default());
     assert_eq!(
         config.chat_prefs,
         ChatPrefs {
@@ -58,14 +58,6 @@ fn defaults_seguros_para_config_vazia() {
                 sound: true,
                 muted: false
             }
-        }
-    );
-    assert_eq!(
-        config.big_picture,
-        BigPicturePrefs {
-            monitor_id: None,
-            hud_button: Some(11),
-            sounds: true
         }
     );
     assert_eq!(config.game_suspension, GameSuspensionPrefs::default());
@@ -86,7 +78,6 @@ fn defaults_seguros_para_config_vazia() {
         "hud",
         "atalhos",
         "chatPrefs",
-        "bigPicture",
         "gameSuspension",
         "saudeHistory",
         "saudeAlertas",
@@ -99,8 +90,14 @@ fn defaults_seguros_para_config_vazia() {
     assert_eq!(obj["hud"]["backgroundOpacity"], json!(60));
     assert_eq!(obj["hud"]["items"]["cpu.model"], json!(true));
     assert_eq!(obj["hud"]["items"]["ram.percent"], json!(false));
+    assert_eq!(obj["hud"]["categories"]["fps"], json!(true));
+    assert_eq!(obj["hud"]["categories"]["cpu"], json!(true));
+    assert_eq!(obj["hud"]["categories"]["gpu"], json!(true));
+    assert_eq!(obj["hud"]["categories"]["ram"], json!(true));
+    assert_eq!(obj["hud"]["categories"]["energy"], json!(true));
+    assert_eq!(obj["hud"]["categories"]["footer"], json!(true));
     assert_eq!(obj["chatPrefs"]["adBlock"], json!(true));
-    assert_eq!(obj["bigPicture"]["hudButton"], json!(11));
+    assert_eq!(obj["atalhos"], json!({}));
 }
 
 #[test]
@@ -203,14 +200,13 @@ fn leitura_tolerante_a_lixo_por_chave() {
             "backgroundOpacity": -10,
             "items": { "fps": false, "cpu.model": "nao-bool", "desconhecido": true }
         },
-        "atalhos": { "bigPicture": "ctrl+alt+k", "modoFoco": 123 },
+        "atalhos": { "modoFoco": 123 },
         "modoFoco": { "ativo": "sim", "sairNoFimDoJogo": false },
         "chatPrefs": {
             "lastPath": "https://golive.nemtudo.me/groups/room-1?token=segredo#hash",
             "adBlock": "nao-e-bool",
             "whatsapp": { "enabled": true, "sound": "x", "muted": "sim" }
         },
-        "bigPicture": { "monitorId": "abc", "hudButton": 99, "sounds": "x" },
         "gameSuspension": { "enabled": "true", "notifyOnEnter": true },
         "saudeHistory": "nao-e-lista",
         "saudeAlertas": { "habilitado": "sim", "estados": "lixo" },
@@ -250,11 +246,17 @@ fn leitura_tolerante_a_lixo_por_chave() {
     assert_eq!(config.hud.width, 560);
     assert_eq!(config.hud.scale, HudScale::Normal);
     assert_eq!(config.hud.background_opacity, 0);
-    assert!(!config.hud.items.fps);
+    // FPS é obrigatório: pedido antigo para desligar é forçado de volta.
+    assert!(config.hud.items.fps);
     // `cpu.model` veio com tipo inválido → mantém o default (true).
     assert!(config.hud.items.cpu_model);
+    // Config antiga sem `categories` → todas as categorias ligadas.
+    assert_eq!(
+        config.hud.categories,
+        crate::store_schema::HudCategories::default()
+    );
 
-    assert_eq!(config.atalhos.big_picture.as_deref(), Some("Control+Alt+K"));
+    assert_eq!(config.atalhos, ShortcutPrefs::default());
 
     // Chaves legadas (Kloud Games/modo foco) são ignoradas na leitura e somem
     // da serialização sem quebrar o restante do config.
@@ -268,10 +270,6 @@ fn leitura_tolerante_a_lixo_por_chave() {
     assert!(config.chat_prefs.whatsapp.enabled);
     assert!(config.chat_prefs.whatsapp.sound);
     assert!(!config.chat_prefs.whatsapp.muted);
-
-    assert_eq!(config.big_picture.monitor_id, None);
-    assert_eq!(config.big_picture.hud_button, Some(11));
-    assert!(config.big_picture.sounds);
 
     assert!(!config.game_suspension.enabled);
     assert!(config.game_suspension.notify_on_enter);
@@ -723,14 +721,13 @@ fn config_serializa_e_rele_sem_perda() {
             "backgroundOpacity": 75,
             "items": { "fps": false }
         },
-        "atalhos": { "bigPicture": "Control+Alt+B", "modoFoco": null },
+        "atalhos": { "modoFoco": null },
         "modoFoco": { "ativo": true, "sairNoFimDoJogo": false },
         "chatPrefs": {
             "lastPath": "/groups/sala",
             "adBlock": false,
             "whatsapp": { "enabled": true, "sound": false, "muted": true }
         },
-        "bigPicture": { "monitorId": "-12345", "hudButton": null, "sounds": false },
         "gameSuspension": { "enabled": true, "notifyOnEnter": true },
         "saudeHistory": [],
         "saudeAlertas": {
@@ -752,10 +749,9 @@ fn config_serializa_e_rele_sem_perda() {
     assert_eq!(config.hud.width, 420);
     assert_eq!(config.hud.background_opacity, 75);
     assert_eq!(config.hud.scale, HudScale::Compacta);
-    assert!(!config.hud.items.fps);
+    assert!(config.hud.items.fps);
+    assert!(config.hud.categories.fps);
     assert!(config.hud.items.cpu_model);
-    assert_eq!(config.big_picture.monitor_id.as_deref(), Some("-12345"));
-    assert_eq!(config.big_picture.hud_button, None);
     assert_eq!(config.chat_prefs.last_path, "/groups/sala");
     assert!(!config.chat_prefs.ad_block);
     assert_eq!(config.saude_alertas.estados.len(), 1);

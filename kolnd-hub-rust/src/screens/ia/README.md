@@ -115,8 +115,7 @@ PTY cabem exatamente na área visível (sem cortar a barra inferior).
   (`async` + `spawn_blocking`): o backend guarda snapshot da janela (posição
   externa, tamanho interno, maximizada/tela cheia), chama `set_fullscreen(true)`
   e, ao sair, restaura exatamente o estado anterior (`plan_restore`); falha ao
-  entrar faz rollback; se o Big Picture estiver ativo, a janela não é tocada; o
-  shell sai da tela cheia do terminal antes de abrir o Big Picture.
+  entrar faz rollback.
 - `deactivate()` (troca de sub-aba) e `destroy()` saem da tela cheia, restauram
   o shell e avisam o backend; idempotente quando já inativo.
 

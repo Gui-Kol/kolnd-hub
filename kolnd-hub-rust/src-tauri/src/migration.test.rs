@@ -84,7 +84,6 @@ fn legacy_fixture() -> Value {
             "items": { "fps": false, "cpu.temp": false, "ram.percent": true }
         },
         "atalhos": {
-            "bigPicture": "Control+Shift+B",
             "modoFoco": "Control+Alt+F"
         },
         "modoFoco": { "ativo": true, "sairNoFimDoJogo": false },
@@ -92,11 +91,6 @@ fn legacy_fixture() -> Value {
             "lastPath": "/sala/abc",
             "adBlock": false,
             "whatsapp": { "enabled": true, "sound": false, "muted": true }
-        },
-        "bigPicture": {
-            "monitorId": "-12345",
-            "hudButton": 12,
-            "sounds": false
         },
         "gameSuspension": { "enabled": true, "notifyOnEnter": true },
         "saudeHistory": [
@@ -225,18 +219,17 @@ fn migra_chaves_antigas_para_o_formato_novo_sem_perda() {
     assert_eq!(written["hud"]["width"], json!(420));
     assert_eq!(written["hud"]["scale"], json!("grande"));
     assert_eq!(written["hud"]["backgroundOpacity"], json!(75));
-    assert_eq!(written["hud"]["items"]["fps"], json!(false));
+    // FPS é obrigatório mesmo migrando config legada com fps desligado.
+    assert_eq!(written["hud"]["items"]["fps"], json!(true));
+    assert_eq!(written["hud"]["categories"]["fps"], json!(true));
     assert_eq!(written["hud"]["items"]["cpu.temp"], json!(false));
     assert_eq!(written["hud"]["items"]["ram.percent"], json!(true));
-    assert_eq!(written["atalhos"]["bigPicture"], json!("Control+Shift+B"));
+    assert_eq!(written["atalhos"], json!({}));
     assert_eq!(written["chatPrefs"]["lastPath"], json!("/sala/abc"));
     assert_eq!(written["chatPrefs"]["adBlock"], json!(false));
     assert_eq!(written["chatPrefs"]["whatsapp"]["enabled"], json!(true));
     assert_eq!(written["chatPrefs"]["whatsapp"]["sound"], json!(false));
     assert_eq!(written["chatPrefs"]["whatsapp"]["muted"], json!(true));
-    assert_eq!(written["bigPicture"]["monitorId"], json!("-12345"));
-    assert_eq!(written["bigPicture"]["hudButton"], json!(12));
-    assert_eq!(written["bigPicture"]["sounds"], json!(false));
     assert_eq!(written["gameSuspension"]["enabled"], json!(true));
     assert_eq!(written["gameSuspension"]["notifyOnEnter"], json!(true));
     assert_eq!(
@@ -340,7 +333,7 @@ fn objeto_parcial_com_apenas_chaves_conhecidas_recebe_formato_completo() {
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).expect("JSON novo válido");
     assert_eq!(written.as_object().unwrap().len(), ConfigKey::ALL.len());
     assert_eq!(written["hud"]["shortcut"], json!("Control+Alt+H"));
-    assert_eq!(written["atalhos"]["bigPicture"], Value::Null);
+    assert_eq!(written["atalhos"], json!({}));
 }
 
 #[test]

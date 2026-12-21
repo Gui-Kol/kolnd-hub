@@ -60,17 +60,10 @@ export const SHORTCUT_ACTIONS = Object.freeze([
     label: 'HUD',
     description: 'Abrir ou ocultar a sobreposição de FPS.',
     helpId: 'shortcut.hud'
-  }),
-  Object.freeze({
-    id: 'bigPicture',
-    label: 'Big Picture',
-    description: 'Abrir ou fechar o modo Big Picture.',
-    helpId: 'shortcut.big-picture'
   })
 ])
 export const SHORTCUT_ACTION_LABELS = Object.freeze({
-  hud: 'HUD',
-  bigPicture: 'Big Picture'
+  hud: 'HUD'
 })
 export const TABS = Object.freeze([
   Object.freeze({ id: 'general', label: 'Geral' }),

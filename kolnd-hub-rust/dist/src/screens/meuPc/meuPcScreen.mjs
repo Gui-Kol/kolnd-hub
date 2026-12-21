@@ -60,29 +60,113 @@ export const HUD_DEFAULT_BACKGROUND_OPACITY = 60
 export const MIN_SHUTDOWN_MINUTES = 1
 export const MAX_SHUTDOWN_MINUTES = 1440
 
-/** Itens que o overlay HUD sabe exibir (chaves persistidas em `hud.items`). */
+/** Dica do FPS obrigatório (categoria e item ficam sempre ligados). */
+export const HUD_FPS_LOCK_HINT = 'Sempre ativo ao iniciar a sobreposição'
+
+/**
+ * Categorias do HUD, na ordem dos cartões: linha superior FPS | CPU | GPU;
+ * linha inferior RAM | ENERGIA | RODAPÉ. O interruptor principal de cada
+ * categoria (persistido em `hud.categories`) oculta o grupo inteiro no overlay
+ * sem apagar as preferências individuais de `hud.items`.
+ */
+export const HUD_CATEGORIES = Object.freeze([
+  Object.freeze({
+    id: 'fps',
+    label: 'FPS',
+    description: `${HUD_FPS_LOCK_HINT} (frametime e processo configuráveis)`
+  }),
+  Object.freeze({
+    id: 'cpu',
+    label: 'CPU',
+    description: 'Modelo, uso, clock, temperatura, Vcore e potência'
+  }),
+  Object.freeze({
+    id: 'gpu',
+    label: 'GPU',
+    description:
+      'Modelo, uso, clock, temperatura, potência, VRAM, clock da VRAM e ventoinha'
+  }),
+  Object.freeze({
+    id: 'ram',
+    label: 'RAM',
+    description: 'Uso em GB, ocupação, clock e tensão'
+  }),
+  Object.freeze({
+    id: 'energy',
+    label: 'Energia',
+    description: 'Consumo total, da CPU, da GPU e da plataforma'
+  }),
+  Object.freeze({
+    id: 'footer',
+    label: 'Rodapé',
+    description: 'Hora da última atualização das métricas'
+  })
+])
+export const HUD_CATEGORY_IDS = Object.freeze(HUD_CATEGORIES.map((category) => category.id))
+export const HUD_DEFAULT_CATEGORIES = Object.freeze({
+  fps: true,
+  cpu: true,
+  gpu: true,
+  ram: true,
+  energy: true,
+  footer: true
+})
+
+/** Itens que o overlay HUD sabe exibir (todas as 26 chaves de `hud.items`). */
 export const HUD_ITEM_TOGGLES = Object.freeze([
-  Object.freeze({ key: 'fps', label: 'FPS', description: 'Número de quadros por segundo' }),
-  Object.freeze({ key: 'frametime', label: 'Frametime', description: 'Tempo de cada quadro (ms)' }),
-  Object.freeze({ key: 'process', label: 'Processo ativo', description: 'Jogo ou app em primeiro plano' }),
-  Object.freeze({ key: 'cpu.usage', label: 'Uso de CPU', description: 'Percentual de uso da CPU' }),
-  Object.freeze({ key: 'cpu.model', label: 'Modelo da CPU', description: 'Nome do processador' }),
-  Object.freeze({ key: 'gpu.usage', label: 'Uso da GPU', description: 'Percentual de uso da GPU' }),
-  Object.freeze({ key: 'gpu.model', label: 'Modelo da GPU', description: 'Nome da placa de vídeo' }),
-  Object.freeze({ key: 'gpu.vram', label: 'VRAM da GPU', description: 'Memória de vídeo usada e total' }),
-  Object.freeze({ key: 'ram.usage', label: 'Uso de RAM', description: 'Memória usada e total' }),
-  Object.freeze({ key: 'updated', label: 'Hora da atualização', description: 'Instante da última leitura' })
+  Object.freeze({ key: 'fps', category: 'fps', label: 'FPS', description: HUD_FPS_LOCK_HINT }),
+  Object.freeze({ key: 'frametime', category: 'fps', label: 'Frametime', description: 'Tempo de cada quadro (ms)' }),
+  Object.freeze({ key: 'process', category: 'fps', label: 'Processo ativo', description: 'Jogo ou app em primeiro plano' }),
+  Object.freeze({ key: 'cpu.model', category: 'cpu', label: 'Modelo da CPU', description: 'Nome do processador' }),
+  Object.freeze({ key: 'cpu.usage', category: 'cpu', label: 'Uso de CPU', description: 'Percentual de uso da CPU' }),
+  Object.freeze({ key: 'cpu.clock', category: 'cpu', label: 'Clock da CPU', description: 'Frequência reportada em MHz/GHz' }),
+  Object.freeze({ key: 'cpu.temp', category: 'cpu', label: 'Temperatura da CPU', description: 'Temperatura aproximada via ACPI (°C)' }),
+  Object.freeze({ key: 'cpu.voltage', category: 'cpu', label: 'Vcore', description: 'Tensão da CPU (V)' }),
+  Object.freeze({ key: 'cpu.power', category: 'cpu', label: 'Potência da CPU', description: 'Consumo da CPU (W); N/D sem medição real' }),
+  Object.freeze({ key: 'gpu.model', category: 'gpu', label: 'Modelo da GPU', description: 'Nome da placa de vídeo' }),
+  Object.freeze({ key: 'gpu.usage', category: 'gpu', label: 'Uso da GPU', description: 'Percentual de uso da GPU' }),
+  Object.freeze({ key: 'gpu.clock', category: 'gpu', label: 'Clock da GPU', description: 'Clock gráfico atual (MHz)' }),
+  Object.freeze({ key: 'gpu.temp', category: 'gpu', label: 'Temperatura da GPU', description: 'Temperatura da GPU (°C)' }),
+  Object.freeze({ key: 'gpu.power', category: 'gpu', label: 'Potência da GPU', description: 'Consumo da GPU (W)' }),
+  Object.freeze({ key: 'gpu.vram', category: 'gpu', label: 'VRAM', description: 'Memória de vídeo usada e total (MB/GB)' }),
+  Object.freeze({ key: 'gpu.memClock', category: 'gpu', label: 'Clock da VRAM', description: 'Clock da memória de vídeo (MHz)' }),
+  Object.freeze({ key: 'gpu.fan', category: 'gpu', label: 'Ventoinha', description: 'Rotação (RPM) ou percentual (%)' }),
+  Object.freeze({ key: 'ram.usage', category: 'ram', label: 'Uso de RAM', description: 'Memória usada em GB' }),
+  Object.freeze({ key: 'ram.percent', category: 'ram', label: 'Ocupação da RAM', description: 'Percentual de RAM em uso' }),
+  Object.freeze({ key: 'ram.clock', category: 'ram', label: 'Clock da RAM', description: 'Frequência da memória (MHz)' }),
+  Object.freeze({ key: 'ram.voltage', category: 'ram', label: 'Tensão da RAM', description: 'Tensão da memória (V)' }),
+  Object.freeze({ key: 'energy.total', category: 'energy', label: 'Consumo total', description: 'Soma das parcelas reais (W)' }),
+  Object.freeze({ key: 'energy.cpu', category: 'energy', label: 'Consumo da CPU', description: 'Consumo real da CPU (W)' }),
+  Object.freeze({ key: 'energy.gpu', category: 'energy', label: 'Consumo da GPU', description: 'Consumo real da GPU (W)' }),
+  Object.freeze({ key: 'energy.platform', category: 'energy', label: 'Consumo da plataforma', description: 'Consumo real da plataforma (W)' }),
+  Object.freeze({ key: 'updated', category: 'footer', label: 'Hora da atualização', description: 'Instante da última leitura' })
 ])
 export const HUD_DEFAULT_ITEMS = Object.freeze({
   fps: true,
   frametime: true,
   process: true,
-  'cpu.usage': true,
   'cpu.model': true,
-  'gpu.usage': true,
+  'cpu.usage': true,
+  'cpu.clock': true,
+  'cpu.temp': true,
+  'cpu.voltage': true,
+  'cpu.power': true,
   'gpu.model': true,
+  'gpu.usage': true,
+  'gpu.clock': true,
+  'gpu.temp': true,
+  'gpu.power': true,
   'gpu.vram': true,
+  'gpu.memClock': true,
+  'gpu.fan': true,
   'ram.usage': true,
+  'ram.percent': false,
+  'ram.clock': false,
+  'ram.voltage': false,
+  'energy.total': true,
+  'energy.cpu': false,
+  'energy.gpu': false,
+  'energy.platform': false,
   updated: false
 })
 
@@ -529,7 +613,32 @@ export function normalizeHudItems(input) {
       if (typeof input[key] === 'boolean') out[key] = input[key]
     }
   }
+  // FPS é obrigatório na sobreposição; demais itens continuam configuráveis.
+  out.fps = true
   return out
+}
+
+/** Normaliza as categorias do HUD (ausente/inválido → todas ligadas). */
+export function normalizeHudCategories(input) {
+  const out = { ...HUD_DEFAULT_CATEGORIES }
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    for (const key of Object.keys(out)) {
+      if (typeof input[key] === 'boolean') out[key] = input[key]
+    }
+  }
+  // A categoria FPS é sempre ativa junto com o item `fps`.
+  out.fps = true
+  return out
+}
+
+/** Item efetivamente exibido no overlay: categoria ligada E item ligado. */
+export function effectiveHudItem(items, categories, key) {
+  const toggle = HUD_ITEM_TOGGLES.find((entry) => entry.key === key)
+  if (!toggle) return false
+  return (
+    normalizeHudCategories(categories)[toggle.category] === true &&
+    normalizeHudItems(items)[key] === true
+  )
 }
 
 export const REDE_DNS_MAX_SERVERS = 4
@@ -771,6 +880,9 @@ export function validateHudForm(input = {}) {
     backgroundOpacity: Math.round(opacity / 5) * 5
   }
   if (input.items !== undefined) values.items = normalizeHudItems(input.items)
+  if (input.categories !== undefined) {
+    values.categories = normalizeHudCategories(input.categories)
+  }
   return {
     ok: Object.keys(errors).length === 0,
     errors,
@@ -2356,46 +2468,135 @@ export function createMeuPcScreen(options = {}) {
     clearNode(panel)
     const items = Array.isArray(state.startup) ? state.startup : []
     const counts = { critico: 0, recomendado: 0, opcional: 0, inutil: 0 }
+    let enabledCount = 0
     for (const item of items) {
       if (counts[item.importance] !== undefined) counts[item.importance] += 1
+      if (item.status === 'enabled') enabledCount += 1
     }
-    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
-    stats.append(
-      createInfoCard(doc, 'Programas na inicialização', String(items.length)),
-      createInfoCard(doc, 'Críticos', String(counts.critico)),
-      createInfoCard(doc, 'Recomendados', String(counts.recomendado)),
-      createInfoCard(doc, 'Opcionais/Inúteis', String(counts.opcional + counts.inutil))
+    const wrap = createEl(doc, 'div', 'kolnd-startup')
+
+    const summary = createEl(doc, 'header', 'kolnd-startup__summary')
+    const intro = createEl(doc, 'div', 'kolnd-startup__intro')
+    const heading = createEl(
+      doc,
+      'h2',
+      'kolnd-startup__heading',
+      'Programas de inicialização'
     )
-    panel.append(stats)
-    panel.append(
+    heading.id = 'kolnd-startup-heading'
+    intro.append(
+      heading,
       createEl(
         doc,
         'p',
-        'kolnd-meu-pc__note',
-        'Ativar/desativar grava o status em StartupApproved (somente itens do usuário). Itens do sistema são somente leitura. A importância fica salva localmente.'
+        'kolnd-meu-pc__note kolnd-startup__description',
+        'Ative ou desative programas que iniciam com o Windows. A importância exibida é informativa e classificada automaticamente. Itens do sistema são somente leitura.'
       )
     )
-    if (items.length === 0) {
-      panel.append(
-        createEl(doc, 'p', 'kolnd-meu-pc__empty', 'Nenhum programa de inicialização encontrado.')
+    summary.append(intro)
+    const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats kolnd-startup__stats')
+    stats.append(
+      createInfoCard(
+        doc,
+        'Programas na inicialização',
+        String(items.length),
+        `${enabledCount} ativados • ${items.length - enabledCount} desativados`,
+        { className: 'kolnd-startup__stat kolnd-startup__stat--total' }
+      ),
+      createInfoCard(doc, 'Críticos', String(counts.critico), 'Essenciais para o sistema', {
+        className: 'kolnd-startup__stat kolnd-startup__stat--critico'
+      }),
+      createInfoCard(
+        doc,
+        'Recomendados',
+        String(counts.recomendado),
+        'Uso comum do dia a dia',
+        { className: 'kolnd-startup__stat kolnd-startup__stat--recomendado' }
+      ),
+      createInfoCard(
+        doc,
+        'Opcionais/Inúteis',
+        String(counts.opcional + counts.inutil),
+        'Podem ser desativados sem impacto',
+        { className: 'kolnd-startup__stat kolnd-startup__stat--opcional' }
       )
+    )
+    summary.append(stats)
+    wrap.append(summary)
+
+    if (items.length === 0) {
+      wrap.append(
+        createEl(
+          doc,
+          'p',
+          'kolnd-meu-pc__empty kolnd-startup__empty',
+          'Nenhum programa de inicialização encontrado.'
+        )
+      )
+      panel.append(wrap)
       return
     }
-    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list')
+
+    const list = createEl(doc, 'ul', 'kolnd-meu-pc__list kolnd-startup__list')
+    list.setAttribute('aria-label', 'Programas de inicialização')
     for (const item of items) {
-      const li = createEl(doc, 'li', 'kolnd-meu-pc__item surface-card')
-      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head')
-      head.append(createEl(doc, 'strong', 'kolnd-meu-pc__item-title', item.name || 'Item'))
-      const status = item.status === 'enabled' ? 'Ativado' : 'Desativado'
-      head.append(createBadge(doc, status, item.status === 'enabled' ? 'success' : 'neutral'))
-      head.append(createBadge(doc, importanceLabel(item.importance), item.importance))
-      if (item.importanceSource === 'manual') head.append(createBadge(doc, 'Manual', 'accent'))
-      if (item.scope === 'sistema') head.append(createBadge(doc, 'Sistema', 'warning'))
-      li.append(head)
-      if (item.command) {
-        const command = createEl(doc, 'code', 'kolnd-meu-pc__code', item.command)
-        li.append(command)
+      const enabled = item.status === 'enabled'
+      const readOnly = item.editable === false || item.scope === 'sistema'
+      const importance = IMPORTANCE_LEVELS.includes(item.importance)
+        ? item.importance
+        : 'recomendado'
+      const li = createEl(
+        doc,
+        'li',
+        `kolnd-meu-pc__item surface-card kolnd-startup__item kolnd-startup__item--${
+          enabled ? 'enabled' : 'disabled'
+        }${readOnly ? ' kolnd-startup__item--readonly' : ''} kolnd-startup__item--importance-${importance}`
+      )
+      li.setAttribute('data-startup-id', item.id)
+      li.setAttribute('data-status', enabled ? 'enabled' : 'disabled')
+      li.setAttribute('data-importance', importance)
+
+      const main = createEl(doc, 'div', 'kolnd-startup__main')
+      const head = createEl(doc, 'div', 'kolnd-meu-pc__item-head kolnd-startup__head')
+      head.append(
+        createEl(doc, 'strong', 'kolnd-meu-pc__item-title kolnd-startup__title', item.name || 'Item')
+      )
+      const badges = createEl(doc, 'div', 'kolnd-startup__badges')
+      const statusBadge = createBadge(doc, enabled ? 'Ativado' : 'Desativado', enabled ? 'success' : 'neutral')
+      statusBadge.classList.add('kolnd-startup__status-badge')
+      badges.append(statusBadge)
+      const importanceBadge = createBadge(doc, importanceLabel(item.importance), item.importance)
+      importanceBadge.classList.add('kolnd-startup__importance-badge')
+      importanceBadge.title = 'Importância informativa (classificada automaticamente).'
+      importanceBadge.setAttribute(
+        'aria-label',
+        `Importância informativa: ${importanceLabel(item.importance)}`
+      )
+      badges.append(importanceBadge)
+      if (item.importanceSource === 'manual') {
+        const manualBadge = createBadge(doc, 'Manual', 'accent')
+        manualBadge.classList.add('kolnd-startup__manual-badge')
+        manualBadge.title = 'Importância definida anteriormente e mantida localmente.'
+        badges.append(manualBadge)
       }
+      if (item.scope === 'sistema') {
+        const systemBadge = createBadge(doc, 'Sistema', 'warning')
+        systemBadge.classList.add('kolnd-startup__system-badge')
+        systemBadge.title = 'Item do sistema: somente leitura.'
+        badges.append(systemBadge)
+      }
+      head.append(badges)
+      main.append(head)
+
+      if (item.command) {
+        const commandWrap = createEl(doc, 'div', 'kolnd-startup__command')
+        const commandLabel = createEl(doc, 'span', 'kolnd-startup__command-label', 'Comando')
+        commandLabel.setAttribute('aria-hidden', 'true')
+        const command = createEl(doc, 'code', 'kolnd-meu-pc__code kolnd-startup__code', item.command)
+        commandWrap.append(commandLabel, command)
+        main.append(commandWrap)
+      }
+
       const metaParts = []
       metaParts.push(
         item.location === 'pasta-inicializacao' ? 'Pasta de Inicialização' : 'Registro'
@@ -2403,39 +2604,50 @@ export function createMeuPcScreen(options = {}) {
       if (item.arch) metaParts.push(`${item.arch} bits`)
       if (item.detail) metaParts.push(item.detail)
       if (metaParts.length)
-        li.append(createEl(doc, 'p', 'kolnd-meu-pc__meta', metaParts.join(' • ')))
+        main.append(createEl(doc, 'p', 'kolnd-meu-pc__meta kolnd-startup__meta', metaParts.join(' • ')))
 
-      const actions = createEl(doc, 'div', 'kolnd-meu-pc__item-actions')
+      const actions = createEl(doc, 'div', 'kolnd-meu-pc__item-actions kolnd-startup__actions')
       const toggleGroup = createButton({
         doc,
-        label: item.status === 'enabled' ? 'Desativar' : 'Ativar',
-        variant: item.status === 'enabled' ? 'subtle-danger' : 'secondary',
+        label: enabled ? 'Desativar' : 'Ativar',
+        ariaLabel: `${enabled ? 'Desativar' : 'Ativar'} ${item.name || 'item'} na inicialização`,
+        variant: enabled ? 'secondary' : 'primary',
         size: 'sm',
+        className: 'kolnd-startup__toggle',
         onClick: () => toggleStartupItem(item)
       })
-      if (!item.editable) {
+      if (readOnly) {
         toggleGroup.button.disabled = true
         toggleGroup.button.title = 'Itens do sistema exigem permissão de administrador.'
+        toggleGroup.dataset.disabled = 'true'
+        const readOnlyNote = createEl(
+          doc,
+          'p',
+          'kolnd-startup__readonly',
+          'Somente leitura • requer administrador'
+        )
+        readOnlyNote.id = `kolnd-startup-readonly-${encodeURIComponent(item.id).slice(0, 48)}`
+        toggleGroup.button.setAttribute('aria-describedby', readOnlyNote.id)
+        actions.append(toggleGroup, readOnlyNote)
+      } else {
+        actions.append(toggleGroup)
       }
-      actions.append(toggleGroup)
-
-      const selectId = `kolnd-startup-importance-${encodeURIComponent(item.id).slice(0, 48)}`
-      const label = createEl(doc, 'label', 'kolnd-meu-pc__inline-label', 'Importância')
-      label.htmlFor = selectId
-      const select = createEl(doc, 'select', 'kolnd-meu-pc__select')
-      select.id = selectId
-      for (const level of IMPORTANCE_LEVELS) {
-        const option = createEl(doc, 'option', null, importanceLabel(level))
-        option.value = level
-        if (level === item.importance) option.selected = true
-        select.append(option)
-      }
-      select.addEventListener('change', () => setStartupImportance(item, select.value))
-      actions.append(label, select)
-      li.append(actions)
+      li.append(main, actions)
       list.append(li)
     }
-    panel.append(list)
+    wrap.append(list)
+    panel.append(wrap)
+  }
+
+  function focusStartupToggle(id) {
+    const panel = panelOf('startup')
+    if (!panel) return
+    for (const node of panel.querySelectorAll('.kolnd-startup__item')) {
+      if (node.getAttribute('data-startup-id') !== id) continue
+      const button = node.querySelector('.kolnd-startup__toggle')
+      if (button && !button.disabled && typeof button.focus === 'function') button.focus()
+      return
+    }
   }
 
   async function toggleStartupItem(item) {
@@ -2450,16 +2662,7 @@ export function createMeuPcScreen(options = {}) {
           : 'Item ativado na inicialização.'
       )
       await loadStartup()
-    } catch (err) {
-      showToast('error', errorMessage(err))
-    }
-  }
-
-  async function setStartupImportance(item, importance) {
-    try {
-      await call('system_startup_set_importance', { payload: { id: item.id, importance } })
-      showToast('success', `Importância definida como ${importanceLabel(importance)}.`)
-      await loadStartup()
+      focusStartupToggle(item.id)
     } catch (err) {
       showToast('error', errorMessage(err))
     }
@@ -7081,6 +7284,10 @@ export function createMeuPcScreen(options = {}) {
     const status = state.hud || {}
     const config = status.config || {}
     const engineOk = Boolean(status.engineBundled)
+    const captureActivation =
+      typeof status.captureActivation === 'string' ? status.captureActivation : 'idle'
+    const captureRetryVisible =
+      engineOk && (captureActivation === 'cancelled' || captureActivation === 'failed')
     panel.append(
       createEl(
         doc,
@@ -7091,6 +7298,27 @@ export function createMeuPcScreen(options = {}) {
           : 'Motor PresentMon embarcado ausente em resources/fps. Nada é baixado em runtime; a captura de FPS fica indisponível.'
       )
     )
+    if (captureActivation === 'inProgress') {
+      const captureStatus = createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__note kolnd-meu-pc__hud-capture-status',
+        'Ativando a captura de FPS automaticamente…'
+      )
+      captureStatus.setAttribute('role', 'status')
+      panel.append(captureStatus)
+    } else if (captureRetryVisible) {
+      const captureWarning = createEl(
+        doc,
+        'p',
+        'kolnd-meu-pc__warning kolnd-meu-pc__hud-capture-status',
+        captureActivation === 'cancelled'
+          ? 'A permissão de administrador para a captura de FPS foi cancelada. Use "Tentar ativar captura de FPS" para tentar novamente.'
+          : 'A captura de FPS não foi ativada automaticamente. Use "Tentar ativar captura de FPS" para tentar novamente.'
+      )
+      captureWarning.setAttribute('role', 'alert')
+      panel.append(captureWarning)
+    }
     const fpsInfo = formatFpsReading(status.fps)
     const stats = createEl(doc, 'div', 'kolnd-meu-pc__stats')
     stats.append(
@@ -7185,42 +7413,128 @@ export function createMeuPcScreen(options = {}) {
     visibleField.append(visibleLabel, visibleSelect)
 
     const currentItems = normalizeHudItems(config.items)
+    const currentCategories = normalizeHudCategories(config.categories)
     const itemInputs = new Map()
-    const itemsFieldset = createEl(doc, 'fieldset', 'kolnd-meu-pc__items')
-    itemsFieldset.setAttribute('aria-label', 'Informações exibidas na sobreposição')
-    itemsFieldset.append(
-      createEl(doc, 'legend', 'kolnd-meu-pc__label', 'Informações exibidas na sobreposição')
+    const categoryInputs = new Map()
+    const cardsFieldset = createEl(doc, 'fieldset', 'kolnd-meu-pc__hud-cards')
+    cardsFieldset.setAttribute(
+      'aria-label',
+      'Categorias e métricas exibidas na sobreposição'
     )
-    const itemsGrid = createEl(doc, 'div', 'kolnd-meu-pc__items-grid')
-    for (const item of HUD_ITEM_TOGGLES) {
-      const toggle = createEl(doc, 'label', 'kolnd-meu-pc__toggle kolnd-meu-pc__toggle--item')
-      const inputId = `kolnd-hud-item-${item.key.replace(/\./g, '-')}`
-      toggle.htmlFor = inputId
-      const input = createEl(doc, 'input', 'kolnd-meu-pc__checkbox')
-      input.type = 'checkbox'
-      input.id = inputId
-      input.checked = Boolean(currentItems[item.key])
-      input.setAttribute('aria-label', item.label)
-      input.setAttribute('data-hud-item', item.key)
-      input.addEventListener('change', () => {
-        const nextItems = collectHudItems(itemInputs)
-        if (state.hud) {
-          state.hud = {
-            ...state.hud,
-            config: { ...(state.hud.config || {}), items: nextItems }
-          }
-        }
-        void persistHudItems(nextItems)
-      })
-      itemInputs.set(item.key, input)
-      toggle.append(
-        input,
-        createEl(doc, 'span', 'kolnd-meu-pc__toggle-text', item.label),
-        createEl(doc, 'span', 'kolnd-meu-pc__toggle-hint', item.description)
+    cardsFieldset.append(
+      createEl(
+        doc,
+        'legend',
+        'kolnd-meu-pc__label',
+        'Categorias e métricas exibidas na sobreposição'
       )
-      itemsGrid.append(toggle)
+    )
+    const cardsGrid = createEl(doc, 'div', 'kolnd-meu-pc__hud-cards-grid')
+    for (const category of HUD_CATEGORIES) {
+      const card = createEl(doc, 'section', 'kolnd-meu-pc__hud-card')
+      card.setAttribute('data-hud-category-card', category.id)
+      const cardHead = createEl(doc, 'div', 'kolnd-meu-pc__hud-card-head')
+      const cardHeading = createEl(doc, 'div', 'kolnd-meu-pc__hud-card-heading')
+      cardHeading.append(
+        createEl(doc, 'h4', 'kolnd-meu-pc__hud-card-title', category.label),
+        createEl(doc, 'p', 'kolnd-meu-pc__hud-card-desc', category.description)
+      )
+      const categoryId = `kolnd-hud-category-${category.id}`
+      const categoryToggle = createEl(doc, 'label', 'kolnd-meu-pc__switch')
+      categoryToggle.htmlFor = categoryId
+      const categoryInput = createEl(doc, 'input', 'kolnd-meu-pc__switch-input')
+      const lockedCategory = category.id === 'fps'
+      categoryInput.type = 'checkbox'
+      categoryInput.id = categoryId
+      categoryInput.checked = lockedCategory ? true : currentCategories[category.id] === true
+      categoryInput.setAttribute(
+        'aria-label',
+        lockedCategory
+          ? `Categoria ${category.label} (${HUD_FPS_LOCK_HINT})`
+          : `Ativar categoria ${category.label}`
+      )
+      categoryInput.setAttribute('data-hud-category', category.id)
+      if (lockedCategory) {
+        categoryInput.disabled = true
+        categoryInput.setAttribute('data-hud-locked', 'true')
+      }
+      const categoryTrack = createEl(doc, 'span', 'kolnd-meu-pc__switch-track')
+      categoryTrack.setAttribute('aria-hidden', 'true')
+      categoryTrack.append(createEl(doc, 'span', 'kolnd-meu-pc__switch-thumb'))
+      categoryToggle.append(categoryInput, categoryTrack)
+      categoryInput.addEventListener('change', () => {
+        if (lockedCategory) {
+          categoryInput.checked = true
+          return
+        }
+        const checked = Boolean(categoryInput.checked)
+        const previousCategories = normalizeHudCategories(state.hud?.config?.categories)
+        const nextCategories = collectHudCategories(categoryInputs)
+        mergeHudConfig({ categories: nextCategories })
+        syncHudCardState(card, checked)
+        void persistHudPatch({ categories: { [category.id]: checked } }, () => {
+          categoryInput.checked = previousCategories[category.id] === true
+          mergeHudConfig({ categories: previousCategories })
+          syncHudCardState(card, categoryInput.checked)
+        })
+      })
+      categoryInputs.set(category.id, categoryInput)
+      cardHead.append(cardHeading, categoryToggle)
+      card.append(cardHead)
+
+      const cardItems = createEl(doc, 'div', 'kolnd-meu-pc__hud-card-items')
+      for (const item of HUD_ITEM_TOGGLES.filter((entry) => entry.category === category.id)) {
+        const lockedItem = item.key === 'fps'
+        const row = createEl(
+          doc,
+          'label',
+          lockedItem
+            ? 'kolnd-meu-pc__hud-toggle kolnd-meu-pc__hud-toggle--locked'
+            : 'kolnd-meu-pc__hud-toggle'
+        )
+        const inputId = `kolnd-hud-item-${item.key.replace(/\./g, '-')}`
+        row.htmlFor = inputId
+        const textWrap = createEl(doc, 'span', 'kolnd-meu-pc__hud-toggle-text')
+        const description = lockedItem ? HUD_FPS_LOCK_HINT : item.description
+        textWrap.append(
+          createEl(doc, 'span', 'kolnd-meu-pc__toggle-text', item.label),
+          createEl(doc, 'span', 'kolnd-meu-pc__toggle-hint', description)
+        )
+        const input = createEl(doc, 'input', 'kolnd-meu-pc__switch-input')
+        input.type = 'checkbox'
+        input.id = inputId
+        input.checked = lockedItem ? true : Boolean(currentItems[item.key])
+        input.setAttribute(
+          'aria-label',
+          lockedItem ? `${item.label} (${HUD_FPS_LOCK_HINT})` : item.label
+        )
+        input.setAttribute('data-hud-item', item.key)
+        if (lockedItem) {
+          input.disabled = true
+          input.setAttribute('data-hud-locked', 'true')
+        }
+        const track = createEl(doc, 'span', 'kolnd-meu-pc__switch-track')
+        track.setAttribute('aria-hidden', 'true')
+        track.append(createEl(doc, 'span', 'kolnd-meu-pc__switch-thumb'))
+        input.addEventListener('change', () => {
+          if (lockedItem) {
+            input.checked = true
+            return
+          }
+          const checked = Boolean(input.checked)
+          const nextItems = collectHudItems(itemInputs)
+          mergeHudConfig({ items: nextItems })
+          void persistHudPatch({ items: { [item.key]: checked } })
+        })
+        itemInputs.set(item.key, input)
+        row.append(textWrap, input, track)
+        cardItems.append(row)
+      }
+      card.append(cardItems)
+      syncHudCardState(card, currentCategories[category.id] === true)
+      cardsGrid.append(card)
     }
-    itemsFieldset.append(itemsGrid)
+    cardsFieldset.append(cardsGrid)
 
     form.append(
       shortcutField.wrap,
@@ -7229,7 +7543,7 @@ export function createMeuPcScreen(options = {}) {
       scaleWrap,
       opacityField.wrap,
       visibleField,
-      itemsFieldset
+      cardsFieldset
     )
 
     const actions = createEl(doc, 'div', 'kolnd-meu-pc__toolbar')
@@ -7244,7 +7558,8 @@ export function createMeuPcScreen(options = {}) {
           width: widthField.input.value,
           scale: scaleSelect.value,
           backgroundOpacity: opacityField.input.value,
-          items: collectHudItems(itemInputs)
+          items: collectHudItems(itemInputs),
+          categories: collectHudCategories(categoryInputs)
         })
         setFieldError(shortcutField, validation.errors.shortcut)
         setFieldError(widthField, validation.errors.width)
@@ -7296,21 +7611,26 @@ export function createMeuPcScreen(options = {}) {
       variant: 'ghost',
       onClick: () => toggleHudOverlay()
     })
-    const activateCaptureGroup = createButton({
-      doc,
-      label: state.hudActivateBusy ? 'Ativando captura…' : 'Ativar captura de FPS',
-      variant: 'secondary',
-      onClick: () => activateHudCapture()
-    })
-    activateCaptureGroup.button.disabled = Boolean(state.hudActivateBusy) || !engineOk
-    actions.append(saveGroup, enableHotkey, disableHotkey, overlayGroup, activateCaptureGroup)
+    actions.append(saveGroup, enableHotkey, disableHotkey, overlayGroup)
+    if (captureRetryVisible) {
+      const retryCaptureGroup = createButton({
+        doc,
+        label: state.hudActivateBusy
+          ? 'Ativando captura…'
+          : 'Tentar ativar captura de FPS',
+        variant: 'secondary',
+        onClick: () => activateHudCapture()
+      })
+      retryCaptureGroup.button.disabled = Boolean(state.hudActivateBusy)
+      actions.append(retryCaptureGroup)
+    }
     form.append(actions)
     form.append(
       createEl(
         doc,
         'p',
         'kolnd-meu-pc__note',
-        'A sobreposição é uma janela própria sempre no topo (canto superior esquerdo), sem foco e com clique atravessando. As informações marcadas são refletidas na sobreposição em tempo real e reaplicadas quando a janela é recriada. A captura de FPS usa o PresentMon embarcado e pede permissão de administrador uma única vez ao ativar (sessão ETW).'
+        'A sobreposição é uma janela própria sempre no topo (canto superior esquerdo), sem foco e com clique atravessando. O FPS fica sempre ativo na sobreposição (frametime e processo são configuráveis). Ao iniciar a sobreposição, inclusive pelo atalho global, a captura de FPS é ativada automaticamente com um único pedido de permissão de administrador (sessão ETW). Se a permissão for cancelada ou falhar, use o botão "Tentar ativar captura de FPS". As informações marcadas são refletidas na sobreposição em tempo real e reaplicadas quando a janela é recriada.'
       )
     )
     panel.append(form)
@@ -7325,23 +7645,39 @@ export function createMeuPcScreen(options = {}) {
     return items
   }
 
-  async function persistHudItems(nextItems) {
+  function collectHudCategories(inputs) {
+    const categories = { ...HUD_DEFAULT_CATEGORIES }
+    for (const [id, input] of inputs) {
+      categories[id] = Boolean(input.checked)
+    }
+    return categories
+  }
+
+  function mergeHudConfig(patch) {
+    if (!state.hud) return
+    const current = state.hud.config || {}
+    const next = { ...current, ...(patch && typeof patch === 'object' ? patch : {}) }
+    next.items = normalizeHudItems(next.items)
+    next.categories = normalizeHudCategories(next.categories)
+    state.hud = { ...state.hud, config: next }
+  }
+
+  function syncHudCardState(card, enabled) {
+    if (!card) return
+    if (enabled) card.classList.remove('kolnd-meu-pc__hud-card--off')
+    else card.classList.add('kolnd-meu-pc__hud-card--off')
+    card.setAttribute('data-hud-category-enabled', enabled ? 'true' : 'false')
+  }
+
+  async function persistHudPatch(patch, onFailure) {
     try {
-      const updated = await call('system_hud_config_set', { payload: { items: nextItems } })
-      if (updated && typeof updated === 'object' && state.hud) {
-        state.hud = {
-          ...state.hud,
-          config: {
-            ...(state.hud.config || {}),
-            ...updated,
-            items: normalizeHudItems(updated.items ?? nextItems)
-          }
-        }
-      }
+      const updated = await call('system_hud_config_set', { payload: patch })
+      if (updated && typeof updated === 'object') mergeHudConfig(updated)
     } catch (err) {
       showToast('error', errorMessage(err))
+      if (typeof onFailure === 'function') onFailure()
       try {
-        await loadHud()
+        if (state.hud) await loadHud()
       } catch {
         // mantém o último estado conhecido
       }
@@ -7405,16 +7741,7 @@ export function createMeuPcScreen(options = {}) {
       const updated = await call('system_hud_config_set', { payload: { visible: nextVisible } })
       const patch = updated && typeof updated === 'object' ? updated : { visible: nextVisible }
       state.hudOverlayVisible = Boolean(patch.visible ?? nextVisible)
-      if (state.hud) {
-        state.hud = {
-          ...state.hud,
-          config: {
-            ...(state.hud.config || {}),
-            ...patch,
-            items: normalizeHudItems(patch.items ?? state.hud.config?.items)
-          }
-        }
-      }
+      if (state.hud) mergeHudConfig(patch)
       if (state.hudOverlayVisible) startHudOverlay()
       else stopHudOverlay()
     } catch (err) {

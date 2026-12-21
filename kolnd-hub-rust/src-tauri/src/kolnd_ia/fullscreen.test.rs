@@ -1,7 +1,6 @@
 //! Testes co-localizados da tela cheia do terminal (estado + ops falsas).
 
 use super::*;
-use crate::big_picture::WindowSnapshot;
 use std::cell::RefCell;
 
 fn snapshot(width: u32, height: u32, maximized: bool, fullscreen: bool) -> WindowSnapshot {
@@ -63,7 +62,7 @@ fn entrar_salva_snapshot_e_sair_restaura_exatamente_uma_vez() {
     let ops = FakeOps::ok(snap);
     let mut runtime = TerminalFullscreenRuntime::default();
 
-    let status = apply_set_active_with(true, Some(&ops), false, &mut runtime).expect("entrar");
+    let status = apply_set_active_with(true, Some(&ops), &mut runtime).expect("entrar");
     assert_eq!(status, TerminalFullscreenStatus { active: true });
     assert!(runtime.is_active());
     assert!(runtime.owns_window());
@@ -71,11 +70,11 @@ fn entrar_salva_snapshot_e_sair_restaura_exatamente_uma_vez() {
     assert_eq!(ops.calls(), vec!["snapshot", "enter"]);
 
     // Idempotente: entra de novo sem tocar na janela.
-    let again = apply_set_active_with(true, Some(&ops), false, &mut runtime).expect("idempotente");
+    let again = apply_set_active_with(true, Some(&ops), &mut runtime).expect("idempotente");
     assert!(again.active);
     assert_eq!(ops.calls(), vec!["snapshot", "enter"]);
 
-    let status = apply_set_active_with(false, Some(&ops), false, &mut runtime).expect("sair");
+    let status = apply_set_active_with(false, Some(&ops), &mut runtime).expect("sair");
     assert_eq!(status, TerminalFullscreenStatus { active: false });
     assert!(!runtime.is_active());
     assert!(!runtime.owns_window());
@@ -84,7 +83,7 @@ fn entrar_salva_snapshot_e_sair_restaura_exatamente_uma_vez() {
     assert_eq!(*ops.restored_with.borrow(), Some(snap));
 
     // Sair de novo é idempotente.
-    let again = apply_set_active_with(false, Some(&ops), false, &mut runtime).expect("idempotente");
+    let again = apply_set_active_with(false, Some(&ops), &mut runtime).expect("idempotente");
     assert!(!again.active);
     assert_eq!(ops.calls(), vec!["snapshot", "enter", "restore"]);
 }
@@ -94,8 +93,8 @@ fn snapshot_restaurado_preserva_maximizado_e_tela_cheia() {
     let snap = snapshot(1600, 900, true, true);
     let ops = FakeOps::ok(snap);
     let mut runtime = TerminalFullscreenRuntime::default();
-    apply_set_active_with(true, Some(&ops), false, &mut runtime).expect("entrar");
-    apply_set_active_with(false, Some(&ops), false, &mut runtime).expect("sair");
+    apply_set_active_with(true, Some(&ops), &mut runtime).expect("entrar");
+    apply_set_active_with(false, Some(&ops), &mut runtime).expect("sair");
     assert_eq!(*ops.restored_with.borrow(), Some(snap));
 }
 
@@ -106,8 +105,7 @@ fn falha_ao_entrar_faz_rollback_e_nao_fica_ativo() {
     ops.enter = Err("set_fullscreen falhou".to_owned());
     let mut runtime = TerminalFullscreenRuntime::default();
 
-    let error =
-        apply_set_active_with(true, Some(&ops), false, &mut runtime).expect_err("deve falhar");
+    let error = apply_set_active_with(true, Some(&ops), &mut runtime).expect_err("deve falhar");
     assert_eq!(error, FullscreenError::EnterFailed);
     assert!(!runtime.is_active());
     assert!(!runtime.owns_window());
@@ -122,8 +120,7 @@ fn falha_no_snapshot_nao_ativa_nem_mexe_na_janela() {
     let mut ops = FakeOps::ok(snapshot(1280, 800, false, false));
     ops.snapshot = Err("sem janela".to_owned());
     let mut runtime = TerminalFullscreenRuntime::default();
-    let error =
-        apply_set_active_with(true, Some(&ops), false, &mut runtime).expect_err("deve falhar");
+    let error = apply_set_active_with(true, Some(&ops), &mut runtime).expect_err("deve falhar");
     assert_eq!(error, FullscreenError::WindowUnavailable);
     assert!(!runtime.is_active());
     assert_eq!(ops.calls(), vec!["snapshot"]);
@@ -134,9 +131,8 @@ fn falha_ao_restaurar_limpa_estado_e_devolve_erro_amigavel() {
     let mut ops = FakeOps::ok(snapshot(1280, 800, false, false));
     ops.restore = Err("nao restaurou".to_owned());
     let mut runtime = TerminalFullscreenRuntime::default();
-    apply_set_active_with(true, Some(&ops), false, &mut runtime).expect("entrar");
-    let error =
-        apply_set_active_with(false, Some(&ops), false, &mut runtime).expect_err("deve falhar");
+    apply_set_active_with(true, Some(&ops), &mut runtime).expect("entrar");
+    let error = apply_set_active_with(false, Some(&ops), &mut runtime).expect_err("deve falhar");
     assert_eq!(error, FullscreenError::ExitFailed);
     assert!(!runtime.is_active());
     assert!(!runtime.owns_window());
@@ -144,37 +140,13 @@ fn falha_ao_restaurar_limpa_estado_e_devolve_erro_amigavel() {
 }
 
 #[test]
-fn big_picture_ativo_nao_toca_na_janela_e_nao_restaura_por_cima() {
-    let ops = FakeOps::ok(snapshot(1280, 800, false, false));
-    let mut runtime = TerminalFullscreenRuntime::default();
-
-    // Entrada com Big Picture ativo: só marca o overlay como ativo.
-    let status = apply_set_active_with(true, Some(&ops), true, &mut runtime).expect("entrar");
-    assert!(status.active);
-    assert!(runtime.is_active());
-    assert!(!runtime.owns_window());
-    assert_eq!(runtime.snapshot(), None);
-    assert!(ops.calls().is_empty());
-
-    // Saída com Big Picture ainda ativo: idem.
-    let status = apply_set_active_with(false, Some(&ops), true, &mut runtime).expect("sair");
-    assert!(!status.active);
-    assert!(ops.calls().is_empty());
-
-    // Entrou com Big Picture ativo e ele saiu antes: continua sem restaurar.
-    apply_set_active_with(true, Some(&ops), true, &mut runtime).expect("entrar");
-    apply_set_active_with(false, Some(&ops), false, &mut runtime).expect("sair");
-    assert!(ops.calls().is_empty());
-}
-
-#[test]
 fn sem_janela_disponivel_ativa_so_o_overlay_e_sai_limpo() {
     let mut runtime = TerminalFullscreenRuntime::default();
-    let status = apply_set_active_with::<FakeOps>(true, None, false, &mut runtime).expect("entrar");
+    let status = apply_set_active_with::<FakeOps>(true, None, &mut runtime).expect("entrar");
     assert!(status.active);
     assert!(runtime.is_active());
     assert!(!runtime.owns_window());
-    let status = apply_set_active_with::<FakeOps>(false, None, false, &mut runtime).expect("sair");
+    let status = apply_set_active_with::<FakeOps>(false, None, &mut runtime).expect("sair");
     assert!(!status.active);
     assert_eq!(status, TerminalFullscreenStatus { active: false });
 }

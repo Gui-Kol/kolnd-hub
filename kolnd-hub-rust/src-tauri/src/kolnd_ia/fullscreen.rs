@@ -7,17 +7,14 @@
 //!
 //! Regras:
 //! - antes de mexer na janela guardamos um snapshot (posição externa, tamanho
-//!   interno, maximizada e tela cheia), igual ao Big Picture; ao sair a janela
-//!   é restaurada exatamente ao estado anterior;
-//! - se o Big Picture já estiver ativo, não tocamos na janela (o próprio Big
-//!   Picture manda na tela cheia) e ao sair dele nada é restaurado por cima;
+//!   interno, maximizada e tela cheia) e ao sair a janela é restaurada
+//!   exatamente ao estado anterior;
 //! - falha ao entrar restaura o snapshot e não deixa estado ativo;
 //! - operações idempotentes: ativar ativo / desativar inativo não chamam a
 //!   janela de novo;
 //! - comandos são `async` + `spawn_blocking` (`ipc/kolnd_ia.rs`); nunca rodam
 //!   na thread do handler IPC.
 
-use crate::big_picture::{plan_restore, WindowSnapshot};
 use crate::ipc::{IpcError, IpcErrorCode};
 use crate::logger;
 use crate::window::main_window;
@@ -58,6 +55,50 @@ impl FullscreenError {
 
     pub fn into_ipc_error(self) -> IpcError {
         IpcError::new(IpcErrorCode::InvalidArgument, self.user_message())
+    }
+}
+
+/// Snapshot da janela antes de entrar em tela cheia (posição externa e tamanho
+/// interno em pixels físicos: no Tauri o `set_size` ajusta o tamanho interno,
+/// então guardamos `inner_size` para a janela voltar exatamente ao tamanho
+/// original — a moldura invisível de resize soma alguns pixels no retângulo
+/// externo).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WindowSnapshot {
+    pub position_x: i32,
+    pub position_y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+    pub fullscreen: bool,
+}
+
+/// Plano de restauração (puro): maximizada volta maximizada; senão, posição e
+/// tamanho originais; tela cheia anterior é reaplicada por último.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestorePlan {
+    pub leave_fullscreen: bool,
+    pub maximize: bool,
+    pub position: Option<(i32, i32)>,
+    pub size: Option<(u32, u32)>,
+    pub restore_fullscreen: bool,
+}
+
+pub fn plan_restore(snapshot: &WindowSnapshot) -> RestorePlan {
+    RestorePlan {
+        leave_fullscreen: true,
+        maximize: snapshot.maximized,
+        position: if snapshot.maximized {
+            None
+        } else {
+            Some((snapshot.position_x, snapshot.position_y))
+        },
+        size: if snapshot.maximized {
+            None
+        } else {
+            Some((snapshot.width, snapshot.height))
+        },
+        restore_fullscreen: snapshot.fullscreen,
     }
 }
 
@@ -123,19 +164,12 @@ impl TerminalFullscreenState {
 pub fn apply_set_active_with<W: FullscreenWindowOps>(
     active: bool,
     window: Option<&W>,
-    big_picture_active: bool,
     runtime: &mut TerminalFullscreenRuntime,
 ) -> Result<TerminalFullscreenStatus, FullscreenError> {
     if active == runtime.active {
         return Ok(runtime.status());
     }
     if active {
-        if big_picture_active {
-            runtime.active = true;
-            runtime.owned_window = false;
-            runtime.snapshot = None;
-            return Ok(runtime.status());
-        }
         let Some(window) = window else {
             runtime.active = true;
             runtime.owned_window = false;
@@ -160,7 +194,7 @@ pub fn apply_set_active_with<W: FullscreenWindowOps>(
     let owned = runtime.owned_window;
     runtime.active = false;
     runtime.owned_window = false;
-    if owned && !big_picture_active {
+    if owned {
         if let (Some(snapshot), Some(window)) = (snapshot, window) {
             if window.restore_window(&snapshot).is_err() {
                 return Err(FullscreenError::ExitFailed);
@@ -242,14 +276,11 @@ impl FullscreenWindowOps for TauriFullscreenOps<'_> {
 /// Idempotente; chamado apenas de `spawn_blocking` (`ipc/kolnd_ia.rs`).
 pub fn set_active(app: &AppHandle, active: bool) -> Result<TerminalFullscreenStatus, IpcError> {
     let window = main_window(app);
-    let big_picture_active = app
-        .try_state::<crate::big_picture::BigPictureState>()
-        .is_some_and(|state| state.is_active());
     let state = app.state::<TerminalFullscreenState>();
     let result = {
         let mut runtime = state.lock();
         let ops = window.as_ref().map(|window| TauriFullscreenOps { window });
-        apply_set_active_with(active, ops.as_ref(), big_picture_active, &mut runtime)
+        apply_set_active_with(active, ops.as_ref(), &mut runtime)
     };
     match result {
         Ok(status) => {

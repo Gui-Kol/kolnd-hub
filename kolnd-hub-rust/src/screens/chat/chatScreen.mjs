@@ -1189,7 +1189,7 @@ export function createChatScreen({
   }
 
   function syncActiveBounds() {
-    // Página inativa (outra aba ou overlay do Big Picture): o resize não pode
+    // Página inativa (outra aba ou tela cheia do terminal): o resize não pode
     // reexibir o WebView nativo por cima do que está na frente.
     if (state.destroyed || !state.screenActive) return
     const tab = getChatTab(state.activeTabId)

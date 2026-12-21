@@ -252,17 +252,6 @@ const RAW_ENTRIES = [
     ],
     shortcut: null
   },
-  {
-    id: 'shortcut.big-picture',
-    title: 'Atalho do Big Picture',
-    category: 'shortcut',
-    summary: 'Abre o Big Picture em tela cheia a partir de qualquer janela.',
-    details: [
-      'Começa desativado; escolha a combinação em Configurações → Atalhos.',
-      'Combinações já usadas por outro atalho do Hub ou por outro programa são recusadas sem alterar o atalho anterior.'
-    ],
-    shortcut: null
-  },
   // ── Telas do Hub ─────────────────────────────────────────────────────────
   {
     id: 'screen.tools',
@@ -332,18 +321,6 @@ const RAW_ENTRIES = [
     details: [
       'Inclui opções gerais, atalhos globais, registro de uso local e diagnóstico.',
       'A zona de perigo concentra a desinstalação do Hub, sempre com confirmação digitada.'
-    ],
-    shortcut: null
-  },
-  {
-    id: 'screen.big-picture',
-    title: 'Big Picture',
-    category: 'screen',
-    summary:
-      'Abre uma interface em tela cheia para navegar pelos jogos e aplicativos com controle ou teclado.',
-    details: [
-      'Pode ser aberto pela navegação principal ou pelo atalho global configurável.',
-      'O HUD e as opções de tela do modo podem ser ajustados em Configurações.'
     ],
     shortcut: null
   },

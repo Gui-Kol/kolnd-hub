@@ -3,7 +3,6 @@
 mod absolem;
 mod app_icon;
 mod benchmark;
-mod big_picture;
 mod chat;
 mod diagnostic;
 mod events;
@@ -74,16 +73,8 @@ fn main() {
     let chat_preferences = chat::preferences::ChatPreferencesState::open_default();
     let chat_ad_block_state =
         chat::adblock::ChatAdBlockState::with_enabled(chat_preferences.snapshot().ad_block);
-    // `--bigpicture`: entra no modo automaticamente após a primeira carga da
-    // janela (a flag é consumida uma única vez no `page_load` concluído).
-    let big_picture_state = big_picture::BigPictureState::new();
-    let start_big_picture = std::env::args().any(|arg| {
-        arg.eq_ignore_ascii_case("--bigpicture") || arg.eq_ignore_ascii_case("--big-picture")
-    });
-    big_picture::set_cli_flag(start_big_picture, &big_picture_state);
 
     tauri::Builder::default()
-        .manage(big_picture_state)
         .manage(config_store)
         .manage(prefs_store)
         .manage(usage_service)
@@ -163,7 +154,7 @@ fn main() {
                 app.handle().clone(),
             ));
 
-            // Atalhos globais únicos (HUD e Big Picture) restaurados da store;
+            // Atalhos globais únicos (HUD) restaurados da store;
             // falha de registro (em uso) fica no status sem travar.
             let handle = app.handle().clone();
             let shortcut_manager =
@@ -251,7 +242,6 @@ fn main() {
             events::events_emit_first_run_log,
             events::events_emit_first_run_complete,
             events::events_emit_organizador_changed,
-            events::events_emit_big_picture_enter_requested,
             ipc::app_config::config_get,
             ipc::app_config::config_set_apps,
             ipc::app_config::config_set_sections,
@@ -292,7 +282,6 @@ fn main() {
             ipc::games::games_can_run_catalog,
             ipc::system::system_startup_get,
             ipc::system::system_startup_toggle,
-            ipc::system::system_startup_set_importance,
             ipc::system::system_video_get,
             ipc::system::system_video_power_plan_set,
             ipc::system::system_video_mode_set,
@@ -363,12 +352,6 @@ fn main() {
             ipc::updates::updates_install,
             ipc::updates::updates_cancel,
             ipc::updates::updates_open_release_page,
-            ipc::big_picture::big_picture_get_prefs,
-            ipc::big_picture::big_picture_set_prefs,
-            ipc::big_picture::big_picture_get_monitors,
-            ipc::big_picture::big_picture_enter,
-            ipc::big_picture::big_picture_exit,
-            ipc::big_picture::big_picture_status,
             ipc::chat::chat_webview_ensure,
             ipc::chat::chat_webview_set_bounds,
             ipc::chat::chat_webview_set_visible,

@@ -166,6 +166,24 @@ fn ativacao_sem_motor_falha_sem_uac() {
     assert!(cancelled.cancelled && cancelled.error.is_some());
     let failed = CaptureActivation::failed("x");
     assert!(!failed.ok && !failed.cancelled);
+    assert_eq!(
+        super::activation_state_for(&CaptureActivation::ok()),
+        super::CaptureActivationState::Active
+    );
+    assert_eq!(
+        super::activation_state_for(&cancelled),
+        super::CaptureActivationState::Cancelled
+    );
+    assert_eq!(
+        super::activation_state_for(&failed),
+        super::CaptureActivationState::Failed
+    );
+    assert_eq!(
+        super::CaptureActivationState::default(),
+        super::CaptureActivationState::Idle
+    );
+    let json = serde_json::to_string(&super::CaptureActivationState::InProgress).unwrap();
+    assert_eq!(json, "\"inProgress\"");
 }
 
 #[test]
@@ -181,6 +199,44 @@ fn ativacao_com_motor_invalido_recusa_sem_elevar() {
     assert!(!activation.ok);
     assert!(activation.error.unwrap().contains("corrompido"));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn janelas_do_tap_alimentam_historico_de_fps_e_frametime() {
+    let mut tap = CsvTap::new();
+    assert!(tap.ingest_line("Application,ProcessID,msBetweenPresents"));
+    // Janela lenta (~100 FPS, 10 ms) e depois rápida (~200 FPS, 5 ms): cada
+    // uma gera uma leitura `live` consumida pelo histórico do overlay
+    // (1% Low FPS e sparkline de frametime).
+    assert!(tap.ingest_line("jogo.exe,1234,10.0"));
+    let slow_payload = tap.build_sink_payload(
+        Some(1234),
+        Some("jogo.exe"),
+        1000,
+        "2026-12-17T12:00:00.000Z",
+    );
+    let slow_now = parse_iso_timestamp_ms("2026-12-17T12:00:01.000Z").unwrap();
+    let slow = crate::hud::parse_sink_with_self(&slow_payload.to_string(), slow_now, None);
+    assert_eq!(slow.state, "live");
+    let slow_fps = slow.fps.expect("fps live para histórico do 1% Low");
+    let slow_frametime = slow.frametime_ms.expect("frametime live para o sparkline");
+    assert!((slow_fps - 100.0).abs() < 0.01);
+    assert!((slow_frametime - 10.0).abs() < 0.001);
+
+    assert!(tap.ingest_line("jogo.exe,1234,5.0"));
+    let fast_payload = tap.build_sink_payload(
+        Some(1234),
+        Some("jogo.exe"),
+        1000,
+        "2026-12-17T12:00:01.000Z",
+    );
+    let fast_now = parse_iso_timestamp_ms("2026-12-17T12:00:02.000Z").unwrap();
+    let fast = crate::hud::parse_sink_with_self(&fast_payload.to_string(), fast_now, None);
+    assert_eq!(fast.state, "live");
+    let fast_fps = fast.fps.expect("fps live na segunda janela");
+    let fast_frametime = fast.frametime_ms.expect("frametime live na segunda janela");
+    assert!(fast_fps > slow_fps);
+    assert!(fast_frametime < slow_frametime);
 }
 
 #[test]

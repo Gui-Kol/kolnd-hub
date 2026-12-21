@@ -1,16 +1,18 @@
 // Topbar da navegação principal do Kolnd Hub (Task 22).
 //
 // Vanilla ESM sem dependências. A topbar usa `MAIN_NAV_ITEMS` (fonte única em
-// `navigation.mjs`), onde "IA" substitui o antigo item "Absolem". O item ativo
-// também reconhece o alias legado `absolem` (destaca "IA").
+// `navigation.mjs`), onde "IA" substitui o antigo item "Absolem". Os aliases
+// legados `absolem` e `organizador` destacam "IA" (o Organizador agora é uma
+// entrada do menu de IA do Absolem no mega menu, não um botão de topo).
 
-import { MAIN_NAV_ITEMS, resolvePageTarget } from './navigation.mjs'
+import { MAIN_NAV_ITEMS, createNavIcon, resolvePageTarget } from './navigation.mjs'
 
 export const TOPBAR_CLASS = 'kolnd-topbar'
 
-/** Página destacada na topbar (aliases como `absolem` caem em `ia`). */
+/** Página destacada na topbar (aliases `absolem` e `organizador` caem em `ia`). */
 export function resolveTopbarActivePage(currentPage) {
-  return resolvePageTarget(currentPage)?.page ?? null
+  const resolved = resolvePageTarget(currentPage)?.page ?? null
+  return resolved === 'organizador' ? 'ia' : resolved
 }
 
 /**
@@ -21,8 +23,6 @@ export function resolveTopbarActivePage(currentPage) {
  *   currentPage?: string,
  *   onNavigate?: ((page: string) => void) | null,
  *   onOpenSearch?: (() => void) | null,
- *   onOpenOrganizer?: (() => void) | null,
- *   onEnterBigPicture?: (() => void) | null,
  *   onToggleMenu?: (() => void) | null,
  *   menuOpen?: boolean,
  *   menuId?: string
@@ -54,7 +54,11 @@ export function createTopbar(options = {}) {
     button.type = 'button'
     button.className = 'kolnd-topbar__item'
     button.dataset.navId = item.id
-    button.textContent = item.label
+    const itemIcon = createNavIcon(doc, item.icon, 'kolnd-nav-icon kolnd-topbar__item-icon')
+    const itemLabel = doc.createElement('span')
+    itemLabel.className = 'kolnd-topbar__item-label'
+    itemLabel.textContent = item.label
+    button.append(itemIcon, itemLabel)
     const onClick = () => {
       if (state.destroyed) return
       if (typeof options.onNavigate === 'function') options.onNavigate(item.id)
@@ -69,42 +73,6 @@ export function createTopbar(options = {}) {
   const actions = doc.createElement('div')
   actions.className = 'kolnd-topbar__actions'
 
-  // Big Picture: ícone + rótulo; abaixo de 1100 px o texto some e o
-  // aria-label mantém o nome acessível (mesmo comportamento do Electron).
-  if (typeof options.onEnterBigPicture === 'function') {
-    const bpButton = doc.createElement('button')
-    bpButton.type = 'button'
-    bpButton.className = 'kolnd-topbar__action kolnd-topbar__action--bigpicture'
-    bpButton.dataset.topbarAction = 'big-picture'
-    bpButton.setAttribute('aria-label', 'Abrir Big Picture')
-    bpButton.title = 'Abrir Big Picture'
-    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('class', 'kolnd-topbar__icon')
-    svg.setAttribute('viewBox', '0 0 16 16')
-    svg.setAttribute('width', '15')
-    svg.setAttribute('height', '15')
-    svg.setAttribute('fill', 'currentColor')
-    svg.setAttribute('aria-hidden', 'true')
-    svg.setAttribute('focusable', 'false')
-    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path')
-    path.setAttribute(
-      'd',
-      'M6.5 7h-3v1.5h1v1H6v1h1v-1h1V8.5H7V7Zm7.3.6a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8Zm-1.9-1.4a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8ZM14.6 4H9.4a3 3 0 0 0-2.2 1L3 9.4A2.4 2.4 0 0 0 6.9 12l.5-.7h5.2l.5.7a2.4 2.4 0 0 0 3.9-2.6l-4.2-4.4A3 3 0 0 0 14.6 4Z'
-    )
-    svg.append(path)
-    const bpLabel = doc.createElement('span')
-    bpLabel.className = 'kolnd-topbar__bp-label'
-    bpLabel.textContent = 'Big Picture'
-    bpButton.append(svg, bpLabel)
-    const onBpClick = () => {
-      if (state.destroyed) return
-      options.onEnterBigPicture()
-    }
-    bpButton.addEventListener('click', onBpClick)
-    listeners.push(() => bpButton.removeEventListener('click', onBpClick))
-    actions.append(bpButton)
-  }
-
   if (typeof options.onOpenSearch === 'function') {
     const searchButton = doc.createElement('button')
     searchButton.type = 'button'
@@ -112,13 +80,14 @@ export function createTopbar(options = {}) {
     searchButton.dataset.topbarAction = 'search'
     searchButton.setAttribute('aria-label', 'Buscar no Hub (atalho /)')
     searchButton.title = 'Buscar no Hub (atalho /)'
+    const searchIcon = createNavIcon(doc, 'search', 'kolnd-nav-icon kolnd-topbar__icon')
     const searchLabel = doc.createElement('span')
     searchLabel.textContent = 'Buscar…'
     const kbd = doc.createElement('kbd')
     kbd.className = 'kolnd-topbar__kbd'
     kbd.setAttribute('aria-hidden', 'true')
     kbd.textContent = '/'
-    searchButton.append(searchLabel, kbd)
+    searchButton.append(searchIcon, searchLabel, kbd)
     const onClick = () => {
       if (state.destroyed) return
       options.onOpenSearch()
@@ -126,24 +95,6 @@ export function createTopbar(options = {}) {
     searchButton.addEventListener('click', onClick)
     listeners.push(() => searchButton.removeEventListener('click', onClick))
     actions.append(searchButton)
-  }
-
-  let organizerButton = null
-  if (typeof options.onOpenOrganizer === 'function') {
-    organizerButton = doc.createElement('button')
-    organizerButton.type = 'button'
-    organizerButton.className = 'kolnd-topbar__action kolnd-topbar__action--organizer'
-    organizerButton.dataset.topbarAction = 'organizador'
-    organizerButton.setAttribute('aria-label', 'Abrir Organizador')
-    organizerButton.title = 'Organizador — Kanban, plano e revisões'
-    organizerButton.textContent = 'Organizador'
-    const onOrganizerClick = () => {
-      if (state.destroyed) return
-      options.onOpenOrganizer()
-    }
-    organizerButton.addEventListener('click', onOrganizerClick)
-    listeners.push(() => organizerButton.removeEventListener('click', onOrganizerClick))
-    actions.append(organizerButton)
   }
 
   let menuButton = null
@@ -155,7 +106,11 @@ export function createTopbar(options = {}) {
     menuButton.setAttribute('aria-haspopup', 'true')
     menuButton.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false')
     menuButton.setAttribute('aria-controls', menuId)
-    menuButton.textContent = 'Mais'
+    const menuIcon = createNavIcon(doc, 'ellipsis', 'kolnd-nav-icon kolnd-topbar__icon')
+    const menuLabel = doc.createElement('span')
+    menuLabel.className = 'kolnd-topbar__item-label'
+    menuLabel.textContent = 'Mais'
+    menuButton.append(menuIcon, menuLabel)
     const onClick = () => {
       if (state.destroyed) return
       options.onToggleMenu()
@@ -175,12 +130,6 @@ export function createTopbar(options = {}) {
       if (active) button.setAttribute('aria-current', 'page')
       else button.removeAttribute('aria-current')
       button.classList.toggle('kolnd-topbar__item--active', active)
-    }
-    if (organizerButton) {
-      const active = state.currentPage === 'organizador'
-      if (active) organizerButton.setAttribute('aria-current', 'page')
-      else organizerButton.removeAttribute('aria-current')
-      organizerButton.classList.toggle('kolnd-topbar__action--active', active)
     }
     if (menuButton) {
       menuButton.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false')

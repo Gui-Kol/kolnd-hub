@@ -27,6 +27,8 @@ pub const HUD_WIDTH_STEP: u32 = 10;
 pub const HUD_DEFAULT_WIDTH: u32 = 300;
 pub const HUD_DEFAULT_BACKGROUND_OPACITY: u32 = 60;
 pub const HUD_MAX_SHORTCUT_LENGTH: usize = 64;
+/// Chaves das categorias do HUD (interruptor principal de cada grupo).
+pub const HUD_CATEGORY_KEYS: [&str; 6] = ["fps", "cpu", "gpu", "ram", "energy", "footer"];
 
 pub const MAX_APP_SECTIONS: usize = 20;
 pub const MAX_SECTION_NAME_LENGTH: usize = 32;
@@ -35,9 +37,6 @@ pub const MAX_GAME_COLLECTIONS: usize = 30;
 pub const MAX_GAME_COLLECTION_TAGS: usize = 8;
 pub const MAX_COLLECTION_NAME_LENGTH: usize = 24;
 pub const MAX_PLAYTIME_DAYS: usize = 60;
-
-pub const BIG_PICTURE_DEFAULT_HUD_BUTTON: u32 = 11;
-pub const BIG_PICTURE_MAX_HUD_BUTTON: u32 = 15;
 
 pub const CHAT_HOST: &str = "golive.nemtudo.me";
 pub const CHAT_LAST_PATH_MAX_LENGTH: usize = 300;
@@ -80,7 +79,6 @@ pub struct Config {
     pub hud: HudConfig,
     pub atalhos: ShortcutPrefs,
     pub chat_prefs: ChatPrefs,
-    pub big_picture: BigPicturePrefs,
     pub game_suspension: GameSuspensionPrefs,
     pub saude_history: Vec<SaudeAmostra>,
     pub saude_alertas: SaudeAlertasPrefs,
@@ -112,10 +110,6 @@ impl Config {
             chat_prefs: raw
                 .get("chatPrefs")
                 .map(normalize_chat_prefs)
-                .unwrap_or_default(),
-            big_picture: raw
-                .get("bigPicture")
-                .map(normalize_big_picture_prefs)
                 .unwrap_or_default(),
             game_suspension: raw
                 .get("gameSuspension")
@@ -812,6 +806,33 @@ impl Default for HudItems {
     }
 }
 
+/// Interruptores principais das categorias do HUD. Desligar uma categoria
+/// oculta todas as suas métricas no overlay sem apagar `HudItems`: o efetivo é
+/// `categoria && item`. Padrão: todas ligadas (compatível com configs antigas).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HudCategories {
+    pub fps: bool,
+    pub cpu: bool,
+    pub gpu: bool,
+    pub ram: bool,
+    pub energy: bool,
+    pub footer: bool,
+}
+
+impl Default for HudCategories {
+    fn default() -> Self {
+        Self {
+            fps: true,
+            cpu: true,
+            gpu: true,
+            ram: true,
+            energy: true,
+            footer: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HudConfig {
@@ -821,6 +842,7 @@ pub struct HudConfig {
     pub scale: HudScale,
     pub background_opacity: u32,
     pub items: HudItems,
+    pub categories: HudCategories,
 }
 
 impl Default for HudConfig {
@@ -832,6 +854,7 @@ impl Default for HudConfig {
             scale: HudScale::Normal,
             background_opacity: HUD_DEFAULT_BACKGROUND_OPACITY,
             items: HudItems::default(),
+            categories: HudCategories::default(),
         }
     }
 }
@@ -998,7 +1021,31 @@ pub fn normalize_hud_items(input: &Value) -> HudItems {
     set(raw, "energy.gpu", &mut items.energy_gpu);
     set(raw, "energy.platform", &mut items.energy_platform);
     set(raw, "updated", &mut items.updated);
+    // FPS é obrigatório na sobreposição: não permitimos iniciar com FPS desligado.
+    items.fps = true;
     items
+}
+
+/// Normaliza as categorias do HUD (bool por chave conhecida; lixo cai em `true`).
+pub fn normalize_hud_categories(input: &Value) -> HudCategories {
+    let mut categories = HudCategories::default();
+    let Some(raw) = input.as_object() else {
+        return categories;
+    };
+    fn set(raw: &Map<String, Value>, key: &str, slot: &mut bool) {
+        if let Some(value) = raw.get(key).and_then(Value::as_bool) {
+            *slot = value;
+        }
+    }
+    set(raw, "fps", &mut categories.fps);
+    set(raw, "cpu", &mut categories.cpu);
+    set(raw, "gpu", &mut categories.gpu);
+    set(raw, "ram", &mut categories.ram);
+    set(raw, "energy", &mut categories.energy);
+    set(raw, "footer", &mut categories.footer);
+    // A categoria FPS é sempre ativa junto com o item `fps`.
+    categories.fps = true;
+    categories
 }
 
 pub fn normalize_hud_config(input: &Value) -> HudConfig {
@@ -1031,6 +1078,15 @@ pub fn normalize_hud_config(input: &Value) -> HudConfig {
         .and_then(|obj| obj.get("items"))
         .map(normalize_hud_items)
         .unwrap_or_default();
+    let categories = raw
+        .and_then(|obj| obj.get("categories"))
+        .map(normalize_hud_categories)
+        .unwrap_or_default();
+    let mut items = items;
+    let mut categories = categories;
+    // Reforça o FPS obrigatório mesmo se alguma normalização futura mudar.
+    items.fps = true;
+    categories.fps = true;
     HudConfig {
         shortcut,
         visible,
@@ -1038,91 +1094,19 @@ pub fn normalize_hud_config(input: &Value) -> HudConfig {
         scale,
         background_opacity,
         items,
+        categories,
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
-pub struct ShortcutPrefs {
-    pub big_picture: Option<String>,
+pub struct ShortcutPrefs {}
+
+pub fn normalize_shortcut_prefs(_input: &Value) -> ShortcutPrefs {
+    ShortcutPrefs::default()
 }
 
-fn normalize_binding(value: Option<&Value>) -> Option<String> {
-    match value {
-        Some(Value::String(text)) if text.is_empty() => None,
-        Some(Value::String(text)) => normalize_accelerator(text),
-        _ => None,
-    }
-}
-
-pub fn normalize_shortcut_prefs(input: &Value) -> ShortcutPrefs {
-    let Some(raw) = input.as_object() else {
-        return ShortcutPrefs::default();
-    };
-    ShortcutPrefs {
-        big_picture: normalize_binding(raw.get("bigPicture")),
-    }
-}
-
-// ── Big Picture, Chat e suspensão durante o jogo ─────────────────────────
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct BigPicturePrefs {
-    pub monitor_id: Option<String>,
-    pub hud_button: Option<u32>,
-    pub sounds: bool,
-}
-
-impl Default for BigPicturePrefs {
-    fn default() -> Self {
-        Self {
-            monitor_id: None,
-            hud_button: Some(BIG_PICTURE_DEFAULT_HUD_BUTTON),
-            sounds: true,
-        }
-    }
-}
-
-pub(crate) fn is_monitor_id(value: &str) -> bool {
-    if char_len(value) > 32 {
-        return false;
-    }
-    let digits = value.strip_prefix('-').unwrap_or(value);
-    (1..=20).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
-}
-
-pub fn normalize_big_picture_prefs(input: &Value) -> BigPicturePrefs {
-    let raw = input.as_object();
-    let monitor_id = raw
-        .and_then(|obj| obj.get("monitorId"))
-        .and_then(Value::as_str)
-        .filter(|value| is_monitor_id(value))
-        .map(str::to_owned);
-    let hud_button = match raw.and_then(|obj| obj.get("hudButton")) {
-        None => Some(BIG_PICTURE_DEFAULT_HUD_BUTTON),
-        Some(Value::Null) => None,
-        Some(value) => match value.as_f64() {
-            Some(number)
-                if number.is_finite()
-                    && number.fract() == 0.0
-                    && (0.0..=BIG_PICTURE_MAX_HUD_BUTTON as f64).contains(&number) =>
-            {
-                Some(number as u32)
-            }
-            _ => Some(BIG_PICTURE_DEFAULT_HUD_BUTTON),
-        },
-    };
-    let sounds = raw
-        .and_then(|obj| obj.get("sounds"))
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    BigPicturePrefs {
-        monitor_id,
-        hud_button,
-        sounds,
-    }
-}
+// ── Chat e suspensão durante o jogo ──────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

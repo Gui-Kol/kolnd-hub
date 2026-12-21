@@ -2,10 +2,15 @@
 //
 // Vanilla ESM sem dependências. Reutiliza `MEGA_MENU_NAV_ITEMS` de
 // `navigation.mjs` (com "IA" no lugar de "Absolem") e ações reais do app:
-// Big Picture (opcional), Buscar no Hub e Encerrar Hub (opcional). Não é modal:
+// Buscar no Hub e Encerrar Hub (opcional). Não é modal:
 // sem scrim e sem focus trap; o shell fecha no Esc/clique fora e devolve o foco.
 
-import { buildMegaMenuNavItems, resolvePageTarget } from './navigation.mjs'
+import {
+  IA_SUBMENU_LABEL,
+  buildMegaMenuNavItems,
+  createNavIcon,
+  resolvePageTarget
+} from './navigation.mjs'
 
 export const MEGA_MENU_CLASS = 'kolnd-megamenu'
 
@@ -20,7 +25,6 @@ export const MEGA_MENU_CLASS = 'kolnd-megamenu'
  *   version?: string | null,
  *   onNavigate?: ((page: string) => void) | null,
  *   onOpenSearch?: (() => void) | null,
- *   onEnterBigPicture?: (() => void) | null,
  *   onExit?: (() => void) | null,
  *   onClose?: (() => void) | null,
  *   container?: Element | null
@@ -35,6 +39,8 @@ export function createMegaMenu(options = {}) {
     destroyed: false
   }
   const navButtons = new Map()
+  const navItems = new Map()
+  const subButtons = new Map()
   const listeners = []
 
   const root = doc.createElement('div')
@@ -57,7 +63,7 @@ export function createMegaMenu(options = {}) {
     if (typeof action === 'function') action()
   }
 
-  function createItem(item, { tone = 'default', kbd = null, onActivate } = {}) {
+  function createItem(item, { tone = 'default', kbd = null, icon = null, onActivate } = {}) {
     const button = doc.createElement('button')
     button.type = 'button'
     button.className = 'kolnd-megamenu__item'
@@ -65,12 +71,16 @@ export function createMegaMenu(options = {}) {
     button.dataset.menuItem = item.id
     if (item.page) button.dataset.navigationId = item.id
 
+    const iconTile = createEl('span', 'kolnd-megamenu__item-icon')
+    iconTile.setAttribute('aria-hidden', 'true')
+    iconTile.append(createNavIcon(doc, icon ?? item.icon ?? 'monitor', 'kolnd-nav-icon'))
+
     const textWrap = createEl('span', 'kolnd-megamenu__item-text')
     textWrap.append(createEl('span', 'kolnd-megamenu__item-label', item.label))
     if (item.description) {
       textWrap.append(createEl('span', 'kolnd-megamenu__item-description', item.description))
     }
-    button.append(textWrap)
+    button.append(iconTile, textWrap)
     if (kbd) {
       const kbdEl = createEl('kbd', 'kolnd-megamenu__kbd', kbd)
       kbdEl.setAttribute('aria-hidden', 'true')
@@ -85,18 +95,56 @@ export function createMegaMenu(options = {}) {
 
   const columns = createEl('div', 'kolnd-megamenu__columns')
 
+  function navigateToItem(item) {
+    if (typeof options.onNavigate !== 'function') return
+    options.onNavigate(item.page, {
+      iaTab: item.iaTab ?? null,
+      absolemTab: item.absolemTab ?? null,
+      source: 'megamenu'
+    })
+  }
+
   // ── Navegação ──────────────────────────────────────────────────────────
   const navColumn = createEl('section', 'kolnd-megamenu__column')
   navColumn.append(createEl('p', 'kolnd-megamenu__heading', 'Navegação'))
   const navList = createEl('div', 'kolnd-megamenu__list')
   for (const item of buildMegaMenuNavItems({ pcName: options.pcName })) {
     const button = createItem(item, {
-      onActivate: () => {
-        if (typeof options.onNavigate === 'function') options.onNavigate(item.page)
-      }
+      onActivate: () => navigateToItem(item)
     })
     navButtons.set(item.id, button)
-    navList.append(button)
+    navItems.set(item.id, item)
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      // Seção de IA do Absolem: sub-entradas (ex.: Organizador) agrupadas sob
+      // o item IA em vez de virarem itens de nível superior.
+      const group = createEl('div', 'kolnd-megamenu__group')
+      group.dataset.megamenuGroup = item.id
+      const subnav = createEl('div', 'kolnd-megamenu__list kolnd-megamenu__subnav')
+      subnav.dataset.megamenuSubnav = item.id
+      const subheading = createEl(
+        'p',
+        'kolnd-megamenu__heading kolnd-megamenu__subheading',
+        IA_SUBMENU_LABEL
+      )
+      subheading.id = `${root.id}-subheading-${item.id}`
+      subnav.setAttribute('role', 'group')
+      subnav.setAttribute('aria-labelledby', subheading.id)
+      subnav.append(subheading)
+      for (const child of item.children) {
+        const childButton = createItem(child, {
+          onActivate: () => navigateToItem(child)
+        })
+        childButton.classList.add('kolnd-megamenu__item--sub')
+        childButton.dataset.megamenuSubitem = child.id
+        childButton.dataset.parentItem = item.id
+        subButtons.set(child.id, childButton)
+        subnav.append(childButton)
+      }
+      group.append(button, subnav)
+      navList.append(group)
+    } else {
+      navList.append(button)
+    }
   }
   navColumn.append(navList)
   columns.append(navColumn)
@@ -106,19 +154,11 @@ export function createMegaMenu(options = {}) {
   actionsColumn.append(createEl('p', 'kolnd-megamenu__heading', 'Ações'))
   const actionsList = createEl('div', 'kolnd-megamenu__list')
 
-  if (typeof options.onEnterBigPicture === 'function') {
-    actionsList.append(
-      createItem(
-        { id: 'big-picture', label: 'Big Picture', description: 'Modo tela cheia para jogar' },
-        { onActivate: options.onEnterBigPicture }
-      )
-    )
-  }
   if (typeof options.onOpenSearch === 'function') {
     actionsList.append(
       createItem(
         { id: 'search', label: 'Buscar no Hub', description: 'Páginas, apps e jogos' },
-        { kbd: '/', onActivate: options.onOpenSearch }
+        { icon: 'search', kbd: '/', onActivate: options.onOpenSearch }
       )
     )
   }
@@ -126,7 +166,7 @@ export function createMegaMenu(options = {}) {
     actionsList.append(
       createItem(
         { id: 'exit', label: 'Encerrar Hub', description: 'Fecha tudo e encerra' },
-        { tone: 'danger', onActivate: options.onExit }
+        { tone: 'danger', icon: 'power', onActivate: options.onExit }
       )
     )
   }
@@ -140,6 +180,16 @@ export function createMegaMenu(options = {}) {
 
   function sync() {
     for (const [id, button] of navButtons) {
+      const item = navItems.get(id)
+      const current = state.currentPage === id
+      const hasActiveChild =
+        Array.isArray(item?.children) &&
+        item.children.some((child) => child.id === state.currentPage)
+      if (current) button.setAttribute('aria-current', 'page')
+      else button.removeAttribute('aria-current')
+      button.classList.toggle('kolnd-megamenu__item--active', current || hasActiveChild)
+    }
+    for (const [id, button] of subButtons) {
       const active = state.currentPage === id
       if (active) button.setAttribute('aria-current', 'page')
       else button.removeAttribute('aria-current')
@@ -163,6 +213,8 @@ export function createMegaMenu(options = {}) {
     for (const remove of listeners) remove()
     listeners.length = 0
     navButtons.clear()
+    navItems.clear()
+    subButtons.clear()
     if (root.parentNode) root.parentNode.removeChild(root)
   }
 

@@ -91,10 +91,15 @@ import {
   formatShutdownRemaining,
   formatVramGb,
   normalizeHudItems,
+  normalizeHudCategories,
+  effectiveHudItem,
   normalizePowerActionResult,
   normalizePowerScheduleStatus,
   remainingShutdownSeconds,
   validateShutdownMinutes,
+  HUD_CATEGORIES,
+  HUD_CATEGORY_IDS,
+  HUD_DEFAULT_CATEGORIES,
   HUD_ITEM_TOGGLES,
   HUD_DEFAULT_ITEMS
 } from './meuPcScreen.mjs'
@@ -945,26 +950,103 @@ test('desligamento programado: validacao, normalizacao e formatacao', () => {
 })
 
 test('itens do HUD: defaults, normalizacao e formulario', () => {
-  assert.ok(HUD_ITEM_TOGGLES.length >= 6)
+  assert.equal(HUD_CATEGORIES.length, 6)
+  assert.deepEqual([...HUD_CATEGORY_IDS], ['fps', 'cpu', 'gpu', 'ram', 'energy', 'footer'])
+  assert.equal(HUD_ITEM_TOGGLES.length, 26)
+  assert.equal(new Set(HUD_ITEM_TOGGLES.map((item) => item.key)).size, 26)
+  for (const item of HUD_ITEM_TOGGLES) {
+    assert.ok(HUD_CATEGORY_IDS.includes(item.category), `categoria inválida: ${item.key}`)
+    assert.equal(item.key in HUD_DEFAULT_ITEMS, true)
+  }
+  assert.equal('cpu.clock' in HUD_DEFAULT_ITEMS, true)
+  assert.equal('gpu.memClock' in HUD_DEFAULT_ITEMS, true)
+  assert.equal('energy.platform' in HUD_DEFAULT_ITEMS, true)
   assert.equal(HUD_DEFAULT_ITEMS.fps, true)
+  assert.equal(HUD_DEFAULT_ITEMS['cpu.clock'], true)
+  assert.equal(HUD_DEFAULT_ITEMS['cpu.power'], true)
+  assert.equal(HUD_DEFAULT_ITEMS['ram.clock'], false)
+  assert.equal(HUD_DEFAULT_ITEMS['energy.total'], true)
+  assert.equal(HUD_DEFAULT_ITEMS['energy.cpu'], false)
   assert.equal(HUD_DEFAULT_ITEMS.updated, false)
   assert.deepEqual(normalizeHudItems(undefined), { ...HUD_DEFAULT_ITEMS })
+  // FPS é obrigatório: pedido para desligar é forçado de volta para ligado.
   assert.deepEqual(normalizeHudItems({ fps: false, process: 'x', extra: true }), {
     ...HUD_DEFAULT_ITEMS,
-    fps: false
+    fps: true
+  })
+  assert.deepEqual(normalizeHudItems({ fps: false, 'cpu.clock': false }), {
+    ...HUD_DEFAULT_ITEMS,
+    fps: true,
+    'cpu.clock': false
   })
   assert.deepEqual(normalizeHudItems([1, 2]), { ...HUD_DEFAULT_ITEMS })
+  assert.deepEqual(normalizeHudCategories(undefined), { ...HUD_DEFAULT_CATEGORIES })
+  assert.deepEqual(normalizeHudCategories({ fps: false, cpu: false, ram: 'x' }), {
+    ...HUD_DEFAULT_CATEGORIES,
+    fps: true,
+    cpu: false
+  })
+  assert.deepEqual(normalizeHudCategories([1]), { ...HUD_DEFAULT_CATEGORIES })
+  assert.equal(
+    HUD_ITEM_TOGGLES.find((item) => item.key === 'fps').description,
+    'Sempre ativo ao iniciar a sobreposição'
+  )
+  assert.equal(
+    effectiveHudItem(
+      { ...HUD_DEFAULT_ITEMS, fps: false },
+      { ...HUD_DEFAULT_CATEGORIES, fps: false },
+      'fps'
+    ),
+    true
+  )
+  assert.equal(
+    effectiveHudItem(
+      { ...HUD_DEFAULT_ITEMS, frametime: false },
+      { ...HUD_DEFAULT_CATEGORIES },
+      'frametime'
+    ),
+    false
+  )
+  assert.equal(
+    effectiveHudItem(
+      { ...HUD_DEFAULT_ITEMS, 'cpu.usage': true },
+      { ...HUD_DEFAULT_CATEGORIES, cpu: false },
+      'cpu.usage'
+    ),
+    false
+  )
+  assert.equal(
+    effectiveHudItem(
+      { ...HUD_DEFAULT_ITEMS, 'cpu.usage': false },
+      { ...HUD_DEFAULT_CATEGORIES, cpu: true },
+      'cpu.usage'
+    ),
+    false
+  )
+  assert.equal(
+    effectiveHudItem(
+      { ...HUD_DEFAULT_ITEMS, 'cpu.usage': true },
+      { ...HUD_DEFAULT_CATEGORIES, cpu: true },
+      'cpu.usage'
+    ),
+    true
+  )
+  assert.equal(effectiveHudItem(HUD_DEFAULT_ITEMS, HUD_DEFAULT_CATEGORIES, 'nao.existe'), false)
   const withItems = validateHudForm({
     shortcut: 'Shift+Insert',
     visible: false,
     width: 300,
     scale: 'normal',
     backgroundOpacity: 60,
-    items: { fps: false }
+    items: { fps: false },
+    categories: { energy: false }
   })
   assert.equal(withItems.ok, true)
-  assert.equal(withItems.values.items.fps, false)
+  assert.equal(withItems.values.items.fps, true)
   assert.equal(withItems.values.items.frametime, true)
+  assert.equal(withItems.values.categories.fps, true)
+  assert.equal(withItems.values.categories.energy, false)
+  assert.equal(withItems.values.categories.cpu, true)
 })
 
 test('GPU do monitor: descricao, VRAM e historico', () => {

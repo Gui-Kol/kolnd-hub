@@ -204,10 +204,31 @@ formato e lança `Error` com a mensagem pt-BR do backend (sem ecoar valores).
   único (`-EncodedCommand`) e executa o supervisor que grava `latest.json`
   (schema 2) a cada 1 s. A sobreposição é uma janela Tauri própria
   (`label: hud`, `hud.html`) transparente, sempre no topo, sem foco e com
-  clique atravessando, exibindo `123 FPS` + frametime/processo ou `—` + motivo;
-  `hud.visible/width/scale/backgroundOpacity/shortcut` são respeitados e o
-  atalho global (dono único `ShortcutManager`) alterna mostrar/ocultar. O
-  preview local da aba continua disponível como espelho.
+  clique atravessando. Exibe todas as 26 chaves de `hud.items` em 6 categorias
+  (`hud.categories`: FPS, CPU, GPU, RAM, Energia e Rodapé), cada uma com
+  interruptor principal que oculta o grupo no overlay sem apagar as
+  preferências individuais (efetivo = categoria ligada E item ligado). O
+  rodapé mostra a hora da última atualização (`updatedAt` do payload). Métricas
+  sem leitura real aparecem como `N/D` (CPU/plataforma/total de energia não têm
+  medição real sem elevação; GPU usa NVML; clock/tensão de CPU/RAM vêm do
+  SMBIOS cacheado; temperatura da CPU vem do ACPI cacheado); estados de FPS
+  sem leitura `live` continuam `—` + motivo. A altura da janela é recalculada
+  a partir das linhas efetivamente visíveis (`overlay_height_for`), sem deixar
+  espaços vazios. `hud.visible/width/scale/backgroundOpacity/shortcut` são
+  respeitados e o atalho global (dono único `ShortcutManager`) alterna
+  mostrar/ocultar. O FPS é obrigatório: categoria e item `fps` ficam sempre
+  ligados (normalização/validação/payload forçam `true`; a UI mostra os dois
+  switches fixos em ligado com a dica “Sempre ativo ao iniciar a sobreposição”),
+  enquanto frametime, processo, CPU, GPU, RAM, energia e rodapé continuam
+  configuráveis. Ao exibir a sobreposição (botão/select, atalho global ou
+  `visible` persistido no boot), a captura do PresentMon é ativada
+  automaticamente em background com um único UAC por execução do app; se o
+  usuário cancelar/falhar, o estado fica em `captureActivation` no
+  `system_hud_status` e a UI mostra apenas o botão de retry “Tentar ativar
+  captura de FPS”. A UI de configuração organiza os cartões em duas linhas
+  (FPS | CPU | GPU e RAM | ENERGIA | RODAPÉ) com switches âmbar e persiste
+  mudanças de itens/categorias imediatamente via patch parcial. O preview
+  local da aba continua disponível como espelho.
 
 ## Testes
 
@@ -277,9 +298,12 @@ abrir `screens/meuPc/meuPcScreen-preview.html` (ex.:
    também exibe modelos de CPU/GPU, temperatura, energia (W com origem),
    bateria, uptime, sparklines de disco/rede e processos com tempo de CPU.
 10. **HUD FPS** mostra motor embarcado, FPS `live`, salvar configuração,
-    capturar atalho, seleção de itens do overlay (FPS, frametime, processo,
-    CPU/GPU/RAM/hora — refletida em tempo real), mostrar/ocultar (destrói a
-    janela `hud` de verdade) e a sobreposição fixa no canto superior esquerdo.
+    capturar atalho, 6 cartões de categoria com interruptor principal e
+    interruptores individuais das 26 métricas (FPS fixo em ligado; demais
+    refletidos no overlay em tempo real e persistidos em patch parcial),
+    mostrar/ocultar (destrói a janela `hud` de verdade; ao mostrar, a captura
+    de FPS é auto-ativada e só há botão de retry se falhar/cancelar) e a
+    sobreposição fixa no canto superior esquerdo.
 
 ### Desligamento programado (Vídeo e energia)
 

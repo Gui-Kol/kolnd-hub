@@ -1,14 +1,13 @@
 //! Atalhos globais do Kolnd Hub (Task 14).
 //!
-//! Espelha `kolnd-hub/src/shared/shortcuts.ts` + `main/hud/index.ts`: duas ações
-//! (`hud`, `bigPicture`) com accelerator validado no formato canônico
-//! (`Control+Alt+K`). O HUD continua sendo a fonte do `hud.shortcut`; Big
-//! Picture vive na chave `atalhos` do store.
+//! Espelha `kolnd-hub/src/shared/shortcuts.ts` + `main/hud/index.ts`: uma ação
+//! (`hud`) com accelerator validado no formato canônico (`Control+Alt+K`). O
+//! HUD continua sendo a fonte do `hud.shortcut`.
 //!
 //! Regras:
 //! - `null` ou string vazia **desativam** sem erro;
 //! - entrada de tipo/formato inválido é recusada sem alterar o estado;
-//! - conflito entre as duas ações é detectado pela forma canônica;
+//! - conflito entre ações é detectado pela forma canônica;
 //! - um único `ShortcutManager` registra/desregistra os atalhos (`HotkeyManager`
 //!   por ação), com **rollback** do atalho anterior quando o registro novo ou a
 //!   gravação na store falha;
@@ -23,7 +22,7 @@ use crate::hud::hotkey::HotkeyManager;
 use crate::ipc::validation::{ValidationError, ValidationFailure, ValidatorRule, Whitelist};
 use crate::logger;
 use crate::store::{ConfigKey, ConfigStore};
-use crate::store_schema::{normalize_accelerator, Config, ShortcutPrefs};
+use crate::store_schema::{normalize_accelerator, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -42,17 +41,15 @@ pub const SHORTCUT_TRIGGERED_EVENT: &str = "shortcuts:triggered";
 #[serde(rename_all = "camelCase")]
 pub enum ShortcutAction {
     Hud,
-    BigPicture,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 2] = [Self::Hud, Self::BigPicture];
-    pub const NAMES: [&'static str; 2] = ["hud", "bigPicture"];
+    pub const ALL: [Self; 1] = [Self::Hud];
+    pub const NAMES: [&'static str; 1] = ["hud"];
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "hud" => Some(Self::Hud),
-            "bigPicture" => Some(Self::BigPicture),
             _ => None,
         }
     }
@@ -60,7 +57,6 @@ impl ShortcutAction {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Hud => "hud",
-            Self::BigPicture => "bigPicture",
         }
     }
 
@@ -68,7 +64,6 @@ impl ShortcutAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::Hud => "HUD",
-            Self::BigPicture => "Big Picture",
         }
     }
 
@@ -76,7 +71,6 @@ impl ShortcutAction {
     pub fn pref_key(self) -> Option<&'static str> {
         match self {
             Self::Hud => None,
-            Self::BigPicture => Some("bigPicture"),
         }
     }
 }
@@ -92,12 +86,11 @@ pub struct ShortcutBindingStatus {
     pub error: Option<String>,
 }
 
-/// Estado das duas ações (`shortcuts:get`).
+/// Estado da ação (`shortcuts:get`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShortcutsStatus {
     pub hud: ShortcutBindingStatus,
-    pub big_picture: ShortcutBindingStatus,
 }
 
 /// Resultado do IPC `shortcuts:set`.
@@ -114,36 +107,32 @@ pub struct ShortcutSetResult {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShortcutAccelerators {
     pub hud: Option<String>,
-    pub big_picture: Option<String>,
 }
 
 impl ShortcutAccelerators {
-    /// Extrai os dois accelerators do snapshot do `config.json`.
+    /// Extrai o accelerator do snapshot do `config.json`.
     pub fn from_config(config: &Config) -> Self {
         Self {
             hud: config.hud.shortcut.clone(),
-            big_picture: config.atalhos.big_picture.clone(),
         }
     }
 
     pub fn get(&self, action: ShortcutAction) -> Option<&str> {
         match action {
             ShortcutAction::Hud => self.hud.as_deref(),
-            ShortcutAction::BigPicture => self.big_picture.as_deref(),
         }
     }
 
     pub fn set(&mut self, action: ShortcutAction, value: Option<String>) {
         match action {
             ShortcutAction::Hud => self.hud = value,
-            ShortcutAction::BigPicture => self.big_picture = value,
         }
     }
 }
 
 // ── Validação e conflito (lógica pura, testada) ───────────────────────────
 
-/// Valida o nome de uma ação pela allowlist (`hud`, `bigPicture`).
+/// Valida o nome de uma ação pela allowlist (`hud`).
 pub fn validate_action_value(value: &Value) -> Result<ShortcutAction, ValidationError> {
     let raw = Whitelist {
         field: "action",
@@ -208,7 +197,7 @@ pub fn conflict_error(action: ShortcutAction) -> String {
     format!("Este atalho já está em uso por {}.", action.label())
 }
 
-/// Grava o accelerator de uma ação na store (chave `hud` ou `atalhos`).
+/// Grava o accelerator de uma ação na store (chave `hud`).
 pub fn save_binding(
     store: &ConfigStore,
     action: ShortcutAction,
@@ -221,16 +210,9 @@ pub fn save_binding(
             hud.shortcut = accelerator.map(str::to_owned);
             serde_json::to_value(&hud).map_err(|_| SAVE_SHORTCUT_ERROR.to_owned())?
         }
-        ShortcutAction::BigPicture => {
-            let mut prefs: ShortcutPrefs = snapshot.atalhos;
-            prefs.big_picture = accelerator.map(str::to_owned);
-            serde_json::to_value(&prefs).map_err(|_| SAVE_SHORTCUT_ERROR.to_owned())?
-        }
     };
-    let key = if action == ShortcutAction::Hud {
-        ConfigKey::Hud
-    } else {
-        ConfigKey::Atalhos
+    let key = match action {
+        ShortcutAction::Hud => ConfigKey::Hud,
     };
     store.set_key(key, &value).map(|_| ()).map_err(|err| {
         logger::warn("shortcuts", &format!("falha ao salvar atalho: {err}"));
@@ -309,28 +291,24 @@ struct Binding {
 #[derive(Debug, Clone, Default)]
 struct ShortcutInner {
     hud: Binding,
-    big_picture: Binding,
 }
 
 impl ShortcutInner {
     fn get(&self, action: ShortcutAction) -> &Binding {
         match action {
             ShortcutAction::Hud => &self.hud,
-            ShortcutAction::BigPicture => &self.big_picture,
         }
     }
 
     fn set(&mut self, action: ShortcutAction, binding: Binding) {
         match action {
             ShortcutAction::Hud => self.hud = binding,
-            ShortcutAction::BigPicture => self.big_picture = binding,
         }
     }
 
     fn accelerators(&self) -> ShortcutAccelerators {
         ShortcutAccelerators {
             hud: self.hud.accelerator.clone(),
-            big_picture: self.big_picture.accelerator.clone(),
         }
     }
 
@@ -342,7 +320,6 @@ impl ShortcutInner {
         };
         ShortcutsStatus {
             hud: to_status(&self.hud),
-            big_picture: to_status(&self.big_picture),
         }
     }
 }
@@ -351,7 +328,7 @@ fn noop_handler() -> ShortcutPressHandler {
     Arc::new(|| {})
 }
 
-/// Único dono do registro de atalhos globais do Hub (HUD e Big Picture).
+/// Único dono do registro de atalhos globais do Hub (HUD).
 pub struct ShortcutManager {
     registrar: Box<dyn ShortcutRegistrar>,
     handlers: HashMap<ShortcutAction, ShortcutPressHandler>,
@@ -370,7 +347,7 @@ impl ShortcutManager {
         }
     }
 
-    /// Backend real (Win32) com os callbacks das duas ações.
+    /// Backend real (Win32) com o callback da ação.
     pub fn new_system(handlers: HashMap<ShortcutAction, ShortcutPressHandler>) -> Self {
         Self::new(Box::new(SystemShortcutRegistrar::new()), handlers)
     }
@@ -724,16 +701,10 @@ pub fn dispatch_shortcut(app: &AppHandle, action: ShortcutAction) {
             // `system:hud-toggle` depois de aplicar; o frontend acompanha.
             crate::hud::overlay::toggle_from_shortcut(app);
         }
-        ShortcutAction::BigPicture => {
-            // Mantém o evento avisando o toggle e alterna o modo no backend
-            // (entrar se inativo, sair se ativo) fora da thread do atalho.
-            let _ = app.emit("big-picture:toggle", ());
-            crate::big_picture::toggle_from_shortcut(app);
-        }
     }
 }
 
-/// Callbacks padrão das duas ações (chamam `dispatch_shortcut`).
+/// Callbacks padrão das ações (chamam `dispatch_shortcut`).
 pub fn default_handlers(app: &AppHandle) -> HashMap<ShortcutAction, ShortcutPressHandler> {
     let mut handlers: HashMap<ShortcutAction, ShortcutPressHandler> = HashMap::new();
     for action in ShortcutAction::ALL {

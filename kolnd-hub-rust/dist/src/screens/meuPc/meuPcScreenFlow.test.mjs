@@ -367,18 +367,43 @@ function defaultHudStatus() {
         fps: true,
         frametime: true,
         process: true,
-        'cpu.usage': true,
         'cpu.model': true,
-        'gpu.usage': true,
+        'cpu.usage': true,
+        'cpu.clock': true,
+        'cpu.temp': true,
+        'cpu.voltage': true,
+        'cpu.power': true,
         'gpu.model': true,
+        'gpu.usage': true,
+        'gpu.clock': true,
+        'gpu.temp': true,
+        'gpu.power': true,
         'gpu.vram': true,
+        'gpu.memClock': true,
+        'gpu.fan': true,
         'ram.usage': true,
+        'ram.percent': false,
+        'ram.clock': false,
+        'ram.voltage': false,
+        'energy.total': true,
+        'energy.cpu': false,
+        'energy.gpu': false,
+        'energy.platform': false,
         updated: false
+      },
+      categories: {
+        fps: true,
+        cpu: true,
+        gpu: true,
+        ram: true,
+        energy: true,
+        footer: true
       }
     },
     engineBundled: true,
     fps: { state: 'live', fps: 120, frametimeMs: 8.3, processName: 'game.exe' },
-    shortcutRegistered: true
+    shortcutRegistered: true,
+    captureActivation: 'active'
   }
 }
 
@@ -706,14 +731,17 @@ function createMeuPcFixture(options = {}) {
         return ok(data.hud)
       case 'system_hud_config_set': {
         const payload = args?.payload ?? {}
-        if (payload.items) {
-          data.hud.config = {
-            ...data.hud.config,
-            items: { ...(data.hud.config.items ?? {}), ...payload.items }
-          }
-        } else {
-          data.hud.config = { ...data.hud.config, ...payload }
+        data.hud.config = {
+          ...data.hud.config,
+          ...(payload.items || payload.categories ? {} : payload),
+          items: payload.items
+            ? { ...(data.hud.config.items ?? {}), ...payload.items }
+            : (data.hud.config.items ?? {}),
+          categories: payload.categories
+            ? { ...(data.hud.config.categories ?? {}), ...payload.categories }
+            : (data.hud.config.categories ?? {})
         }
+        if (payload.visible === true) data.hud.captureActivation = 'active'
         return ok(data.hud.config)
       }
       case 'system_hud_fps':
@@ -2374,13 +2402,37 @@ test('HUD FPS: render, captura/limpeza de atalho, salvar/validar, hotkey e overl
         fps: true,
         frametime: true,
         process: true,
-        'cpu.usage': true,
         'cpu.model': true,
-        'gpu.usage': true,
+        'cpu.usage': true,
+        'cpu.clock': true,
+        'cpu.temp': true,
+        'cpu.voltage': true,
+        'cpu.power': true,
         'gpu.model': true,
+        'gpu.usage': true,
+        'gpu.clock': true,
+        'gpu.temp': true,
+        'gpu.power': true,
         'gpu.vram': true,
+        'gpu.memClock': true,
+        'gpu.fan': true,
         'ram.usage': true,
+        'ram.percent': false,
+        'ram.clock': false,
+        'ram.voltage': false,
+        'energy.total': true,
+        'energy.cpu': false,
+        'energy.gpu': false,
+        'energy.platform': false,
         updated: false
+      },
+      categories: {
+        fps: true,
+        cpu: true,
+        gpu: true,
+        ram: true,
+        energy: true,
+        footer: true
       }
     }
   })
@@ -2700,18 +2752,47 @@ test('HUD: itens selecionáveis refletem no overlay em tempo real e somem ao tro
     const panel = panelOf(fixture, 'hud')
     const fpsInput = inputById(fixture, 'kolnd-hud-item-fps')
     assert.equal(fpsInput.checked, true)
+    assert.equal(fpsInput.disabled, true)
+    assert.equal(fpsInput.getAttribute('data-hud-locked'), 'true')
+    const fpsCategoryInput = inputById(fixture, 'kolnd-hud-category-fps')
+    assert.equal(fpsCategoryInput.checked, true)
+    assert.equal(fpsCategoryInput.disabled, true)
+    assert.match(panel.textContent, /Sempre ativo ao iniciar a sobreposição/)
     assert.equal(inputById(fixture, 'kolnd-hud-item-updated').checked, false)
-    assert.ok(panel.querySelector('.kolnd-meu-pc__items-grid'))
+    assert.ok(panel.querySelector('.kolnd-meu-pc__hud-cards-grid'))
+    assert.equal(panel.querySelectorAll('.kolnd-meu-pc__hud-card').length, 6)
+    assert.equal(inputById(fixture, 'kolnd-hud-category-footer').checked, true)
+    // Captura é automática: botão fixo de ativar não existe.
+    assert.equal(findButtonByText(panel, 'Ativar captura de FPS'), null)
+    assert.equal(findButtonByText(panel, 'Tentar ativar captura de FPS'), null)
 
-    // Alternar item persiste imediatamente (payload parcial).
+    // Tentar desligar FPS (item ou categoria) é bloqueado localmente.
+    const setCallsBefore = fixture.calls.filter(
+      (call) => call.command === 'system_hud_config_set'
+    ).length
     fpsInput.checked = false
     fpsInput.dispatch('change')
+    fpsCategoryInput.checked = false
+    fpsCategoryInput.dispatch('change')
+    await flushPromises()
+    assert.equal(fpsInput.checked, true)
+    assert.equal(fpsCategoryInput.checked, true)
+    assert.equal(
+      fixture.calls.filter((call) => call.command === 'system_hud_config_set').length,
+      setCallsBefore
+    )
+
+    // Alternar item configurável persiste imediatamente (payload parcial).
+    const cpuUsageInput = inputById(fixture, 'kolnd-hud-item-cpu-usage')
+    cpuUsageInput.checked = false
+    cpuUsageInput.dispatch('change')
     await flushPromises()
     const itemCall = fixture.calls
       .filter((call) => call.command === 'system_hud_config_set')
       .pop()
-    assert.equal(itemCall.args.payload.items.fps, false)
-    assert.equal(fixture.data.hud.config.items.fps, false)
+    assert.equal(itemCall.args.payload.items['cpu.usage'], false)
+    assert.equal(fixture.data.hud.config.items['cpu.usage'], false)
+    assert.equal(fixture.data.hud.config.items.fps, true)
     assert.equal(fixture.data.hud.config.visible, true)
 
     // Erro ao salvar item mostra toast e recarrega o estado real.
@@ -2749,6 +2830,107 @@ test('HUD: itens selecionáveis refletem no overlay em tempo real e somem ao tro
     await flushPromises()
     assert.equal(lastToast(fixture), 'ocultar falhou')
     assert.equal(overlay.hidden, false)
+    delete fixture.overrides.system_hud_config_set
+    fixture.screen.destroy()
+  } finally {
+    globalThis.setInterval = originalSetInterval
+    globalThis.clearInterval = originalClearInterval
+  }
+})
+
+test('HUD: categorias independentes persistem sem apagar itens e restauram preferências', async () => {
+  const originalSetInterval = globalThis.setInterval
+  const originalClearInterval = globalThis.clearInterval
+  let nextInterval = 0
+  globalThis.setInterval = () => ++nextInterval
+  globalThis.clearInterval = () => {}
+  try {
+    const hud = defaultHudStatus()
+    hud.config.visible = true
+    const fixture = createMeuPcFixture({ data: { hud } })
+    await startScreen(fixture)
+    clickTab(fixture, 'hud')
+    await flushPromises()
+    let panel = panelOf(fixture, 'hud')
+
+    // 6 cartões na ordem exigida.
+    const cards = panel.querySelectorAll('.kolnd-meu-pc__hud-card')
+    assert.deepEqual(
+      cards.map((card) => card.getAttribute('data-hud-category-card')),
+      ['fps', 'cpu', 'gpu', 'ram', 'energy', 'footer']
+    )
+    const cpuCard = panel.querySelector('[data-hud-category-card="cpu"]')
+    assert.equal(cpuCard.getAttribute('data-hud-category-enabled'), 'true')
+    // FPS (categoria e item) fica fixo em ligado; os demais são configuráveis.
+    const lockedFpsCategory = inputById(fixture, 'kolnd-hud-category-fps')
+    const lockedFpsItem = inputById(fixture, 'kolnd-hud-item-fps')
+    assert.equal(lockedFpsCategory.checked, true)
+    assert.equal(lockedFpsCategory.disabled, true)
+    assert.equal(lockedFpsItem.checked, true)
+    assert.equal(lockedFpsItem.disabled, true)
+
+    // Desligar item individual e depois a categoria: patch parcial preserva itens.
+    const cpuModel = inputById(fixture, 'kolnd-hud-item-cpu-model')
+    cpuModel.checked = false
+    cpuModel.dispatch('change')
+    await flushPromises()
+    assert.deepEqual(
+      fixture.calls.filter((call) => call.command === 'system_hud_config_set').pop().args,
+      { payload: { items: { 'cpu.model': false } } }
+    )
+
+    const cpuCategory = inputById(fixture, 'kolnd-hud-category-cpu')
+    cpuCategory.checked = false
+    cpuCategory.dispatch('change')
+    await flushPromises()
+    assert.deepEqual(
+      fixture.calls.filter((call) => call.command === 'system_hud_config_set').pop().args,
+      { payload: { categories: { cpu: false } } }
+    )
+    assert.equal(fixture.data.hud.config.categories.cpu, false)
+    assert.equal(fixture.data.hud.config.items['cpu.usage'], true)
+    assert.equal(fixture.data.hud.config.items['cpu.model'], false)
+    assert.equal(cpuCard.getAttribute('data-hud-category-enabled'), 'false')
+    assert.ok(cpuCard.classList.contains('kolnd-meu-pc__hud-card--off'))
+
+    // Categoria independente: desligar GPU não mexe em CPU nem em itens.
+    const gpuCategory = inputById(fixture, 'kolnd-hud-category-gpu')
+    gpuCategory.checked = false
+    gpuCategory.dispatch('change')
+    await flushPromises()
+    assert.equal(fixture.data.hud.config.categories.gpu, false)
+    assert.equal(fixture.data.hud.config.categories.cpu, false)
+    assert.equal(fixture.data.hud.config.categories.ram, true)
+    assert.equal(fixture.data.hud.config.items['gpu.usage'], true)
+
+    // Recarregar do backend mantém checks individuais e categorias reais.
+    await fixture.screen.loadTab('hud', true)
+    await flushPromises()
+    panel = panelOf(fixture, 'hud')
+    assert.equal(inputById(fixture, 'kolnd-hud-category-cpu').checked, false)
+    assert.equal(inputById(fixture, 'kolnd-hud-category-gpu').checked, false)
+    assert.equal(inputById(fixture, 'kolnd-hud-category-ram').checked, true)
+    assert.equal(inputById(fixture, 'kolnd-hud-item-cpu-usage').checked, true)
+    assert.equal(inputById(fixture, 'kolnd-hud-item-cpu-model').checked, false)
+
+    // Religar CPU restaura as escolhas individuais salvas.
+    const cpuCategoryAgain = inputById(fixture, 'kolnd-hud-category-cpu')
+    cpuCategoryAgain.checked = true
+    cpuCategoryAgain.dispatch('change')
+    await flushPromises()
+    assert.equal(fixture.data.hud.config.categories.cpu, true)
+    assert.equal(fixture.data.hud.config.items['cpu.usage'], true)
+    assert.equal(fixture.data.hud.config.items['cpu.model'], false)
+
+    // Erro ao persistir categoria: toast e recarga restauram o estado real.
+    fixture.overrides.system_hud_config_set = () => Promise.resolve(fail('categoria recusada'))
+    const ramCategory = inputById(fixture, 'kolnd-hud-category-ram')
+    ramCategory.checked = false
+    ramCategory.dispatch('change')
+    await flushPromises()
+    assert.equal(lastToast(fixture), 'categoria recusada')
+    assert.equal(fixture.data.hud.config.categories.ram, true)
+    assert.equal(inputById(fixture, 'kolnd-hud-category-ram').checked, true)
     delete fixture.overrides.system_hud_config_set
     fixture.screen.destroy()
   } finally {
@@ -3674,30 +3856,55 @@ test('Monitor: gráfico, rede, processos, pausa, ordenação e sensores', async 
   await flushPromises()
 })
 
-test('HUD FPS: ativar captura com UAC (sucesso, cancelado e erro) e config_set ao alternar overlay', async () => {
+test('HUD FPS: captura automática, retry em falha/cancelamento e config_set ao alternar overlay', async () => {
   const fixture = createMeuPcFixture()
+  fixture.data.hud.captureActivation = 'failed'
   await startScreen(fixture)
   clickTab(fixture, 'hud')
   await flushPromises()
   let panel = panelOf(fixture, 'hud')
+  // Botão fixo não existe; em falha/cancelamento aparece apenas o retry.
+  assert.equal(findButtonByText(panel, 'Ativar captura de FPS'), null)
+  assert.ok(findButtonByText(panel, 'Tentar ativar captura de FPS'))
+  assert.match(panel.textContent, /não foi ativada automaticamente/)
+
+  // Estado inProgress mostra status e não mostra retry.
+  fixture.data.hud.captureActivation = 'inProgress'
+  await fixture.screen.loadTab('hud', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'hud')
+  assert.match(panel.textContent, /Ativando a captura de FPS automaticamente/)
+  assert.equal(findButtonByText(panel, 'Tentar ativar captura de FPS'), null)
+
+  // Cancelado mostra aviso específico e permite retry.
+  fixture.data.hud.captureActivation = 'cancelled'
+  await fixture.screen.loadTab('hud', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'hud')
+  assert.match(panel.textContent, /permissão de administrador para a captura de FPS foi cancelada/)
+  fixture.data.hud.captureActivation = 'failed'
+  await fixture.screen.loadTab('hud', true)
+  await flushPromises()
+  panel = panelOf(fixture, 'hud')
+
   fixture.overrides.system_hud_fps_activate = () => Promise.resolve(ok({ ok: true, reading: defaultHudStatus().fps }))
-  buttonByText(panel, 'Ativar captura de FPS').dispatch('click')
+  buttonByText(panel, 'Tentar ativar captura de FPS').dispatch('click')
   await flushPromises()
   assert.match(toastMessages(fixture).join(' | '), /Captura de FPS ativada\./)
   panel = panelOf(fixture, 'hud')
   fixture.overrides.system_hud_fps_activate = () =>
     Promise.resolve(ok({ ok: false, cancelled: true, error: 'Permissão negada.' }))
-  buttonByText(panel, 'Ativar captura de FPS').dispatch('click')
+  buttonByText(panel, 'Tentar ativar captura de FPS').dispatch('click')
   await flushPromises()
   assert.match(toastMessages(fixture).join(' | '), /Permissão negada\./)
   panel = panelOf(fixture, 'hud')
   fixture.overrides.system_hud_fps_activate = () => Promise.resolve(ok({ ok: false, error: '' }))
-  buttonByText(panel, 'Ativar captura de FPS').dispatch('click')
+  buttonByText(panel, 'Tentar ativar captura de FPS').dispatch('click')
   await flushPromises()
   assert.match(toastMessages(fixture).join(' | '), /Não foi possível ativar a captura de FPS\./)
   panel = panelOf(fixture, 'hud')
   fixture.overrides.system_hud_fps_activate = () => Promise.reject(new Error('uac falhou'))
-  buttonByText(panel, 'Ativar captura de FPS').dispatch('click')
+  buttonByText(panel, 'Tentar ativar captura de FPS').dispatch('click')
   await flushPromises()
   assert.match(toastMessages(fixture).join(' | '), /uac falhou/)
   delete fixture.overrides.system_hud_fps_activate

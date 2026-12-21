@@ -16,11 +16,11 @@
 //!   validação Task 04 e `IpcResponse` pt-BR) registrados em `main.rs`.
 //!
 //! Observação de paridade: alguns fluxos têm eventos próprios do backend Rust
-//! (`system:speedtest-progress`, `system:hwmon`, `first_run:*`, `app:status`,
-//! `big-picture:*`). Esses eventos continuam sendo emitidos; os fluxos também
-//! publicam o alias com o nome do Electron (ex.: `speedtest:progress`,
-//! `hwmon:update`, `firstRun:*`, `app:status-changed`,
-//! `bigPicture:enter-requested`) para que o renderer possa migrar sem quebra.
+//! (`system:speedtest-progress`, `system:hwmon`, `first_run:*`, `app:status`).
+//! Esses eventos continuam sendo emitidos; os fluxos também publicam o alias
+//! com o nome do Electron (ex.: `speedtest:progress`, `hwmon:update`,
+//! `firstRun:*`, `app:status-changed`) para que o renderer possa migrar sem
+//! quebra.
 
 #![allow(dead_code)]
 
@@ -63,10 +63,9 @@ pub const EVENT_FIRST_RUN_PROGRESS: &str = "firstRun:progress";
 pub const EVENT_FIRST_RUN_LOG: &str = "firstRun:log";
 pub const EVENT_FIRST_RUN_COMPLETE: &str = "firstRun:complete";
 pub const EVENT_ORGANIZADOR_CHANGED: &str = "organizador:changed";
-pub const EVENT_BIG_PICTURE_ENTER_REQUESTED: &str = "bigPicture:enter-requested";
 
 /// Todos os nomes de evento implementados por este módulo (ordem do preload).
-pub const ALL_EVENT_NAMES: [&str; 27] = [
+pub const ALL_EVENT_NAMES: [&str; 26] = [
     EVENT_APP_STATUS_CHANGED,
     EVENT_APP_OUTPUT,
     EVENT_CHAT_DISPLAY_REQUEST,
@@ -93,11 +92,10 @@ pub const ALL_EVENT_NAMES: [&str; 27] = [
     EVENT_FIRST_RUN_LOG,
     EVENT_FIRST_RUN_COMPLETE,
     EVENT_ORGANIZADOR_CHANGED,
-    EVENT_BIG_PICTURE_ENTER_REQUESTED,
 ];
 
 /// Comandos de emissão registrados em `main.rs` (o Tauri não aceita `:`).
-pub const EVENT_COMMANDS: [&str; 27] = [
+pub const EVENT_COMMANDS: [&str; 26] = [
     "events_emit_app_status_changed",
     "events_emit_app_output",
     "events_emit_chat_display_request",
@@ -124,7 +122,6 @@ pub const EVENT_COMMANDS: [&str; 27] = [
     "events_emit_first_run_log",
     "events_emit_first_run_complete",
     "events_emit_organizador_changed",
-    "events_emit_big_picture_enter_requested",
 ];
 
 /// Mensagem fixa quando a janela principal não está disponível.
@@ -139,7 +136,6 @@ pub const EVENT_OBJECT_MAX_BYTES: usize = 64 * 1024;
 pub const EVENT_CHAT_DISPLAY_MAX_BYTES: usize = 2 * 1024 * 1024;
 pub const EVENT_HUD_UPDATE_MAX_BYTES: usize = 256 * 1024;
 pub const EVENT_ORGANIZER_MAX_BYTES: usize = 1024 * 1024;
-pub const EVENT_BIG_PICTURE_MAX_BYTES: usize = 5 * 1024 * 1024;
 
 const APP_STATUS_VALUES: [&str; 3] = ["running", "stopped", "error"];
 const SAUDE_OPEN_SECTIONS: [&str; 2] = ["visao", "discos"];
@@ -1063,33 +1059,6 @@ pub fn validate_organizador_changed(value: &Value) -> Result<Value, ValidationEr
     Ok(value.clone())
 }
 
-pub fn validate_big_picture_enter_requested(value: &Value) -> Result<Value, ValidationError> {
-    let map = validate_strict_object(
-        value,
-        "payload",
-        &["captureDataUrl", "captureWidth", "captureHeight"],
-        &[],
-    )?;
-    match map.get("captureDataUrl") {
-        None | Some(Value::Null) => {}
-        Some(raw) => {
-            let data = raw
-                .as_str()
-                .ok_or_else(|| ValidationError::invalid_type("captureDataUrl"))?;
-            if data.len() > 4 * 1024 * 1024 {
-                return Err(ValidationError::too_long("captureDataUrl", 4 * 1024 * 1024));
-            }
-            if !data.is_empty() && !data.starts_with("data:image/") {
-                return Err(ValidationError::invalid_format("captureDataUrl"));
-            }
-        }
-    }
-    optional_u64(&map, "captureWidth", 0, 100_000)?;
-    optional_u64(&map, "captureHeight", 0, 100_000)?;
-    ensure_max_bytes(value, "payload", EVENT_BIG_PICTURE_MAX_BYTES)?;
-    Ok(value.clone())
-}
-
 // ── Comandos Tauri de emissão (registrados em main.rs) ─────────────────
 //
 // O Tauri não aceita `:` no nome do comando; `events_emit_<Canal>` emite o
@@ -1417,21 +1386,6 @@ pub async fn events_emit_organizador_changed(app: AppHandle, payload: Value) -> 
         EVENT_ORGANIZADOR_CHANGED,
         payload,
         validate_organizador_changed,
-    )
-    .await
-}
-
-#[tauri::command]
-pub async fn events_emit_big_picture_enter_requested(
-    app: AppHandle,
-    payload: Value,
-) -> IpcResponse<()> {
-    emit_command(
-        app,
-        "events:emit-big-picture-enter-requested",
-        EVENT_BIG_PICTURE_ENTER_REQUESTED,
-        payload,
-        validate_big_picture_enter_requested,
     )
     .await
 }

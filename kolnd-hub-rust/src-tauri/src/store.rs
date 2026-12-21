@@ -24,10 +24,9 @@
 
 use crate::logger;
 use crate::store_schema::{
-    normalize_app_sections, normalize_apps, normalize_big_picture_prefs, normalize_chat_prefs,
-    normalize_game_suspension_prefs, normalize_games, normalize_hud_config,
-    normalize_saude_alertas, normalize_saude_history, normalize_shortcut_prefs,
-    normalize_startup_importance, now_ms, Config,
+    normalize_app_sections, normalize_apps, normalize_chat_prefs, normalize_game_suspension_prefs,
+    normalize_games, normalize_hud_config, normalize_saude_alertas, normalize_saude_history,
+    normalize_shortcut_prefs, normalize_startup_importance, now_ms, Config,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,14 +49,13 @@ pub enum ConfigKey {
     Hud,
     Atalhos,
     ChatPrefs,
-    BigPicture,
     GameSuspension,
     SaudeHistory,
     SaudeAlertas,
 }
 
 impl ConfigKey {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Self::Apps,
         Self::Sections,
         Self::StartupImportance,
@@ -65,7 +63,6 @@ impl ConfigKey {
         Self::Hud,
         Self::Atalhos,
         Self::ChatPrefs,
-        Self::BigPicture,
         Self::GameSuspension,
         Self::SaudeHistory,
         Self::SaudeAlertas,
@@ -80,7 +77,6 @@ impl ConfigKey {
             "hud" => Some(Self::Hud),
             "atalhos" => Some(Self::Atalhos),
             "chatPrefs" => Some(Self::ChatPrefs),
-            "bigPicture" => Some(Self::BigPicture),
             "gameSuspension" => Some(Self::GameSuspension),
             "saudeHistory" => Some(Self::SaudeHistory),
             "saudeAlertas" => Some(Self::SaudeAlertas),
@@ -97,7 +93,6 @@ impl ConfigKey {
             Self::Hud => "hud",
             Self::Atalhos => "atalhos",
             Self::ChatPrefs => "chatPrefs",
-            Self::BigPicture => "bigPicture",
             Self::GameSuspension => "gameSuspension",
             Self::SaudeHistory => "saudeHistory",
             Self::SaudeAlertas => "saudeAlertas",
@@ -254,10 +249,6 @@ pub fn apply_key(config: &mut Config, key: ConfigKey, value: &Value) -> Result<(
         ConfigKey::ChatPrefs => {
             require_object(value, "chatPrefs")?;
             config.chat_prefs = normalize_chat_prefs(value);
-        }
-        ConfigKey::BigPicture => {
-            require_object(value, "bigPicture")?;
-            config.big_picture = normalize_big_picture_prefs(value);
         }
         ConfigKey::GameSuspension => {
             require_object(value, "gameSuspension")?;

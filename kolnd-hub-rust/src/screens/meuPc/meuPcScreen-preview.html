@@ -81,6 +81,12 @@
             id: 'Mozilla.Firefox',
             currentVersion: '120.0',
             availableVersion: '121.0'
+          },
+          {
+            name: 'Notepad++',
+            id: 'Notepad++.Notepad++',
+            currentVersion: '8.6.9',
+            availableVersion: '8.7.1'
           }
         ],
         video: {
@@ -108,60 +114,6 @@
           ]
         },
         videoTicket: 0,
-        redeDns: {
-          supported: true,
-          at: '2026-12-16T12:00:00.000Z',
-          adapters: [
-            {
-              index: 7,
-              alias: 'Wi-Fi (exemplo)',
-              descricao: 'Intel Wi-Fi 6',
-              enderecos: ['1.1.1.1', '8.8.8.8'],
-              virtual: false
-            },
-            {
-              index: 9,
-              alias: 'ZeroTier One',
-              descricao: 'Adaptador virtual',
-              enderecos: [],
-              virtual: true,
-              motivoIgnorado: 'adaptador virtual (ZeroTier) — ignorado'
-            }
-          ],
-          backup: null
-        },
-        redeDnsTest: {
-          supported: true,
-          at: '2026-12-16T12:00:00.000Z',
-          adapters: [],
-          principal: 7,
-          conexao: {
-            gateway: { endereco: '192.168.1.1', latenciaMs: 4.2, perdaPercent: 0, jitterMs: 0.5 },
-            internet: { latenciaMs: 12.5, perdaPercent: 25, amostras: 4 },
-            dns: { provedor: 'Cloudflare', medianaMs: 18.2, p95Ms: 25.4, sucesso: 1, consultas: 9 }
-          },
-          ranking: [
-            {
-              id: 'cloudflare',
-              nome: 'Cloudflare',
-              servidores: ['1.1.1.1', '1.0.0.1'],
-              medianaMs: 18.2,
-              p95Ms: 25.4,
-              sucesso: 1,
-              consultas: 9
-            },
-            {
-              id: 'google',
-              nome: 'Google',
-              servidores: ['8.8.8.8', '8.8.4.4'],
-              medianaMs: 30,
-              p95Ms: 40,
-              sucesso: 0.777,
-              consultas: 9
-            }
-          ],
-          melhor: 'cloudflare'
-        },
         programs: [
           {
             id: 'a1b2c3d4e5f60718',
@@ -196,8 +148,8 @@
         health: [
           {
             at: '2026-12-16T12:00:00.000Z',
-            cpuTempC: null,
-            gpuTempC: null,
+            cpuTempC: 56.5,
+            gpuTempC: 48,
             ramUsedPercent: 61.4,
             discos: [
               {
@@ -228,11 +180,16 @@
         healthWindows: {
           supported: true,
           running: false,
-          stage: 'idle',
-          percent: null,
-          elapsedMs: null,
+          stage: 'done',
+          percent: 100,
+          elapsedMs: 95000,
           cancelRequested: false,
-          lastResult: null,
+          lastResult: {
+            status: 'ok',
+            stage: 'sfc',
+            at: '2026-12-16T12:00:00.000Z',
+            summary: 'Nenhum componente danificado encontrado.'
+          },
           logPath: 'C:\\ProgramData\\Kolnd Hub\\saude\\ultimo.log'
         },
         healthDiscos: {
@@ -263,6 +220,30 @@
                   tipoUnidade: 'Fixed'
                 }
               ]
+            },
+            {
+              id: '1',
+              nome: 'HDD Dados',
+              tipo: 'hdd',
+              saude: 'atencao',
+              saudeDetalhe: 'Warning · OK',
+              tamanhoBytes: { valor: 2_000_000_000_000 },
+              desgaste: { valor: null, motivo: 'requer administrador' },
+              horasLigado: { valor: null, motivo: 'requer administrador' },
+              temperaturaC: { valor: null, motivo: 'requer administrador' },
+              errosLeitura: { valor: null, motivo: 'requer administrador' },
+              errosEscrita: { valor: null, motivo: 'requer administrador' },
+              volumes: [
+                {
+                  letra: 'D:',
+                  rotulo: 'Dados',
+                  sistemaArquivos: 'NTFS',
+                  tamanhoBytes: { valor: 1_000 * 1024 ** 3 },
+                  livreBytes: { valor: 120 * 1024 ** 3 },
+                  livrePercent: { valor: 12 },
+                  tipoUnidade: 'Fixed'
+                }
+              ]
             }
           ],
           volumesSemDisco: []
@@ -276,14 +257,14 @@
               id: '0',
               nome: 'SSD NVMe Exemplo',
               tipo: 'nvme',
-              saude: 'atencao',
-              saudeDetalhe: 'Warning · OK',
+              saude: 'ok',
+              saudeDetalhe: 'Healthy · OK',
               tamanhoBytes: { valor: 1_000_000_000_000 },
-              desgaste: { valor: 82 },
+              desgaste: { valor: 18 },
               horasLigado: { valor: 1234 },
               temperaturaC: { valor: 45 },
               errosLeitura: { valor: 0 },
-              errosEscrita: { valor: 2 },
+              errosEscrita: { valor: 0 },
               volumes: [
                 {
                   letra: 'C:',
@@ -295,11 +276,41 @@
                   tipoUnidade: 'Fixed'
                 }
               ]
+            },
+            {
+              id: '1',
+              nome: 'HDD Dados',
+              tipo: 'hdd',
+              saude: 'atencao',
+              saudeDetalhe: 'Warning · OK',
+              tamanhoBytes: { valor: 2_000_000_000_000 },
+              desgaste: { valor: 82 },
+              horasLigado: { valor: 18450 },
+              temperaturaC: { valor: 46 },
+              errosLeitura: { valor: 0 },
+              errosEscrita: { valor: 2 },
+              volumes: [
+                {
+                  letra: 'D:',
+                  rotulo: 'Dados',
+                  sistemaArquivos: 'NTFS',
+                  tamanhoBytes: { valor: 1_000 * 1024 ** 3 },
+                  livreBytes: { valor: 120 * 1024 ** 3 },
+                  livrePercent: { valor: 12 },
+                  tipoUnidade: 'Fixed'
+                }
+              ]
             }
           ],
           volumesSemDisco: []
         },
-        healthAlertas: { habilitado: false, estados: {} },
+        healthAlertas: {
+          habilitado: true,
+          estados: {
+            'cpu-temp-alta': { ativo: true, ultimoEnvio: '2026-12-16' },
+            'disco-livre-baixo': { ativo: true, ultimoEnvio: null }
+          }
+        },
         benchmarks: [
           {
             kind: 'cpu',
@@ -335,7 +346,7 @@
           downloadMs: 1000,
           uploadMs: 900,
           latencyMs: 18,
-          jitterMs: 12
+          jitterMs: null
         },
         ramAuto: {
           enabled: true,
@@ -358,17 +369,42 @@
             fps: true,
             frametime: true,
             process: true,
-            'cpu.usage': true,
             'cpu.model': true,
-            'gpu.usage': true,
+            'cpu.usage': true,
+            'cpu.clock': true,
+            'cpu.temp': true,
+            'cpu.voltage': true,
+            'cpu.power': true,
             'gpu.model': true,
+            'gpu.usage': true,
+            'gpu.clock': true,
+            'gpu.temp': true,
+            'gpu.power': true,
             'gpu.vram': true,
+            'gpu.memClock': true,
+            'gpu.fan': true,
             'ram.usage': true,
-            updated: false
+            'ram.percent': true,
+            'ram.clock': true,
+            'ram.voltage': true,
+            'energy.total': true,
+            'energy.cpu': true,
+            'energy.gpu': true,
+            'energy.platform': true,
+            updated: true
+          },
+          categories: {
+            fps: true,
+            cpu: true,
+            gpu: true,
+            ram: true,
+            energy: true,
+            footer: true
           }
         },
         powerSchedule: { active: false, shutdownAt: null, secondsRemaining: null },
         hudShortcutRegistered: false,
+        hudCaptureActivation: 'idle',
         hudFpsReading: {
           state: 'live',
           fps: 143.6,
@@ -386,13 +422,6 @@
             if (!item) return ok(null)
             item.status = args.payload.enabled ? 'enabled' : 'disabled'
             return ok({ id: item.id, enabled: args.payload.enabled })
-          }
-          case 'system_startup_set_importance': {
-            const item = state.startup.find((entry) => entry.id === args?.payload?.id)
-            if (!item) return ok(null)
-            item.importance = args.payload.importance
-            item.importanceSource = 'manual'
-            return ok(item.importance)
           }
           case 'system_video_get':
             return ok(state.video)
@@ -468,76 +497,30 @@
             })
           case 'system_winget_upgrade': {
             const id = args?.payload?.id
+            // Pequeno atraso para o smoke manual observar o estado "Atualizando…"
+            // (checkbox bloqueado, barra de progresso e cancelamento).
+            await new Promise((resolve) => setTimeout(resolve, 400))
+            const target = state.winget.find((item) => item.id === id)
+            if (!target) {
+              return ok({
+                ok: false,
+                exitCode: 1,
+                error: 'Pacote não encontrado na lista (mock).',
+                log: 'Pacote já atualizado ou removido (mock).'
+              })
+            }
             state.winget = state.winget.filter((item) => item.id !== id)
-            return ok({ ok: true, exitCode: 0, log: 'Atualizado com sucesso (mock).' })
+            return ok({
+              ok: true,
+              exitCode: 0,
+              log: `Atualizado ${target.name || id} com sucesso (mock).`
+            })
           }
           case 'system_winget_cancel':
             return ok({ ok: true })
-          case 'system_network_get':
-            return ok({
-              adapters: [
-                {
-                  id: 'adapter-1',
-                  name: 'Wi-Fi (exemplo)',
-                  dhcpEnabled: true,
-                  dnsServers: ['1.1.1.1', '8.8.8.8']
-                },
-                {
-                  id: 'adapter-2',
-                  name: 'Ethernet (exemplo)',
-                  dhcpEnabled: false,
-                  dnsServers: ['9.9.9.9']
-                }
-              ]
-            })
-          case 'rede_dns_status':
-            return ok(state.redeDns)
-          case 'rede_dns_test':
-            return ok(state.redeDnsTest)
-          case 'rede_dns_apply': {
-            const adapterIndex = args?.payload?.adapterIndex
-            const servers = Array.isArray(args?.payload?.servers) ? args.payload.servers : []
-            const adapter = (state.redeDns?.adapters ?? []).find(
-              (item) => item.index === adapterIndex
-            )
-            if (!adapter || adapter.virtual) {
-              return ok({ success: false, error: 'Adaptador inválido.' })
-            }
-            const backup = {
-              adapterIndex,
-              adapterAlias: adapter.alias,
-              servers: adapter.enderecos,
-              at: '2026-12-16T12:00:00.000Z'
-            }
-            state.redeDns = {
-              ...state.redeDns,
-              adapters: state.redeDns.adapters.map((item) =>
-                item.index === adapterIndex ? { ...item, enderecos: servers } : item
-              ),
-              backup
-            }
-            return ok({ success: true, backup, servers, at: '2026-12-16T12:00:00.000Z' })
-          }
-          case 'rede_dns_undo': {
-            const backup = state.redeDns?.backup
-            if (!backup) {
-              return ok({ success: false, error: 'Não há alteração de DNS para desfazer.' })
-            }
-            state.redeDns = {
-              ...state.redeDns,
-              adapters: state.redeDns.adapters.map((item) =>
-                item.index === backup.adapterIndex ? { ...item, enderecos: backup.servers } : item
-              ),
-              backup: null
-            }
-            return ok({
-              success: true,
-              backup: null,
-              servers: backup.servers,
-              at: '2026-12-16T12:00:00.000Z'
-            })
-          }
           case 'system_speedtest_start':
+            // Cada chamada é uma rodada (o cartão Rede roda 3 em sequência).
+            await new Promise((resolve) => setTimeout(resolve, 350))
             return ok({
               ...state.speedtestResult,
               at: new Date().toISOString()
@@ -655,6 +638,7 @@
               percent: null,
               elapsedMs: 0,
               cancelRequested: false,
+              lastResult: null,
               error: undefined,
               cancelled: undefined
             }
@@ -694,16 +678,6 @@
               afterAvailableBytes: 6.5 * 1024 ** 3,
               trimmedProcesses: 7,
               skipped: 4,
-              errors: 0
-            })
-          case 'system_ram_purge':
-            return ok({
-              ok: true,
-              mode: 'purge',
-              freedBytes: 1024 * 1024 * 1024,
-              beforeAvailableBytes: 6 * 1024 ** 3,
-              afterAvailableBytes: 7 * 1024 ** 3,
-              skipped: 0,
               errors: 0
             })
           case 'system_benchmark_results':
@@ -775,23 +749,40 @@
               config: state.hudConfig,
               engineBundled: true,
               fps: state.hudFpsReading,
-              shortcutRegistered: state.hudShortcutRegistered
+              shortcutRegistered: state.hudShortcutRegistered,
+              captureActivation: state.hudCaptureActivation
             })
-          case 'system_hud_config_set':
-            if (args?.payload?.items) {
-              state.hudConfig = {
-                ...state.hudConfig,
-                items: { ...state.hudConfig.items, ...args.payload.items }
-              }
-            } else {
-              state.hudConfig = { ...state.hudConfig, ...(args?.payload ?? {}) }
+          case 'system_hud_config_set': {
+            const patch = args?.payload ?? {}
+            state.hudConfig = {
+              ...state.hudConfig,
+              ...(patch.items || patch.categories ? {} : patch),
+              items: patch.items
+                ? { ...state.hudConfig.items, ...patch.items }
+                : state.hudConfig.items,
+              categories: patch.categories
+                ? { ...state.hudConfig.categories, ...patch.categories }
+                : state.hudConfig.categories
             }
-            if (!state.hudConfig.visible)
-              state.hudFpsReading = { state: 'not-activated', reason: 'not-activated' }
+            if (typeof patch.width === 'number' && Number.isFinite(patch.width)) {
+              const stepped = Math.round(patch.width / 10) * 10
+              state.hudConfig.width = Math.min(560, Math.max(180, stepped))
+            }
+            if (
+              typeof patch.backgroundOpacity === 'number' &&
+              Number.isFinite(patch.backgroundOpacity)
+            ) {
+              const stepped = Math.round(patch.backgroundOpacity / 5) * 5
+              state.hudConfig.backgroundOpacity = Math.min(100, Math.max(0, stepped))
+            }
+            if (state.hudConfig.visible) state.hudCaptureActivation = 'active'
+            else state.hudFpsReading = { state: 'not-activated', reason: 'not-activated' }
             return ok(state.hudConfig)
+          }
           case 'system_hud_fps':
             return ok({ reading: state.hudFpsReading, engineBundled: true })
           case 'system_hud_fps_activate':
+            state.hudCaptureActivation = 'active'
             state.hudFpsReading = {
               state: 'live',
               fps: 144,

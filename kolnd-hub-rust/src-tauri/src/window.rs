@@ -104,9 +104,9 @@ impl WindowLifecycle {
 /// WebViews filhos com label diferente — exatamente os guests do Chat
 /// (`chat-golive`/`chat-whatsapp` criados com `Window::add_child`). Depois de
 /// abrir o Chat, `get_webview_window("main")` passaria a falhar e quebraria os
-/// controles da titlebar, o Big Picture, a bandeja e o encerramento da
-/// desinstalação. `get_window` consulta o mapa de janelas diretamente e
-/// continua funcionando com WebViews filhos.
+/// controles da titlebar, a bandeja e o encerramento da desinstalação.
+/// `get_window` consulta o mapa de janelas diretamente e continua funcionando
+/// com WebViews filhos.
 pub fn main_window(app: &AppHandle) -> Option<Window> {
     app.get_window(MAIN_WINDOW_LABEL)
 }
@@ -230,8 +230,6 @@ pub fn handle_page_load(app: &AppHandle, label: &str, event: PageLoadEvent) {
     if label != MAIN_WINDOW_LABEL || !matches!(event, PageLoadEvent::Finished) {
         return;
     }
-    // `--bigpicture`: a janela já carregou; alterna para o modo uma única vez.
-    crate::big_picture::maybe_enter_from_cli(app);
     if !app.state::<WindowLifecycle>().take_initial_show() {
         return;
     }

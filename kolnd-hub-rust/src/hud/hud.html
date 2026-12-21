@@ -33,6 +33,9 @@
         --hud-text: #f4f7fb;
         --hud-text-soft: #c8d3df;
         --hud-unit: #f2c57a;
+        --hud-na: #93a1b1;
+        --hud-width: 300px;
+        --hud-background-opacity: 0.6;
       }
       html,
       body {
@@ -48,7 +51,8 @@
       }
       #hud {
         box-sizing: border-box;
-        width: 100%;
+        width: var(--hud-width, 300px);
+        max-width: 100%;
         height: 100%;
         padding: 9px 12px;
         display: flex;
@@ -56,6 +60,7 @@
         gap: 4px;
         border-radius: 12px;
         border: 1px solid rgba(226, 163, 63, 0.28);
+        background-color: rgba(8, 12, 17, var(--hud-background-opacity, 0.6));
         text-shadow:
           0 1px 2px rgba(0, 0, 0, 0.85),
           0 0 1px rgba(0, 0, 0, 0.9);
@@ -114,6 +119,60 @@
         gap: 8px;
         min-width: 0;
       }
+      .hud-fps-extra {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin-top: 1px;
+        min-width: 0;
+      }
+      .hud-extra-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        height: 15px;
+        line-height: 15px;
+        min-width: 0;
+      }
+      .hud-extra-label {
+        flex: 0 0 auto;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--hud-accent);
+        white-space: nowrap;
+      }
+      .hud-extra-value {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-align: right;
+        font-size: 12px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--hud-text);
+      }
+      .hud-extra-value.hud-nd {
+        color: var(--hud-na);
+        font-weight: 500;
+      }
+      .hud-frametime-graph {
+        display: block;
+        width: 100%;
+        height: 20px;
+        overflow: visible;
+      }
+      .hud-frametime-graph-line {
+        fill: none;
+        stroke: var(--hud-accent-soft);
+        stroke-width: 1.2;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+        vector-effect: non-scaling-stroke;
+      }
       .hud-process {
         font-size: 11px;
         font-weight: 600;
@@ -170,6 +229,10 @@
         font-variant-numeric: tabular-nums;
         color: var(--hud-text);
       }
+      .hud-row dd.hud-nd {
+        color: var(--hud-na);
+        font-weight: 500;
+      }
       .hud-updated {
         font-size: 10px;
         line-height: 16px;
@@ -215,7 +278,7 @@
   <body>
     <main id="hud" data-scale="normal" role="status" aria-live="polite" aria-label="Sobreposição do Kolnd Hub">
       <section id="hud-fps" class="hud-fps" aria-label="FPS">
-        <div class="hud-fps-row">
+        <div id="hud-fps-row" class="hud-fps-row">
           <span class="hud-label">FPS</span>
           <span id="hud-fps-value" class="hud-fps-value">—</span>
           <span id="hud-unit" class="hud-unit">FPS</span>
@@ -225,38 +288,127 @@
           <span id="hud-process" class="hud-process">—</span>
           <span id="hud-reason" class="hud-reason"></span>
         </div>
+        <div id="hud-fps-extra" class="hud-fps-extra" aria-label="Métricas de frametime">
+          <div id="hud-frametime-ms-row" class="hud-extra-row" data-metric="frametime-ms">
+            <span class="hud-extra-label">Frametime (ms)</span>
+            <span id="hud-frametime-ms" class="hud-extra-value">—</span>
+          </div>
+          <div id="hud-low-fps-row" class="hud-extra-row" data-metric="low-1pct">
+            <span class="hud-extra-label">1% Low FPS</span>
+            <span id="hud-low-fps" class="hud-extra-value">—</span>
+          </div>
+          <svg
+            id="hud-frametime-graph"
+            class="hud-frametime-graph"
+            role="img"
+            aria-label="Gráfico de frametime"
+            aria-labelledby="hud-frametime-graph-title hud-frametime-graph-desc"
+            viewBox="0 0 120 20"
+            preserveAspectRatio="none"
+            focusable="false"
+            data-graph-metric="frametime"
+          >
+            <title id="hud-frametime-graph-title">Histórico de frametime (ms)</title>
+            <desc id="hud-frametime-graph-desc">Sem leituras ao vivo.</desc>
+            <polyline
+              id="hud-frametime-graph-line"
+              class="hud-frametime-graph-line"
+              points=""
+            />
+          </svg>
+        </div>
       </section>
       <dl id="hud-metrics" class="hud-metrics" aria-label="Métricas do PC">
-        <div class="hud-row" data-item="cpu.model">
+        <div class="hud-row" data-item="cpu.model" data-category="cpu">
           <dt>CPU</dt>
-          <dd id="hud-cpu-model">—</dd>
+          <dd id="hud-cpu-model">N/D</dd>
         </div>
-        <div class="hud-row" data-item="cpu.usage">
+        <div class="hud-row" data-item="cpu.usage" data-category="cpu">
           <dt>Uso CPU</dt>
-          <dd id="hud-cpu-usage">—</dd>
+          <dd id="hud-cpu-usage">N/D</dd>
         </div>
-        <div class="hud-row" data-item="gpu.model">
+        <div class="hud-row" data-item="cpu.clock" data-category="cpu">
+          <dt>Clock CPU</dt>
+          <dd id="hud-cpu-clock">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="cpu.temp" data-category="cpu">
+          <dt>Temp CPU</dt>
+          <dd id="hud-cpu-temp">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="cpu.voltage" data-category="cpu">
+          <dt>Vcore</dt>
+          <dd id="hud-cpu-voltage">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="cpu.power" data-category="cpu">
+          <dt>Potência CPU</dt>
+          <dd id="hud-cpu-power">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="gpu.model" data-category="gpu">
           <dt>GPU</dt>
-          <dd id="hud-gpu-model">—</dd>
+          <dd id="hud-gpu-model">N/D</dd>
         </div>
-        <div class="hud-row" data-item="gpu.usage">
+        <div class="hud-row" data-item="gpu.usage" data-category="gpu">
           <dt>Uso GPU</dt>
-          <dd id="hud-gpu-usage">—</dd>
+          <dd id="hud-gpu-usage">N/D</dd>
         </div>
-        <div class="hud-row" data-item="gpu.vram">
+        <div class="hud-row" data-item="gpu.clock" data-category="gpu">
+          <dt>Clock GPU</dt>
+          <dd id="hud-gpu-clock">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="gpu.temp" data-category="gpu">
+          <dt>Temp GPU</dt>
+          <dd id="hud-gpu-temp">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="gpu.power" data-category="gpu">
+          <dt>Potência GPU</dt>
+          <dd id="hud-gpu-power">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="gpu.vram" data-category="gpu">
           <dt>VRAM</dt>
-          <dd id="hud-gpu-vram">—</dd>
+          <dd id="hud-gpu-vram">N/D</dd>
         </div>
-        <div class="hud-row" data-item="ram.usage">
+        <div class="hud-row" data-item="gpu.memClock" data-category="gpu">
+          <dt>Clock VRAM</dt>
+          <dd id="hud-gpu-mem-clock">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="gpu.fan" data-category="gpu">
+          <dt>Ventoinha</dt>
+          <dd id="hud-gpu-fan">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="ram.usage" data-category="ram">
           <dt>RAM</dt>
-          <dd id="hud-ram-usage">—</dd>
+          <dd id="hud-ram-usage">N/D</dd>
         </div>
-        <div class="hud-row" data-item="ram.percent">
+        <div class="hud-row" data-item="ram.percent" data-category="ram">
           <dt>RAM %</dt>
-          <dd id="hud-ram-percent">—</dd>
+          <dd id="hud-ram-percent">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="ram.clock" data-category="ram">
+          <dt>Clock RAM</dt>
+          <dd id="hud-ram-clock">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="ram.voltage" data-category="ram">
+          <dt>Tensão RAM</dt>
+          <dd id="hud-ram-voltage">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="energy.total" data-category="energy">
+          <dt>Consumo total</dt>
+          <dd id="hud-energy-total">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="energy.cpu" data-category="energy">
+          <dt>Consumo CPU</dt>
+          <dd id="hud-energy-cpu">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="energy.gpu" data-category="energy">
+          <dt>Consumo GPU</dt>
+          <dd id="hud-energy-gpu">N/D</dd>
+        </div>
+        <div class="hud-row" data-item="energy.platform" data-category="energy">
+          <dt>Consumo plataforma</dt>
+          <dd id="hud-energy-platform">N/D</dd>
         </div>
       </dl>
-      <div id="hud-updated" class="hud-updated" data-item="updated">—</div>
+      <div id="hud-updated" class="hud-updated" data-item="updated" data-category="footer">—</div>
     </main>
     <script>
       ;(function () {
@@ -271,127 +423,406 @@
           'not-activated': 'Captura não ativada',
           warming: 'Medindo…'
         }
+        // 26 chaves de `hud.items` (espelha `HudItems` do backend).
         var DEFAULT_ITEMS = {
           fps: true,
           frametime: true,
           process: true,
-          'cpu.usage': true,
           'cpu.model': true,
-          'gpu.usage': true,
+          'cpu.usage': true,
+          'cpu.clock': true,
+          'cpu.temp': true,
+          'cpu.voltage': true,
+          'cpu.power': true,
           'gpu.model': true,
+          'gpu.usage': true,
+          'gpu.clock': true,
+          'gpu.temp': true,
+          'gpu.power': true,
           'gpu.vram': true,
+          'gpu.memClock': true,
+          'gpu.fan': true,
           'ram.usage': true,
           'ram.percent': false,
+          'ram.clock': false,
+          'ram.voltage': false,
+          'energy.total': true,
+          'energy.cpu': false,
+          'energy.gpu': false,
+          'energy.platform': false,
           updated: false
         }
+        // Interruptores principais de categoria (padrão ligados).
+        var DEFAULT_CATEGORIES = {
+          fps: true,
+          cpu: true,
+          gpu: true,
+          ram: true,
+          energy: true,
+          footer: true
+        }
+        var NA = 'N/D'
+        // Mesmos limites/defaults do backend (`store_schema.rs`).
+        var HUD_WIDTH_MIN = 180
+        var HUD_WIDTH_MAX = 560
+        var HUD_WIDTH_STEP = 10
+        var HUD_DEFAULT_WIDTH = 300
+        var HUD_DEFAULT_BACKGROUND_OPACITY = 60
         var root = document.getElementById('hud')
         var fpsSection = document.getElementById('hud-fps')
+        var fpsRow = document.getElementById('hud-fps-row')
         var fpsValue = document.getElementById('hud-fps-value')
         var unitEl = document.getElementById('hud-unit')
         var frameEl = document.getElementById('hud-frametime')
         var processEl = document.getElementById('hud-process')
         var reasonEl = document.getElementById('hud-reason')
         var metaRow = document.getElementById('hud-fps-meta')
+        var fpsExtra = document.getElementById('hud-fps-extra')
+        var frametimeMsRow = document.getElementById('hud-frametime-ms-row')
+        var frametimeMsEl = document.getElementById('hud-frametime-ms')
+        var lowFpsRow = document.getElementById('hud-low-fps-row')
+        var lowFpsEl = document.getElementById('hud-low-fps')
+        var graphEl = document.getElementById('hud-frametime-graph')
+        var graphTitleEl = document.getElementById('hud-frametime-graph-title')
+        var graphDescEl = document.getElementById('hud-frametime-graph-desc')
+        var graphLineEl = document.getElementById('hud-frametime-graph-line')
         var metricsEl = document.getElementById('hud-metrics')
         var updatedEl = document.getElementById('hud-updated')
         var rows = {}
         var items = {}
+        var categories = {}
         Array.prototype.forEach.call(
-          document.querySelectorAll('[data-item]'),
+          document.querySelectorAll('.hud-row[data-item]'),
           function (node) {
             rows[node.getAttribute('data-item')] = node
           }
         )
 
-        function normalizeItems(raw) {
+        function normalizeBooleans(defaults, raw) {
           var out = {}
-          Object.keys(DEFAULT_ITEMS).forEach(function (key) {
+          Object.keys(defaults).forEach(function (key) {
             out[key] =
               raw && typeof raw === 'object' && typeof raw[key] === 'boolean'
                 ? raw[key]
-                : DEFAULT_ITEMS[key]
+                : defaults[key]
           })
           return out
+        }
+        function categoryOf(key) {
+          if (key === 'fps' || key === 'frametime' || key === 'process') return 'fps'
+          if (key === 'updated') return 'footer'
+          return String(key).split('.')[0]
+        }
+        function effective(key) {
+          return categories[categoryOf(key)] === true && items[key] === true
         }
         function setHidden(node, hidden) {
           if (!node) return
           if (hidden) node.setAttribute('hidden', '')
           else node.removeAttribute('hidden')
         }
+        function setCssVar(node, name, value) {
+          if (!node || !node.style) return
+          if (typeof node.style.setProperty === 'function') {
+            node.style.setProperty(name, value)
+          } else {
+            node.style[name] = value
+          }
+        }
+        function normalizeHudWidth(raw) {
+          var width = raw === null || raw === undefined || raw === '' ? NaN : Number(raw)
+          if (!isFinite(width)) width = HUD_DEFAULT_WIDTH
+          width = Math.round(width / HUD_WIDTH_STEP) * HUD_WIDTH_STEP
+          return Math.min(HUD_WIDTH_MAX, Math.max(HUD_WIDTH_MIN, width))
+        }
+        function normalizeHudOpacity(raw) {
+          var opacity = raw === null || raw === undefined || raw === '' ? NaN : Number(raw)
+          if (!isFinite(opacity)) opacity = HUD_DEFAULT_BACKGROUND_OPACITY
+          opacity = Math.round(opacity / 5) * 5
+          return Math.min(100, Math.max(0, opacity))
+        }
         function finite(value) {
           return typeof value === 'number' && isFinite(value) ? value : null
         }
-        function formatInt(value) {
-          try {
-            return Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 0 })
-          } catch (error) {
-            return String(Math.round(Number(value)))
-          }
-        }
-        function formatOne(value) {
+        function formatWith(value, minDigits, maxDigits) {
           try {
             return Number(value).toLocaleString('pt-BR', {
-              minimumFractionDigits: 1,
-              maximumFractionDigits: 1
+              minimumFractionDigits: minDigits,
+              maximumFractionDigits: maxDigits
             })
           } catch (error) {
-            return Number(value).toFixed(1)
+            return Number(value).toFixed(maxDigits).replace('.', ',')
           }
+        }
+        function formatInt(value) {
+          var number = finite(value)
+          if (number === null) return NA
+          return formatWith(number, 0, 0)
+        }
+        function formatOne(value) {
+          var number = finite(value)
+          if (number === null) return NA
+          return formatWith(number, 1, 1)
+        }
+        function formatTwo(value) {
+          var number = finite(value)
+          if (number === null) return NA
+          return formatWith(number, 2, 2)
+        }
+        var HISTORY_LIMIT = 120
+        var MIN_LOW_HISTORY = 10
+        var GRAPH_WIDTH = 120
+        var GRAPH_HEIGHT = 20
+        var fpsHistory = []
+        var frametimeHistory = []
+        function pushHistory(list, value) {
+          list.push(value)
+          if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT)
+        }
+        function resetHistories() {
+          fpsHistory = []
+          frametimeHistory = []
+        }
+        // 1% Low FPS: média das piores leituras (menor fps) guardadas no
+        // histórico recente. Sem histórico suficiente devolve null (—).
+        function computeOnePercentLow(samples) {
+          if (!Array.isArray(samples) || samples.length < MIN_LOW_HISTORY) return null
+          var sorted = samples.slice().sort(function (left, right) {
+            return left - right
+          })
+          var count = Math.max(1, Math.ceil(sorted.length * 0.01))
+          var sum = 0
+          for (var index = 0; index < count; index += 1) {
+            sum += sorted[index]
+          }
+          var average = sum / count
+          return isFinite(average) && average > 0 ? average : null
+        }
+        function buildSparklinePoints(values, width, height) {
+          if (!Array.isArray(values) || values.length === 0) return ''
+          var min = values[0]
+          var max = values[0]
+          var index
+          for (index = 1; index < values.length; index += 1) {
+            if (values[index] < min) min = values[index]
+            if (values[index] > max) max = values[index]
+          }
+          var span = max - min
+          if (!isFinite(span) || span <= 0) span = 1
+          var pad = 1.5
+          var innerHeight = height - pad * 2
+          var points = []
+          if (values.length === 1) {
+            var singleY = height - pad - ((values[0] - min) / span) * innerHeight
+            return (
+              '0,' +
+              singleY.toFixed(2) +
+              ' ' +
+              String(width) +
+              ',' +
+              singleY.toFixed(2)
+            )
+          }
+          var step = width / (values.length - 1)
+          for (index = 0; index < values.length; index += 1) {
+            var x = index * step
+            var y = height - pad - ((values[index] - min) / span) * innerHeight
+            points.push(x.toFixed(2) + ',' + y.toFixed(2))
+          }
+          return points.join(' ')
+        }
+        function formatFrametimeMs(value) {
+          var number = finite(value)
+          if (number === null || number <= 0) return '—'
+          return formatOne(number) + ' ms'
+        }
+        function renderGraph() {
+          var hasFrametime = frametimeHistory.length > 0
+          var hasFps = fpsHistory.length > 0
+          var usingFrametime = hasFrametime || !hasFps
+          var values = hasFrametime ? frametimeHistory : hasFps ? fpsHistory : []
+          var metric = usingFrametime ? 'frametime' : 'fps'
+          var label = usingFrametime
+            ? 'Gráfico de frametime (ms)'
+            : 'Gráfico de FPS'
+          if (graphLineEl) {
+            graphLineEl.setAttribute(
+              'points',
+              buildSparklinePoints(values, GRAPH_WIDTH, GRAPH_HEIGHT)
+            )
+          }
+          if (graphEl) {
+            graphEl.setAttribute('data-graph-metric', metric)
+            graphEl.setAttribute('aria-label', label)
+          }
+          var description
+          if (values.length === 0) {
+            description =
+              label +
+              ': sem leituras ao vivo. Últimas leituras de frametime e 1% Low FPS ficam indisponíveis.'
+          } else {
+            var min = values[0]
+            var max = values[0]
+            for (var index = 1; index < values.length; index += 1) {
+              if (values[index] < min) min = values[index]
+              if (values[index] > max) max = values[index]
+            }
+            var last = values[values.length - 1]
+            var digits = usingFrametime ? 1 : 0
+            var unit = usingFrametime ? ' ms' : ' FPS'
+            description =
+              label +
+              ': ' +
+              values.length +
+              ' leituras, mínimo ' +
+              formatWith(min, digits, digits) +
+              unit +
+              ', máximo ' +
+              formatWith(max, digits, digits) +
+              unit +
+              ', atual ' +
+              formatWith(last, digits, digits) +
+              unit +
+              '.'
+          }
+          if (graphTitleEl) graphTitleEl.textContent = label
+          if (graphDescEl) graphDescEl.textContent = description
+        }
+        function formatPercent(value, digits) {
+          var number = finite(value)
+          if (number === null) return NA
+          var clamped = Math.min(100, Math.max(0, number))
+          return formatWith(clamped, digits, digits) + '%'
+        }
+        function formatWatts(value) {
+          var number = finite(value)
+          if (number === null || number < 0) return NA
+          return formatOne(number) + ' W'
+        }
+        function formatCelsius(value) {
+          var number = finite(value)
+          if (number === null || number < 0 || number > 200) return NA
+          return formatOne(number) + ' °C'
+        }
+        function formatVolts(value) {
+          var number = finite(value)
+          if (number === null || number <= 0 || number > 5) return NA
+          return formatTwo(number) + ' V'
+        }
+        function formatPlain(value, digits) {
+          try {
+            return Number(value).toLocaleString('pt-BR', {
+              minimumFractionDigits: digits,
+              maximumFractionDigits: digits,
+              useGrouping: false
+            })
+          } catch (error) {
+            return Number(value).toFixed(digits).replace('.', ',')
+          }
+        }
+        function formatCpuClock(value) {
+          var number = finite(value)
+          if (number === null || number <= 0) return NA
+          return number >= 1000
+            ? formatPlain(number / 1000, 2) + ' GHz'
+            : formatPlain(number, 0) + ' MHz'
+        }
+        function formatMegahertz(value) {
+          var number = finite(value)
+          if (number === null || number <= 0) return NA
+          return formatPlain(number, 0) + ' MHz'
         }
         function formatGb(bytes) {
           var value = finite(bytes)
-          return value === null ? null : formatOne(value / (1024 * 1024 * 1024))
+          return value === null || value < 0 ? null : formatOne(value / (1024 * 1024 * 1024))
         }
         function formatTime(iso) {
           var date = new Date(iso)
-          if (isNaN(date.getTime())) return '—'
+          if (!iso || isNaN(date.getTime())) return NA
           try {
             return date.toLocaleTimeString('pt-BR')
           } catch (error) {
             return String(date.toTimeString().slice(0, 8))
           }
         }
+        function setText(id, text) {
+          var el = document.getElementById(id)
+          if (!el) return
+          el.textContent = text
+          if (text === NA) el.classList.add('hud-nd')
+          else el.classList.remove('hud-nd')
+        }
+        function setHudValue(el, text, unavailable) {
+          if (!el) return
+          el.textContent = text
+          if (unavailable) el.classList.add('hud-nd')
+          else el.classList.remove('hud-nd')
+        }
         function renderMetrics(metrics) {
-          var cpuUsage = finite(metrics.cpuUsagePercent)
-          var ramPercent = finite(metrics.ramUsedPercent)
-          var gpuUsage = finite(metrics.gpuUsagePercent)
+          var cpuModel = typeof metrics.cpuModel === 'string' ? metrics.cpuModel.trim() : ''
+          var gpuModel = typeof metrics.gpuModel === 'string' ? metrics.gpuModel.trim() : ''
           var gpuUsed = finite(metrics.gpuVramUsedMb)
           var gpuTotal = finite(metrics.gpuVramTotalMb)
           var ramUsed = formatGb(metrics.ramUsedBytes)
           var ramTotal = formatGb(metrics.ramTotalBytes)
 
-          document.getElementById('hud-cpu-model').textContent =
-            (metrics.cpuModel && String(metrics.cpuModel)) || '—'
-          document.getElementById('hud-cpu-usage').textContent =
-            cpuUsage === null ? '—' : formatOne(cpuUsage) + '%'
-          document.getElementById('hud-gpu-model').textContent =
-            (metrics.gpuModel && String(metrics.gpuModel)) || '—'
+          setText('hud-cpu-model', cpuModel || NA)
+          setText('hud-cpu-usage', formatPercent(metrics.cpuUsagePercent, 1))
+          setText('hud-cpu-clock', formatCpuClock(metrics.cpuClockMhz))
+          setText('hud-cpu-temp', formatCelsius(metrics.cpuTempC))
+          setText('hud-cpu-voltage', formatVolts(metrics.cpuVoltageV))
+          setText('hud-cpu-power', formatWatts(metrics.cpuPowerW))
+
+          setText('hud-gpu-model', gpuModel || NA)
           var gpuUsageEl = document.getElementById('hud-gpu-usage')
-          gpuUsageEl.textContent = gpuUsage === null ? '—' : formatInt(gpuUsage) + '%'
-          gpuUsageEl.title = gpuUsage === null ? 'Indisponível sem leitura NVML/driver compatível' : ''
-          var vramEl = document.getElementById('hud-gpu-vram')
+          if (gpuUsageEl) {
+            gpuUsageEl.textContent = formatPercent(metrics.gpuUsagePercent, 0)
+            gpuUsageEl.title =
+              finite(metrics.gpuUsagePercent) === null
+                ? 'Indisponível sem leitura NVML/driver compatível'
+                : ''
+            if (gpuUsageEl.textContent === NA) gpuUsageEl.classList.add('hud-nd')
+            else gpuUsageEl.classList.remove('hud-nd')
+          }
+          setText('hud-gpu-clock', formatMegahertz(metrics.gpuClockMhz))
+          setText('hud-gpu-temp', formatCelsius(metrics.gpuTempC))
+          setText('hud-gpu-power', formatWatts(metrics.gpuPowerW))
+          var vramText = NA
           if (gpuUsed !== null && gpuTotal !== null) {
-            vramEl.textContent =
+            vramText =
               formatOne(gpuUsed / 1024) + '/' + formatOne(gpuTotal / 1024) + ' GB'
           } else if (gpuTotal !== null) {
-            vramEl.textContent = formatOne(gpuTotal / 1024) + ' GB'
+            vramText = formatOne(gpuTotal / 1024) + ' GB'
           } else if (gpuUsed !== null) {
-            vramEl.textContent = formatOne(gpuUsed / 1024) + ' GB'
-          } else {
-            vramEl.textContent = '—'
+            vramText = formatOne(gpuUsed / 1024) + ' GB'
           }
-          document.getElementById('hud-ram-usage').textContent =
-            ramPercent === null
-              ? '—'
-              : formatOne(ramPercent) +
-                '%' +
-                (ramUsed !== null && ramTotal !== null
-                  ? ' · ' + ramUsed + '/' + ramTotal + ' GB'
-                  : ramUsed !== null
-                    ? ' · ' + ramUsed + ' GB'
-                    : '')
-          document.getElementById('hud-ram-percent').textContent =
-            ramPercent === null ? '—' : formatOne(ramPercent) + '%'
+          setText('hud-gpu-vram', vramText)
+          setText('hud-gpu-mem-clock', formatMegahertz(metrics.gpuMemClockMhz))
+          var fanRpm = finite(metrics.gpuFanRpm)
+          var fanPercent = finite(metrics.gpuFanPercent)
+          var fanText = NA
+          if (fanRpm !== null && fanRpm >= 0) {
+            fanText = formatInt(fanRpm) + ' RPM'
+          } else if (fanPercent !== null && fanPercent >= 0 && fanPercent <= 100) {
+            fanText = formatInt(fanPercent) + '%'
+          }
+          setText('hud-gpu-fan', fanText)
+
+          var ramUsageText = NA
+          if (ramUsed !== null && ramTotal !== null) {
+            ramUsageText = ramUsed + '/' + ramTotal + ' GB'
+          } else if (ramUsed !== null) {
+            ramUsageText = ramUsed + ' GB'
+          }
+          setText('hud-ram-usage', ramUsageText)
+          setText('hud-ram-percent', formatPercent(metrics.ramUsedPercent, 1))
+          setText('hud-ram-clock', formatMegahertz(metrics.ramClockMhz))
+          setText('hud-ram-voltage', formatVolts(metrics.ramVoltageV))
+
+          setText('hud-energy-total', formatWatts(metrics.energyTotalW))
+          setText('hud-energy-cpu', formatWatts(metrics.energyCpuW))
+          setText('hud-energy-gpu', formatWatts(metrics.energyGpuW))
+          setText('hud-energy-platform', formatWatts(metrics.energyPlatformW))
         }
         function render(payload) {
           if (!payload || typeof payload !== 'object') return
@@ -399,69 +830,107 @@
           var reading = payload.reading || {}
           var metrics = payload.metrics || {}
           root.setAttribute('data-scale', config.scale || 'normal')
-          var opacity = Number(config.backgroundOpacity)
-          if (!isFinite(opacity)) opacity = 60
-          opacity = Math.min(100, Math.max(0, opacity))
+          var width = normalizeHudWidth(config.width)
+          root.setAttribute('data-width', String(width))
+          setCssVar(root, '--hud-width', width + 'px')
+          root.style.width = width + 'px'
+          var opacity = normalizeHudOpacity(config.backgroundOpacity)
+          root.setAttribute('data-background-opacity', String(opacity))
+          setCssVar(root, '--hud-background-opacity', String(opacity / 100))
           root.style.backgroundColor =
             opacity === 0 ? 'transparent' : 'rgba(8, 12, 17, ' + opacity / 100 + ')'
-          items = normalizeItems(config.items)
-          Object.keys(rows).forEach(function (key) {
-            setHidden(rows[key], items[key] !== true)
-          })
+          items = normalizeBooleans(DEFAULT_ITEMS, config.items)
+          categories = normalizeBooleans(DEFAULT_CATEGORIES, config.categories)
+          // FPS é obrigatório na sobreposição: sempre ativo ao iniciar.
+          items.fps = true
+          categories.fps = true
 
-          var showFpsSection =
-            items.fps || items.frametime || items.process
+          var anyMetric = false
+          Object.keys(rows).forEach(function (key) {
+            var visible = effective(key)
+            setHidden(rows[key], !visible)
+            if (visible) anyMetric = true
+          })
+          setHidden(metricsEl, !anyMetric)
+
+          var fpsCategory = categories.fps === true
+          var fpsVisible = fpsCategory && items.fps === true
+          var frametimeVisible = fpsCategory && items.frametime === true
+          var processVisible = fpsCategory && items.process === true
+          var extraVisible = fpsVisible
+          var showFpsSection = fpsVisible || frametimeVisible || processVisible
           setHidden(fpsSection, !showFpsSection)
-          // A faixa de FPS importante fica destacada; métricas opcionais
-          // escondem linhas sem mudar a altura da janela (configuração salva).
+          setHidden(fpsRow, !(fpsVisible || frametimeVisible))
+          setHidden(fpsValue, !fpsVisible)
+          setHidden(frameEl, !frametimeVisible)
+          setHidden(processEl, !processVisible)
+          setHidden(fpsExtra, !extraVisible)
+          setHidden(frametimeMsRow, !(extraVisible && frametimeVisible))
+          setHidden(lowFpsRow, !extraVisible)
+          setHidden(graphEl, !extraVisible)
+
           var live =
             reading.state === 'live' &&
             typeof reading.fps === 'number' &&
+            isFinite(reading.fps) &&
             reading.fps > 0
-          setHidden(fpsValue, items.fps !== true)
-          setHidden(unitEl, items.fps !== true || !live)
-          setHidden(frameEl, items.frametime !== true)
-          setHidden(processEl, items.process !== true)
           if (live) {
-            root.className = items.fps === true ? '' : 'hud-idle'
-            fpsValue.textContent = formatInt(reading.fps)
+            root.className = fpsVisible ? '' : 'hud-idle'
+            setHidden(unitEl, !fpsVisible)
             unitEl.textContent = 'FPS'
+            fpsValue.textContent = formatInt(reading.fps)
             frameEl.textContent =
-              typeof reading.frametimeMs === 'number'
+              typeof reading.frametimeMs === 'number' && isFinite(reading.frametimeMs)
                 ? formatOne(reading.frametimeMs) + ' ms'
                 : '— ms'
-            processEl.textContent = reading.processName || '—'
+            var liveFrametime = finite(reading.frametimeMs)
+            var hasLiveFrametime = liveFrametime !== null && liveFrametime > 0
+            setHudValue(
+              frametimeMsEl,
+              formatFrametimeMs(reading.frametimeMs),
+              !hasLiveFrametime
+            )
+            if (hasLiveFrametime) pushHistory(frametimeHistory, liveFrametime)
+            pushHistory(fpsHistory, reading.fps)
+            var onePercentLow = computeOnePercentLow(fpsHistory)
+            setHudValue(
+              lowFpsEl,
+              onePercentLow === null ? '—' : formatInt(onePercentLow),
+              onePercentLow === null
+            )
+            processEl.textContent =
+              processVisible && typeof reading.processName === 'string' && reading.processName
+                ? reading.processName
+                : '—'
             reasonEl.textContent = 'ao vivo'
             setHidden(reasonEl, true)
-            setHidden(metaRow, items.process !== true)
+            setHidden(metaRow, !processVisible)
           } else {
             root.className = 'hud-idle'
-            fpsValue.textContent = '—'
+            resetHistories()
+            setHidden(unitEl, true)
             unitEl.textContent = ''
+            fpsValue.textContent = '—'
             frameEl.textContent = '— ms'
-            processEl.textContent = items.process === true ? 'FPS do app em foco' : ''
+            setHudValue(frametimeMsEl, '—', true)
+            setHudValue(lowFpsEl, '—', true)
+            processEl.textContent = processVisible ? 'FPS do app em foco' : ''
             reasonEl.textContent = REASONS[reading.reason] || 'Aguardando leitura'
             setHidden(reasonEl, false)
-            setHidden(metaRow, false)
+            setHidden(metaRow, !showFpsSection)
           }
-          if (items.fps !== true && !live) {
-            // Sem FPS configurado e sem leitura, só o motivo faz sentido.
-          }
+          renderGraph()
           renderMetrics(metrics)
-          updatedEl.textContent = payload.updatedAt
-            ? 'Atualizado às ' + formatTime(payload.updatedAt)
-            : '—'
-          // Remove o rodapé vazio quando não há métricas nem horário.
-          setHidden(
-            metricsEl,
-            !Object.keys(rows).some(function (key) {
-              return key !== 'updated' && items[key] === true
-            })
-          )
+          var showUpdated = categories.footer === true && items.updated === true
+          setHidden(updatedEl, !showUpdated)
+          updatedEl.textContent = 'Atualizado às ' + formatTime(payload.updatedAt)
         }
         function listen() {
           var eventApi = window.__TAURI__ && window.__TAURI__.event
-          if (!eventApi || typeof eventApi.listen !== 'function') return
+          if (!eventApi || typeof eventApi.listen !== 'function') {
+            window.__kolndHud = { render: render }
+            return
+          }
           Promise.resolve(
             eventApi.listen('hud:update', function (event) {
               render(event && event.payload)

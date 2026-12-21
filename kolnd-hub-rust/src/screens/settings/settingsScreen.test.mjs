@@ -78,15 +78,11 @@ test('parseShortcutInput separa desativar de entrada inválida', () => {
 
 test('findShortcutConflict compara forma canônica e ignora a própria ação', () => {
   const status = {
-    hud: { accelerator: 'Control+Alt+H', registered: true },
-    bigPicture: { accelerator: 'Control+Alt+B', registered: true }
+    hud: { accelerator: 'Control+Alt+H', registered: true }
   }
-  assert.equal(findShortcutConflict('ctrl+alt+b', status, 'hud'), 'bigPicture')
-  assert.equal(findShortcutConflict('ctrl+alt+h', status, 'bigPicture'), 'hud')
   assert.equal(findShortcutConflict('Control+Alt+H', status, 'hud'), null)
-  assert.equal(findShortcutConflict('Shift+Super+F9', status, 'bigPicture'), null)
+  assert.equal(findShortcutConflict('Shift+Super+F9', status, 'hud'), null)
   assert.equal(findShortcutConflict('lixo', status, 'hud'), null)
-  assert.equal(conflictMessage('bigPicture'), 'Este atalho já está em uso por Big Picture.')
   assert.equal(conflictMessage('hud'), 'Este atalho já está em uso por HUD.')
   assert.equal(conflictMessage('desconhecida'), 'Este atalho já está em uso por desconhecida.')
 })

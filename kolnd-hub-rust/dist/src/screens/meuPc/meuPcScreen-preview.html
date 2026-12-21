@@ -358,17 +358,42 @@
             fps: true,
             frametime: true,
             process: true,
-            'cpu.usage': true,
             'cpu.model': true,
-            'gpu.usage': true,
+            'cpu.usage': true,
+            'cpu.clock': true,
+            'cpu.temp': true,
+            'cpu.voltage': true,
+            'cpu.power': true,
             'gpu.model': true,
+            'gpu.usage': true,
+            'gpu.clock': true,
+            'gpu.temp': true,
+            'gpu.power': true,
             'gpu.vram': true,
+            'gpu.memClock': true,
+            'gpu.fan': true,
             'ram.usage': true,
-            updated: false
+            'ram.percent': true,
+            'ram.clock': true,
+            'ram.voltage': true,
+            'energy.total': true,
+            'energy.cpu': true,
+            'energy.gpu': true,
+            'energy.platform': true,
+            updated: true
+          },
+          categories: {
+            fps: true,
+            cpu: true,
+            gpu: true,
+            ram: true,
+            energy: true,
+            footer: true
           }
         },
         powerSchedule: { active: false, shutdownAt: null, secondsRemaining: null },
         hudShortcutRegistered: false,
+        hudCaptureActivation: 'idle',
         hudFpsReading: {
           state: 'live',
           fps: 143.6,
@@ -775,23 +800,29 @@
               config: state.hudConfig,
               engineBundled: true,
               fps: state.hudFpsReading,
-              shortcutRegistered: state.hudShortcutRegistered
+              shortcutRegistered: state.hudShortcutRegistered,
+              captureActivation: state.hudCaptureActivation
             })
-          case 'system_hud_config_set':
-            if (args?.payload?.items) {
-              state.hudConfig = {
-                ...state.hudConfig,
-                items: { ...state.hudConfig.items, ...args.payload.items }
-              }
-            } else {
-              state.hudConfig = { ...state.hudConfig, ...(args?.payload ?? {}) }
+          case 'system_hud_config_set': {
+            const patch = args?.payload ?? {}
+            state.hudConfig = {
+              ...state.hudConfig,
+              ...(patch.items || patch.categories ? {} : patch),
+              items: patch.items
+                ? { ...state.hudConfig.items, ...patch.items }
+                : state.hudConfig.items,
+              categories: patch.categories
+                ? { ...state.hudConfig.categories, ...patch.categories }
+                : state.hudConfig.categories
             }
-            if (!state.hudConfig.visible)
-              state.hudFpsReading = { state: 'not-activated', reason: 'not-activated' }
+            if (state.hudConfig.visible) state.hudCaptureActivation = 'active'
+            else state.hudFpsReading = { state: 'not-activated', reason: 'not-activated' }
             return ok(state.hudConfig)
+          }
           case 'system_hud_fps':
             return ok({ reading: state.hudFpsReading, engineBundled: true })
           case 'system_hud_fps_activate':
+            state.hudCaptureActivation = 'active'
             state.hudFpsReading = {
               state: 'live',
               fps: 144,
