@@ -137,6 +137,13 @@ export function createMegaMenu(options = {}) {
         childButton.classList.add('kolnd-megamenu__item--sub')
         childButton.dataset.megamenuSubitem = child.id
         childButton.dataset.parentItem = item.id
+        // Acessibilidade: botão nativo + rótulo explícito (o foco visível vem
+        // de `.kolnd-megamenu__item:focus-visible` em `navigation.css`).
+        childButton.setAttribute('role', 'button')
+        childButton.setAttribute(
+          'aria-label',
+          child.description ? `${child.label}: ${child.description}` : child.label
+        )
         subButtons.set(child.id, childButton)
         subnav.append(childButton)
       }
