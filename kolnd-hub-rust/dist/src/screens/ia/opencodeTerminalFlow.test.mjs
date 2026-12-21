@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 
 import {
   OPENCODE_COMMANDS,
+  OPENCODE_DEFAULT_COMMAND,
   OPENCODE_EVENTS,
   OPENCODE_TEXTS,
   chunkInputText,
@@ -198,7 +199,7 @@ test('createOpenCodeTerminal exige document e monta o DOM inicial', () => {
   )
   assert.equal(root.querySelector('.kolnd-opencode__status-label').textContent, 'Parado')
 
-  assert.equal(groupHidden(root, 'Iniciar'), false)
+  assert.equal(groupHidden(root, OPENCODE_TEXTS.start), false)
   assert.equal(groupHidden(root, 'Parar'), true)
   assert.equal(groupHidden(root, 'Tentar novamente'), true)
   assert.equal(root.querySelector('.kolnd-opencode__error').hidden, true)
@@ -341,7 +342,7 @@ test('activate inicia a sessão, reproduz saída/logs, foca e não reinicia na 2
   assert.equal(state.logs.length, 4)
   assert.match(root.querySelector('.kolnd-opencode__status-label').textContent, /OpenCode pronta/)
   assert.equal(root.dataset.status, 'ready')
-  assert.equal(groupHidden(root, 'Iniciar'), true)
+  assert.equal(groupHidden(root, OPENCODE_TEXTS.start), true)
   assert.equal(groupHidden(root, 'Parar'), false)
   assert.equal(root.querySelector('.kolnd-opencode__live').textContent, OPENCODE_TEXTS.starting)
   assert.equal(ctx.doc.activeElement, root.querySelector('.kolnd-terminal'))
@@ -391,7 +392,7 @@ test('eventos: saída, status (com dedupe/anúncio), logs deduplicados e exit', 
   ctx.emit(OPENCODE_EVENTS.status, { payload: { status: 'starting' } })
   assert.equal(ctx.controller.getState().status, 'starting')
   assert.equal(ctx.controller.getState().busy, true)
-  assert.equal(button(root, 'Iniciar').disabled, true)
+  assert.equal(button(root, OPENCODE_TEXTS.start).disabled, true)
   assert.equal(button(root, 'Parar').disabled, true)
   assert.equal(root.querySelector('.kolnd-opencode__live').textContent, OPENCODE_TEXTS.starting)
   ctx.emit(OPENCODE_EVENTS.status, { payload: { status: 'starting' } })
@@ -477,8 +478,8 @@ test('teclado, colagem (chunks/CR) e botões Iniciar/Parar/Tentar novamente', as
     false
   )
 
-  // Clique em Iniciar inicia a sessão.
-  button(root, 'Iniciar').click()
+  // Clique em "Abrir PowerShell com OpenCode" inicia a sessão.
+  button(root, OPENCODE_TEXTS.start).click()
   await flushPromises()
   assert.equal(ctx.controller.getState().status, 'ready')
   assert.equal(
@@ -1702,4 +1703,210 @@ test('grade/cursor: altura de linha medida, cursor visível e ocultação por ?2
   assert.equal(cursor.hidden, true)
   assert.equal(surface.dataset.cursorVisible, 'true')
   controller.destroy()
+})
+
+test('UI: botão "Abrir PowerShell com OpenCode" e comando padrão opencode.cmd', () => {
+  const ctx = createFixture()
+  const root = ctx.controller.getElement()
+  const commandNote = root.querySelector('.kolnd-opencode__command')
+  assert.ok(commandNote)
+  assert.equal(
+    commandNote.textContent,
+    `${OPENCODE_TEXTS.commandPrefix}${OPENCODE_DEFAULT_COMMAND}`
+  )
+  assert.equal(commandNote.getAttribute('aria-label'), OPENCODE_TEXTS.commandAria)
+  assert.equal(
+    commandNote.querySelector('.kolnd-opencode__command-code').textContent,
+    'opencode.cmd'
+  )
+  const openButton = button(root, OPENCODE_TEXTS.start)
+  assert.ok(openButton)
+  assert.equal(openButton.dataset.opencodeAction, 'open-powershell')
+  assert.equal(openButton.getAttribute('aria-label'), OPENCODE_TEXTS.startAria)
+  assert.match(openButton.title, /opencode\.cmd/)
+  assert.equal(ctx.controller.getState().defaultCommand, 'opencode.cmd')
+  ctx.controller.destroy({ stopSession: false })
+})
+
+test('Parar → Abrir PowerShell com OpenCode limpa a tela, replica o snapshot e foca', async () => {
+  const ctx = createFixture({
+    winSetup: (win) => {
+      win.requestAnimationFrame = (cb) => {
+        cb(0)
+        return 1
+      }
+    }
+  })
+  const { controller, root, doc } = ctx
+  const surface = root.querySelector('.kolnd-terminal')
+  await controller.activate()
+  ctx.emit(OPENCODE_EVENTS.data, { payload: { data: 'SAIDA-ANTIGA' } })
+  assert.match(controller.getEmulator().getPlainText(), /SAIDA-ANTIGA/)
+  await controller.stopSession()
+  assert.equal(controller.getState().status, 'stopped')
+  // Tira o foco para confirmar que o novo início devolve o foco ao terminal.
+  surface.blur()
+  assert.notEqual(doc.activeElement, surface)
+  const started = await controller.startSession()
+  assert.equal(started, true)
+  assert.equal(controller.getState().status, 'ready')
+  const text = controller.getEmulator().getPlainText()
+  assert.equal(text.includes('SAIDA-ANTIGA'), false)
+  assert.equal(text.includes('Pronto'), true)
+  assert.equal(doc.activeElement, surface)
+  controller.destroy()
+})
+
+test('mouse: clique, arrasto, soltar, roda e menu de contexto reportam em SGR', async () => {
+  const ctx = createFixture({
+    winSetup: (win) => {
+      win.requestAnimationFrame = (cb) => {
+        cb(0)
+        return 1
+      }
+    }
+  })
+  const { controller, root, doc, calls } = ctx
+  const surface = root.querySelector('.kolnd-terminal')
+  const measure = root.querySelector('.kolnd-terminal__measure')
+  surface.getBoundingClientRect = () => ({
+    left: 100,
+    top: 50,
+    width: 224,
+    height: 95,
+    right: 324,
+    bottom: 145
+  })
+  measure.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: 100,
+    height: 15,
+    right: 100,
+    bottom: 15
+  })
+  await controller.activate()
+  const writes = () =>
+    calls
+      .filter((call) => call.command === OPENCODE_COMMANDS.write)
+      .map((call) => call.args.data)
+  const point = (col, row) => ({
+    clientX: 100 + 12 + (col - 1 + 0.5) * 10,
+    clientY: 50 + 10 + (row - 1 + 0.5) * 15
+  })
+  // Sem modos de mouse ligados nada é enviado nem prevenido.
+  const ignoredDown = surface.dispatch('mousedown', { ...point(3, 2), button: 0 })
+  assert.equal(ignoredDown.defaultPrevented, false)
+  assert.deepEqual(writes(), [])
+  const ignoredWheel = surface.dispatch('wheel', {
+    ...point(3, 2),
+    deltaY: 120
+  })
+  assert.equal(ignoredWheel.defaultPrevented, false)
+
+  // A TUI da OpenCode liga 1000/1002/1003/1006 ao abrir.
+  ctx.emit(OPENCODE_EVENTS.data, {
+    payload: { data: '\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h' }
+  })
+  const down = surface.dispatch('mousedown', { ...point(3, 2), button: 0 })
+  assert.equal(down.defaultPrevented, true)
+  assert.equal(doc.activeElement, surface)
+  assert.deepEqual(writes().slice(-1), ['\x1b[<0;3;2M'])
+
+  // Movimento com botão pressionado (arrasto) e dedupe por célula.
+  surface.dispatch('mousemove', { ...point(4, 2), button: 0 })
+  surface.dispatch('mousemove', { ...point(4, 2), button: 0 })
+  assert.deepEqual(writes().slice(-1), ['\x1b[<32;4;2M'])
+  const countBeforeDuplicate = writes().length
+  surface.dispatch('mousemove', { ...point(4, 2), button: 0 })
+  assert.equal(writes().length, countBeforeDuplicate)
+
+  // Soltar com SGR usa 'm' minúsculo; depois movimento sem botão usa 35.
+  const up = surface.dispatch('mouseup', { ...point(4, 2), button: 0 })
+  assert.equal(up.defaultPrevented, true)
+  assert.deepEqual(writes().slice(-1), ['\x1b[<0;4;2m'])
+  surface.dispatch('mousemove', { ...point(5, 3), altKey: true })
+  assert.deepEqual(writes().slice(-1), ['\x1b[<43;5;3M'])
+
+  // Roda (cima/baixo) e botão direito com modificador Ctrl.
+  surface.dispatch('wheel', { ...point(3, 2), deltaY: 120 })
+  assert.deepEqual(writes().slice(-1), ['\x1b[<65;3;2M'])
+  surface.dispatch('wheel', { ...point(3, 2), deltaY: -120 })
+  assert.deepEqual(writes().slice(-1), ['\x1b[<64;3;2M'])
+  surface.dispatch('wheel', { ...point(3, 2), deltaX: 120 })
+  assert.deepEqual(writes().slice(-1), ['\x1b[<67;3;2M'])
+  surface.dispatch('mousedown', { ...point(3, 2), button: 2, ctrlKey: true })
+  assert.deepEqual(writes().slice(-1), ['\x1b[<18;3;2M'])
+  surface.dispatch('mouseup', { ...point(3, 2), button: 2, ctrlKey: true })
+  assert.deepEqual(writes().slice(-1), ['\x1b[<18;3;2m'])
+  // mouseup sem botão pressionado é ignorado.
+  const countBeforeOrphanUp = writes().length
+  surface.dispatch('mouseup', { ...point(3, 2), button: 0 })
+  assert.equal(writes().length, countBeforeOrphanUp)
+
+  // menu de contexto é suprimido quando o mouse está reportando.
+  const menu = surface.dispatch('contextmenu')
+  assert.equal(menu.defaultPrevented, true)
+  // Clique fora dos limites (fora da área útil) vira célula 1,1 sem erro.
+  surface.dispatch('mousedown', { clientX: 0, clientY: 0, button: 0 })
+  assert.deepEqual(writes().slice(-1), ['\x1b[<0;1;1M'])
+  surface.dispatch('mouseup', { clientX: 0, clientY: 0, button: 0 })
+
+  // Depois de parar a sessão, eventos de mouse não são enviados.
+  await controller.stopSession()
+  const countAfterStop = writes().length
+  surface.dispatch('mousedown', { ...point(3, 2), button: 0 })
+  surface.dispatch('wheel', { ...point(3, 2), deltaY: 120 })
+  assert.equal(writes().length, countAfterStop)
+  controller.destroy({ stopSession: false })
+})
+
+test('colagem com bracketed paste e reporte de foco (1004)', async () => {
+  const ctx = createFixture()
+  const { controller, root, calls } = ctx
+  const surface = root.querySelector('.kolnd-terminal')
+  await controller.activate()
+  const writes = () =>
+    calls
+      .filter((call) => call.command === OPENCODE_COMMANDS.write)
+      .map((call) => call.args.data)
+
+  ctx.emit(OPENCODE_EVENTS.data, { payload: { data: '\x1b[?2004h\x1b[?1004h' } })
+  const before = writes().length
+  surface.dispatch('paste', {
+    clipboardData: { getData: () => 'linha1\r\nlinha2' }
+  })
+  const pasted = writes().slice(before)
+  assert.deepEqual(pasted, ['\x1b[200~', 'linha1\rlinha2', '\x1b[201~'])
+
+  // Colagem grande em bracketed paste mantém os marcadores e os chunks.
+  const beforeBig = writes().length
+  surface.dispatch('paste', {
+    clipboardData: { getData: () => 'a'.repeat(5000) }
+  })
+  const big = writes().slice(beforeBig)
+  assert.equal(big.length, 4)
+  assert.equal(big[0], '\x1b[200~')
+  assert.equal(big[1].length, 4096)
+  assert.equal(big[2].length, 904)
+  assert.equal(big[3], '\x1b[201~')
+
+  // Foco/desfoque com o modo 1004 ativo reportam CSI I/O.
+  surface.dispatch('focus')
+  assert.deepEqual(writes().slice(-1), ['\x1b[I'])
+  surface.dispatch('blur')
+  assert.deepEqual(writes().slice(-1), ['\x1b[O'])
+
+  // Modo 1004 desligado e sessão parada não enviam nada.
+  ctx.emit(OPENCODE_EVENTS.data, { payload: { data: '\x1b[?1004l' } })
+  const beforeOff = writes().length
+  surface.dispatch('focus')
+  surface.dispatch('blur')
+  assert.equal(writes().length, beforeOff)
+  await controller.stopSession()
+  const beforeStopped = writes().length
+  surface.dispatch('focus')
+  surface.dispatch('blur')
+  assert.equal(writes().length, beforeStopped)
+  controller.destroy({ stopSession: false })
 })

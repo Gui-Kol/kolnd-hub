@@ -86,6 +86,100 @@ export function styleKeyOf(style) {
   return `${style.fg ?? "null"}|${style.bg ?? "null"}|${flags}`;
 }
 
+/** Modos privados (`CSI ? ... h/l`) relevantes para mouse, colagem e foco. */
+export function createDefaultModes() {
+  return {
+    mouseX10: false,
+    mouseNormal: false,
+    mouseButton: false,
+    mouseAny: false,
+    mouseSgr: false,
+    bracketedPaste: false,
+    focusReporting: false,
+  };
+}
+
+const MOUSE_SHIFT = 4;
+const MOUSE_ALT = 8;
+const MOUSE_CTRL = 16;
+
+function mouseButtonNumber(button) {
+  if (button === 1) return 1;
+  if (button === 2) return 2;
+  return 0;
+}
+
+/**
+ * Codifica um evento de mouse conforme os modos ativos do terminal.
+ *
+ * `modes` usa os campos de `createDefaultModes()`; `event` aceita
+ * `{ type: "press" | "release" | "move" | "wheel", button?, wheel?, col, row,
+ * shift?, alt?, ctrl? }` com `col`/`row` em base 1. Devolve a sequência ou
+ * `null` quando o modo ativo não pede esse evento (ex.: movimento sem botão
+ * quando só o modo 1002 está ligado). SGR (1006) é o formato usado pela TUI
+ * da OpenCode; sem ele, cai na codificação legada X10.
+ */
+export function encodeMouseSequence(modes, event) {
+  if (!modes || !event) return null;
+  const tracking =
+    modes.mouseX10 === true ||
+    modes.mouseNormal === true ||
+    modes.mouseButton === true ||
+    modes.mouseAny === true;
+  if (!tracking) return null;
+  const onlyX10 =
+    modes.mouseX10 === true &&
+    modes.mouseNormal !== true &&
+    modes.mouseButton !== true &&
+    modes.mouseAny !== true;
+  const mods =
+    (event.shift === true ? MOUSE_SHIFT : 0) +
+    (event.alt === true ? MOUSE_ALT : 0) +
+    (event.ctrl === true ? MOUSE_CTRL : 0);
+  const col = clampInteger(Number(event.col), 1, 9999, 1);
+  const row = clampInteger(Number(event.row), 1, 9999, 1);
+  const type = event.type;
+  let code = null;
+  let release = false;
+  if (type === "wheel") {
+    if (onlyX10) return null;
+    code =
+      event.wheel === "down"
+        ? 65
+        : event.wheel === "left"
+          ? 66
+          : event.wheel === "right"
+            ? 67
+            : 64;
+  } else if (type === "press") {
+    code = mouseButtonNumber(event.button);
+  } else if (type === "release") {
+    if (onlyX10) return null;
+    code = mouseButtonNumber(event.button);
+    release = true;
+  } else if (type === "move") {
+    const hasButton =
+      event.button === 0 || event.button === 1 || event.button === 2;
+    if (hasButton) {
+      if (modes.mouseButton !== true && modes.mouseAny !== true) return null;
+      code = 32 + mouseButtonNumber(event.button);
+    } else {
+      if (modes.mouseAny !== true) return null;
+      code = 35;
+    }
+  } else {
+    return null;
+  }
+  if (modes.mouseSgr === true) {
+    return `\x1b[<${code + mods};${col};${row}${release ? "m" : "M"}`;
+  }
+  // Codificação legada X10: coordenadas em 1 byte (máx. 223) e release = 3.
+  const legacyCode = release ? 3 + mods : code + mods;
+  const legacyCol = Math.min(223, col);
+  const legacyRow = Math.min(223, row);
+  return `\x1b[M${String.fromCharCode(32 + Math.min(255, legacyCode))}${String.fromCharCode(32 + legacyCol)}${String.fromCharCode(32 + legacyRow)}`;
+}
+
 /** Aplica parâmetros SGR (`ESC [ ... m`) a um estilo, devolvendo um novo objeto. */
 export function applySgr(style, params) {
   const next = { ...(style ?? DEFAULT_STYLE) };
@@ -255,6 +349,7 @@ export function createTerminalEmulator(options = {}) {
     csiBuffer: "",
     scrollback: [],
     disposed: false,
+    modes: createDefaultModes(),
   };
   state.buffer = state.main;
 
@@ -415,6 +510,13 @@ export function createTerminalEmulator(options = {}) {
         const set = final === "h";
         for (const mode of parts) {
           if (mode === 25) state.cursorVisible = set;
+          else if (mode === 9) state.modes.mouseX10 = set;
+          else if (mode === 1000) state.modes.mouseNormal = set;
+          else if (mode === 1002) state.modes.mouseButton = set;
+          else if (mode === 1003) state.modes.mouseAny = set;
+          else if (mode === 1004) state.modes.focusReporting = set;
+          else if (mode === 1006) state.modes.mouseSgr = set;
+          else if (mode === 2004) state.modes.bracketedPaste = set;
           else if (mode === 1049) {
             if (set) enterAltScreen();
             else leaveAltScreen();
@@ -670,6 +772,7 @@ export function createTerminalEmulator(options = {}) {
     state.parser = "normal";
     state.csiBuffer = "";
     state.scrollback.length = 0;
+    state.modes = createDefaultModes();
   }
 
   function resize(cols, rows) {
@@ -757,6 +860,21 @@ export function createTerminalEmulator(options = {}) {
     return state.scrollback.map((line) => line.map((cell) => cell.ch).join(""));
   }
 
+  function getModes() {
+    return { ...state.modes };
+  }
+
+  /** Sequência de reporte de mouse para o evento, conforme os modos ativos. */
+  function mouseReport(event) {
+    return encodeMouseSequence(state.modes, event);
+  }
+
+  /** Sequência de foco (`CSI I`/`CSI O`) quando o modo 1004 está ativo. */
+  function focusReport(focused) {
+    if (!state.modes.focusReporting) return null;
+    return focused === true ? "\x1b[I" : "\x1b[O";
+  }
+
   function dispose() {
     state.disposed = true;
   }
@@ -771,6 +889,9 @@ export function createTerminalEmulator(options = {}) {
     getLineText,
     getScreenLines,
     getScrollback,
+    getModes,
+    mouseReport,
+    focusReport,
     dispose,
   };
 }

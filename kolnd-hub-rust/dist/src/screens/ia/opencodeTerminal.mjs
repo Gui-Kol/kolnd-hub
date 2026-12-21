@@ -49,6 +49,9 @@ export const OPENCODE_MAX_ROWS = 200;
 export const OPENCODE_MAX_LOGS = 1000;
 export const OPENCODE_MAX_RENDERED_LOGS = 200;
 export const OPENCODE_INPUT_CHUNK_CHARS = 4096;
+// Comando padrão executado no PowerShell ao abrir o terminal (o mesmo usado
+// pelo backend em `kolnd_ia/bridge.rs::OPENCODE_COMMAND` no Windows).
+export const OPENCODE_DEFAULT_COMMAND = "opencode.cmd";
 
 export const OPENCODE_TEXTS = Object.freeze({
   title: "OpenCode",
@@ -57,7 +60,12 @@ export const OPENCODE_TEXTS = Object.freeze({
   ready: "OpenCode pronta",
   error: "Erro no terminal",
   stopped: "Parado",
-  start: "Iniciar",
+  start: "Abrir PowerShell com OpenCode",
+  startAria: "Abrir PowerShell com OpenCode (executa opencode.cmd)",
+  startTitle:
+    "Abre o PowerShell executando o OpenCode (comando padrão: opencode.cmd)",
+  commandPrefix: "Comando padrão: ",
+  commandAria: "Comando padrão para abrir o OpenCode: opencode.cmd",
   stop: "Parar",
   retry: "Tentar novamente",
   logsToggle: "Logs",
@@ -506,6 +514,9 @@ export function keyEventToInput(event) {
   if (key.length !== 1) return null;
   if (meta) return null;
   if (ctrl) {
+    // Ctrl+V é tratado pelo evento nativo `paste` (que se adapta ao modo de
+    // colagem com bracketed paste); não envia o caractere de controle 0x16.
+    if (key === "v" || key === "V") return null;
     const upper = key.toUpperCase();
     const code = upper.charCodeAt(0);
     if (code >= 65 && code <= 90) return String.fromCharCode(code - 64);
@@ -712,6 +723,8 @@ export function createOpenCodeTerminal(options = {}) {
     rowCache: [],
     cellWidth: FALLBACK_CHAR_WIDTH,
     cellHeight: FALLBACK_CELL_HEIGHT,
+    pressedMouseButton: null,
+    lastMouseCell: null,
     cwd: { cwd: "", defaultCwd: "", isDefault: true, warning: null },
     cwdLoaded: false,
     cwdBusy: false,
@@ -878,6 +891,8 @@ export function createOpenCodeTerminal(options = {}) {
     state.busy = normalized.status === "starting";
     if (normalized.status === "stopped") {
       state.startedOnce = false;
+      state.pressedMouseButton = null;
+      state.lastMouseCell = null;
       clearCwdPendingAfterStart();
       clearStartupPendingAfterStart();
     }
@@ -1173,6 +1188,16 @@ export function createOpenCodeTerminal(options = {}) {
     try {
       if (typeof invoke !== "function")
         throw new Error(OPENCODE_TEXTS.integrationMissing);
+      if (!state.startedOnce) {
+        // Sessão anterior encerrada: começa com a tela limpa para o replay do
+        // snapshot não se misturar ao conteúdo antigo (ex.: Parar → Iniciar).
+        emulator.reset();
+        state.receivedOutput = false;
+        state.rowCache = [];
+        state.pressedMouseButton = null;
+        state.lastMouseCell = null;
+        scheduleRender();
+      }
       syncDimensions();
       const response = await invoke(OPENCODE_COMMANDS.start, {
         args: { cols: state.cols, rows: state.rows },
@@ -1185,6 +1210,7 @@ export function createOpenCodeTerminal(options = {}) {
       state.lastSentRows = state.rows;
       clearCwdPendingAfterStart();
       clearStartupPendingAfterStart();
+      if (state.active && state.status !== "stopped") focus();
       return true;
     } catch (error) {
       if (!state.destroyed) {
@@ -1209,6 +1235,8 @@ export function createOpenCodeTerminal(options = {}) {
       if (state.destroyed) return false;
       applySnapshot(snapshot, { replayOutput: false });
       state.startedOnce = false;
+      state.pressedMouseButton = null;
+      state.lastMouseCell = null;
       clearCwdPendingAfterStart();
       clearStartupPendingAfterStart();
       state.lastSentCols = 0;
@@ -1243,6 +1271,8 @@ export function createOpenCodeTerminal(options = {}) {
       state.lastSentCols = 0;
       state.lastSentRows = 0;
       state.rowCache = [];
+      state.pressedMouseButton = null;
+      state.lastMouseCell = null;
       scheduleRender();
       syncDimensions();
       const response = await invoke(OPENCODE_COMMANDS.start, {
@@ -1256,6 +1286,7 @@ export function createOpenCodeTerminal(options = {}) {
       state.lastSentRows = state.rows;
       clearCwdPendingAfterStart();
       clearStartupPendingAfterStart();
+      if (state.active && state.status !== "stopped") focus();
       return true;
     } catch (error) {
       if (!state.destroyed) {
@@ -1284,6 +1315,138 @@ export function createOpenCodeTerminal(options = {}) {
     for (const chunk of chunkInputText(text)) {
       writeInputRaw(chunk);
     }
+  }
+
+  function mouseCellFromEvent(event) {
+    if (!surface || !event) return null;
+    if (!isFiniteNumber(event.clientX) || !isFiniteNumber(event.clientY)) {
+      return null;
+    }
+    let rect = null;
+    try {
+      rect = surface.getBoundingClientRect();
+    } catch {
+      rect = null;
+    }
+    if (!rect) return null;
+    const x = (event.clientX - rect.left - TERMINAL_PAD_LEFT) / state.cellWidth;
+    const y = (event.clientY - rect.top - TERMINAL_PAD_TOP) / state.cellHeight;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const col = Math.min(state.cols, Math.max(1, Math.floor(x) + 1));
+    const row = Math.min(state.rows, Math.max(1, Math.floor(y) + 1));
+    return { col, row };
+  }
+
+  function mouseModifiersFromEvent(event) {
+    return {
+      shift: event?.shiftKey === true,
+      alt: event?.altKey === true,
+      ctrl: event?.ctrlKey === true,
+    };
+  }
+
+  function sendMouseReport(report) {
+    if (typeof report !== "string" || report.length === 0) return false;
+    if (state.destroyed || state.status === "stopped") return false;
+    writeInputRaw(report);
+    return true;
+  }
+
+  function onMouseDown(event) {
+    if (state.destroyed || !event) return;
+    const cell = mouseCellFromEvent(event);
+    if (!cell) return;
+    const button = event.button === 1 ? 1 : event.button === 2 ? 2 : 0;
+    const report = emulator.mouseReport({
+      type: "press",
+      button,
+      ...cell,
+      ...mouseModifiersFromEvent(event),
+    });
+    if (!report) return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    state.pressedMouseButton = button;
+    state.lastMouseCell = `${button}|${cell.col},${cell.row}`;
+    focus();
+    sendMouseReport(report);
+  }
+
+  function onMouseMove(event) {
+    if (state.destroyed || !event) return;
+    const cell = mouseCellFromEvent(event);
+    if (!cell) return;
+    const pressed = state.pressedMouseButton;
+    const key = `${pressed ?? "-"}|${cell.col},${cell.row}`;
+    if (key === state.lastMouseCell) return;
+    const report = emulator.mouseReport({
+      type: "move",
+      button: pressed ?? undefined,
+      ...cell,
+      ...mouseModifiersFromEvent(event),
+    });
+    if (!report) return;
+    state.lastMouseCell = key;
+    sendMouseReport(report);
+  }
+
+  function onMouseUp(event) {
+    if (state.destroyed || !event) return;
+    const pressed = state.pressedMouseButton;
+    if (pressed === null) return;
+    const cell = mouseCellFromEvent(event) ?? { col: 1, row: 1 };
+    const report = emulator.mouseReport({
+      type: "release",
+      button: pressed,
+      ...cell,
+      ...mouseModifiersFromEvent(event),
+    });
+    state.pressedMouseButton = null;
+    state.lastMouseCell = null;
+    if (!report) return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    sendMouseReport(report);
+  }
+
+  function onWheel(event) {
+    if (state.destroyed || !event) return;
+    const cell = mouseCellFromEvent(event);
+    if (!cell) return;
+    const deltaY = isFiniteNumber(event.deltaY) ? event.deltaY : 0;
+    const deltaX = isFiniteNumber(event.deltaX) ? event.deltaX : 0;
+    let wheel = null;
+    if (deltaY !== 0) wheel = deltaY > 0 ? "down" : "up";
+    else if (deltaX !== 0) wheel = deltaX > 0 ? "right" : "left";
+    if (!wheel) return;
+    const report = emulator.mouseReport({
+      type: "wheel",
+      wheel,
+      ...cell,
+      ...mouseModifiersFromEvent(event),
+    });
+    if (!report) return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    sendMouseReport(report);
+  }
+
+  function onContextMenu(event) {
+    if (state.destroyed || !event) return;
+    const modes = emulator.getModes();
+    const reporting =
+      modes.mouseX10 || modes.mouseNormal || modes.mouseButton || modes.mouseAny;
+    if (!reporting) return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+  }
+
+  function onSurfaceFocus() {
+    if (state.destroyed || state.status === "stopped") return;
+    const report = emulator.focusReport(true);
+    if (report) writeInputRaw(report);
+  }
+
+  function onSurfaceBlur() {
+    if (state.destroyed || state.status === "stopped") return;
+    const report = emulator.focusReport(false);
+    if (report) writeInputRaw(report);
   }
 
   function onKeyDown(event) {
@@ -1355,6 +1518,14 @@ export function createOpenCodeTerminal(options = {}) {
     );
     if (!text) return;
     event.preventDefault();
+    // Bracketed paste (`CSI ? 2004 h`): a TUI recebe o texto como uma colagem
+    // única em vez de interpretar cada quebra de linha como Enter.
+    if (emulator.getModes().bracketedPaste === true) {
+      writeInputRaw("\x1b[200~");
+      sendInput(text);
+      writeInputRaw("\x1b[201~");
+      return;
+    }
     sendInput(text);
   }
 
@@ -1904,7 +2075,21 @@ export function createOpenCodeTerminal(options = {}) {
       "kolnd-opencode__subtitle",
       OPENCODE_TEXTS.subtitle,
     );
-    headingWrap.append(headingEl, subtitle);
+    const commandNote = createEl("p", "kolnd-opencode__command");
+    commandNote.append(
+      createEl(
+        "span",
+        "kolnd-opencode__command-prefix",
+        OPENCODE_TEXTS.commandPrefix,
+      ),
+      createEl(
+        "code",
+        "kolnd-opencode__command-code",
+        OPENCODE_DEFAULT_COMMAND,
+      ),
+    );
+    commandNote.setAttribute("aria-label", OPENCODE_TEXTS.commandAria);
+    headingWrap.append(headingEl, subtitle, commandNote);
 
     statusBadge = createEl("span", "kolnd-opencode__status");
     statusBadge.setAttribute("role", "status");
@@ -1924,11 +2109,15 @@ export function createOpenCodeTerminal(options = {}) {
       label: OPENCODE_TEXTS.start,
       variant: "primary",
       size: "sm",
-      ariaLabel: "Iniciar terminal OpenCode",
+      ariaLabel: OPENCODE_TEXTS.startAria,
       onClick: () => {
         void startSession();
       },
     });
+    if (startGroup.button) {
+      startGroup.button.dataset.opencodeAction = "open-powershell";
+      startGroup.button.title = OPENCODE_TEXTS.startTitle;
+    }
     stopGroup = createButton({
       doc,
       label: OPENCODE_TEXTS.stop,
@@ -2172,6 +2361,13 @@ export function createOpenCodeTerminal(options = {}) {
     surface.append(measureEl, rowsHost, cursorEl);
     surface.addEventListener("keydown", onKeyDown);
     surface.addEventListener("paste", onPaste);
+    surface.addEventListener("mousedown", onMouseDown);
+    surface.addEventListener("mousemove", onMouseMove);
+    surface.addEventListener("mouseup", onMouseUp);
+    surface.addEventListener("wheel", onWheel);
+    surface.addEventListener("contextmenu", onContextMenu);
+    surface.addEventListener("focus", onSurfaceFocus);
+    surface.addEventListener("blur", onSurfaceBlur);
     surface.addEventListener("click", () => focus());
     root.addEventListener("keydown", onRootKeyDown);
     if (typeof doc.addEventListener === "function") {
@@ -2319,6 +2515,13 @@ export function createOpenCodeTerminal(options = {}) {
     if (surface) {
       surface.removeEventListener("keydown", onKeyDown);
       surface.removeEventListener("paste", onPaste);
+      surface.removeEventListener("mousedown", onMouseDown);
+      surface.removeEventListener("mousemove", onMouseMove);
+      surface.removeEventListener("mouseup", onMouseUp);
+      surface.removeEventListener("wheel", onWheel);
+      surface.removeEventListener("contextmenu", onContextMenu);
+      surface.removeEventListener("focus", onSurfaceFocus);
+      surface.removeEventListener("blur", onSurfaceBlur);
     }
     if (root) root.removeEventListener("keydown", onRootKeyDown);
     if (typeof doc.removeEventListener === "function") {
@@ -2422,6 +2625,7 @@ export function createOpenCodeTerminal(options = {}) {
         ? { ...state.startupFeedback }
         : null,
       fullscreen: state.fullscreen,
+      defaultCommand: OPENCODE_DEFAULT_COMMAND,
       cellWidth: state.cellWidth,
       cellHeight: state.cellHeight,
     }),

@@ -10,7 +10,9 @@ import {
   MAIN_PAGE_IDS,
   MEGA_MENU_NAV_ITEMS,
   SEARCH_TARGETS,
+  buildIaSubmenuItems,
   buildMegaMenuNavItems,
+  createNavIcon,
   filterNavigationSearch,
   handleControlPageOpen,
   isControlPage,
@@ -21,7 +23,8 @@ import {
   resolveNavigationTarget,
   resolvePageTarget
 } from './navigation.mjs'
-import { createTopbar } from './topbar.mjs'
+import { createTopbar, resolveTopbarActivePage } from './topbar.mjs'
+import { GLOBAL_SEARCH_CLASS, createGlobalSearch } from './globalSearch.mjs'
 import { createFakeDocument } from '../test/fakeDom.mjs'
 
 test('topbar mostra IA no lugar de Absolem e mantém a ordem das demais páginas', () => {
@@ -38,24 +41,23 @@ test('topbar mostra IA no lugar de Absolem e mantém a ordem das demais páginas
   assert.equal(isMainPage('absolem'), false)
 })
 
-test('mega menu inclui IA no lugar de Absolem e aceita o nome do PC', () => {
+test('mega menu inclui IA no lugar de Absolem, aceita o nome do PC e agrupa o Organizador sob IA', () => {
   const ids = MEGA_MENU_NAV_ITEMS.map((item) => item.id)
-  assert.deepEqual(ids, [
-    'dashboard',
-    'biblioteca',
-    'chat',
-    'inicializacao',
-    'ia',
-    'organizador',
-    'settings'
-  ])
-  const organizador = MEGA_MENU_NAV_ITEMS.find((item) => item.id === 'organizador')
-  assert.equal(organizador.page, 'organizador')
-  assert.match(organizador.description, /Kanban/)
+  assert.deepEqual(ids, ['dashboard', 'biblioteca', 'chat', 'inicializacao', 'ia', 'settings'])
+  assert.equal(
+    MEGA_MENU_NAV_ITEMS.some((item) => item.id === 'organizador'),
+    false
+  )
   const ia = MEGA_MENU_NAV_ITEMS.find((item) => item.id === 'ia')
   assert.equal(ia.label, 'IA')
   assert.equal(ia.description, 'Absolem e OpenCode')
   assert.equal(ia.page, 'ia')
+  assert.equal(ia.children.length, 1)
+  const organizador = ia.children.find((item) => item.id === 'organizador')
+  assert.equal(organizador.page, 'organizador')
+  assert.match(organizador.description, /Kanban/)
+  assert.equal(organizador.iaTab, null)
+  assert.equal(organizador.absolemTab, null)
   assert.equal(
     MEGA_MENU_NAV_ITEMS.some((item) => item.id === 'absolem' || item.label === 'Absolem'),
     false
@@ -63,6 +65,14 @@ test('mega menu inclui IA no lugar de Absolem e aceita o nome do PC', () => {
   const customized = buildMegaMenuNavItems({ pcName: 'PC da Sala' })
   assert.equal(customized.find((item) => item.id === 'inicializacao').label, 'PC da Sala')
   assert.equal(customized.find((item) => item.id === 'ia').label, 'IA')
+  assert.equal(buildMegaMenuNavItems({ pcName: '   ' }).find((item) => item.id === 'inicializacao').label, 'Meu PC')
+  assert.equal(buildMegaMenuNavItems().find((item) => item.id === 'inicializacao').label, 'Meu PC')
+  const submenu = buildIaSubmenuItems()
+  assert.deepEqual(
+    submenu.map((item) => item.id),
+    ['organizador']
+  )
+  assert.notEqual(submenu[0], ia.children[0])
 })
 
 test('resolvePageTarget mantém absolem como alias de IA + sub-aba Absolem', () => {
@@ -216,36 +226,144 @@ test('navigateToTarget aplica sub-aba no controlador da página IA', () => {
   assert.deepEqual(selected, [['opencode', { focus: false, source: 'ui' }]])
 })
 
-test('topbar mostra botão Organizador acessível, navega e marca a página ativa', () => {
+test('topbar tem IA no lugar de Absolem/Organizador, navega, busca, abre o menu e marca a página ativa', () => {
   const doc = createFakeDocument()
   const container = doc.createElement('div')
   const clicks = []
   const topbar = createTopbar({
     doc,
     container,
-    currentPage: 'biblioteca',
-    onOpenOrganizer: () => clicks.push('organizador'),
-    onOpenSearch: () => clicks.push('search')
+    currentPage: 'organizador',
+    menuOpen: true,
+    menuId: 'menu-teste',
+    onNavigate: (page) => clicks.push(`nav:${page}`),
+    onOpenSearch: () => clicks.push('search'),
+    onToggleMenu: () => clicks.push('menu')
   })
-  const button = topbar
+  assert.equal(container.children[0], topbar.getElement())
+  assert.equal(resolveTopbarActivePage('organizador'), 'ia')
+  assert.equal(resolveTopbarActivePage('absolem'), 'ia')
+  assert.equal(resolveTopbarActivePage('desconhecida'), null)
+
+  const navButtons = topbar.getElement().querySelectorAll('.kolnd-topbar__item')
+  assert.deepEqual(
+    navButtons.map((item) => item.dataset.navId),
+    ['biblioteca', 'chat', 'inicializacao', 'ia', 'settings']
+  )
+  assert.equal(
+    navButtons.some((item) => item.dataset.navId === 'organizador' || item.dataset.navId === 'absolem'),
+    false
+  )
+  assert.equal(
+    topbar
+      .getElement()
+      .querySelectorAll('button')
+      .some((item) => item.getAttribute('data-topbar-action') === 'organizador'),
+    false
+  )
+  const iaButton = navButtons.find((item) => item.dataset.navId === 'ia')
+  assert.equal(iaButton.getAttribute('aria-current'), 'page')
+  assert.equal(iaButton.classList.contains('kolnd-topbar__item--active'), true)
+  navButtons.find((item) => item.dataset.navId === 'biblioteca').click()
+  iaButton.click()
+  assert.deepEqual(clicks, ['nav:biblioteca', 'nav:ia'])
+
+  const searchButton = topbar
     .getElement()
     .querySelectorAll('button')
-    .find((item) => item.getAttribute('data-topbar-action') === 'organizador')
-  assert.ok(button)
-  assert.equal(button.getAttribute('aria-label'), 'Abrir Organizador')
-  assert.match(button.title, /Organizador/)
-  button.click()
-  assert.deepEqual(clicks, ['organizador'])
-  assert.equal(button.getAttribute('aria-current'), null)
-  topbar.setCurrentPage('organizador')
-  assert.equal(button.getAttribute('aria-current'), 'page')
-  assert.equal(button.classList.contains('kolnd-topbar__action--active'), true)
+    .find((item) => item.getAttribute('data-topbar-action') === 'search')
+  assert.ok(searchButton)
+  assert.equal(searchButton.getAttribute('aria-label'), 'Buscar no Hub (atalho /)')
+  searchButton.click()
+  assert.deepEqual(clicks, ['nav:biblioteca', 'nav:ia', 'search'])
+
+  const menuButton = topbar
+    .getElement()
+    .querySelectorAll('button')
+    .find((item) => item.getAttribute('data-topbar-action') === 'menu')
+  assert.ok(menuButton)
+  assert.equal(menuButton.getAttribute('aria-expanded'), 'true')
+  assert.equal(menuButton.getAttribute('aria-controls'), 'menu-teste')
+  assert.equal(menuButton.classList.contains('kolnd-topbar__action--active'), true)
+  menuButton.click()
+  assert.deepEqual(clicks, ['nav:biblioteca', 'nav:ia', 'search', 'menu'])
+
+  assert.deepEqual(topbar.getState(), { currentPage: 'ia', menuOpen: true })
+  topbar.setMenuOpen(false)
+  assert.equal(menuButton.getAttribute('aria-expanded'), 'false')
+  assert.equal(menuButton.classList.contains('kolnd-topbar__action--active'), false)
+  assert.equal(iaButton.getAttribute('aria-current'), 'page')
   topbar.setCurrentPage('biblioteca')
-  assert.equal(button.getAttribute('aria-current'), null)
-  assert.equal(button.classList.contains('kolnd-topbar__action--active'), false)
+  assert.equal(iaButton.getAttribute('aria-current'), null)
+  assert.equal(iaButton.classList.contains('kolnd-topbar__item--active'), false)
+  const bibliotecaButton = navButtons.find((item) => item.dataset.navId === 'biblioteca')
+  assert.equal(bibliotecaButton.getAttribute('aria-current'), 'page')
+  topbar.setCurrentPage('invalida')
+  assert.equal(bibliotecaButton.getAttribute('aria-current'), null)
+  assert.deepEqual(topbar.getState(), { currentPage: null, menuOpen: false })
+
   topbar.setMenuOpen(true)
+  assert.equal(menuButton.getAttribute('aria-expanded'), 'true')
+  topbar.destroy()
+  assert.equal(topbar.getElement().parentNode, null)
+  topbar.setCurrentPage('ia')
   topbar.setMenuOpen(false)
   topbar.destroy()
+  assert.deepEqual(topbar.getState(), { currentPage: null, menuOpen: true })
+})
+
+test('createTopbar e createNavIcon validam document e caem no ícone padrão', () => {
+  assert.throws(() => createTopbar(), /precisa de um document/)
+  const doc = createFakeDocument()
+  const noCallbacks = createTopbar({ doc, currentPage: 'invalida' })
+  assert.equal(noCallbacks.getElement().querySelectorAll('[data-topbar-action]').length, 0)
+  assert.equal(noCallbacks.getState().currentPage, null)
+  noCallbacks.getElement().querySelector('[data-nav-id="biblioteca"]').click()
+  noCallbacks.destroy()
+
+  const alias = createNavIcon(doc, 'list-checks')
+  assert.equal(alias.tagName, 'SVG')
+  assert.equal(alias.getAttribute('aria-hidden'), 'true')
+  const fallback = createNavIcon(doc, 'icone-desconhecido', 'classe-x')
+  assert.equal(fallback.getAttribute('class'), 'classe-x')
+  assert.equal(fallback.children.length, 2)
+})
+
+test('navegação aplica sub-aba IA sem derrubar quando o controlador lança', () => {
+  assert.deepEqual(resolveNavigationTarget('absolem'), {
+    page: 'ia',
+    iaTab: 'absolem',
+    absolemTab: null
+  })
+  assert.equal(resolveNavigationTarget('inexistente'), null)
+  assert.deepEqual(
+    resolveNavigationTarget({ page: 'ia', iaTab: 'absolem', absolemTab: 'historico' }),
+    { page: 'ia', iaTab: 'absolem', absolemTab: 'historico' }
+  )
+  assert.deepEqual(resolveNavigationTarget({ page: 'ia', iaTab: '' }), {
+    page: 'ia',
+    iaTab: null,
+    absolemTab: null
+  })
+  const calls = []
+  const result = navigateToTarget(
+    { page: 'ia', iaTab: 'opencode' },
+    {
+      navigate: (page, details) => calls.push([page, details]),
+      iaPage: {
+        selectTab: () => {
+          throw new Error('controlador indisponível')
+        }
+      }
+    }
+  )
+  assert.deepEqual(result, { page: 'ia', iaTab: 'opencode', absolemTab: null })
+  assert.deepEqual(calls, [['ia', { iaTab: 'opencode', absolemTab: null, source: 'ui' }]])
+  assert.equal(navigateToTarget('pagina-invalida'), null)
+  assert.deepEqual(
+    navigateToTarget('biblioteca', { source: 'megamenu' }),
+    { page: 'biblioteca', iaTab: null, absolemTab: null }
+  )
 })
 
 test('pedido de aba do Absolem (controle) navega para IA e abre a sub-aba Absolem', () => {
@@ -298,4 +416,189 @@ test('pedido de aba do Absolem (controle) navega para IA e abre a sub-aba Absole
   )
   assert.equal(navigated, false)
   assert.equal(selectedTab, false)
+})
+
+test('busca global exige document e renderiza estado vazio e resultados', () => {
+  assert.throws(() => createGlobalSearch(), /precisa de um document/)
+  const doc = createFakeDocument()
+  const container = doc.createElement('div')
+  const closed = []
+  const navigated = []
+  const search = createGlobalSearch({
+    doc,
+    container,
+    onNavigate: (page, details) => navigated.push([page, details]),
+    onClose: (reason) => closed.push(reason)
+  })
+  const root = search.getElement()
+  assert.equal(container.children[0], root)
+  assert.equal(root.className, GLOBAL_SEARCH_CLASS)
+  assert.equal(root.getAttribute('role'), 'presentation')
+  assert.match(root.dataset.kolndGlobalSearch, /^\d+$/)
+  assert.equal(search.getQuery(), '')
+  assert.deepEqual(search.getResults(), [])
+  const input = search.getInput()
+  assert.equal(input.placeholder, 'Buscar no Hub…')
+  assert.equal(input.getAttribute('role'), 'combobox')
+  assert.equal(input.getAttribute('aria-label'), 'Busca global')
+  assert.equal(input.getAttribute('aria-expanded'), 'true')
+  assert.equal(input.getAttribute('aria-controls'), null)
+  const empty = root.querySelector('[role="status"]')
+  assert.equal(empty.textContent, 'Digite para buscar páginas e abas…')
+  assert.equal(root.querySelector('.kolnd-global-search__hints').textContent, '↑ ↓ navegar · Enter abrir · Esc fechar')
+  assert.equal(root.querySelector('.kolnd-global-search__backdrop').getAttribute('aria-label'), 'Fechar busca')
+
+  search.setQuery('ia')
+  assert.equal(search.getQuery(), 'ia')
+  assert.equal(input.value, 'ia')
+  const options = root.querySelectorAll('[role="option"]')
+  assert.equal(options.length > 0, true)
+  assert.equal(options[0].getAttribute('aria-selected'), 'true')
+  assert.equal(options[0].classList.contains('kolnd-global-search__option--active'), true)
+  assert.equal(input.getAttribute('aria-activedescendant'), options[0].id)
+  const subOption = options.find((option) => option.dataset.searchResult === 'ia-opencode')
+  assert.ok(subOption)
+  assert.equal(subOption.querySelector('.kolnd-global-search__option-badge').textContent, 'Sub-aba')
+  const pageOption = options.find((option) => option.dataset.searchResult === 'biblioteca')
+  assert.equal(pageOption, undefined)
+  const iaOption = options.find((option) => option.dataset.searchResult === 'ia')
+  assert.equal(iaOption.querySelector('.kolnd-global-search__option-badge').textContent, 'Página')
+  assert.match(iaOption.textContent, /Absolem e OpenCode/)
+
+  search.setQuery('zzzzzz')
+  assert.equal(root.querySelectorAll('[role="option"]').length, 0)
+  assert.equal(root.querySelector('[role="status"]').textContent, "Nada encontrado para 'zzzzzz'")
+  assert.equal(input.getAttribute('aria-activedescendant'), null)
+  assert.equal(input.getAttribute('aria-controls'), null)
+
+  search.setQuery(123)
+  assert.equal(search.getQuery(), '123')
+  search.setQuery(null)
+  assert.equal(search.getQuery(), '')
+  assert.equal(input.value, '')
+
+  // input/change disparam a mesma atualização de consulta.
+  input.value = 'open'
+  input.dispatch('input')
+  assert.equal(search.getQuery(), 'open')
+  assert.equal(root.querySelectorAll('[role="option"]').length > 0, true)
+  input.value = 'chat'
+  input.dispatch('change')
+  assert.equal(search.getQuery(), 'chat')
+  search.destroy()
+  search.destroy()
+  assert.equal(container.children.length, 0)
+  assert.equal(search.focus(), false)
+  assert.equal(search.close('x'), false)
+})
+
+test('busca global navega por teclado, escolhe resultado e fecha com motivo', () => {
+  const doc = createFakeDocument()
+  const closed = []
+  const navigated = []
+  const search = createGlobalSearch({
+    doc,
+    initialQuery: 'ia',
+    onClose: (reason) => closed.push(reason),
+    onNavigate: (page, details) => navigated.push([page, details])
+  })
+  const root = search.getElement()
+  const input = search.getInput()
+  assert.equal(doc.body.children[0], root)
+
+  // Evento inválido é ignorado sem alterar o índice ativo.
+  root.dispatch('keydown', { key: 123 })
+  assert.equal(search.getActiveIndex(), 0)
+
+  const count = search.getResults().length
+  const downEvent = root.dispatch('keydown', { key: 'ArrowDown' })
+  assert.equal(downEvent.defaultPrevented, true)
+  assert.equal(search.getActiveIndex(), 1)
+  const upEvent = root.dispatch('keydown', { key: 'ArrowUp' })
+  assert.equal(upEvent.defaultPrevented, true)
+  assert.equal(search.getActiveIndex(), 0)
+  root.dispatch('keydown', { key: 'ArrowUp' })
+  assert.equal(search.getActiveIndex(), count - 1)
+  root.dispatch('keydown', { key: 'Home' })
+  assert.equal(search.getActiveIndex(), 0)
+  const endEvent = root.dispatch('keydown', { key: 'End' })
+  assert.equal(endEvent.defaultPrevented, true)
+  assert.equal(search.getActiveIndex(), count - 1)
+
+  // Hover/troca de seleção e mousedown sem navegar.
+  const options = root.querySelectorAll('[role="option"]')
+  options[1].dispatch('mouseenter')
+  assert.equal(search.getActiveIndex(), 1)
+  assert.equal(options[1].getAttribute('aria-selected'), 'true')
+  assert.equal(options[0].getAttribute('aria-selected'), 'false')
+  const mouseDown = {}
+  options[1].dispatch('mousedown', mouseDown)
+  assert.equal(options[1].getAttribute('aria-selected'), 'true')
+
+  root.dispatch('keydown', { key: 'Home' })
+  const enterEvent = root.dispatch('keydown', { key: 'Enter' })
+  assert.equal(enterEvent.defaultPrevented, true)
+  assert.equal(closed[0], 'select')
+  assert.deepEqual(navigated[0], [
+    'ia',
+    { iaTab: 'absolem', absolemTab: null, source: 'search' }
+  ])
+  assert.equal(root.parentNode, null)
+  assert.equal(search.focus(), false)
+  assert.equal(search.close('depois'), false)
+})
+
+test('busca global escolhe por clique, fecha por Esc/backdrop e tolera callback que lança', () => {
+  const doc = createFakeDocument()
+  const closed = []
+  const search = createGlobalSearch({
+    doc,
+    initialQuery: 'absolem',
+    onClose: (reason) => {
+      closed.push(reason)
+      throw new Error('callback com erro')
+    }
+  })
+  const root = search.getElement()
+  const option = root.querySelector('[data-search-result="ia-absolem"]')
+  assert.ok(option)
+  assert.doesNotThrow(() => option.click())
+  assert.deepEqual(closed, ['select'])
+  assert.equal(root.parentNode, null)
+
+  const backdropClosed = []
+  const second = createGlobalSearch({
+    doc,
+    container: doc.createElement('div'),
+    onClose: (reason) => backdropClosed.push(reason)
+  })
+  second.getElement().querySelector('[data-search-action="backdrop"]').click()
+  assert.deepEqual(backdropClosed, ['backdrop'])
+
+  const thirdClosed = []
+  const third = createGlobalSearch({
+    doc,
+    initialQuery: 'chat',
+    onClose: (reason) => thirdClosed.push(reason)
+  })
+  const keyEvent = third.getElement().dispatch('keydown', { key: 'Escape' })
+  assert.equal(keyEvent.defaultPrevented, true)
+  assert.equal(keyEvent.propagationStopped, true)
+  assert.deepEqual(thirdClosed, ['escape'])
+  assert.equal(third.close('repetido'), false)
+
+  // Sem callback de navegação ainda fecha; container que não é appendable não lança.
+  const fourth = createGlobalSearch({ doc, initialQuery: 'chat', container: { append: 1 } })
+  assert.equal(fourth.getElement().parentNode, null)
+  fourth.getElement().querySelector('[role="option"]').click()
+  assert.equal(fourth.getElement().parentNode, null)
+  assert.equal(fourth.close(), false)
+
+  const fifth = createGlobalSearch({ doc, container: null })
+  assert.equal(doc.body.children[doc.body.children.length - 1], fifth.getElement())
+  assert.equal(fifth.focus(), true)
+  assert.equal(doc.activeElement, fifth.getInput())
+  fifth.destroy()
+  fifth.getElement().dispatch('keydown', { key: 'Escape' })
+  assert.equal(doc.body.children.includes(fifth.getElement()), false)
 })

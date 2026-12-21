@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import {
   OPENCODE_COMMANDS,
+  OPENCODE_DEFAULT_COMMAND,
   OPENCODE_DEFAULT_COLS,
   OPENCODE_DEFAULT_ROWS,
   OPENCODE_EVENTS,
@@ -58,7 +59,13 @@ test("contrato fixo de comandos, eventos e textos", () => {
     [...OPENCODE_STATUSES],
     ["starting", "ready", "error", "stopped"],
   );
+  assert.equal(OPENCODE_DEFAULT_COMMAND, "opencode.cmd");
   assert.equal(OPENCODE_TEXTS.title, "OpenCode");
+  assert.match(OPENCODE_TEXTS.start, /PowerShell/);
+  assert.match(OPENCODE_TEXTS.start, /OpenCode/);
+  assert.match(OPENCODE_TEXTS.startAria, /opencode\.cmd/);
+  assert.match(OPENCODE_TEXTS.commandAria, /opencode\.cmd/);
+  assert.equal(OPENCODE_TEXTS.commandPrefix, "Comando padrão: ");
 });
 
 test("normalizeStartupPayload e validateStartupForm espelham o backend", () => {
@@ -322,6 +329,9 @@ test("keyEventToInput mapeia teclas, setas, Ctrl e Alt", () => {
   assert.equal(keyEventToInput({ key: "x", altKey: true }), "\x1bx");
   assert.equal(keyEventToInput({ key: "ArrowUp", altKey: true }), "\x1b\x1b[A");
   assert.equal(keyEventToInput({ key: "a", metaKey: true }), null);
+  // Ctrl+V fica para o evento nativo de colagem (sem enviar 0x16).
+  assert.equal(keyEventToInput({ key: "v", ctrlKey: true }), null);
+  assert.equal(keyEventToInput({ key: "V", ctrlKey: true, shiftKey: true }), null);
   assert.equal(keyEventToInput({ key: "Process" }), null);
   assert.equal(keyEventToInput({ key: "a", isComposing: true }), null);
   assert.equal(keyEventToInput({ key: "Dead" }), null);

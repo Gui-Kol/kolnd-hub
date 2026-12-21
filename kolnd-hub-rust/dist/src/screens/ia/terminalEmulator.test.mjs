@@ -10,7 +10,9 @@ import {
   ansi256ToCss,
   applySgr,
   colorToCss,
+  createDefaultModes,
   createTerminalEmulator,
+  encodeMouseSequence,
   styleKeyOf,
 } from "./terminalEmulator.mjs";
 
@@ -163,4 +165,130 @@ test("reset limpa tela, estilo e tela alternativa", () => {
   assert.equal(line.runs[0].style.fg, null);
   assert.equal(line.runs[0].style.bold, false);
   assert.equal(terminal.getSize().cols, 6);
+});
+
+test("modos de mouse/colagem/foco: CSI ? h/l e reset", () => {
+  const terminal = createTerminalEmulator({ cols: 10, rows: 3 });
+  assert.deepEqual(terminal.getModes(), createDefaultModes());
+  terminal.write(
+    "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h\x1b[?1004h",
+  );
+  assert.deepEqual(terminal.getModes(), {
+    mouseX10: false,
+    mouseNormal: true,
+    mouseButton: true,
+    mouseAny: true,
+    mouseSgr: true,
+    bracketedPaste: true,
+    focusReporting: true,
+  });
+  assert.equal(terminal.focusReport(true), "\x1b[I");
+  assert.equal(terminal.focusReport(false), "\x1b[O");
+  terminal.write(
+    "\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l",
+  );
+  assert.deepEqual(terminal.getModes(), createDefaultModes());
+  assert.equal(terminal.focusReport(true), null);
+  // Vários modos no mesmo CSI e reset (`ESC c`) também limpam os modos.
+  terminal.write("\x1b[?1000;1006h\x1b[?1004h");
+  assert.equal(terminal.getModes().mouseNormal, true);
+  assert.equal(terminal.getModes().mouseSgr, true);
+  assert.equal(terminal.getModes().focusReporting, true);
+  terminal.write("\x1bc");
+  assert.deepEqual(terminal.getModes(), createDefaultModes());
+  assert.equal(terminal.focusReport(false), null);
+});
+
+test("encodeMouseSequence cobre SGR, legado X10 e filtros de modo", () => {
+  const off = createDefaultModes();
+  assert.equal(encodeMouseSequence(off, { type: "press", col: 1, row: 1 }), null);
+  assert.equal(encodeMouseSequence(null, { type: "press", col: 1, row: 1 }), null);
+  const sgr = {
+    ...off,
+    mouseNormal: true,
+    mouseButton: true,
+    mouseAny: true,
+    mouseSgr: true,
+  };
+  assert.equal(
+    encodeMouseSequence(sgr, { type: "press", button: 0, col: 3, row: 2 }),
+    "\x1b[<0;3;2M",
+  );
+  assert.equal(
+    encodeMouseSequence(sgr, {
+      type: "press",
+      button: 2,
+      col: 3,
+      row: 2,
+      shift: true,
+      ctrl: true,
+    }),
+    "\x1b[<22;3;2M",
+  );
+  assert.equal(
+    encodeMouseSequence(sgr, { type: "release", button: 1, col: 4, row: 5 }),
+    "\x1b[<1;4;5m",
+  );
+  assert.equal(
+    encodeMouseSequence(sgr, { type: "move", button: 0, col: 4, row: 2 }),
+    "\x1b[<32;4;2M",
+  );
+  assert.equal(
+    encodeMouseSequence(sgr, { type: "move", col: 5, row: 3, alt: true }),
+    "\x1b[<43;5;3M",
+  );
+  assert.equal(
+    encodeMouseSequence(sgr, { type: "wheel", wheel: "up", col: 3, row: 2 }),
+    "\x1b[<64;3;2M",
+  );
+  assert.equal(
+    encodeMouseSequence(sgr, { type: "wheel", wheel: "down", col: 3, row: 2 }),
+    "\x1b[<65;3;2M",
+  );
+  assert.equal(
+    encodeMouseSequence(sgr, { type: "wheel", wheel: "left", col: 3, row: 2 }),
+    "\x1b[<66;3;2M",
+  );
+  assert.equal(
+    encodeMouseSequence(sgr, { type: "wheel", wheel: "right", col: 3, row: 2 }),
+    "\x1b[<67;3;2M",
+  );
+  // 1002 sem 1003: movimento só é reportado com botão pressionado.
+  const drag = { ...off, mouseNormal: true, mouseButton: true, mouseSgr: true };
+  assert.equal(encodeMouseSequence(drag, { type: "move", col: 2, row: 2 }), null);
+  assert.equal(
+    encodeMouseSequence(drag, { type: "move", button: 1, col: 2, row: 2 }),
+    "\x1b[<33;2;2M",
+  );
+  // Legado X10: press/release (botão 3), roda e coordenadas limitadas a 223.
+  const legacy = { ...off, mouseNormal: true };
+  assert.equal(
+    encodeMouseSequence(legacy, { type: "press", button: 0, col: 1, row: 1 }),
+    "\x1b[M \x21\x21",
+  );
+  assert.equal(
+    encodeMouseSequence(legacy, { type: "release", button: 0, col: 1, row: 1 }),
+    "\x1b[M#\x21\x21",
+  );
+  assert.equal(
+    encodeMouseSequence(legacy, {
+      type: "wheel",
+      wheel: "down",
+      col: 223,
+      row: 300,
+    }),
+    `\x1b[M${String.fromCharCode(97)}${String.fromCharCode(255)}${String.fromCharCode(255)}`,
+  );
+  // X10 sozinho (modo 9) não reporta soltar, roda nem movimento.
+  const x10 = { ...off, mouseX10: true };
+  assert.equal(encodeMouseSequence(x10, { type: "release", col: 1, row: 1 }), null);
+  assert.equal(encodeMouseSequence(x10, { type: "wheel", wheel: "up", col: 1, row: 1 }), null);
+  assert.equal(encodeMouseSequence(x10, { type: "move", col: 1, row: 1 }), null);
+  assert.equal(
+    encodeMouseSequence(x10, { type: "press", button: 0, col: 1, row: 1 }),
+    "\x1b[M \x21\x21",
+  );
+  // Evento desconhecido/null não gera sequência.
+  assert.equal(encodeMouseSequence(sgr, { type: "click", col: 1, row: 1 }), null);
+  assert.equal(encodeMouseSequence(sgr, null), null);
 });

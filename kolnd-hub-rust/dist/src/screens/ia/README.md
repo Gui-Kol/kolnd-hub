@@ -81,8 +81,27 @@ iaPage.destroy();
   logs internos em `kolnd-ia:log`. A digitação/colagem vai para `kolnd_ia_write`
   (`data`) e o redimensionamento para `kolnd_ia_resize` (`args: { cols, rows }`).
   Estados: `starting` (Iniciando terminal…), `ready` (OpenCode pronta), `error`
-  (mensagem amigável + Tentar novamente) e `stopped` (Iniciar). Sair da sub-aba
-  não encerra a sessão; `Parar` ou fechar a página/Hub encerra o processo.
+  (mensagem amigável + Tentar novamente) e `stopped` (botão **Abrir PowerShell
+  com OpenCode**). Sair da sub-aba não encerra a sessão; `Parar` ou fechar a
+  página/Hub encerra o processo.
+- **Comando padrão `opencode.cmd`**: o backend sobe o PowerShell já executando
+  o OpenCode (`OPENCODE_COMMAND = "opencode.cmd"` no Windows; `startup_script_for`
+  usa o `.cmd` encontrado no `PATH`). A UI reflete isso no cabeçalho do terminal
+  (`Comando padrão: opencode.cmd`, constante `OPENCODE_DEFAULT_COMMAND`) e no
+  botão **Abrir PowerShell com OpenCode** (`aria-label`/`title` citam o comando).
+  Esse botão fica visível quando o terminal está parado, inicia a sessão via
+  `kolnd_ia_start` (sem executar nada no renderer), limpa a tela da sessão
+  anterior, replica o snapshot inicial e devolve o foco ao terminal; cliques
+  duplicados são bloqueados por `busy`.
+- **Interação com a TUI**: o emulador interpreta os modos privados `CSI ? ... h/l`
+  usados pela OpenCode: mouse `1000/1002/1003` com codificação SGR `1006`
+  (clique, arrasto, soltar, roda e menu de contexto; clique em botões/abas da
+  TUI funciona), bracketed paste `2004` (colagem de várias linhas entra como
+  bloco único via `CSI 200~`/`CSI 201~`) e reporte de foco `1004` (`CSI I`/`CSI O`).
+  `Ctrl+V` fica para o evento nativo `paste` (não envia `0x16`). Cliques fora da
+  área reportada ou com os modos desligados não são interceptados (a página rola
+  normalmente). `Parar → Abrir PowerShell com OpenCode` recomeça com a grade
+  limpa (sem resíduos da sessão anterior).
 
 #### Renderização da TUI (grade de caracteres)
 
@@ -202,9 +221,11 @@ terminal: validação de payloads (status/data/log/snapshot/cwd/pick-cwd),
 estados visuais, teclado (setas, Ctrl, Alt, F1–F12), colagem, cálculo de
 colunas/linhas, formatação/cópia de logs, pasta de trabalho (carga, escolher,
 cancelar, erro, reset, pendência de reinício), tela cheia (overlay, shell
-inerte, foco, resize, Esc/F11, restauração, destroy) e o emulador VT/ANSI
+inerte, foco, resize, Esc/F11, restauração, destroy), mouse SGR/roda,
+bracketed paste, reporte de foco, botão **Abrir PowerShell com OpenCode** com o
+comando padrão `opencode.cmd` e o emulador VT/ANSI
 (cursor, limpeza, BCE, SGR 16/256/truecolor, tela alternativa, resize,
-UTF-16); na navegação: ausência de
+UTF-16, modos de mouse/colagem/foco); na navegação: ausência de
 "Absolem" na topbar/mega menu, IA presente, busca por IA/Absolem/OpenCode e
 continuidade do controle (`page.open` com `absolem`/`organizador` → IA +
 sub-aba Absolem).
@@ -218,10 +239,11 @@ abrir `screens/ia/iaPage-preview.html`. Conferir:
 2. Sub-aba Absolem mostra status Parado; Iniciar chama `app_validate_launch` e o
    mock muda para Em execução; Parar volta para Parado.
 3. Sub-aba OpenCode abre o terminal mockado (PowerShell/OpenCode), mostra status
-   "OpenCode pronta", aceita digitação (eco no terminal), alterna o painel de
-   logs e permite Parar/Iniciar; o preview também mocka `kolnd_ia_cwd_get/
-   pick_cwd/cwd_reset/fullscreen_set` (os controles de pasta e tela cheia
-   funcionam no preview quando o mock responde).
+   "OpenCode pronta", o comando padrão `opencode.cmd` e o botão **Abrir
+   PowerShell com OpenCode** quando parado, aceita digitação (eco no terminal),
+   alterna o painel de logs e permite Parar/Abrir; o preview também mocka
+   `kolnd_ia_cwd_get/pick_cwd/cwd_reset/fullscreen_set` (os controles de pasta e
+   tela cheia funcionam no preview quando o mock responde).
 4. "Buscar…" acha "IA", "Absolem" e "OpenCode"; escolher OpenCode abre a sub-aba.
 5. "Simular pedido do Absolem (controle)" navega para IA e abre a sub-aba Absolem.
 

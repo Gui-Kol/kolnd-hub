@@ -1,4 +1,4 @@
-# Tela Chat / WebView2 (Task 17) + Mídia (Task 18) + Não lidas (Task 19) + Erros/Recarga (Task 20) + Acessibilidade (Task 21)
+# Tela Chat / WebView2 (Task 17) + Mídia (Task 18) + Não lidas (Task 19) + Erros/Recarga (Task 20) + Acessibilidade (Task 21) + Toggles de serviço (Go Live/WhatsApp)
 
 Tela do novo Hub em vanilla ESM sem dependências (mesma decisão das Tasks
 08–16), consumindo os tokens do tema. O backend Rust fica em
@@ -50,10 +50,13 @@ const chat = createChatScreen({
 await chat.start() // monta abas/painéis e cria o WebView da aba inicial
 await chat.activateTab('whatsapp') // esconde o Go Live (sem destruir) e mostra o WhatsApp
 await chat.syncBounds() // reaplica a geometria da aba ativa (resize/scroll)
+await chat.setServiceEnabled('whatsapp', false) // desliga o serviço (não cria WebView)
+await chat.isServiceEnabled('golive') // true/false
 await chat.isInspectAllowed() // política de debug do backend
 await chat.openDevtools('golive') // só funciona em build debug com log=debug
 chat.getActiveTab() // { id, partition, label, origin, webviewLabel }
-chat.getState() // { activeTabId, created, lastBounds, status, destroyed }
+chat.getServices() // { golive: true, whatsapp: true }
+chat.getState() // { activeTabId, created, services, lastBounds, status, destroyed }
 chat.getElement() // <section class="kolnd-chat-screen">
 chat.destroy() // esconde os guests e remove listeners/DOM (sessão persiste)
 ```
@@ -119,6 +122,43 @@ formato com `unwrapIpcResponse`.
 | `chat_open_in_browser(partition)` | "Abrir no navegador": abre a URL fixa (sem query) no navegador padrão                                                                      |
 | `chat_go_home(partition)`         | "Início": navega o guest ativo para `/groups` (Go Live) ou `web.whatsapp.com` (WhatsApp) sem recriar a sessão                              |
 | `chat_clear_session(partition)`   | "Limpar sessão do Chat": apaga cookies/cache/dados locais SOMENTE da partição (`data_directory` exclusivo) e volta ao login/página inicial |
+| `chat_set_whatsapp_prefs(args)`   | Espelha o toggle do WhatsApp no `chat/prefs.json` (`{ enabled: boolean }`, patch parcial estrito; best-effort)                             |
+
+## Toggles de serviço (Go Live e WhatsApp)
+
+A barra de ferramentas do Chat ganhou dois interruptores (`role="switch"`,
+`aria-checked`, `aria-label` e `title` em pt-BR) — **Go Live** e **WhatsApp** —
+para o usuário desligar um serviço e evitar consumo desnecessário de RAM/rede.
+Ambos vêm **ligados por padrão** (compatível com o comportamento anterior).
+
+- **Desligado**: `chatScreen.mjs` não chama `chat_webview_ensure` para aquela
+  partição (o WebView não é criado), a aba correspondente fica desabilitada
+  (`disabled`, `aria-disabled="true"`, `tabIndex=-1`, fora da navegação por
+  setas/Home/End) e o painel fica inerte/oculto; se o serviço era o ativo, o
+  Chat troca para o outro serviço ligado ou fica sem aba ativa ("Nenhum serviço
+  ativo"). Um guest já existente é ocultado via `chat_webview_set_visible(false)`
+  e removido do controle da tela; não há comando IPC de fechamento no backend
+  atual (fora do escopo desta mudança), então o processo WebView2 já criado só
+  é descartado ao encerrar o app. Não lidas/eventos daquele serviço são
+  ignorados e o badge é zerado.
+- **Ligado**: volta ao fluxo normal; o WebView é criado sob demanda ao ativar a
+  aba e os erros da partição são ressincronizados.
+- **Persistência**: preferência local no `localStorage` do renderer, chaves
+  `kolnd.chat.golive.enabled` e `kolnd.chat.whatsapp.enabled` (`'true'`/
+  `'false'`; só `false`/`0`/`off` explícito desliga, ausência/inválido usa o
+  padrão ligado; acesso bloqueado cai em memória). O toggle do WhatsApp também
+  é espelhado no backend via `chat_set_whatsapp_prefs({ enabled })`
+  (best-effort: falha de IPC não desfaz o toggle local).
+- Acessibilidade: os interruptores usam `.kolnd-chat-tool` (foco visível
+  herdado), estado visual com tokens existentes (`--accent-border`,
+  `--accent-muted`, `--accent`), anúncio em `[data-chat-live]` e
+  `aria-label` "Desativar/Ativar o Chat do Go Live/WhatsApp Web".
+- API/helpers puros: `parseChatServicePreference`, `loadChatServicePrefs`,
+  `saveChatServicePref`, `resolveServiceToggleControl`,
+  `resolveEnabledTabNavigation`, `CHAT_SERVICE_PREF_KEYS` e métodos
+  `setServiceEnabled`/`isServiceEnabled`/`getServices` (+ `getState().services`).
+  `chatNotifications.mjs` ganhou `setServiceEnabled`/`isServiceEnabled` no
+  controlador de não lidas para ignorar eventos de serviços desligados.
 
 ## Geometria do WebView
 
@@ -278,7 +318,9 @@ Detalhes, auditoria manual e roteiro NVDA em [`ACCESSIBILITY.md`](./ACCESSIBILIT
   "Navegação do Chat", `aria-label`/`title` próprios; Recarregar usa
   `chat_load_retry` ou `chat_restart` após crash; Início usa `chat_go_home` ou
   `chat_restart` após crash), **Mudo** (`aria-pressed`, alterna o som local e
-  anuncia na região viva), **Zoom** (50%–200%, passo 10%; valor atual no
+  anuncia na região viva), **Toggles de serviço Go Live/WhatsApp**
+  (`role="switch"`, `aria-checked`, `aria-label`, foco visível; desligado
+  desabilita a aba e não cria WebView), **Zoom** (50%–200%, passo 10%; valor atual no
   `aria-label`/`title` do botão central; aplicado no WebView2 via `zoom`
   opcional de `chat_webview_set_bounds`), **Mais opções** (`aria-haspopup="menu"`
   - `aria-expanded`, setas/Home/End/Enter/Espaço/Esc, foco devolvido ao gatilho;
@@ -329,7 +371,9 @@ Detalhes, auditoria manual e roteiro NVDA em [`ACCESSIBILITY.md`](./ACCESSIBILIT
   wry/Tauri 2.13): **Voltar/Avançar** (histórico do guest não é exposto),
   **Copiar link da sala** (URL atual do guest não chega ao renderer),
   **sair da sala com confirmação** (sem evento de caminho/áudio do guest) e
-  **bloqueador de anúncios/WhatsApp prefs** no menu (adblock já é aplicado na
-  sessão Go Live; sem toggle/contador IPC). Os controles de mídia da Task 18
+  **toggle/contador do bloqueador de anúncios** no menu (adblock já é aplicado
+  na sessão Go Live; sem toggle/contador IPC). O toggle do WhatsApp agora fica
+  na barra de ferramentas (persistência local + espelho via
+  `chat_set_whatsapp_prefs`). Os controles de mídia da Task 18
   (`chatMedia.mjs`) seguem prontos/testados, mas ainda não são montados pela
   tela; microfone/câmera usam o prompt padrão do WebView2 (`prompt`).

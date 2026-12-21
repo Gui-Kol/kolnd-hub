@@ -20,6 +20,12 @@
 // exibido, a aba fica desabilitada e o estado é persistido no localStorage do
 // renderer (padrão: ambos ligados). Para o WhatsApp a preferência também é
 // espelhada no backend via `chat_set_whatsapp_prefs` (best-effort).
+//
+// Botão "Login": leva o guest do Go Live à tela de login
+// (`https://golive.nemtudo.me/login`). O IPC não expõe navegação direta por
+// URL; o botão ativa a aba Go Live e recria o guest via `chat_restart`, que
+// abre pela gate de login do backend (`/login` ou `/login?next=<última sala>`,
+// mantendo cookies/sessão da partição).
 
 import {
   CHAT_NOTIFICATION_SOUND_SRC,
@@ -120,6 +126,8 @@ export const CHAT_NAV_LABELS = Object.freeze({
 })
 export const CHAT_RELOAD_LABEL = CHAT_NAV_LABELS.reload
 export const CHAT_HOME_LABEL = CHAT_NAV_LABELS.home
+export const CHAT_LOGIN_LABEL = 'Login'
+export const CHAT_LOGIN_ARIA_LABEL = 'Ir para a página de login do Go Live'
 
 // Toggles de serviço (Go Live/WhatsApp): padrão ligados, persistência local.
 export const CHAT_SERVICE_DEFAULT_ENABLED = true
@@ -548,6 +556,7 @@ export function createChatScreen({
   let toolbarEl = null
   let reloadButton = null
   let homeButton = null
+  let loginButton = null
   let muteButton = null
   const serviceToggles = new Map()
   let zoomOutButton = null
@@ -1162,6 +1171,34 @@ export function createChatScreen({
     return true
   }
 
+  /**
+   * Botão "Login": garante o serviço Go Live ativo/criado e navega o guest
+   * para a página de login (`https://golive.nemtudo.me/login`).
+   *
+   * O backend não expõe um IPC de navegação direta por URL (o renderer nunca
+   * informa URL). `chat_restart` recria o guest na MESMA partição/sessão e o
+   * backend o inicia pela gate de login (`golive_login_gate_url`): `/login`
+   * sem `lastPath` ou `/login?next=<última sala>` quando há sala salva — em
+   * ambos os casos a primeira tela é a de login do Go Live, que o próprio site
+   * redireciona quando já existe autenticação. Cookies/sessão são preservados.
+   */
+  async function goToLogin() {
+    if (state.destroyed) return false
+    const tab = getChatTab('golive')
+    if (!tab) return false
+    if (state.services.golive !== true) {
+      await setServiceEnabled('golive', true)
+      if (state.destroyed) return false
+    }
+    if (state.activeTabId !== 'golive' || !state.created.has(tab.partition)) {
+      const activated = await activateTab('golive')
+      if (!activated || state.destroyed) return false
+    }
+    const navigated = await restartChat(tab.partition)
+    if (navigated && !state.destroyed) announce('Abrindo a página de login do Go Live')
+    return navigated
+  }
+
   function renderClearBusy(modal, copy, busy) {
     const confirm = modal?.getAction?.('confirm')
     if (confirm) {
@@ -1596,7 +1633,23 @@ export function createChatScreen({
       void goHomeChat()
     })
     navGroup.appendChild(homeButton)
+
+    loginButton = createElement('button', 'kolnd-chat-tool')
+    loginButton.type = 'button'
+    loginButton.dataset.chatAction = 'login'
+    loginButton.setAttribute('aria-label', CHAT_LOGIN_ARIA_LABEL)
+    loginButton.title = CHAT_LOGIN_ARIA_LABEL
+    const loginText = createElement('span', 'kolnd-chat-tool__text', CHAT_LOGIN_LABEL)
+    loginText.setAttribute('aria-hidden', 'true')
+    loginButton.appendChild(loginText)
+    loginButton.addEventListener('click', () => {
+      void goToLogin()
+    })
     toolbarEl.appendChild(navGroup)
+
+    // Botão "Login" do Go Live: fora do grupo de navegação (o grupo mantém
+    // apenas Recarregar/Início, contrato testado), visível na toolbar.
+    toolbarEl.appendChild(loginButton)
 
     muteButton = createElement('button', 'kolnd-chat-tool')
     muteButton.type = 'button'
@@ -1960,6 +2013,7 @@ export function createChatScreen({
     toolbarEl = null
     reloadButton = null
     homeButton = null
+    loginButton = null
     muteButton = null
     serviceToggles.clear()
     zoomOutButton = null
@@ -2055,6 +2109,7 @@ export function createChatScreen({
     restartChat,
     reload: reloadActiveChat,
     goHome: goHomeChat,
+    goToLogin,
     openInBrowser,
     openClearSession: openClearSessionModal,
     closeClearSession: closeClearSessionModal,
