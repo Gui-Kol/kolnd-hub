@@ -1,0 +1,127 @@
+/*
+ * Estilos da titlebar custom do Kolnd Hub (janela sem decorações nativas).
+ * Depende dos tokens de `../styles/tokens.css` (vinculado antes no index.html).
+ * Mantém a barra de 40 px: marca âmbar, nome do app, região arrastável e
+ * controles minimizar/maximizar/restaurar/fechar. Nenhuma cor literal.
+ */
+
+.kolnd-titlebar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 40px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, var(--bg-sunken) 0%, var(--surface-1) 100%);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  user-select: none;
+}
+
+.kolnd-titlebar__drag {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  cursor: default;
+}
+
+.kolnd-titlebar__brand {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--gradient-accent);
+  color: var(--accent-contrast);
+  box-shadow: var(--shadow-sm);
+}
+
+.kolnd-titlebar__title {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kolnd-titlebar__controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.kolnd-titlebar__control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.kolnd-titlebar__control:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+
+.kolnd-titlebar__control:active {
+  background: var(--surface-3);
+}
+
+.kolnd-titlebar__control:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
+.kolnd-titlebar__control--close {
+  color: var(--text-secondary);
+}
+
+.kolnd-titlebar__control--close:hover,
+.kolnd-titlebar__control--close:active {
+  background: var(--danger-muted);
+  color: var(--danger);
+}
+
+.kolnd-titlebar__icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+.kolnd-titlebar__brand .kolnd-titlebar__icon {
+  width: 13px;
+  height: 13px;
+}
+
+@media (pointer: coarse) {
+  .kolnd-titlebar__control {
+    min-width: 44px;
+    min-height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-titlebar__control {
+    transition: none;
+  }
+}

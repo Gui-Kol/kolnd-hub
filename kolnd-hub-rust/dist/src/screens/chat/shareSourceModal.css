@@ -1,0 +1,194 @@
+/*
+ * Estilos do seletor de fontes de tela/janela do Chat (Task 18).
+ * Depende dos tokens/base da Task 08 (`../../styles/index.css`),
+ * `../../components/button.css` e `../../components/modal.css`.
+ */
+
+.kolnd-share-modal-panel {
+  width: min(100%, 760px);
+}
+
+.kolnd-share-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 0;
+}
+
+.kolnd-share-modal__empty {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-control);
+  background: var(--danger-muted);
+  color: var(--danger);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-share-modal__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kolnd-share-modal__section-title {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.kolnd-share-modal__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.kolnd-share-source {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.kolnd-share-source:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.kolnd-share-source[aria-checked='true'] {
+  border-color: var(--accent-border);
+  background: var(--accent-muted);
+  box-shadow: 0 0 0 2px var(--accent-border);
+  color: var(--text-primary);
+}
+
+.kolnd-share-source:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-share-source__thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  background: var(--bg-sunken);
+}
+
+.kolnd-share-source__image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.kolnd-share-source__placeholder {
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kolnd-share-source__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-share-source__icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+.kolnd-share-source__kind {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kolnd-share-source__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kolnd-share-modal__audio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.kolnd-share-modal__audio input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.kolnd-share-modal__audio input[type='checkbox']:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-share-modal__audio-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kolnd-share-modal__audio-title {
+  color: var(--text-primary);
+  font-size: var(--font-size-body-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-share-modal__audio-hint {
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-normal);
+}
+
+@media (pointer: coarse) {
+  .kolnd-share-source {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-share-source {
+    transition: none;
+  }
+}

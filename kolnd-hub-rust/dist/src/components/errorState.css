@@ -1,0 +1,154 @@
+/*
+ * Estilos do ErrorState (Task 11).
+ * Depende dos tokens/base da Task 08 (`../styles/index.css`, incluindo
+ * `.surface-card`) e do `button.css` (ação de recuperação usa `.kolnd-btn`).
+ * Cores/raios/foco/motion vêm exclusivamente de `styles/tokens.css`.
+ */
+
+.kolnd-error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 40px 24px;
+  border-color: var(--danger-border);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  text-align: center;
+}
+
+.kolnd-error-state__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-pill);
+  background: var(--danger-muted);
+  color: var(--danger);
+}
+
+.kolnd-error-state__icon-svg {
+  display: block;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+}
+
+.kolnd-error-state__title {
+  color: var(--text-primary);
+  font-size: var(--font-size-title-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  overflow-wrap: anywhere;
+}
+
+.kolnd-error-state__message {
+  max-width: 60ch;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+/* ── Detalhes técnicos colapsáveis ── */
+
+.kolnd-error-state__technical-block {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 680px;
+  margin-top: 4px;
+}
+
+.kolnd-error-state__technical-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.05em;
+  line-height: var(--line-height-tight);
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.kolnd-error-state__technical-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+
+.kolnd-error-state__technical-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-error-state__chevron {
+  display: block;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.kolnd-error-state__technical-toggle[data-expanded='true'] .kolnd-error-state__chevron {
+  transform: rotate(90deg);
+}
+
+.kolnd-error-state__technical-pre {
+  width: 100%;
+  max-height: 192px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-normal);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kolnd-error-state__technical-pre[hidden] {
+  display: none;
+}
+
+/* ── Ação de recuperação ── */
+
+.kolnd-error-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+@media (pointer: coarse) {
+  .kolnd-error-state__technical-toggle {
+    min-height: 44px;
+    padding: 0 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-error-state__technical-toggle,
+  .kolnd-error-state__chevron {
+    transition: none;
+  }
+}

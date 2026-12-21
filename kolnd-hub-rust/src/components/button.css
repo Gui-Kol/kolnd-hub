@@ -1,0 +1,236 @@
+/*
+ * Estilos do componente Button (Task 09 — renovado visualmente).
+ * Depende dos tokens e da base (`../styles/index.css` vinculado antes).
+ * Variantes: primary | secondary | ghost | danger | subtle-danger.
+ * Tamanhos: sm (32 px) | md (40 px, padrão).
+ * Todos os valores de cor/raio/foco/motion vêm de `styles/tokens.css`.
+ */
+
+.kolnd-button-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.kolnd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.045em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+
+.kolnd-btn:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+.kolnd-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.kolnd-btn:focus-visible,
+.kolnd-btn-help:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-btn-label {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ── Tamanhos ── */
+
+.kolnd-btn--sm {
+  height: 32px;
+  padding: 0 12px;
+  gap: 6px;
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-btn--md {
+  height: 40px;
+  padding: 0 18px;
+  gap: 8px;
+  font-size: 12px;
+}
+
+/* ── Variantes ── */
+
+/* primary — acento âmbar com gradiente vertical discreto e sombra curta */
+.kolnd-btn--primary {
+  background: var(--gradient-accent);
+  border-color: transparent;
+  color: var(--accent-contrast);
+  box-shadow: var(--shadow-sm);
+}
+
+.kolnd-btn--primary:not(:disabled):hover {
+  background: var(--accent-hover);
+}
+
+.kolnd-btn--primary:not(:disabled):active {
+  background: var(--accent-active);
+  box-shadow: none;
+}
+
+/* secondary — superfície 2 + borda forte; hover sobe para superfície 3 */
+.kolnd-btn--secondary {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  box-shadow: var(--highlight);
+}
+
+.kolnd-btn--secondary:not(:disabled):hover {
+  background: var(--surface-3);
+  border-color: var(--accent-border);
+  color: var(--text-primary);
+}
+
+.kolnd-btn--secondary:not(:disabled):active {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+/* ghost — sem borda/fundo; hover discreto em superfície 2 */
+.kolnd-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.kolnd-btn--ghost:not(:disabled):hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+
+.kolnd-btn--ghost:not(:disabled):active {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+/* danger — destrutiva forte visível (translúcida, nunca vermelho sólido) */
+.kolnd-btn--danger {
+  background: var(--danger-muted);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.kolnd-btn--danger:not(:disabled):hover {
+  background: var(--danger-muted);
+  border-color: var(--danger);
+  color: var(--text-primary);
+}
+
+.kolnd-btn--danger:not(:disabled):active {
+  background: var(--danger-muted);
+  border-color: var(--danger);
+  color: var(--text-primary);
+}
+
+/* subtle-danger — destrutiva discreta (ghost com tom danger no hover) */
+.kolnd-btn--subtle-danger {
+  background: transparent;
+  border-color: transparent;
+  color: var(--danger);
+}
+
+.kolnd-btn--subtle-danger:not(:disabled):hover,
+.kolnd-btn--subtle-danger:not(:disabled):active {
+  background: var(--danger-muted);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+/* ── Gatilho de ajuda contextual "?" ──
+   Botão irmão do comando (nunca aninhado). Anel de foco vem do :focus-visible
+   global/base e do bloco acima. */
+
+.kolnd-btn-help {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.kolnd-button-group[data-size='sm'] .kolnd-btn-help {
+  width: 20px;
+  height: 20px;
+}
+
+.kolnd-btn-help:hover {
+  background: var(--accent-muted);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.kolnd-btn-help:active {
+  background: var(--accent-muted);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+}
+
+.kolnd-help-icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+/* Alvo de toque mínimo de 44 × 44 px em dispositivos coarse, sem sobrepor o comando */
+@media (pointer: coarse) {
+  .kolnd-btn {
+    min-height: 44px;
+  }
+
+  .kolnd-btn-help,
+  .kolnd-button-group[data-size='sm'] .kolnd-btn-help {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Sem movimento: desliga a escala do estado ativo (o estado continua visível pela cor) */
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-btn:not(:disabled):active {
+    transform: none;
+  }
+}

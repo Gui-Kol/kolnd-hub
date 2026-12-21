@@ -1,0 +1,35 @@
+name: CI Gate - Kolnd Hub Rust
+
+on:
+  push:
+    branches: [Dev]
+  pull_request:
+    branches: [Dev]
+  workflow_dispatch:
+
+env:
+  RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+
+jobs:
+  gate:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar Rust (toolchain GNU)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+
+      - name: Instalar MSYS2 UCRT64 (fallback sem MSVC)
+        uses: msys2/setup-msys2@v2
+        with:
+          update: true
+          install: mingw-w64-ucrt-x86_64-toolchain
+
+      - name: Rodar gate de qualidade (fmt + check + clippy + test + build)
+        shell: pwsh
+        working-directory: kolnd-hub-rust
+        run: & .\scripts\ci-gate.ps1

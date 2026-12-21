@@ -26,7 +26,8 @@ const CATEGORY_LABELS: Record<PermissionCategory, string> = {
   'system.power': 'Desligar ou reiniciar o PC',
   'uia.control': 'Controlar janelas e interface',
   'web.search': 'Pesquisar e abrir páginas na web',
-  'memory.delete': 'Apagar memórias'
+  'memory.delete': 'Apagar memórias',
+  organizer: 'Gerenciar Organizador do Hub'
 }
 
 const CATEGORY_RISKS: Record<PermissionCategory, string> = {
@@ -37,7 +38,9 @@ const CATEGORY_RISKS: Record<PermissionCategory, string> = {
   'system.power': 'Pode desligar, reiniciar ou bloquear o computador.',
   'uia.control': 'Pode clicar, digitar e manipular outras janelas em seu nome.',
   'web.search': 'Pode pesquisar e abrir links http/https com fontes.',
-  'memory.delete': 'Pode apagar memórias permanentes registradas sobre você.'
+  'memory.delete': 'Pode apagar memórias permanentes registradas sobre você.',
+  organizer:
+    'Pode consultar, criar, editar e mover tarefas, frentes, marcos, planos e revisões no Organizador.'
 }
 
 const DECISION_LABELS: Record<PermissionDecision, string> = {
@@ -78,7 +81,8 @@ function defaultPermissions(): PermissionsState {
       'system.power': 'allow',
       'uia.control': 'allow',
       'web.search': 'allow',
-      'memory.delete': 'ask'
+      'memory.delete': 'ask',
+      organizer: 'allow'
     }
   }
 }

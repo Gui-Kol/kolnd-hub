@@ -51,8 +51,8 @@ const OVERVIEW_BLOCKS: Record<string, string> = {
 }
 
 describe('autoconhecimento do Absolem', () => {
-  it('tem versão 1.0.0, data de atualização e as 8 seções, sem id repetido', () => {
-    expect(ABSOLEM_KNOWLEDGE_VERSION).toBe('1.0.0')
+  it('tem versão 1.1.0, data de atualização e as 8 seções, sem id repetido', () => {
+    expect(ABSOLEM_KNOWLEDGE_VERSION).toBe('1.1.0')
     expect(ABSOLEM_KNOWLEDGE_LAST_UPDATED).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     expect(ABSOLEM_KNOWLEDGE_SECTIONS).toHaveLength(8)
     expect(ABSOLEM_KNOWLEDGE_SECTIONS.map((section) => section.id)).toEqual(EXPECTED_IDS)

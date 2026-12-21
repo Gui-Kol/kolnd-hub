@@ -231,9 +231,18 @@ fora ou é bloqueado.
   `fixed inset-0`; o cabeçalho do Hub e o `fullBleed` somem e o guest ocupa
   100% da viewport.
 - A saída funciona por **Esc** (o main intercepta `before-input-event` somente
-  enquanto o fullscreen está ativo, chama `document.exitFullscreen()` no guest
-  e `window.setFullScreen(false)`), pelo controle nativo do próprio site ou por
-  `document.exitFullscreen()`.
+  enquanto o fullscreen está ativo e chama `document.exitFullscreen()` no
+  guest), pelo controle nativo do próprio site ou por `document.exitFullscreen()`.
+- O Electron já coloca a janela em **fullscreen nativo** sozinho no
+  `enter-html-full-screen` do guest, tira sozinho no `leave-html-full-screen` e
+  na saída devolve a janela ao estado anterior (maximizado/bounds) — medido no
+  Electron 28/Windows: o evento do guest chega **depois** de a janela já ter
+  entrado/saído. O **main acompanha o ciclo** para forçar o repaint do frame
+  (`webContents.invalidate()`, recalcula a origem da área cliente) e, se a
+  janela tiver ficado presa em fullscreen, sair por um fallback de 1 s uma única
+  vez. O **renderer não chama mais `window.api.setFullScreen` nesse fluxo** — a
+  chamada duplicava o restore nativo e deixava o caption não cliente
+  inconsistente, com cliques mapeados ~40 px acima do elemento após sair.
 - O estado é só de sessão (não vai para o store) e o `<webview>` não é
   recriado ao entrar/sair.
 - **Limitação do Electron 28**: a superfície do `<webview>` em fullscreen é

@@ -7,6 +7,7 @@ import { filesToolEntries } from './toolEntries/files'
 import { powerToolEntries } from './toolEntries/power'
 import { uiToolEntries } from './toolEntries/ui'
 import { mediaToolEntries } from './toolEntries/media'
+import { organizerToolEntries } from './toolEntries/organizer'
 
 export type { ActionToolsEnv, ProcessActions }
 
@@ -30,7 +31,8 @@ export function createActionToolEntries(env: ActionToolsEnv): ToolEntry[] {
     ...filesToolEntries(env),
     ...powerToolEntries(env),
     ...uiToolEntries(env),
-    ...mediaToolEntries(env)
+    ...mediaToolEntries(env),
+    ...organizerToolEntries(env)
   ]
 }
 

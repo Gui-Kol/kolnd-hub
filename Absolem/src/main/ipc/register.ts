@@ -46,7 +46,8 @@ export const MAIN_TO_RENDERER_CHANNELS: ReadonlySet<string> = new Set([
   IPC.voiceTranscript,
   IPC.captureRequest,
   IPC.captureIndicator,
-  IPC.searchIndicator
+  IPC.searchIndicator,
+  IPC.hubUiCommand
 ])
 
 const registeredHandles = new Set<string>()

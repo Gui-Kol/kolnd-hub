@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0e141b" />
+    <meta name="description" content="Kolnd Hub — central de controle do ecossistema Kolnd." />
+    <title>Kolnd Hub</title>
+    <!-- Tema base (fontes offline Inter, tokens e reset) e estilos dos módulos. -->
+    <link rel="stylesheet" href="./src/styles/index.css" />
+    <link rel="stylesheet" href="./src/components/button.css" />
+    <link rel="stylesheet" href="./src/components/modal.css" />
+    <link rel="stylesheet" href="./src/components/toast.css" />
+    <link rel="stylesheet" href="./src/components/searchInput.css" />
+    <link rel="stylesheet" href="./src/components/errorState.css" />
+    <link rel="stylesheet" href="./src/components/actionHelp.css" />
+    <link rel="stylesheet" href="./src/components/titlebar.css" />
+    <link rel="stylesheet" href="./src/navigation/navigation.css" />
+    <link rel="stylesheet" href="./src/screens/library/libraryScreen.css" />
+    <link rel="stylesheet" href="./src/screens/meuPc/meuPcScreen.css" />
+    <link rel="stylesheet" href="./src/screens/settings/settingsScreen.css" />
+    <link rel="stylesheet" href="./src/screens/ia/iaPage.css" />
+    <link rel="stylesheet" href="./src/screens/ia/opencodeTerminal.css" />
+    <link rel="stylesheet" href="./src/screens/chat/chatScreen.css" />
+    <link rel="stylesheet" href="./src/screens/chat/shareSourceModal.css" />
+    <link rel="stylesheet" href="./src/screens/chat/chatMedia.css" />
+    <link rel="stylesheet" href="./src/screens/updates/updateBanner.css" />
+    <link rel="stylesheet" href="./src/screens/organizer/organizador.css" />
+    <link rel="stylesheet" href="./app.css" />
+  </head>
+  <body>
+    <a class="kolnd-app__skip" href="#kolnd-main">Pular para o conteúdo</a>
+    <div id="app" class="kolnd-app">
+      <div id="titlebar" class="kolnd-app__titlebar"></div>
+      <div id="topbar" class="kolnd-app__topbar"></div>
+      <div id="megamenu-host" class="kolnd-app__megamenu" hidden></div>
+      <div id="update-banner-host" class="kolnd-app__update"></div>
+      <main id="kolnd-main" class="kolnd-app__main" tabindex="-1">
+        <p id="kolnd-boot-status" class="kolnd-app__boot" role="status">
+          Carregando interface… Se esta mensagem permanecer, feche e abra o Kolnd Hub novamente.
+        </p>
+        <div id="page-biblioteca" class="kolnd-app__page" data-page="biblioteca" hidden></div>
+        <div
+          id="page-chat"
+          class="kolnd-app__page kolnd-app__page--fill"
+          data-page="chat"
+          hidden
+        ></div>
+        <div
+          id="page-inicializacao"
+          class="kolnd-app__page"
+          data-page="inicializacao"
+          hidden
+        ></div>
+        <div id="page-ia" class="kolnd-app__page" data-page="ia" hidden></div>
+        <div
+          id="page-organizador"
+          class="kolnd-app__page"
+          data-page="organizador"
+          hidden
+        ></div>
+        <div id="page-settings" class="kolnd-app__page" data-page="settings" hidden></div>
+        <div
+          id="page-dashboard"
+          class="kolnd-app__page kolnd-app__page--center"
+          data-page="dashboard"
+          hidden
+        >
+          <section
+            class="kolnd-app__placeholder surface-card"
+            aria-labelledby="kolnd-dashboard-title"
+          >
+            <h1 id="kolnd-dashboard-title">Ferramentas</h1>
+            <p>
+              Esta tela ainda não faz parte do frontend web desta versão. Use a barra superior
+              para acessar Biblioteca, Chat, Meu PC, IA e Configurações.
+            </p>
+          </section>
+        </div>
+      </main>
+      <div id="search-host"></div>
+    </div>
+    <noscript>
+      <p class="kolnd-app__noscript">
+        O Kolnd Hub precisa de JavaScript ativado para carregar a interface.
+      </p>
+    </noscript>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>

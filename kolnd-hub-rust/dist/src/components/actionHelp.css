@@ -1,0 +1,204 @@
+/*
+ * Estilos do popover ActionHelp (Task 10).
+ * Depende de `../styles/index.css` (tokens/base, incluindo `.surface-popover`)
+ * e de `./button.css` (botão "Fechar" reutiliza `.kolnd-btn`).
+ *
+ * O popover é posicionado por JS com `position: fixed` (left/top calculados a
+ * partir do gatilho "?"); `data-placement` indica se abriu abaixo ou acima.
+ * Cores/raios/sombras/motion vêm exclusivamente dos tokens da Task 08.
+ */
+
+.kolnd-action-help {
+  position: fixed;
+  z-index: calc(var(--z-modal) + 1);
+  display: grid;
+  gap: 12px;
+  width: min(340px, calc(100vw - 16px));
+  max-height: min(420px, calc(100vh - 16px));
+  overflow: auto;
+  padding: 16px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+  animation: kolnd-action-help-in var(--motion-fast) var(--ease-out);
+}
+
+.kolnd-action-help[data-placement='top'] {
+  transform-origin: bottom center;
+}
+
+.kolnd-action-help[data-placement='bottom'] {
+  transform-origin: top center;
+}
+
+@keyframes kolnd-action-help-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ── Cabeçalho ── */
+
+.kolnd-action-help__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kolnd-action-help__heading {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kolnd-action-help__category {
+  color: var(--accent);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.kolnd-action-help__title {
+  color: var(--text-primary);
+  font-size: var(--font-size-title-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  overflow-wrap: anywhere;
+}
+
+.kolnd-action-help__close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.kolnd-action-help__close:hover {
+  background: var(--accent-muted);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.kolnd-action-help__close:active {
+  color: var(--accent-hover);
+}
+
+.kolnd-action-help__close:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.kolnd-action-help__close-icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+/* ── Corpo ── */
+
+.kolnd-action-help__summary {
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.kolnd-action-help__details {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kolnd-action-help__detail {
+  display: grid;
+  grid-template-columns: 6px 1fr;
+  gap: 8px;
+  align-items: start;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.kolnd-action-help__detail::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.kolnd-action-help__shortcut {
+  color: var(--text-secondary);
+}
+
+.kolnd-action-help__kbd {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-normal);
+}
+
+/* ── Rodapé ── */
+
+.kolnd-action-help__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.kolnd-action-help__hint {
+  /* Texto sobre surface-3 exige --text-secondary para contraste AA. */
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-action-help__dismiss {
+  flex: 0 0 auto;
+}
+
+/* Alvo de toque confortável em dispositivos coarse */
+@media (pointer: coarse) {
+  .kolnd-action-help__close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Sem movimento: sem animação de entrada (o estado continua visível) */
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-action-help {
+    animation: none;
+  }
+}

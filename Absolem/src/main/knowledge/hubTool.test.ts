@@ -72,7 +72,7 @@ describe('ferramenta hub_help', () => {
 
     expect(result.sections).toEqual([])
     expect(result.overview.length).toBeGreaterThan(0)
-    expect(result.topics).toHaveLength(19)
+    expect(result.topics).toHaveLength(20)
     expect(result.topics?.map((topic) => topic.id)).toContain('desinstalacao')
     expect(result.knowledgeVersion).toBe(HUB_KNOWLEDGE_VERSION)
     expect(result.lastUpdated).toBe(HUB_KNOWLEDGE_LAST_UPDATED)
@@ -84,7 +84,7 @@ describe('ferramenta hub_help', () => {
     expect(result.sections.length).toBeGreaterThan(0)
     expect(result.topics).toBeUndefined()
     expect(result.knowledgeVersion).toBe(HUB_KNOWLEDGE_VERSION)
-    expect(result.lastUpdated).toBe('2026-11-30')
+    expect(result.lastUpdated).toBe('2026-12-10')
   })
 
   it('com list:true devolve todos os tópicos, sem seções, e os metadados', () => {
@@ -93,7 +93,7 @@ describe('ferramenta hub_help', () => {
     })
 
     expect(result.sections).toEqual([])
-    expect(result.topics).toHaveLength(19)
+    expect(result.topics).toHaveLength(20)
     expect(result.topics?.map((topic) => topic.id)).toEqual([
       'visao-geral',
       'ferramentas',
@@ -113,7 +113,8 @@ describe('ferramenta hub_help', () => {
       'backup-restauracao',
       'temas',
       'atalhos-requisitos',
-      'instalacao-atualizacao'
+      'instalacao-atualizacao',
+      'organizador'
     ])
     expect(result.hubVersion).toBe('1.2.3')
     expect(result.knowledgeVersion).toBe(HUB_KNOWLEDGE_VERSION)
@@ -136,7 +137,7 @@ describe('ferramenta hub_help', () => {
     expect(callHubHelp(entry, { topic: '  biblioteca  ' }).sections[0]?.id).toBe('biblioteca')
     const empty = callHubHelp(entry, { topic: '   ' })
     expect(empty.sections).toEqual([])
-    expect(empty.topics).toHaveLength(19)
+    expect(empty.topics).toHaveLength(20)
   })
 
   it('registra no registry via registerActionTools', () => {

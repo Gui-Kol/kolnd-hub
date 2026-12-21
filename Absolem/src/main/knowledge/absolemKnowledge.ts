@@ -14,8 +14,8 @@ import type { ToolEntry } from '../gemini/tools/internal'
  * manter o autoconhecimento e seu detalhe sob demanda no mesmo módulo.
  */
 
-export const ABSOLEM_KNOWLEDGE_VERSION = '1.0.0'
-export const ABSOLEM_KNOWLEDGE_LAST_UPDATED = '2026-11-30'
+export const ABSOLEM_KNOWLEDGE_VERSION = '1.1.0'
+export const ABSOLEM_KNOWLEDGE_LAST_UPDATED = '2026-12-10'
 
 export interface AbsolemKnowledgeSection {
   readonly id: string
@@ -242,7 +242,8 @@ export const ABSOLEM_KNOWLEDGE_SECTIONS: readonly AbsolemKnowledgeSection[] = [
     body:
       'Limites: o Absolem roda só no Windows 10/11 x64, é atualizado junto com o Kolnd Hub e não tem ' +
       'instalador, versão ou updater próprios. Não há wake word, temas claros, marketplace, múltiplas conversas ' +
-      'nem auto-update na v1. Ele não abre telas do Hub nem altera configurações do Hub por conta própria. Em ' +
+      'nem auto-update na v1. Com pedido do usuário, ele opera o Hub pelo controle local (páginas, apps/jogos, ' +
+      'verificar atualização, Organizador); sem pedido, não age no Hub por conta própria. Em ' +
       'tela cheia exclusiva o overlay pode sumir. O executável pede UAC a cada abertura. O custo do Gemini é da ' +
       'conta Google do usuário e a extração de memória também usa o modelo.',
     keywords: [
@@ -329,7 +330,7 @@ export function buildAbsolemOverview(): string {
     'Atalhos: Control+Alt+A overlay, Control+Alt+Space voz e Control+Alt+P pausa; Shift+Insert é o HUD do Hub.',
     'Temas: aba Aparência; sem temas claros na v1.',
     'Dados: só a chave do Gemini é cifrada (DPAPI); sem telemetria.',
-    'Regras: responda com os nomes exatos das abas; não invente recurso do Absolem; se não estiver nesta base, diga que não está documentado; não abra telas nem altere configurações por conta própria.'
+    'Regras: responda com os nomes exatos das abas; não invente recurso do Absolem; se não estiver nesta base, diga que não está documentado; não abra telas do Hub sem pedido — com pedido, use hub_control/organizer_*.'
   ].join('\n')
 }
 

@@ -1,0 +1,82 @@
+/*
+ * Estilos dos controles de mídia do Chat (Task 18).
+ * Depende dos tokens/base da Task 08 (`../../styles/index.css`) e de
+ * `../../components/button.css` (os botões usam `createButton`).
+ */
+
+.kolnd-chat-media {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body-sm);
+}
+
+.kolnd-chat-media__row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.kolnd-chat-media__label {
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-medium);
+}
+
+.kolnd-chat-media__state {
+  min-width: 92px;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-chat-media__state[data-state='allowed'] {
+  color: var(--success);
+}
+
+.kolnd-chat-media__state[data-state='blocked'] {
+  color: var(--danger);
+}
+
+.kolnd-chat-media__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.kolnd-chat-media__loopback {
+  color: var(--text-tertiary);
+  font-size: var(--font-size-caption);
+}
+
+.kolnd-chat-media__loopback[data-available='true'] {
+  color: var(--success);
+}
+
+.kolnd-chat-media__status {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-normal);
+}
+
+.kolnd-chat-media__status[hidden] {
+  display: none;
+}
+
+.kolnd-chat-media__status[data-tone='error'] {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-chat-media * {
+    transition: none;
+  }
+}

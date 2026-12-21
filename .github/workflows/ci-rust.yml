@@ -1,0 +1,163 @@
+name: Kolnd Hub Rust CI
+
+# CI do novo Hub em Rust/Tauri 2 (kolnd-hub-rust/) no Windows.
+#
+# Gate de qualidade equivalente ao `npm run verify` do Electron (kolnd-hub/):
+#   npm run verify     = typecheck + lint + format:check + test
+#   job `quality`      = cargo fmt --check + cargo check + cargo clippy
+#                        (warnings como erro, -D warnings) + cargo test
+#                        + cargo build, via scripts/ci-gate.ps1.
+#
+# Job `installer`: build release do workspace + instalador NSIS via
+# scripts/build-installer.ps1 (Tauri 2, sem assinatura), geracao do
+# SHA-256SUMS (scripts/gen-sha256sums.ps1) e verificacao com -VerifyOnly,
+# subindo instalador + SHA-256SUMS como artifact (retencao 7 dias).
+#
+# Observacoes:
+# - Sem telemetria: o workflow so usa ferramentas locais e nao envia dados
+#   de execucao; as variaveis abaixo apenas silenciam update-notifier/fund/
+#   audit do npm e pedem DO_NOT_TRACK para ferramentas que o respeitem.
+# - Absolem: o bundle real (~272 MB) nao e versionado; em checkout limpo da
+#   CI, scripts/ci-prepare-absolem.ps1 cria um placeholder inerte apenas para
+#   satisfazer tauri-build/bundler. O instalador gerado na CI valida o
+#   pipeline e NAO deve ser distribuido; o release usa build-installer.ps1
+#   com o Absolem real staged.
+# - CI roda no windows-latest com MSVC Build Tools + rustup stable MSVC, entao
+#   cargo roda direto (o prefixo MSYS2 UCRT64
+#   `C:\msys64\msys2_shell.cmd -defterm -here -no-start -ucrt64 -c` fica
+#   condicionado a maquinas sem MSVC, tratado em scripts/ci-gate.ps1).
+# - Nao executa nada destrutivo nem elevacao.
+
+on:
+  push:
+    branches: [Dev, main]
+  pull_request:
+    branches: [Dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um run por ref: push novo cancela o anterior ainda em andamento.
+concurrency:
+  group: kolnd-hub-rust-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  DO_NOT_TRACK: "1"
+  NPM_CONFIG_UPDATE_NOTIFIER: "false"
+  NPM_CONFIG_FUND: "false"
+  NPM_CONFIG_AUDIT: "false"
+
+jobs:
+  quality:
+    name: Gate de qualidade (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: kolnd-hub-rust
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable MSVC + rustfmt/clippy)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default stable
+          rustc --version
+          cargo --version
+          cargo clippy --version
+          cargo fmt --version
+
+      - name: Cache cargo (registry + target)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\registry
+            ~\.cargo\git
+            kolnd-hub-rust\target
+          key: ${{ runner.os }}-rust-quality-${{ hashFiles('kolnd-hub-rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-quality-
+
+      # tauri-build exige resources/programs/Absolem presente em qualquer
+      # cargo check/test/clippy (bundle.resources do tauri.conf.json).
+      - name: Preparar resources/programs/Absolem
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci-prepare-absolem.ps1
+
+      # Gate unico (equivale ao `npm run verify` do Electron):
+      # cargo fmt --check + cargo check + cargo clippy -D warnings + cargo test
+      # + cargo build (workspace, --locked).
+      - name: Gate de qualidade (fmt, check, clippy -D warnings, test, build)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci-gate.ps1
+
+  installer:
+    name: Instalador NSIS + SHA-256SUMS (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    needs: quality
+    defaults:
+      run:
+        working-directory: kolnd-hub-rust
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable MSVC)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Setup Node (Tauri CLI via npx)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache cargo (registry + target release)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\registry
+            ~\.cargo\git
+            kolnd-hub-rust\target
+          key: ${{ runner.os }}-rust-installer-${{ hashFiles('kolnd-hub-rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-installer-
+
+      - name: Preparar resources/programs/Absolem
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci-prepare-absolem.ps1
+
+      # Build release do workspace + empacotamento NSIS (--no-sign) via Tauri CLI.
+      - name: Build release + instalador NSIS
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -SkipAbsolemSync
+
+      - name: Gerar SHA-256SUMS
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gen-sha256sums.ps1
+
+      - name: Verificar SHA-256SUMS
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gen-sha256sums.ps1 -VerifyOnly
+
+      - name: Upload instalador + SHA-256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: kolnd-hub-rust-installer
+          path: |
+            kolnd-hub-rust/target/release/bundle/nsis/*-setup.exe
+            kolnd-hub-rust/target/release/bundle/nsis/SHA-256SUMS
+          retention-days: 7
+          if-no-files-found: error

@@ -1,0 +1,81 @@
+/*
+ * Inter empacotada offline (mesma identidade do kolnd-hub/ Electron).
+ *
+ * Os `.woff2` e a licença OFL 1.1 ficam em `src/assets/fonts/` (copiados do
+ * app Electron para manter o mesmo visual sem depender de rede — zero
+ * telemetria e zero requisição externa). Os descritores repetem os do
+ * `@fontsource/inter` (família, peso, estilo e `font-display`), com uma única
+ * `src` `woff2`.
+ *
+ * O `latin-ext` fica declarado DEPOIS do `latin` de propósito: sem
+ * `unicode-range` nos arquivos, com descritores iguais a última declaração
+ * vence a seleção (era a face `latin-ext` que renderizava o app). Manter a
+ * mesma ordem preserva kerning/posicionamento; `latin` segue como fallback de
+ * glifos.
+ */
+
+/* latin (400/500/600/700) */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../assets/fonts/inter-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('../assets/fonts/inter-latin-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('../assets/fonts/inter-latin-600-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('../assets/fonts/inter-latin-700-normal.woff2') format('woff2');
+}
+
+/* latin-ext (400/500/600/700) — declarado depois do latin (ver comentário acima) */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../assets/fonts/inter-latin-ext-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('../assets/fonts/inter-latin-ext-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('../assets/fonts/inter-latin-ext-600-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('../assets/fonts/inter-latin-ext-700-normal.woff2') format('woff2');
+}

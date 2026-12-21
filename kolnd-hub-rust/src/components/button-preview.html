@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kolnd Hub — Preview do Button (Task 09)</title>
+    <link rel="stylesheet" href="../styles/index.css" />
+    <link rel="stylesheet" href="./button.css" />
+    <style>
+      /* Apenas para o smoke manual desta task; telas reais terão layout próprio. */
+      body {
+        overflow: auto;
+        padding: 32px;
+      }
+
+      main {
+        display: grid;
+        gap: 24px;
+        max-width: 980px;
+        margin: 0 auto;
+      }
+
+      h1 {
+        font-size: var(--font-size-title);
+        font-weight: var(--font-weight-bold);
+      }
+
+      .preview-section {
+        display: grid;
+        gap: 16px;
+        padding: 20px;
+      }
+
+      .preview-row {
+        display: grid;
+        gap: 10px;
+      }
+
+      .preview-row h2 {
+        color: var(--text-secondary);
+        font-size: var(--font-size-caption);
+        font-weight: var(--font-weight-bold);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+
+      .preview-samples {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .preview-log {
+        min-height: 44px;
+        padding: 12px 14px;
+        color: var(--text-secondary);
+        font-size: var(--font-size-body-sm);
+      }
+
+      .preview-hint {
+        color: var(--text-tertiary);
+        font-size: var(--font-size-body-sm);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Botões — preview manual (Task 09)</h1>
+        <p class="preview-hint">
+          Use Tab/Shift+Tab para navegar; Enter/Espaço abrem a ajuda contextual “?”. O popover
+          ActionHelp é implementado na Task 10 — aqui o “?” apenas emite o pedido de ajuda.
+        </p>
+      </header>
+
+      <section class="surface-card preview-section" aria-label="Variantes do botão">
+        <div id="variantes" class="preview-row"></div>
+        <div id="sem-ajuda" class="preview-row"></div>
+        <div id="desabilitados" class="preview-row"></div>
+      </section>
+
+      <p id="log-ajuda" class="surface-card preview-log" role="status" aria-live="polite">
+        Nenhuma ajuda solicitada ainda.
+      </p>
+    </main>
+
+    <script type="module">
+      import { ACTION_HELP_EVENT, createButton } from './button.mjs'
+
+      const variantes = [
+        {
+          variant: 'primary',
+          label: 'Salvar',
+          helpId: 'common.save',
+          helpTitle: 'Salvar alterações'
+        },
+        {
+          variant: 'secondary',
+          label: 'Cancelar',
+          helpId: 'common.cancel',
+          helpTitle: 'Cancelar e fechar sem salvar'
+        },
+        {
+          variant: 'ghost',
+          label: 'Ver detalhes',
+          helpId: 'common.details',
+          helpTitle: 'Mostrar detalhes do item'
+        },
+        {
+          variant: 'danger',
+          label: 'Desinstalar',
+          helpId: 'uninstall.hub',
+          helpTitle: 'Desinstalar o Kolnd Hub'
+        },
+        {
+          variant: 'subtle-danger',
+          label: 'Remover da lista',
+          helpId: 'library.remove',
+          helpTitle: 'Remover jogo da biblioteca'
+        }
+      ]
+
+      function criarLinha(container, titulo, itens) {
+        const heading = document.createElement('h2')
+        heading.textContent = titulo
+        const samples = document.createElement('div')
+        samples.className = 'preview-samples'
+        for (const item of itens) samples.append(item)
+        container.append(heading, samples)
+      }
+
+      const variantesEl = document.querySelector('#variantes')
+      for (const demo of variantes) {
+        criarLinha(variantesEl, demo.variant, [
+          createButton({ ...demo, size: 'md' }),
+          createButton({ ...demo, size: 'sm' })
+        ])
+      }
+
+      criarLinha(document.querySelector('#sem-ajuda'), 'Sem ajuda contextual (helpId ausente)', [
+        createButton({ label: 'Fechar', variant: 'secondary', size: 'md' }),
+        createButton({ label: 'Aplicar', variant: 'primary', size: 'sm' })
+      ])
+
+      criarLinha(document.querySelector('#desabilitados'), 'Desabilitados (ajuda continua ativa)', [
+        createButton({
+          variant: 'primary',
+          label: 'Salvar',
+          disabled: true,
+          helpId: 'common.save',
+          helpTitle: 'Salvar alterações'
+        }),
+        createButton({
+          variant: 'danger',
+          label: 'Desinstalar',
+          disabled: true,
+          helpId: 'uninstall.hub',
+          helpTitle: 'Desinstalar o Kolnd Hub'
+        })
+      ])
+
+      const log = document.querySelector('#log-ajuda')
+      document.addEventListener(ACTION_HELP_EVENT, (event) => {
+        event.preventDefault()
+        const { actionId, title } = event.detail
+        log.textContent = `Ajuda solicitada: "${title}" (actionId: ${actionId}). Popover ActionHelp: Task 10.`
+      })
+    </script>
+  </body>
+</html>

@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IA — preview (smoke manual)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="../../components/button.css" />
+    <link rel="stylesheet" href="iaPage.css" />
+    <link rel="stylesheet" href="opencodeTerminal.css" />
+    <link rel="stylesheet" href="../../navigation/navigation.css" />
+    <style>
+      body {
+        margin: 0;
+        overflow: auto;
+      }
+      #preview-shell {
+        min-height: 100vh;
+        background: var(--bg-base);
+      }
+      #megamenu-host {
+        position: absolute;
+        top: 56px;
+        right: 12px;
+        z-index: var(--z-dropdown);
+      }
+      .preview-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 24px 0;
+      }
+      .preview-toolbar button {
+        padding: 6px 10px;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-control);
+        background: var(--surface-2);
+        color: var(--text-secondary);
+        font: inherit;
+        font-size: var(--font-size-body-sm);
+        cursor: pointer;
+      }
+      .preview-toolbar button:hover {
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+      }
+      .preview-status {
+        margin: 8px 24px 0;
+        color: var(--text-tertiary);
+        font-family: var(--font-sans);
+        font-size: var(--font-size-body-sm);
+      }
+      #app[hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="preview-shell">
+      <div id="topbar"></div>
+      <div id="megamenu-host" hidden></div>
+      <div class="preview-toolbar">
+        <button type="button" id="control-absolem">
+          Simular pedido do Absolem (controle)
+        </button>
+        <button type="button" id="control-opencode">Abrir busca</button>
+      </div>
+      <p class="preview-status" id="preview-status" role="status"></p>
+      <main id="app"></main>
+      <div id="search-host"></div>
+    </div>
+    <script type="module">
+      import { createIaPage } from "./iaPage.mjs";
+      import { createTopbar } from "../../navigation/topbar.mjs";
+      import { createMegaMenu } from "../../navigation/megaMenu.mjs";
+      import { createGlobalSearch } from "../../navigation/globalSearch.mjs";
+      import {
+        handleControlPageOpen,
+        resolvePageTarget,
+      } from "../../navigation/navigation.mjs";
+
+      const doc = document;
+      const win = window;
+      const log = [];
+
+      // Barramento de eventos Tauri simulado para o preview do terminal.
+      const eventListeners = new Map();
+      let nextEventId = 1;
+      function emitEvent(name, payload) {
+        const handlers = eventListeners.get(name);
+        if (!handlers) return;
+        for (const handler of [...handlers]) {
+          try {
+            handler({ event: name, id: nextEventId++, payload });
+          } catch {
+            // handler do preview nunca derruba a página
+          }
+        }
+      }
+      const listenEvent = (name, handler) => {
+        if (!eventListeners.has(name)) eventListeners.set(name, new Set());
+        eventListeners.get(name).add(handler);
+        return () => eventListeners.get(name)?.delete(handler);
+      };
+
+      const terminalMock = {
+        running: false,
+        cols: 120,
+        rows: 30,
+        pid: 4321,
+        logs: [],
+        output: "",
+      };
+      function mockLog(level, message) {
+        const entry = {
+          timestamp: new Date().toISOString(),
+          level,
+          message,
+        };
+        terminalMock.logs.push(entry);
+        if (terminalMock.logs.length > 1000) terminalMock.logs.shift();
+        emitEvent("kolnd-ia:log", entry);
+      }
+      function terminalSnapshot(status) {
+        return {
+          status,
+          cols: terminalMock.cols,
+          rows: terminalMock.rows,
+          pid: status === "stopped" ? undefined : terminalMock.pid,
+          opencodeAvailable: true,
+          message: status === "stopped" ? "Sessão encerrada." : null,
+          logs: terminalMock.logs.slice(),
+          output: terminalMock.output,
+        };
+      }
+      const mockTerminal = {
+        async start(args) {
+          const cols = args?.args?.cols ?? 120;
+          const rows = args?.args?.rows ?? 30;
+          terminalMock.cols = cols;
+          terminalMock.rows = rows;
+          if (!terminalMock.running) {
+            terminalMock.running = true;
+            terminalMock.output =
+              "PowerShell (preview)\r\nPS C:\\Users\\voce> \x1b[33mopencode\x1b[0m\r\n";
+            mockLog("info", "Terminal PowerShell iniciado (mock do preview).");
+            mockLog("info", "OpenCode carregada e pronta para uso.");
+            setTimeout(() => {
+              emitEvent("kolnd-ia:status", {
+                status: "ready",
+                pid: terminalMock.pid,
+                opencodeAvailable: true,
+              });
+              emitEvent("kolnd-ia:data", {
+                data: "\x1b[32mOpenCode (preview)\x1b[0m pronta. Digite algo ou clique em Parar.\r\nPS C:\\Users\\voce> ",
+              });
+            }, 80);
+          }
+          return { success: true, data: terminalSnapshot("ready") };
+        },
+        async write(args) {
+          const data = typeof args?.data === "string" ? args.data : "";
+          if (!terminalMock.running || !data) return { success: true };
+          if (data.includes("\r"))
+            emitEvent("kolnd-ia:data", {
+              data: `${data}\r\nPS C:\\Users\\voce> `,
+            });
+          else emitEvent("kolnd-ia:data", { data });
+          return { success: true };
+        },
+        async resize(args) {
+          terminalMock.cols = args?.args?.cols ?? terminalMock.cols;
+          terminalMock.rows = args?.args?.rows ?? terminalMock.rows;
+          return { success: true };
+        },
+        async stop() {
+          if (terminalMock.running) {
+            terminalMock.running = false;
+            mockLog("info", "Sessão do terminal encerrada (mock do preview).");
+            emitEvent("kolnd-ia:status", {
+              status: "stopped",
+              message: "Sessão encerrada.",
+              opencodeAvailable: true,
+            });
+            emitEvent("kolnd-ia:exit", {});
+          }
+          return { success: true, data: terminalSnapshot("stopped") };
+        },
+        async stateGet() {
+          return {
+            success: true,
+            data: terminalSnapshot(terminalMock.running ? "ready" : "stopped"),
+          };
+        },
+        async cwdGet() {
+          return { success: true, data: { ...previewCwd } };
+        },
+        async pickCwd() {
+          previewCwd.cwd = "C:\\Projetos\\Exemplo";
+          previewCwd.isDefault = false;
+          previewCwd.warning = null;
+          return { success: true, data: { canceled: false, ...previewCwd } };
+        },
+        async cwdReset() {
+          previewCwd.cwd = previewCwd.defaultCwd;
+          previewCwd.isDefault = true;
+          previewCwd.warning = null;
+          return { success: true, data: { ...previewCwd } };
+        },
+        async fullscreenSet(args) {
+          return {
+            success: true,
+            data: { active: args?.args?.active === true },
+          };
+        },
+        async startupGet() {
+          return { success: true, data: { ...previewStartup } };
+        },
+        async setStartup(args) {
+          previewStartup.api =
+            typeof args?.args?.api === "string" ? args.args.api : "";
+          previewStartup.startup =
+            typeof args?.args?.startup === "string" ? args.args.startup : "";
+          return { success: true, data: { ...previewStartup } };
+        },
+      };
+      const previewStartup = { api: "", startup: "" };
+      const previewCwd = {
+        cwd: "C:\\Users\\voce",
+        defaultCwd: "C:\\Users\\voce",
+        isDefault: true,
+        warning: null,
+      };
+
+      const invoke = async (command, args) => {
+        log.push({ command, args });
+        if (command === "app_validate_launch") {
+          const payload = args?.args ?? {};
+          if (
+            typeof payload.appId === "string" &&
+            payload.appId === "absolem" &&
+            typeof payload.command === "string" &&
+            payload.command.trim().length > 0
+          ) {
+            return {
+              success: true,
+              data: {
+                appId: payload.appId,
+                command: payload.command,
+                cwd: typeof payload.cwd === "string" ? payload.cwd : "",
+              },
+            };
+          }
+          return {
+            success: false,
+            error: {
+              code: "invalid_argument",
+              message: "Argumentos inválidos.",
+            },
+          };
+        }
+        if (command === "kolnd_ia_start") return mockTerminal.start(args);
+        if (command === "kolnd_ia_write") return mockTerminal.write(args);
+        if (command === "kolnd_ia_resize") return mockTerminal.resize(args);
+        if (command === "kolnd_ia_stop") return mockTerminal.stop(args);
+        if (command === "kolnd_ia_state_get")
+          return mockTerminal.stateGet(args);
+        if (command === "kolnd_ia_cwd_get") return mockTerminal.cwdGet(args);
+        if (command === "kolnd_ia_pick_cwd") return mockTerminal.pickCwd(args);
+        if (command === "kolnd_ia_cwd_reset") return mockTerminal.cwdReset(args);
+        if (command === "kolnd_ia_fullscreen_set")
+          return mockTerminal.fullscreenSet(args);
+        if (command === "kolnd_ia_startup_get")
+          return mockTerminal.startupGet(args);
+        if (command === "kolnd_ia_set_startup")
+          return mockTerminal.setStartup(args);
+        return {
+          success: false,
+          error: { code: "invalid_argument", message: "Comando desconhecido." },
+        };
+      };
+
+      const statusEl = doc.getElementById("preview-status");
+      function setStatus(text) {
+        statusEl.textContent = text;
+      }
+
+      let currentPage = "ia";
+      let megaMenu = null;
+      let search = null;
+      const appHost = doc.getElementById("app");
+      const megaHost = doc.getElementById("megamenu-host");
+      const searchHost = doc.getElementById("search-host");
+
+      const iaPage = createIaPage({
+        doc,
+        win,
+        container: appHost,
+        invoke,
+        listenEvent,
+        initialTab: "absolem",
+        absolemState: { status: "stopped" },
+        onLaunchAbsolem: async (args) => {
+          log.push({ onLaunchAbsolem: args });
+          iaPage.setAbsolemState({
+            status: "running",
+            startedAt: new Date().toISOString(),
+            source: "hub",
+          });
+          setStatus(
+            "Absolem iniciado (mock local, sem executar processo real).",
+          );
+        },
+        onStopAbsolem: async () => {
+          iaPage.setAbsolemState({ status: "stopped" });
+          setStatus("Absolem parado (mock local).");
+        },
+        onTabChange: (tab) => {
+          log.push({ tab });
+          setStatus(`Sub-aba ativa: ${tab}`);
+        },
+      });
+
+      function closeMega() {
+        megaHost.hidden = true;
+        topbar.setMenuOpen(false);
+      }
+
+      function navigate(page, details = {}) {
+        const resolved = resolvePageTarget(page);
+        const targetPage = resolved?.page ?? page;
+        const iaTab = details.iaTab ?? resolved?.iaTab ?? null;
+        if (targetPage === "ia") {
+          if (iaTab) iaPage.selectTab(iaTab);
+          currentPage = "ia";
+        } else {
+          currentPage = targetPage;
+        }
+        topbar.setCurrentPage(currentPage);
+        if (megaMenu) megaMenu.setCurrentPage(currentPage);
+        appHost.hidden = currentPage !== "ia";
+        if (currentPage !== "ia") {
+          setStatus(`Página de destino: ${page} (fora do preview da aba IA).`);
+        } else {
+          setStatus(`Navegou para IA${iaTab ? ` > ${iaTab}` : ""}.`);
+        }
+      }
+
+      const topbar = createTopbar({
+        doc,
+        container: doc.getElementById("topbar"),
+        currentPage,
+        menuId: "preview-megamenu",
+        onNavigate: (page) => navigate(page),
+        onOpenSearch: () => openSearch(),
+        onToggleMenu: () => toggleMega(),
+      });
+
+      function toggleMega() {
+        if (!megaMenu) {
+          megaMenu = createMegaMenu({
+            doc,
+            container: megaHost,
+            id: "preview-megamenu",
+            currentPage,
+            pcName: "Meu PC (preview)",
+            version: "1.5.0",
+            onNavigate: (page) => navigate(page),
+            onOpenSearch: () => openSearch(),
+            onClose: () => closeMega(),
+          });
+          megaHost.hidden = false;
+          topbar.setMenuOpen(true);
+          return;
+        }
+        if (megaHost.hidden) {
+          megaMenu.setCurrentPage(currentPage);
+          megaHost.hidden = false;
+          topbar.setMenuOpen(true);
+        } else {
+          closeMega();
+        }
+      }
+
+      function openSearch() {
+        if (search) return;
+        search = createGlobalSearch({
+          doc,
+          win,
+          container: searchHost,
+          onNavigate: (page, details) => navigate(page, details),
+          onClose: () => {
+            search = null;
+          },
+        });
+      }
+
+      doc.getElementById("control-absolem").addEventListener("click", () => {
+        const resolved = handleControlPageOpen(
+          { kind: "page.open", page: "absolem" },
+          {
+            navigate: (page, details) => navigate(page, details),
+            iaPage,
+          },
+        );
+        if (!resolved) setStatus("Pedido do controle ignorado.");
+        else
+          setStatus(
+            "Controle pediu Absolem: navegou para IA e abriu a sub-aba Absolem.",
+          );
+      });
+      doc
+        .getElementById("control-opencode")
+        .addEventListener("click", () => openSearch());
+
+      topbar.setCurrentPage(currentPage);
+      setStatus('Preview da aba IA: abra "Mais" ou "Buscar…" na topbar.');
+      // Apenas para inspeção manual no console (sem telemetria).
+      win.__kolndIaPreview = {
+        log,
+        iaPage,
+        topbar,
+        terminalMock,
+        getState: () => iaPage.getState(),
+        getTerminalState: () =>
+          iaPage.getOpencodeTerminal()?.getState() ?? null,
+      };
+    </script>
+  </body>
+</html>

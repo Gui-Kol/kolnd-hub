@@ -14,6 +14,7 @@ import type { SystemInfo } from '../systemInfo'
 import type { MediaAction } from '../mediaTools'
 import type { UiAutomation } from '../uia'
 import type { ActionLimiter } from '../../audit/actions'
+import type { HubControlEnv } from '../../hubControl/actions'
 
 /**
  * Ferramentas reais de controle do computador (task 08, T10).
@@ -47,6 +48,8 @@ export interface ActionToolsEnv {
   readHubLogs: (input: { lines?: number }) => Promise<HubLogResult>
   /** Resumo whitelisted do config.json do Hub, sem comandos nem caminhos. */
   readHubConfig: () => Promise<HubConfigSummary>
+  /** Canal local de ações no Hub (task v1.4.5/03); indisponível sem o env. */
+  hubControl: HubControlEnv
   /** SO, CPU, memória, discos e GPU (best-effort). */
   getSystemInfo: () => Promise<SystemInfo>
   /** TCP nas portas do Moonlight e ping com alvo validado. */

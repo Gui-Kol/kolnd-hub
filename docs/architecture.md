@@ -703,6 +703,17 @@ base-uri 'none'; form-action 'none'` (estilos/imagens permitem `'unsafe-inline'`
   o menu nativo e o sublinhado visual da ortografia são validação manual.
   O contrato de segurança completo, a matriz de testes e o checklist manual do
   Chat estão em [`chat.md`](chat.md).
+- **Controle local Hub ↔ Absolem (task v1.4.5/03)**: o Hub abre um named pipe
+  `\\.\pipe\kolnd-hub-control-<sessão>` e injeta pipe + token de 32 bytes apenas no
+  processo filho do Absolem; o Absolem abre `\\.\pipe\absolem-control-<sessão>` para o
+  canal reverso de configurações. Handshake com token em tempo constante, uma conexão
+  autenticada por vez, JSON por linha com teto de 64 KB, timeout por ação e rate limit
+  das destrutivas. O catálogo é fechado e não inclui Chat, desinstalação, shell nem
+  caminho arbitrário (`chat` é recusado no main e no renderer). O token rotaciona no
+  launch quando o Absolem não está rodando e nunca vai para o log. `settings.get`
+  devolve só a allowlist (tema, voz, permissões, memória, ui, rotinas); a chave Gemini
+  é write-only via `safeStorage` e nunca retorna. Sem env, cliente e servidor ficam
+  desligados e a ferramenta reporta “indisponível”.
 - **Single instance**: segunda instância nunca toca no disco nem no IPC.
 - **Crash reporting local** (`crashReporting.ts`, primeiro import do main):
   `crashReporter.start({ uploadToServer: false, submitURL: '', compress: true })` — nada

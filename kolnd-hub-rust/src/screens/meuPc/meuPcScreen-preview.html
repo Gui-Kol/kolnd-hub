@@ -1,0 +1,821 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Meu PC — preview (smoke manual)</title>
+    <link rel="stylesheet" href="../../styles/index.css" />
+    <link rel="stylesheet" href="../../components/button.css" />
+    <link rel="stylesheet" href="../../components/actionHelp.css" />
+    <link rel="stylesheet" href="../../components/modal.css" />
+    <link rel="stylesheet" href="../../components/toast.css" />
+    <link rel="stylesheet" href="../../components/errorState.css" />
+    <link rel="stylesheet" href="../../components/searchInput.css" />
+    <link rel="stylesheet" href="meuPcScreen.css" />
+    <style>
+      body {
+        margin: 0;
+      }
+      #app {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createMeuPcScreen } from './meuPcScreen.mjs'
+
+      // Mock local do IPC para smoke manual sem Tauri. Nenhum dado real do PC.
+      const clone = (value) => JSON.parse(JSON.stringify(value))
+      const ok = (data) => ({ success: true, data: clone(data) })
+
+      const state = {
+        startup: [
+          {
+            id: 'run:usuario:OneDrive',
+            name: 'OneDrive',
+            command:
+              'C:\\Users\\Exemplo\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe /background',
+            location: 'registro',
+            scope: 'usuario',
+            status: 'enabled',
+            origin: 'run',
+            arch: '64',
+            editable: true,
+            importance: 'opcional',
+            importanceSource: 'auto'
+          },
+          {
+            id: 'run:usuario:Steam',
+            name: 'Steam',
+            command: '"C:\\Program Files (x86)\\Steam\\steam.exe" -silent',
+            location: 'registro',
+            scope: 'usuario',
+            status: 'enabled',
+            origin: 'run',
+            arch: '64',
+            editable: true,
+            importance: 'critico',
+            importanceSource: 'manual'
+          },
+          {
+            id: 'run:sistema:Driver32',
+            name: 'Driver de áudio (exemplo)',
+            command: 'C:\\Windows\\System32\\drivers\\audio.exe',
+            location: 'registro',
+            scope: 'sistema',
+            status: 'enabled',
+            origin: 'run',
+            arch: '32',
+            editable: false,
+            importance: 'recomendado',
+            importanceSource: 'auto',
+            detail: 'Itens do sistema exigem permissão de administrador.'
+          }
+        ],
+        winget: [
+          { name: '7-Zip', id: '7zip.7zip', currentVersion: '23.01', availableVersion: '24.09' },
+          {
+            name: 'Mozilla Firefox',
+            id: 'Mozilla.Firefox',
+            currentVersion: '120.0',
+            availableVersion: '121.0'
+          },
+          {
+            name: 'Notepad++',
+            id: 'Notepad++.Notepad++',
+            currentVersion: '8.6.9',
+            availableVersion: '8.7.1'
+          }
+        ],
+        video: {
+          displays: [
+            {
+              id: '\\\\.\\DISPLAY1',
+              name: 'Monitor de exemplo',
+              primary: true,
+              width: 1920,
+              height: 1080,
+              refreshHz: 144,
+              resolutions: [
+                { width: 2560, height: 1440, recommended: false, refreshRates: [165, 144] },
+                { width: 1920, height: 1080, recommended: true, refreshRates: [144, 120, 60] },
+                { width: 1280, height: 720, recommended: false, refreshRates: [60] }
+              ],
+              scale: { current: 125, recommended: 100, options: [100, 125, 150] }
+            }
+          ],
+          scalePercent: 125,
+          powerPlan: { id: '381b4222-f694-41f0-9685-ff5bb260df2e', name: 'Equilibrado' },
+          powerPlans: [
+            { id: '381b4222-f694-41f0-9685-ff5bb260df2e', name: 'Equilibrado' },
+            { id: '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c', name: 'Alto desempenho' }
+          ]
+        },
+        videoTicket: 0,
+        programs: [
+          {
+            id: 'a1b2c3d4e5f60718',
+            name: '7-Zip',
+            version: '23.01',
+            publisher: 'Igor Pavlov',
+            estimatedSizeBytes: 4 * 1024 * 1024,
+            scope: 'machine',
+            architecture: '64',
+            uninstaller: 'msi',
+            uninstallerSupported: true
+          },
+          {
+            id: 'b2c3d4e5f6071829',
+            name: 'Ação Jogo',
+            version: '1.2',
+            publisher: 'Estúdio Exemplo',
+            estimatedSizeBytes: 12 * 1024 ** 3,
+            scope: 'machine',
+            architecture: '64',
+            uninstaller: 'exe',
+            uninstallerSupported: true
+          },
+          {
+            id: 'c3d4e5f60718293a',
+            name: 'Ferramenta sem desinstalador',
+            scope: 'user',
+            uninstaller: 'unsupported',
+            uninstallerSupported: false
+          }
+        ],
+        health: [
+          {
+            at: '2026-12-16T12:00:00.000Z',
+            cpuTempC: 56.5,
+            gpuTempC: 48,
+            ramUsedPercent: 61.4,
+            discos: [
+              {
+                id: 'system',
+                saude: 'desconhecido',
+                desgaste: null,
+                temperaturaC: null,
+                volumes: [{ letra: 'C:', livrePercent: 38.2 }]
+              }
+            ]
+          },
+          {
+            at: '2026-12-15T12:00:00.000Z',
+            cpuTempC: null,
+            gpuTempC: null,
+            ramUsedPercent: 55.1,
+            discos: [
+              {
+                id: 'system',
+                saude: 'desconhecido',
+                desgaste: null,
+                temperaturaC: null,
+                volumes: [{ letra: 'C:', livrePercent: 40.5 }]
+              }
+            ]
+          }
+        ],
+        healthWindows: {
+          supported: true,
+          running: false,
+          stage: 'done',
+          percent: 100,
+          elapsedMs: 95000,
+          cancelRequested: false,
+          lastResult: {
+            status: 'ok',
+            stage: 'sfc',
+            at: '2026-12-16T12:00:00.000Z',
+            summary: 'Nenhum componente danificado encontrado.'
+          },
+          logPath: 'C:\\ProgramData\\Kolnd Hub\\saude\\ultimo.log'
+        },
+        healthDiscos: {
+          supported: true,
+          at: '2026-12-16T12:00:00.000Z',
+          source: 'basic',
+          disks: [
+            {
+              id: '0',
+              nome: 'SSD NVMe Exemplo',
+              tipo: 'nvme',
+              saude: 'ok',
+              saudeDetalhe: 'Healthy · OK',
+              tamanhoBytes: { valor: 1_000_000_000_000 },
+              desgaste: { valor: null, motivo: 'requer administrador' },
+              horasLigado: { valor: null, motivo: 'requer administrador' },
+              temperaturaC: { valor: null, motivo: 'requer administrador' },
+              errosLeitura: { valor: null, motivo: 'requer administrador' },
+              errosEscrita: { valor: null, motivo: 'requer administrador' },
+              volumes: [
+                {
+                  letra: 'C:',
+                  rotulo: 'Sistema',
+                  sistemaArquivos: 'NTFS',
+                  tamanhoBytes: { valor: 512 * 1024 ** 3 },
+                  livreBytes: { valor: 195 * 1024 ** 3 },
+                  livrePercent: { valor: 38 },
+                  tipoUnidade: 'Fixed'
+                }
+              ]
+            },
+            {
+              id: '1',
+              nome: 'HDD Dados',
+              tipo: 'hdd',
+              saude: 'atencao',
+              saudeDetalhe: 'Warning · OK',
+              tamanhoBytes: { valor: 2_000_000_000_000 },
+              desgaste: { valor: null, motivo: 'requer administrador' },
+              horasLigado: { valor: null, motivo: 'requer administrador' },
+              temperaturaC: { valor: null, motivo: 'requer administrador' },
+              errosLeitura: { valor: null, motivo: 'requer administrador' },
+              errosEscrita: { valor: null, motivo: 'requer administrador' },
+              volumes: [
+                {
+                  letra: 'D:',
+                  rotulo: 'Dados',
+                  sistemaArquivos: 'NTFS',
+                  tamanhoBytes: { valor: 1_000 * 1024 ** 3 },
+                  livreBytes: { valor: 120 * 1024 ** 3 },
+                  livrePercent: { valor: 12 },
+                  tipoUnidade: 'Fixed'
+                }
+              ]
+            }
+          ],
+          volumesSemDisco: []
+        },
+        healthDiscosAdmin: {
+          supported: true,
+          at: '2026-12-16T12:00:00.000Z',
+          source: 'admin',
+          disks: [
+            {
+              id: '0',
+              nome: 'SSD NVMe Exemplo',
+              tipo: 'nvme',
+              saude: 'ok',
+              saudeDetalhe: 'Healthy · OK',
+              tamanhoBytes: { valor: 1_000_000_000_000 },
+              desgaste: { valor: 18 },
+              horasLigado: { valor: 1234 },
+              temperaturaC: { valor: 45 },
+              errosLeitura: { valor: 0 },
+              errosEscrita: { valor: 0 },
+              volumes: [
+                {
+                  letra: 'C:',
+                  rotulo: 'Sistema',
+                  sistemaArquivos: 'NTFS',
+                  tamanhoBytes: { valor: 512 * 1024 ** 3 },
+                  livreBytes: { valor: 195 * 1024 ** 3 },
+                  livrePercent: { valor: 38 },
+                  tipoUnidade: 'Fixed'
+                }
+              ]
+            },
+            {
+              id: '1',
+              nome: 'HDD Dados',
+              tipo: 'hdd',
+              saude: 'atencao',
+              saudeDetalhe: 'Warning · OK',
+              tamanhoBytes: { valor: 2_000_000_000_000 },
+              desgaste: { valor: 82 },
+              horasLigado: { valor: 18450 },
+              temperaturaC: { valor: 46 },
+              errosLeitura: { valor: 0 },
+              errosEscrita: { valor: 2 },
+              volumes: [
+                {
+                  letra: 'D:',
+                  rotulo: 'Dados',
+                  sistemaArquivos: 'NTFS',
+                  tamanhoBytes: { valor: 1_000 * 1024 ** 3 },
+                  livreBytes: { valor: 120 * 1024 ** 3 },
+                  livrePercent: { valor: 12 },
+                  tipoUnidade: 'Fixed'
+                }
+              ]
+            }
+          ],
+          volumesSemDisco: []
+        },
+        healthAlertas: {
+          habilitado: true,
+          estados: {
+            'cpu-temp-alta': { ativo: true, ultimoEnvio: '2026-12-16' },
+            'disco-livre-baixo': { ativo: true, ultimoEnvio: null }
+          }
+        },
+        benchmarks: [
+          {
+            kind: 'cpu',
+            score: 84210.55,
+            threads: 4,
+            capturedAt: '2026-12-16T11:30:00.000Z',
+            cpuModel: 'CPU de Exemplo 4 núcleos'
+          }
+        ],
+        ram: {
+          ok: true,
+          totalBytes: 16 * 1024 ** 3,
+          usedBytes: 10 * 1024 ** 3,
+          usedPercent: 62.5,
+          freeBytes: 6 * 1024 ** 3,
+          availableBytes: 7 * 1024 ** 3,
+          cacheBytes: 2 * 1024 ** 3,
+          standbyBytes: 1.5 * 1024 ** 3,
+          committedBytes: 11 * 1024 ** 3,
+          topProcesses: [
+            { pid: 1234, name: 'navegador.exe', workingSetBytes: 900 * 1024 ** 2 },
+            { pid: 5678, name: 'jogo.exe', workingSetBytes: 700 * 1024 ** 2 }
+          ],
+          source: 'cim'
+        },
+        speedtestResult: {
+          ok: true,
+          at: new Date().toISOString(),
+          downloadMbps: 120.4,
+          uploadMbps: 45.6,
+          downloadBytes: 15 * 1024 ** 2,
+          uploadBytes: 5 * 1024 ** 2,
+          downloadMs: 1000,
+          uploadMs: 900,
+          latencyMs: 18,
+          jitterMs: null
+        },
+        ramAuto: {
+          enabled: true,
+          intervalMinutes: 10,
+          state: 'scheduled',
+          running: false,
+          minIntervalMinutes: 1,
+          maxIntervalMinutes: 60,
+          defaultIntervalMinutes: 10,
+          nextRunAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+          nextRunInMs: 10 * 60 * 1000
+        },
+        hudConfig: {
+          shortcut: 'Shift+Insert',
+          visible: true,
+          width: 300,
+          scale: 'normal',
+          backgroundOpacity: 60,
+          items: {
+            fps: true,
+            frametime: true,
+            process: true,
+            'cpu.model': true,
+            'cpu.usage': true,
+            'cpu.clock': true,
+            'cpu.temp': true,
+            'cpu.voltage': true,
+            'cpu.power': true,
+            'gpu.model': true,
+            'gpu.usage': true,
+            'gpu.clock': true,
+            'gpu.temp': true,
+            'gpu.power': true,
+            'gpu.vram': true,
+            'gpu.memClock': true,
+            'gpu.fan': true,
+            'ram.usage': true,
+            'ram.percent': true,
+            'ram.clock': true,
+            'ram.voltage': true,
+            'energy.total': true,
+            'energy.cpu': true,
+            'energy.gpu': true,
+            'energy.platform': true,
+            updated: true
+          },
+          categories: {
+            fps: true,
+            cpu: true,
+            gpu: true,
+            ram: true,
+            energy: true,
+            footer: true
+          }
+        },
+        powerSchedule: { active: false, shutdownAt: null, secondsRemaining: null },
+        hudShortcutRegistered: false,
+        hudCaptureActivation: 'idle',
+        hudFpsReading: {
+          state: 'live',
+          fps: 143.6,
+          frametimeMs: 6.96,
+          processName: 'Jogo de Exemplo'
+        }
+      }
+
+      const mockInvoke = async (command, args = {}) => {
+        switch (command) {
+          case 'system_startup_get':
+            return ok(state.startup)
+          case 'system_startup_toggle': {
+            const item = state.startup.find((entry) => entry.id === args?.payload?.id)
+            if (!item) return ok(null)
+            item.status = args.payload.enabled ? 'enabled' : 'disabled'
+            return ok({ id: item.id, enabled: args.payload.enabled })
+          }
+          case 'system_video_get':
+            return ok(state.video)
+          case 'system_video_power_plan_set': {
+            const plan = state.video.powerPlans.find((item) => item.id === args?.payload?.id)
+            if (!plan) {
+              return {
+                success: false,
+                error: { code: 'invalid_argument', message: 'Plano de energia não encontrado.' }
+              }
+            }
+            state.video.powerPlan = plan
+            return ok(plan)
+          }
+          case 'system_video_mode_set': {
+            const display = state.video.displays.find(
+              (item) => item.id === args?.payload?.displayId
+            )
+            if (display) {
+              display.width = args.payload.width
+              display.height = args.payload.height
+              display.refreshHz = args.payload.refreshHz
+            }
+            state.videoTicket += 1
+            return ok({
+              id: state.videoTicket,
+              timeoutMs: 10000,
+              deadline: Date.now() + 10000
+            })
+          }
+          case 'system_video_scale_set': {
+            const display = state.video.displays.find(
+              (item) => item.id === args?.payload?.displayId
+            )
+            if (display?.scale) display.scale.current = args.payload.percent
+            state.videoTicket += 1
+            return ok({
+              id: state.videoTicket,
+              timeoutMs: 10000,
+              deadline: Date.now() + 10000
+            })
+          }
+          case 'system_video_change_confirm':
+            return ok({ ok: true, confirmed: true })
+          case 'system_video_change_revert':
+            return ok({ ok: true })
+          case 'system_power_schedule_get':
+            return ok(state.powerSchedule)
+          case 'system_power_schedule_shutdown': {
+            const minutes = Number(args?.minutes)
+            if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+              return {
+                success: false,
+                error: { code: 'invalid_argument', message: 'Escolha um tempo entre 1 minuto e 24 horas.' }
+              }
+            }
+            state.powerSchedule = {
+              active: true,
+              shutdownAt: Date.now() + minutes * 60 * 1000,
+              secondsRemaining: minutes * 60
+            }
+            return ok({ ok: true, status: state.powerSchedule })
+          }
+          case 'system_power_cancel_shutdown':
+            state.powerSchedule = { active: false, shutdownAt: null, secondsRemaining: null }
+            return ok({ ok: true, status: state.powerSchedule })
+          case 'system_winget_list':
+            return ok({
+              ok: true,
+              items: state.winget,
+              checkedAt: '2026-12-16T12:00:00.000Z',
+              fromCache: false
+            })
+          case 'system_winget_upgrade': {
+            const id = args?.payload?.id
+            // Pequeno atraso para o smoke manual observar o estado "Atualizando…"
+            // (checkbox bloqueado, barra de progresso e cancelamento).
+            await new Promise((resolve) => setTimeout(resolve, 400))
+            const target = state.winget.find((item) => item.id === id)
+            if (!target) {
+              return ok({
+                ok: false,
+                exitCode: 1,
+                error: 'Pacote não encontrado na lista (mock).',
+                log: 'Pacote já atualizado ou removido (mock).'
+              })
+            }
+            state.winget = state.winget.filter((item) => item.id !== id)
+            return ok({
+              ok: true,
+              exitCode: 0,
+              log: `Atualizado ${target.name || id} com sucesso (mock).`
+            })
+          }
+          case 'system_winget_cancel':
+            return ok({ ok: true })
+          case 'system_speedtest_start':
+            // Cada chamada é uma rodada (o cartão Rede roda 3 em sequência).
+            await new Promise((resolve) => setTimeout(resolve, 350))
+            return ok({
+              ...state.speedtestResult,
+              at: new Date().toISOString()
+            })
+          case 'system_speedtest_cancel':
+            return ok({ ok: true })
+          case 'system_ram_auto_get':
+            return ok(state.ramAuto)
+          case 'system_ram_auto_set': {
+            const enabled = Boolean(args?.payload?.enabled)
+            const intervalMinutes = Number(args?.payload?.intervalMinutes) || 10
+            state.ramAuto = {
+              ...state.ramAuto,
+              enabled,
+              intervalMinutes,
+              state: enabled ? 'scheduled' : 'disabled',
+              running: false,
+              nextRunInMs: enabled ? intervalMinutes * 60 * 1000 : null,
+              nextRunAt: enabled
+                ? new Date(Date.now() + intervalMinutes * 60 * 1000).toISOString()
+                : null
+            }
+            return ok(state.ramAuto)
+          }
+          case 'system_temp_preview':
+            return ok({
+              roots: ['C:\\Users\\Exemplo\\AppData\\Local\\Temp'],
+              files: [
+                { name: 'instalador-antigo.tmp', sizeBytes: 5 * 1024 * 1024 },
+                { name: 'cache\\log-antigo.txt', sizeBytes: 128 * 1024 }
+              ],
+              totalFiles: 12,
+              totalBytes: 48 * 1024 * 1024,
+              truncated: false
+            })
+          case 'system_temp_clean':
+            return ok({
+              ok: true,
+              filesRemoved: 12,
+              bytesFreed: 48 * 1024 * 1024,
+              skippedLocked: 2,
+              errors: 0,
+              paths: ['C:\\Users\\Exemplo\\AppData\\Local\\Temp']
+            })
+          case 'programas_list':
+            return ok(state.programs)
+          case 'programas_uninstall_one': {
+            const id = args?.payload?.id
+            const program = state.programs.find((item) => item.id === id)
+            if (!program) {
+              return ok({
+                id: id ?? '',
+                name: '',
+                ok: false,
+                needsAdmin: false,
+                exitCode: null,
+                error: 'Programa não encontrado no registro.'
+              })
+            }
+            if (program.name === 'Ação Jogo') {
+              return ok({
+                id: program.id,
+                name: program.name,
+                ok: false,
+                needsAdmin: true,
+                exitCode: null,
+                error: 'O desinstalador precisa de permissão de administrador.',
+                detail: 'Simulação: marque Executar como administrador.'
+              })
+            }
+            state.programs = state.programs.filter((item) => item.id !== id)
+            return ok({
+              id: program.id,
+              name: program.name,
+              ok: true,
+              needsAdmin: false,
+              exitCode: 0
+            })
+          }
+          case 'system_health_history':
+            return ok(state.health)
+          case 'system_health_collect': {
+            const sample = {
+              at: new Date().toISOString(),
+              cpuTempC: null,
+              gpuTempC: null,
+              ramUsedPercent: 58.9,
+              discos: [
+                {
+                  id: 'system',
+                  saude: 'desconhecido',
+                  desgaste: null,
+                  temperaturaC: null,
+                  volumes: [{ letra: 'C:', livrePercent: 37.9 }]
+                }
+              ]
+            }
+            state.health.unshift(sample)
+            return ok({
+              at: sample.at,
+              cpuUsagePercent: 22,
+              ramUsedPercent: sample.ramUsedPercent,
+              systemDiskFreePercent: 37.9,
+              sample,
+              historyCount: state.health.length
+            })
+          }
+          case 'saude_windows_status':
+            return ok(state.healthWindows)
+          case 'saude_windows_start':
+            state.healthWindows = {
+              ...state.healthWindows,
+              running: true,
+              stage: 'starting',
+              percent: null,
+              elapsedMs: 0,
+              cancelRequested: false,
+              lastResult: null,
+              error: undefined,
+              cancelled: undefined
+            }
+            return ok({ supported: true, ok: true })
+          case 'saude_windows_cancel':
+            if (state.healthWindows.running) {
+              state.healthWindows = { ...state.healthWindows, cancelRequested: true }
+            }
+            return ok({ ok: true })
+          case 'saude_discos_get':
+            return ok(
+              args?.payload?.elevated ? state.healthDiscosAdmin : state.healthDiscos
+            )
+          case 'saude_discos_refresh':
+            return ok(state.healthDiscos)
+          case 'saude_tendencia_get_history':
+            return ok(state.health)
+          case 'saude_tendencia_clear_history':
+            state.health = []
+            return ok({ success: true })
+          case 'saude_tendencia_get_alertas':
+            return ok(state.healthAlertas)
+          case 'saude_tendencia_set_alertas':
+            state.healthAlertas = {
+              ...state.healthAlertas,
+              habilitado: Boolean(args?.payload)
+            }
+            return ok({ success: true })
+          case 'system_ram_get':
+            return ok(state.ram)
+          case 'system_ram_optimize':
+            return ok({
+              ok: true,
+              mode: 'trim',
+              freedBytes: 512 * 1024 * 1024,
+              beforeAvailableBytes: 6 * 1024 ** 3,
+              afterAvailableBytes: 6.5 * 1024 ** 3,
+              trimmedProcesses: 7,
+              skipped: 4,
+              errors: 0
+            })
+          case 'system_benchmark_results':
+            return ok(state.benchmarks)
+          case 'system_benchmark_cpu': {
+            const entry = {
+              kind: 'cpu',
+              score: 91000.25,
+              threads: 4,
+              capturedAt: new Date().toISOString(),
+              cpuModel: 'CPU de Exemplo 4 núcleos'
+            }
+            state.benchmarks.unshift(entry)
+            return ok({ entry, entries: state.benchmarks })
+          }
+          case 'system_benchmark_save_gpu': {
+            const entry = {
+              kind: 'gpu',
+              score: Number(args?.payload?.score) || 0,
+              capturedAt: new Date().toISOString(),
+              gpuModel: 'GPU de Exemplo'
+            }
+            state.benchmarks.unshift(entry)
+            return ok({ entry, entries: state.benchmarks })
+          }
+          case 'system_benchmark_clear':
+            state.benchmarks = []
+            return ok([])
+          case 'system_hwmon_sample':
+            return ok({
+              capturedAt: new Date().toISOString(),
+              cpuUsagePercent: 18.5,
+              cpuModel: 'CPU de Exemplo 4 núcleos',
+              gpuModel: 'NVIDIA GeForce RTX 5060 Ti',
+              gpuUsagePercent: 12,
+              gpuVramUsedMb: 1024,
+              gpuVramTotalMb: 8151,
+              gpuTempC: 45,
+              ramUsedPercent: 62.5,
+              ramUsedBytes: 10 * 1024 ** 3,
+              ramTotalBytes: 16 * 1024 ** 3,
+              systemDiskFreePercent: 38.2,
+              systemDiskFreeBytes: 195 * 1024 ** 3,
+              systemDiskTotalBytes: 512 * 1024 ** 3,
+              netRxBytesTotal: 100000 + Math.round(Date.now() / 1000) * 3500,
+              netTxBytesTotal: 50000 + Math.round(Date.now() / 1000) * 1200,
+              sensorsInstalled: false,
+              processes: [
+                {
+                  pid: 100,
+                  name: 'exemplo.exe',
+                  workingSetBytes: 2 * 1024 ** 3,
+                  cpuTimeMs: Math.round(Date.now() / 100) * 5
+                },
+                {
+                  pid: 200,
+                  name: 'outro.exe',
+                  workingSetBytes: 512 * 1024 ** 2,
+                  cpuTimeMs: Math.round(Date.now() / 100)
+                }
+              ]
+            })
+          case 'system_hwmon_start':
+            return ok({ running: true, intervalMs: args?.payload?.intervalMs ?? 500 })
+          case 'system_hwmon_stop':
+            return ok({ running: false, intervalMs: 0 })
+          case 'system_hud_status':
+            return ok({
+              config: state.hudConfig,
+              engineBundled: true,
+              fps: state.hudFpsReading,
+              shortcutRegistered: state.hudShortcutRegistered,
+              captureActivation: state.hudCaptureActivation
+            })
+          case 'system_hud_config_set': {
+            const patch = args?.payload ?? {}
+            state.hudConfig = {
+              ...state.hudConfig,
+              ...(patch.items || patch.categories ? {} : patch),
+              items: patch.items
+                ? { ...state.hudConfig.items, ...patch.items }
+                : state.hudConfig.items,
+              categories: patch.categories
+                ? { ...state.hudConfig.categories, ...patch.categories }
+                : state.hudConfig.categories
+            }
+            if (typeof patch.width === 'number' && Number.isFinite(patch.width)) {
+              const stepped = Math.round(patch.width / 10) * 10
+              state.hudConfig.width = Math.min(560, Math.max(180, stepped))
+            }
+            if (
+              typeof patch.backgroundOpacity === 'number' &&
+              Number.isFinite(patch.backgroundOpacity)
+            ) {
+              const stepped = Math.round(patch.backgroundOpacity / 5) * 5
+              state.hudConfig.backgroundOpacity = Math.min(100, Math.max(0, stepped))
+            }
+            if (state.hudConfig.visible) state.hudCaptureActivation = 'active'
+            else state.hudFpsReading = { state: 'not-activated', reason: 'not-activated' }
+            return ok(state.hudConfig)
+          }
+          case 'system_hud_fps':
+            return ok({ reading: state.hudFpsReading, engineBundled: true })
+          case 'system_hud_fps_activate':
+            state.hudCaptureActivation = 'active'
+            state.hudFpsReading = {
+              state: 'live',
+              fps: 144,
+              frametimeMs: 6.94,
+              processName: 'Jogo'
+            }
+            return ok({
+              ok: true,
+              reading: state.hudFpsReading,
+              engineBundled: true
+            })
+          case 'system_hud_hotkey_enable':
+            state.hudShortcutRegistered = true
+            return ok({ registered: true })
+          case 'system_hud_hotkey_disable':
+            state.hudShortcutRegistered = false
+            return ok({ registered: false })
+          default:
+            return {
+              success: false,
+              error: { code: 'invalid_argument', message: 'Comando não mockado.' }
+            }
+        }
+      }
+
+      const screen = createMeuPcScreen({
+        doc: document,
+        win: window,
+        container: document.getElementById('app'),
+        invoke: mockInvoke
+      })
+      screen.start()
+      window.__meuPcScreen = screen
+    </script>
+  </body>
+</html>

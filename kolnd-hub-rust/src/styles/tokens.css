@@ -1,0 +1,269 @@
+/*
+ * ─────────────────────────────────────────────────────────────
+ * TOKENS DE DESIGN — identidade visual do Kolnd Hub (v1.5.0)
+ * ─────────────────────────────────────────────────────────────
+ * Tema escuro sofisticado, minimalista e profissional. Preserva a
+ * identidade do Kolnd Hub: acento âmbar #e2a33f, fonte Inter local
+ * (offline) e superfícies frias em camadas. Dark-only. Nada aqui faz
+ * requisição externa: os ícones são data URIs SVG inline locais.
+ *
+ * Acento: âmbar #e2a33f (cor de destaque da marca Kolnd).
+ * Todos os componentes consomem estes tokens em vez de cores/raios/
+ * sombras literais. Aliases apontam para os tokens canônicos via
+ * `var(...)` (não duplicam valores).
+ *
+ * Mapa token → uso:
+ *   --bg-base           Fundo do app (body)                      · #0b0f15
+ *   --bg-sunken         Wells/tracks/inputs, scrollbar track     · #070a0f
+ *   --surface-1         Cards (elevado 1)                        · #121821
+ *   --surface-2         Painéis, hover elevado                   · #18212c
+ *   --surface-3         Modais/toast/popover, thumb scrollbar    · #202b39
+ *   --border-subtle     Borda padrão 1px (white/7%)              · rgba(255,255,255,.07)
+ *   --border-strong     Borda hover/ênfase 1px (white/12%)       · rgba(255,255,255,.12)
+ *   --scrim             Véu de modais/busca (frio)               · rgba(3,6,11,.78)
+ *   --glass             Superfície translúcida (topbar/HUD)      · rgba(11,15,21,.86)
+ *   --text-primary      Títulos/corpo                            · #eef1f5
+ *   --text-secondary    Metadados/descrições                     · #aab5c1
+ *   --text-tertiary     Labels/legendas                          · #8491a0
+ *   --accent            Acento único (botões, links, ativo)      · #e2a33f
+ *   --color-accent-amber  Alias explícito do acento âmbar        · = --accent
+ *   --accent-hover      Hover do acento                          · #f1bb63
+ *   --accent-active     Pressionado/active do acento             · #c88d2e
+ *   --accent-contrast   Texto sobre acento                       · #221604
+ *   --accent-muted      Fundo translúcido do acento (13%)        · rgba(226,163,63,.13)
+ *   --accent-wash       Lavagem sutil do acento (7%)             · rgba(226,163,63,.07)
+ *   --accent-border     Borda translúcida do acento (34%)        · rgba(226,163,63,.34)
+ *   --focus-ring        Anel de foco global (= acento)           · #e2a33f
+ *   --focus-ring-width / --focus-ring-offset / --focus-ring-color
+ *   --success / --warning / --danger / --info  (+ -muted / -border)
+ *   --gradient-app      Fundo composto do app (body)
+ *   --gradient-surface  Brilho superior sutil para cards
+ *   --gradient-accent   Gradiente do botão primário
+ *   --gradient-hero     Hero de cabeçalho (superfície + calor âmbar)
+ *   --gradient-danger   Card da zona de perigo
+ *   --shadow-sm/md/lg   Elevação fria curta (surface, não glow)
+ *   --highlight         Inset highlight opcional (só surface-3)
+ *   --radius-xs/sm/control/card/pill    6 / 8 / 10 / 14 / 9999 px
+ *   --radius-button/input/modal/popover/toast  aliases por camada
+ *   --motion-fast/base/slow/screen 120/180/240/360 ms (+ --ease-out)
+ *   --tracking-tight/wide/wider     hierarquia tipográfica
+ *   --icon-*            Máscaras SVG inline locais por funcionalidade
+ *   --z-rail … --z-modal  30 / 40 / 50 / 60 / 80 / 100 (+ --z-backdrop 90)
+ *
+ * Contraste AA medido (L = 0.2126·R + 0.7152·G + 0.0722·B):
+ *   text-primary   sobre surface-1/2/3 = 16.42 / 14.83 / 12.67  ✓ AA
+ *   text-secondary sobre surface-1/2/3 =  9.31 /  8.41 /  7.18  ✓ AA
+ *   text-tertiary  sobre surface-1     =  5.48                  ✓ AA
+ *   text-tertiary  sobre surface-2/3   =  4.95 /  4.23          (usar
+ *                  text-secondary em labels pequenos sobre surface-3)
+ *   accent         sobre bg-base       =  9.05                  ✓ AA
+ *   accent         sobre surface-1/3   =  8.25 /  6.36          ✓ AA
+ *   accent-contrast sobre accent       =  8.60                  ✓ AA
+ *   success/danger sobre surface-1     =  8.84 /  5.86          ✓ AA
+ *   info           sobre surface-1     =  8.59                  ✓ AA
+ *   warning (#f5d76e) sobre surface-1  = 12.80                  ✓ AA
+ * ─────────────────────────────────────────────────────────────
+ */
+:root {
+  color-scheme: dark;
+
+  /* ── Superfícies ── */
+  --bg-base: #0b0f15;
+  --bg-sunken: #070a0f;
+  --surface-1: #121821;
+  --surface-2: #18212c;
+  --surface-3: #202b39;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --scrim: rgba(3, 6, 11, 0.78);
+  --glass: rgba(11, 15, 21, 0.86);
+
+  /* Aliases semânticos de superfície (mesmos valores via var) */
+  --surface-base: var(--bg-base);
+  --surface-sunken: var(--bg-sunken);
+
+  /* ── Gradientes de superfície ── */
+  --gradient-app:
+    radial-gradient(1200px 620px at 50% -12%, var(--accent-wash), transparent 62%),
+    radial-gradient(ellipse at center, transparent 52%, rgba(2, 6, 12, 0.24) 100%),
+    linear-gradient(180deg, var(--bg-base) 0%, var(--bg-sunken) 100%);
+  --gradient-surface: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.035) 0%,
+    rgba(255, 255, 255, 0) 46%
+  );
+  --gradient-accent: linear-gradient(
+    180deg,
+    var(--accent-hover) 0%,
+    var(--accent) 58%,
+    var(--accent-active) 100%
+  );
+  --gradient-hero:
+    radial-gradient(120% 150% at 100% 0%, var(--accent-muted), transparent 58%),
+    linear-gradient(180deg, var(--surface-1), var(--bg-base));
+  --gradient-danger:
+    linear-gradient(180deg, var(--danger-muted), transparent 62%), var(--surface-1);
+
+  /* ── Texto ── */
+  --text-primary: #eef1f5;
+  --text-secondary: #aab5c1;
+  --text-tertiary: #8491a0;
+
+  /* ── Acento (âmbar da marca Kolnd) ── */
+  --accent: #e2a33f;
+  --color-accent-amber: var(--accent);
+  --accent-hover: #f1bb63;
+  --accent-active: #c88d2e;
+  --accent-contrast: #221604;
+  --accent-muted: rgba(226, 163, 63, 0.13);
+  --accent-wash: rgba(226, 163, 63, 0.07);
+  --accent-border: rgba(226, 163, 63, 0.34);
+
+  /* ── Foco visível (WCAG 2.4.7) ── */
+  --focus-ring: #e2a33f;
+  --focus-ring-color: var(--focus-ring);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* ── Semânticas (funcionais, fixas) ── */
+  --success: #4ec98a;
+  --success-muted: rgba(78, 201, 138, 0.13);
+  --success-border: rgba(78, 201, 138, 0.32);
+  --warning: #f5d76e;
+  --warning-muted: rgba(245, 215, 110, 0.13);
+  --warning-border: rgba(245, 215, 110, 0.32);
+  --danger: #f2705c;
+  --danger-muted: rgba(242, 112, 92, 0.13);
+  --danger-border: rgba(242, 112, 92, 0.34);
+  --info: #7fb8ff;
+  --info-muted: rgba(127, 184, 255, 0.12);
+  --info-border: rgba(127, 184, 255, 0.3);
+
+  /* ── Terminal (OpenCode / Kolnd-IA) ── */
+  --terminal-bg: #05080c;
+  --terminal-fg: #d8e0e8;
+  --terminal-cursor: rgba(226, 163, 63, 0.55);
+
+  /* ── Elevação (fria, curta — sem glow) ── */
+  --shadow-sm: 0 1px 2px rgba(2, 6, 12, 0.5);
+  --shadow-md:
+    0 10px 28px -10px rgba(2, 6, 12, 0.65),
+    0 2px 6px rgba(2, 6, 12, 0.35);
+  --shadow-lg:
+    0 24px 60px -18px rgba(2, 6, 12, 0.75),
+    0 6px 18px -6px rgba(2, 6, 12, 0.45);
+  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+  /* ── Raios ── */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-pill: 9999px;
+
+  /* Raios por camada — aliases, não novos valores */
+  --radius-button: var(--radius-control);
+  --radius-input: var(--radius-control);
+  --radius-modal: 16px;
+  --radius-popover: var(--radius-card);
+  --radius-toast: 12px;
+
+  /* ── Tipografia ── */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace;
+
+  /* Escala tipográfica:
+     caption 11–12 · body-sm 13–14 · body 14–15 · title-sm 16–18 ·
+     title 20–24 · display 28–40. Pesos: 400 corpo · 500 ênfase ·
+     600 títulos · 700/800 display. */
+  --font-size-caption: 11px;
+  --font-size-body-sm: 13px;
+  --font-size-body: 14px;
+  --font-size-title-sm: 16px;
+  --font-size-title: 22px;
+  --font-size-display: 30px;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.5;
+
+  --tracking-tight: -0.02em;
+  --tracking-wide: 0.06em;
+  --tracking-wider: 0.12em;
+
+  /* ── Motion ── */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+  --motion-screen: 360ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ── Z-index ── */
+  --z-rail: 30;
+  --z-chrome: 40;
+  --z-dropdown: 50;
+  --z-toast: 60;
+  --z-overlay: 80;
+  --z-backdrop: 90;
+  --z-modal: 100;
+  --z-fullscreen: 200;
+
+  /* ── Aliases do plano 13.4 (mesmos valores dos tokens acima) ── */
+  --shadow-1: var(--shadow-sm);
+  --shadow-2: var(--shadow-md);
+  --shadow-3: var(--shadow-lg);
+  --dur-1: var(--motion-fast);
+  --dur-2: var(--motion-base);
+  --dur-3: var(--motion-slow);
+  --dur-4: var(--motion-screen);
+  --ease-standard: var(--ease-out);
+
+  /* ── Superfícies por camada: fundo + borda + sombra ── */
+  --surface-card-bg: var(--surface-1);
+  --surface-card-border: var(--border-subtle);
+  --surface-card-shadow: var(--shadow-sm);
+
+  --surface-popover-bg: var(--surface-3);
+  --surface-popover-border: var(--border-subtle);
+  --surface-popover-shadow: var(--shadow-md);
+
+  --surface-toast-bg: var(--surface-3);
+  --surface-toast-border: var(--border-subtle);
+  --surface-toast-shadow: var(--shadow-md);
+
+  --surface-modal-bg: var(--surface-3);
+  --surface-modal-border: var(--border-subtle);
+  --surface-modal-shadow: var(--shadow-lg);
+
+  /* ── Ícones SVG inline locais (máscaras monocromáticas 24×24) ──
+     Aplicar com `mask: var(--icon-*) center / contain no-repeat` e
+     `background-color: currentColor` (ver `.kolnd-icon-mask` em base.css).
+     Nenhuma requisição externa; nenhuma fonte de ícones remota. */
+  --icon-gamepad: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17.3 5H6.7A4 4 0 0 0 2.7 8.6C2.6 9.2 2 14.4 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.4-1.4a2 2 0 0 1 1.4-.6h4.4a2 2 0 0 1 1.4.6L17 17c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.6-.6-6.8-.7-7.4A4 4 0 0 0 17.3 5Z'/%3E%3Cpath d='M6 12h4M8 10v4M15 11h.01M18 13h.01'/%3E%3C/svg%3E");
+  --icon-chat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z'/%3E%3Cpath d='M8 9h8M8 13h5'/%3E%3C/svg%3E");
+  --icon-monitor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='3' width='20' height='14' rx='2'/%3E%3Cpath d='M8 21h8M12 17v4'/%3E%3C/svg%3E");
+  --icon-bot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='10' width='18' height='10' rx='2'/%3E%3Ccircle cx='12' cy='5' r='2'/%3E%3Cpath d='M12 7v3M8 14h.01M16 14h.01'/%3E%3C/svg%3E");
+  --icon-settings: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+  --icon-kanban: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='7' height='18' rx='1.5'/%3E%3Crect x='14' y='3' width='7' height='12' rx='1.5'/%3E%3C/svg%3E");
+  --icon-checklist: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 7 2 2 4-4M3 17l2 2 4-4M13 6h8M13 12h8M13 18h8'/%3E%3C/svg%3E");
+  --icon-wrench: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'/%3E%3C/svg%3E");
+  --icon-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
+  --icon-ellipsis: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M5 12h.01M12 12h.01M19 12h.01'/%3E%3C/svg%3E");
+  --icon-expand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3'/%3E%3C/svg%3E");
+  --icon-heart: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z'/%3E%3C/svg%3E");
+  --icon-chart: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3v18h18'/%3E%3Cpath d='M8 17V9M13 17V5M18 17v-6'/%3E%3C/svg%3E");
+  --icon-power: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2v10'/%3E%3Cpath d='M18.4 6.6a9 9 0 1 1-12.8 0'/%3E%3C/svg%3E");
+  --icon-terminal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 17 6-6-6-6M12 19h8'/%3E%3C/svg%3E");
+  --icon-download: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12M7 10l5 5 5-5M4 21h16'/%3E%3C/svg%3E");
+  --icon-globe: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18'/%3E%3C/svg%3E");
+  --icon-trash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6'/%3E%3C/svg%3E");
+  --icon-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='7' height='7' rx='1.5'/%3E%3Crect x='14' y='3' width='7' height='7' rx='1.5'/%3E%3Crect x='3' y='14' width='7' height='7' rx='1.5'/%3E%3Crect x='14' y='14' width='7' height='7' rx='1.5'/%3E%3C/svg%3E");
+  --icon-chip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6' y='6' width='12' height='12' rx='2'/%3E%3Cpath d='M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4'/%3E%3C/svg%3E");
+  --icon-gauge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 14l4-4'/%3E%3Cpath d='M3.5 18a9 9 0 1 1 17 0'/%3E%3C/svg%3E");
+}

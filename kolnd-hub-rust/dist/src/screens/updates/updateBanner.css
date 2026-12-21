@@ -1,0 +1,107 @@
+/*
+ * Estilos do banner de atualização do Hub (Task 15 — renovado visualmente).
+ * Depende dos tokens/base (`../../styles/index.css` vinculado antes) e do
+ * Button (`../../components/button.css`). Faixa fixa sob a topbar, tokens de
+ * acento âmbar, sem cores literais.
+ */
+
+.kolnd-update-banner {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--accent-border);
+  background:
+    linear-gradient(90deg, var(--accent-muted), transparent 72%), var(--surface-1);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.kolnd-update-banner [hidden] {
+  display: none;
+}
+
+.kolnd-update-banner__icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.kolnd-update-banner__content {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.kolnd-update-banner__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.kolnd-update-banner__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-1);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  color: var(--accent);
+}
+
+.kolnd-update-banner__detail {
+  margin: 2px 0 0;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-normal);
+  color: var(--text-secondary);
+}
+
+.kolnd-update-banner__detail--error {
+  color: var(--danger);
+}
+
+.kolnd-update-banner__progress {
+  width: 100%;
+  max-width: 420px;
+  height: 5px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.kolnd-update-banner__progress-bar {
+  height: 100%;
+  width: 0;
+  border-radius: var(--radius-pill);
+  background: var(--gradient-accent);
+  transition: width var(--motion-base) var(--ease-standard);
+}
+
+.kolnd-update-banner__actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (pointer: coarse) {
+  .kolnd-update-banner__actions .kolnd-btn {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kolnd-update-banner__progress-bar {
+    transition: none;
+  }
+}
